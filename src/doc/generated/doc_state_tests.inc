@@ -1230,6 +1230,13 @@ TEST(DocStateBar, Categories)
     check_property(s, BarProp::Categories);
 }
 
+TEST(DocStateBar, Bottoms)
+{
+    spectra::doc::fb::BarStateT s;
+    s.bottoms = {0.25, 0.5};
+    check_property(s, BarProp::Bottoms);
+}
+
 TEST(DocStateBar, AllProperties)
 {
     spectra::doc::fb::BarStateT s;
@@ -1241,6 +1248,7 @@ TEST(DocStateBar, AllProperties)
     s.edge_width = 2.5f;
     s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     s.categories = {"categories0", "categories1"};
+    s.bottoms = {0.25, 0.5};
     check_state(s);
 }
 
@@ -1255,6 +1263,7 @@ TEST(DocStateBar, ResetsToDefaults)
     s.edge_width = 2.5f;
     s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     s.categories = {"categories0", "categories1"};
+    s.bottoms = {0.25, 0.5};
     check_reset(s);
 }
 

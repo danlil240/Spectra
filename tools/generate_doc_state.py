@@ -911,8 +911,9 @@ def rust_type(field: dict, schema: dict) -> tuple[str, str]:
     base = t["base_type"]
     if base == "String":
         return "String", "Str(v)"
-    if base == "Vector" and t["element"] in ("String", "Float"):
-        return {"String": ("Vec<String>", "Strs(v)"), "Float": ("Vec<f32>", "Floats(v)")}[t["element"]]
+    if base == "Vector" and t["element"] in ("String", "Float", "Double"):
+        return {"String": ("Vec<String>", "Strs(v)"), "Float": ("Vec<f32>", "Floats(v)"),
+                "Double": ("Vec<f64>", "Doubles(v)")}[t["element"]]
     if base == "Union":
         name = short(schema["enums"][t["index"]]["name"])
         return {"ColorSource": ("ColorSpec", "ColorSource(*v)"),

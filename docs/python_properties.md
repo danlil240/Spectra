@@ -198,6 +198,7 @@ These, and the ones of the series' type below.
 | `edge_width` | number | `1.0` |  |
 | `edge_color` | colour or None | `None` | Absent = a shade of the fill. |
 | `categories` | list of strings | `[]` | One name per bar. |
+| `bottoms` | list of numbers | `[]` | Where each bar starts; it then ends at its start plus its height. Empty = baseline. |
 
 ## `histogram` series
 

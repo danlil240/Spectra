@@ -10,7 +10,7 @@ from . import _protocol as P
 from . import _codec as codec
 from . import _samples
 from ._doc_schema import ENUMS
-from ._series import _unmasked
+from ._series import _choose_data_origin, _unmasked
 
 if TYPE_CHECKING:
     from ._session import Session
@@ -108,6 +108,7 @@ class Axes:
         edge_width: Optional[float] = None,
         edge_color: Optional[Sequence[float]] = None,
         stacked: Optional[bool] = None,
+        bottoms: Union[List[float], "object", None] = None,
     ) -> Series:
         """Add a native bar series (filled bars, legend swatch).
 
@@ -118,6 +119,10 @@ class Axes:
         Several bar series at the same positions are drawn side by side
         (grouped); ``stacked=True`` stacks them instead (``stacked=False``
         groups them again), see :meth:`set_bar_mode`.
+
+        ``bottoms`` gives each bar a start of its own, for a waterfall or Gantt
+        chart: bar ``i`` then runs from ``bottoms[i]`` to ``bottoms[i] +
+        heights[i]``, and stays in its place beside other bar series.
         """
         if stacked is not None:
             self.set_bar_mode("stacked" if stacked else "grouped")
@@ -131,8 +136,16 @@ class Axes:
         kind_values.update(_fill_style(fill_alpha, edge_width, edge_color))
         if names is not None:
             kind_values["categories"] = [n.replace("\x1f", " ") for n in names]
+        origin = 0.0   # of the value axis: dates need one, see Series.set_data
+        if bottoms is not None:
+            starts = _floats(bottoms)
+            if len(starts) != len(hv):
+                raise ValueError(f"bottoms has {len(starts)} values but heights has {len(hv)}")
+            kind_values["bottoms"] = starts
+            origin = _choose_data_origin(starts)
+        offsets = {"x_offset" if horizontal else "y_offset": origin}
         return self._add_stats_series(
-            "bar", label, "BarState", kind_values, _samples.bar(xv, hv))
+            "bar", label, "BarState", kind_values, _samples.bar(xv, hv, **offsets))
 
     def histogram(
         self,

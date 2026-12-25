@@ -887,20 +887,18 @@ def _contour_levels(args, levels):
     return args, levels
 
 
-def _bar_bottom(bottom):
-    """(scalar bottom, stacked) for matplotlib's ``bottom=`` / ``left=``.
-
-    A scalar is the bars' baseline.  A sequence is matplotlib's stacking
-    idiom (``bar(x, b, bottom=a)``): the axes switches to stacked bars, which
-    stack each series on the ones drawn before it.
-    """
+def _bar_bottoms(bottom, lengths):
+    """matplotlib's ``bottom=`` / ``left=`` as one start per bar, or None for 0."""
     if bottom is None:
-        return 0.0, None
+        return None
     try:
         len(bottom)
     except TypeError:
-        return float(bottom), None
-    return 0.0, True
+        start = _sp._coord(bottom)
+        return [start] * len(lengths) if start != 0.0 else None
+    return bottom
+
+
 def _fill_style(kwargs: Dict[str, Any]) -> Dict[str, Any]:
     """Pop matplotlib's patch style keywords (edgecolor, linewidth, alpha)."""
     out: Dict[str, Any] = {}
@@ -921,27 +919,31 @@ def _fill_style(kwargs: Dict[str, Any]) -> Dict[str, Any]:
 def bar(x, height, width=0.8, bottom=None, align="center", **kwargs):
     """Bar chart: bars of ``height`` at positions (or category names) ``x``.
 
-    A sequence ``bottom`` stacks the bars on the series drawn before.
+    ``bottom`` (a number, or one per bar) is where the bars start: they end at
+    ``bottom + height``, so ``bar(x, b, bottom=a)`` stands on the bars ``a``.
     """
     style = _style(kwargs)
     style.update(_fill_style(kwargs))
     if align != "center":
         _ignore("bar", {"align": align})
     _ignore("bar", kwargs)
-    base, stacked = _bar_bottom(bottom)
-    return _sp.bar(x, height, bar_width=float(width), bottom=base, stacked=stacked, **style)
+    return _sp.bar(x, height, bar_width=float(width), bottoms=_bar_bottoms(bottom, height),
+                   **style)
 
 
 def barh(y, width, height=0.8, left=None, align="center", **kwargs):
-    """Horizontal bar chart: bars of length ``width`` at positions (or names) ``y``."""
+    """Horizontal bar chart: bars of length ``width`` at positions (or names) ``y``.
+
+    ``left`` (a number, or one per bar) is where the bars start, as ``bottom``
+    of :func:`bar`.
+    """
     style = _style(kwargs)
     style.update(_fill_style(kwargs))
     if align != "center":
         _ignore("barh", {"align": align})
     _ignore("barh", kwargs)
-    base, stacked = _bar_bottom(left)
-    return _sp.bar(y, width, bar_width=float(height), bottom=base, horizontal=True,
-                   stacked=stacked, **style)
+    return _sp.bar(y, width, bar_width=float(height), bottoms=_bar_bottoms(left, width),
+                   horizontal=True, **style)
 
 
 def hist(x, bins=10, density=False, cumulative=False, **kwargs):

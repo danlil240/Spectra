@@ -219,6 +219,7 @@ spectra::doc::fb::BarStateT capture(const spectra::BarSeries& obj)
     s.edge_width = obj.edge_width();
     s.edge_color = detail::color_state(obj.edge_color());
     s.categories = obj.categories();
+    s.bottoms = obj.bottoms();
     return s;
 }
 
@@ -232,6 +233,7 @@ void apply(const spectra::doc::fb::BarStateT& s, spectra::BarSeries& obj)
     obj.edge_width(s.edge_width);
     obj.edge_color(detail::color_of(s.edge_color));
     obj.categories(s.categories);
+    obj.bottoms(s.bottoms);
 }
 
 // ─── BoxPlotState (spectra::BoxPlotSeries) ──────────────────────────

@@ -33,6 +33,7 @@ impl Value<'_> {
             Value::Str(s) => fbb.create_string(s).as_union_value(),
             Value::Strs(s) => strings(fbb, s).as_union_value(),
             Value::Floats(v) => fbb.create_vector(v).as_union_value(),
+            Value::Doubles(v) => fbb.create_vector(v).as_union_value(),
             Value::Ticks(Some(t)) => {
                 let args = doc::TicksArgs {
                     positions: Some(fbb.create_vector(&t.positions)),

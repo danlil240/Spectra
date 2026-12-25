@@ -684,6 +684,8 @@ table BarState (node: "spectra::BarSeries")
     edge_color: Color (save, undo, affects: "style");
     /// One name per bar.
     categories: [string] (save, undo, affects: "layout");
+    /// Where each bar starts; it then ends at its start plus its height. Empty = baseline.
+    bottoms: [double] (save, undo, affects: "view");
 }
 
 table StemState (node: "spectra::StemSeries")

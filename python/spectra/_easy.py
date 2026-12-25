@@ -405,7 +405,7 @@ class _EasyState:
         # (figure_id, axes_index, "x" | "y") -> the limits _apply_fit() sent last.
         self._fitted_limits: dict = {}
         self._axes_scales: dict = {}  # (figure_id, axes_index) -> [xscale, yscale]
-        self._axes_bars: dict = {}  # (figure_id, axes_index) -> [(x, h, bottom, horiz, width)]
+        self._axes_bars: dict = {}  # (figure_id, axes_index) -> [(x, h, bottom, horiz, width, starts)]
         self._datetime_axes: set = set()  # (figure_id, axes_index) with date-time x ticks
         self._subplot_cache: dict = {}  # (figure_id, rows, cols, index) -> Axes
         # sharex / sharey groups: (figure_id, axes_index) -> {"x": key, "y": key}
@@ -1284,6 +1284,7 @@ def bar(
     edge_width: Optional[float] = None,
     edge_color: Union[str, Tuple, List, None] = None,
     stacked: Optional[bool] = None,
+    bottoms: Optional[ArrayLike] = None,
 ):
     """Bar chart drawn by the native bar series (filled bars, legend swatch).
 
@@ -1298,11 +1299,16 @@ def bar(
     (grouped).  ``stacked=True`` stacks them on top of each other instead
     (negative values stack downwards); it applies to the whole axes.
 
+    ``bottoms`` gives each bar a start of its own (a waterfall or Gantt chart):
+    bar ``i`` then runs from ``bottoms[i]`` to ``bottoms[i] + heights[i]`` and
+    stays in its place beside other bar series.
+
     Usage::
 
         sp.bar([1, 2, 3], [10, 20, 15])
         sp.bar(["a", "b", "c"], [3, 5, 2], color="g")
         sp.bar(["a", "b", "c"], [1, 2, 1], stacked=True)
+        sp.bar(["start", "sales", "costs"], [5, 3, -2], bottoms=[0, 5, 8])
     """
     _check_color(color)
     bw = float(width) if width is not None else float(bar_width)
@@ -1315,17 +1321,21 @@ def bar(
     hv = _to_list(heights)
     if len(xv) != len(hv):
         raise ValueError(f"x has {len(xv)} values but heights has {len(hv)}")
+    starts = None if bottoms is None else _to_list(bottoms)
+    if starts is not None and len(starts) != len(hv):
+        raise ValueError(f"bottoms has {len(starts)} values but heights has {len(hv)}")
 
     ax = _state._ensure_axes()
+    own = {} if starts is None else {"bottoms": starts}
     series = ax.bar(names if names is not None else xv, hv, width=bw, bottom=float(bottom),
-                    horizontal=horizontal, label=label, stacked=stacked,
+                    horizontal=horizontal, label=label, stacked=stacked, **own,
                     **_stat_style_kwargs(fill_alpha, edge_width, edge_color))
     _apply_color(series, color)
     ax_key = (ax._figure_id, ax._index)
     _state._axes_bars.setdefault(ax_key, []).append(
-        (xv, hv, float(bottom), bool(horizontal), bw))
-    if not horizontal:
-        _mark_datetime_x(ax, names is None and _is_datetime_like(x))
+        (xv, hv, float(bottom), bool(horizontal), bw, starts))
+    _mark_datetime_x(ax, _is_datetime_like(bottoms) if horizontal
+                     else names is None and _is_datetime_like(x))
     _refit_bars(ax)
     _state._show_if_pending()
     return series
@@ -1376,7 +1386,11 @@ def _refit_bars(ax) -> None:
         same = [b for b in bars if b[3] == horizontal]
         if not same:
             continue
-        ext, origins = _bar_value_extent(same, mode)
+        ext, origins = _bar_value_extent([b for b in same if b[5] is None], mode)
+        for _, heights, _, _, _, starts in same:
+            if starts is not None:   # these bars stand where they were put
+                ext += starts + [s + h for s, h in zip(starts, heights)]
+                origins += starts
         pos = [p + d * b[4] / 2.0 for b in same for p in b[0] for d in (-1.0, 1.0)]
         if horizontal:
             _auto_fit_axes(ax, ext, pos, sticky_x=origins)
@@ -1396,8 +1410,8 @@ def barh(
 ):
     """Horizontal bar chart (``bar(..., horizontal=True)``).
 
-    ``style`` takes ``fill_alpha``, ``edge_width`` and ``edge_color`` as in
-    :func:`bar`.
+    ``style`` takes ``fill_alpha``, ``edge_width``, ``edge_color`` and
+    ``bottoms`` (where each bar starts) as in :func:`bar`.
     """
     return bar(y, widths, bar_width=height, color=color, label=label, bottom=left,
                horizontal=True, stacked=stacked, **style)

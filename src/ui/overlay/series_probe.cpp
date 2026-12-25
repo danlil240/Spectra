@@ -577,7 +577,7 @@ ProbeSample sample_series_at_x(const Series& s,
             {
                 out.valid = true;
                 out.x     = pos[i];
-                out.y     = h[i];
+                out.y     = bs->bottoms().empty() ? h[i] : bs->bar_top(i);
                 out.index = i;
                 return to_absolute(out, xoff, yoff);
             }
@@ -697,7 +697,6 @@ std::optional<size_t> bar_at(const BarSeries& bars, double x, double y)
     const auto&  pos  = bars.bar_positions();
     const auto&  h    = bars.bar_heights();
     const double hw   = static_cast<double>(bars.bar_width()) * 0.5;
-    const double base = bars.baseline();
     const bool   vert = bars.orientation() == BarOrientation::Vertical;
     // Along the bar: x for vertical bars, y for horizontal ones.
     const double along  = vert ? x : y;
@@ -709,8 +708,7 @@ std::optional<size_t> bar_at(const BarSeries& bars, double x, double y)
             continue;
         if (along < pos[i] - hw || along > pos[i] + hw)
             continue;
-        const double v0 = std::min(base, static_cast<double>(h[i]));
-        const double v1 = std::max(base, static_cast<double>(h[i]));
+        const auto [v0, v1] = std::minmax({bars.bar_base(i), bars.bar_top(i)});
         if (across >= v0 && across <= v1)
             return i;
     }
@@ -840,7 +838,7 @@ bool area_in_box(const Series& s, double x_lo, double x_hi, double y_lo, double 
         for (size_t i = 0; i < n; ++i)
             if (std::isfinite(h[i])
                 && reaches(pos[i] - hw, pos[i] + hw, vert ? x_lo : y_lo, vert ? x_hi : y_hi)
-                && reaches(bs->baseline(), h[i], vert ? y_lo : x_lo, vert ? y_hi : x_hi))
+                && reaches(bs->bar_base(i), bs->bar_top(i), vert ? y_lo : x_lo, vert ? y_hi : x_hi))
                 return true;
     }
     else if (const auto* hs = dynamic_cast<const HistogramSeries*>(&s))

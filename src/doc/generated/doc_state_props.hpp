@@ -893,9 +893,10 @@ enum class BarProp : uint16_t
     EdgeWidth = 5,
     EdgeColor = 6,
     Categories = 7,
+    Bottoms = 8,
 };
 
-inline constexpr std::array<PropInfo, 8> BAR_PROPS = {{
+inline constexpr std::array<PropInfo, 9> BAR_PROPS = {{
     {0, "bar_width", PROP_SAVE | PROP_UNDO, Affects::View},
     {1, "baseline", PROP_SAVE | PROP_UNDO, Affects::View},
     {2, "orientation", PROP_SAVE | PROP_UNDO, Affects::View},
@@ -904,6 +905,7 @@ inline constexpr std::array<PropInfo, 8> BAR_PROPS = {{
     {5, "edge_width", PROP_SAVE | PROP_UNDO, Affects::Style},
     {6, "edge_color", PROP_SAVE | PROP_UNDO, Affects::Style},
     {7, "categories", PROP_SAVE | PROP_UNDO, Affects::Layout},
+    {8, "bottoms", PROP_SAVE | PROP_UNDO, Affects::View},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -926,6 +928,8 @@ inline std::vector<BarProp> diff(const spectra::doc::fb::BarStateT& a, const spe
         out.push_back(BarProp::EdgeColor);
     if (!detail::same_value(a.categories, b.categories))
         out.push_back(BarProp::Categories);
+    if (!detail::same_value(a.bottoms, b.bottoms))
+        out.push_back(BarProp::Bottoms);
     return out;
 }
 
@@ -960,6 +964,9 @@ inline void copy_props(spectra::doc::fb::BarStateT& dst, const spectra::doc::fb:
             break;
         case BarProp::Categories:
             detail::copy_value(dst.categories, src.categories);
+            break;
+        case BarProp::Bottoms:
+            detail::copy_value(dst.bottoms, src.bottoms);
             break;
         }
     }

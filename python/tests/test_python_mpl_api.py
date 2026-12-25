@@ -315,14 +315,30 @@ def test_set_bar_mode_refits_easy_api_bars(fake):
     assert ax.limits[1] == (0.0, 6.3)
 
 
-def test_pyplot_bar_sequence_bottom_stacks(fake_plt):
+def test_pyplot_bars_start_at_their_bottom(fake_plt):
     ax, _ = fake_plt
     plt.bar([0, 1], [1, 2])
     s = plt.bar([0, 1], [3, 4], bottom=[1, 2])
-    assert ax.bar_mode == "stacked" and s.kw["bottom"] == 0.0
+    assert s.kw["bottoms"] == [1.0, 2.0]
     assert ax.limits[1] == (0.0, 6.3)
-    plt.barh([0, 1], [1, 2], left=0.5)
-    assert ax.created[-1].kw["bottom"] == 0.5
+    plt.barh([0, 1], [1, 2], left=0.5)   # also a scalar: matplotlib ends them at left + width
+    assert ax.created[-1].kw["bottoms"] == [0.5, 0.5]
+    assert "bottoms" not in plt.bar([0, 1], [1, 2], bottom=0).kw
+    with pytest.raises(ValueError, match="bottoms has 1 values but heights has 2"):
+        plt.bar([0, 1], [1, 2], bottom=[1])
+
+
+def test_pyplot_waterfall_and_gantt_fit_the_bars(fake_plt):
+    ax, _ = fake_plt
+    plt.bar(range(5), [5, 3, -2, 4, -6], bottom=[0, 5, 8, 6, 10])
+    assert ax.limits[1] == (0.0, 10.0)   # no margin beyond the bottom of a bar, as in matplotlib
+    ax2, days = easy._state._ensure_axes(), [dt.date(2026, 1, 5), dt.date(2026, 1, 7)]
+    easy._forget_axes_extent(ax2)
+    s = plt.barh(["a", "b"], [dt.timedelta(days=2), dt.timedelta(days=5)], left=days)
+    t0 = 1767571200.0
+    assert s.kw["bottoms"] == [t0, t0 + 2 * 86400] and s.kw["heights"] == [172800.0, 432000.0]
+    assert ax.limits[0][0] == t0 and ax.limits[0][1] > t0 + 7 * 86400
+    assert ax.datetime_calls == [True]
 
 
 def test_axes_set_bar_mode_sends_property():
@@ -520,6 +536,14 @@ def test_axes_stats_payload_layout():
         6, [0.0, 1.0], [0.0, -1.0], [1.0, 2.0])     # BandData
     xoff, yoff, t, m = read_series(bufs[3])
     assert (t, _vec(m, 0), _vec(m, 1)) == (11, [0.0, 1.0], [5.0, 6.0])   # StemData
+
+    # Bars that start at dates: the starts are a property, relative to no origin,
+    # and the origin of the value axis keeps them exact as floats.
+    ax.bar([0.0, 1.0], [60.0, 60.0], horizontal=True, bottoms=[1.734e9, 1.734e9 + 60])
+    assert sess.changes[-1]["values"]["bottoms"] == [1.734e9, 1.734e9 + 60]
+    xoff, yoff, t, m = read_series(
+        [_decode(p)[2] for t, p in sess.requests if t == P.REQ_SET_SAMPLES][-1])
+    assert (xoff, yoff, _vec(m, 1)) == (1.734e9 + 30, 0.0, [60.0, 60.0])
 
     with pytest.raises(TypeError):
         bar.append([1.0], [1.0])

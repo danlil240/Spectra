@@ -138,6 +138,7 @@ OBJECTS = {
         ("edge_width", 5, 14, "Float", None, None),
         ("edge_color", 6, 16, "Obj", None, 'Color'),
         ("categories", 7, 18, "Vector", 'String', None),
+        ("bottoms", 8, 20, "Vector", 'Double', None),
     )),
     "BoxPlotData": (False, 1, 0, (
         ("boxes", 0, 4, "Vector", 'Obj', 'BoxStats'),
@@ -710,6 +711,7 @@ PROPERTIES = {
         "edge_width": ('number', 1.0, None, ''),
         "edge_color": ('colour or None', None, None, 'Absent = a shade of the fill.'),
         "categories": ('list of strings', [], None, 'One name per bar.'),
+        "bottoms": ('list of numbers', [], None, 'Where each bar starts; it then ends at its start plus its height. Empty = baseline.'),
     },
     "BoxPlotState": {
         "box_width": ('number', 0.6, None, ''),

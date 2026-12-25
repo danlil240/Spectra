@@ -357,6 +357,8 @@ pub enum BarProp {
     EdgeColor(Option<Color>),
     /// `categories`, default empty. One name per bar.
     Categories(Vec<String>),
+    /// `bottoms`, default empty. Where each bar starts; it then ends at its start plus its height. Empty = baseline.
+    Bottoms(Vec<f64>),
 }
 
 impl Prop for BarProp {
@@ -371,6 +373,7 @@ impl Prop for BarProp {
             Self::EdgeWidth(v) => Field::new("edge_width", doc::BarState::VT_EDGE_WIDTH, Value::Float(*v), None),
             Self::EdgeColor(v) => Field::new("edge_color", doc::BarState::VT_EDGE_COLOR, Value::Color(*v), None),
             Self::Categories(v) => Field::new("categories", doc::BarState::VT_CATEGORIES, Value::Strs(v), None),
+            Self::Bottoms(v) => Field::new("bottoms", doc::BarState::VT_BOTTOMS, Value::Doubles(v), None),
         }
     }
 }

@@ -293,6 +293,7 @@ impl Sampled for BarProp {
             (5, Self::EdgeWidth(2.5)),
             (6, Self::EdgeColor(Some(Color::rgba(0.25, 0.5, 0.75, 1.0)))),
             (7, Self::Categories(vec!["categories0".into(), "categories1".into()])),
+            (8, Self::Bottoms(vec![1.5, 2.5])),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -305,6 +306,7 @@ impl Sampled for BarProp {
             Self::EdgeWidth(v) => v.same(s.edge_width()),
             Self::EdgeColor(v) => v.same(s.edge_color()),
             Self::Categories(v) => v.same(s.categories()),
+            Self::Bottoms(v) => v.same(s.bottoms()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {

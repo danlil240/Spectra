@@ -2219,11 +2219,12 @@ NearestPointResult DataInteraction::nearest_of(const NearestFound&  found,
                 {
                     const double pos      = bs->bar_positions()[*bar];
                     const double h        = bs->bar_heights()[*bar];
+                    const double end      = bs->bar_top(*bar);
                     const bool   vert     = bs->orientation() == BarOrientation::Vertical;
                     area_best             = make_hit(axes, s, series_counter, HoverHitKind::Bar);
                     area_best.point_index = *bar;
-                    area_best.data_x      = (vert ? pos : h) + xoff;
-                    area_best.data_y      = (vert ? h : pos) + yoff;
+                    area_best.data_x      = (vert ? pos : end) + xoff;
+                    area_best.data_y      = (vert ? end : pos) + yoff;
                     area_best.value       = h;
                     area_best.has_value   = true;
                 }

@@ -735,6 +735,27 @@ TEST_F(MultiAxesInputTest, SelectMarqueeReleaseOutsideViewportEndsDrag)
     EXPECT_FALSE(handler_.is_any_drag_active());
 }
 
+// The natural start of a box around everything is the margin beside the plots.
+TEST_F(MultiAxesInputTest, SelectBoxCanStartBesideThePlots)
+{
+    const auto& vp = fig_->axes()[0]->viewport();
+    handler_.set_tool_mode(ToolMode::Select);
+    handler_.on_mouse_move(vp.x + 40.0, 3.0);
+    handler_.on_mouse_button(0, 1, 0, vp.x + 40.0, 3.0);
+    ASSERT_TRUE(handler_.is_select_rect_active());
+    handler_.on_mouse_move(vp.x + 90.0, vp.y + 50.0);
+    EXPECT_DOUBLE_EQ(handler_.select_rect().y0, 3.0);
+    EXPECT_DOUBLE_EQ(handler_.select_rect().x1, vp.x + 90.0);
+    handler_.on_mouse_move(vp.x + 90.0, 4.0);
+    EXPECT_DOUBLE_EQ(handler_.select_rect().y1, 4.0);
+    handler_.on_mouse_button(0, 0, 0, vp.x + 90.0, 4.0);
+    EXPECT_FALSE(handler_.is_any_drag_active());
+
+    // Tick labels still pan their axis.
+    handler_.on_mouse_button(0, 1, 0, vp.x + 40.0, vp.y + vp.h + 8.0);
+    EXPECT_FALSE(handler_.is_select_rect_active());
+}
+
 TEST_F(MultiAxesInputTest, FocusLostCancelsActiveDrag)
 {
     auto& ax1 = *fig_->axes()[0];

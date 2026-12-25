@@ -15,6 +15,7 @@
 #include "ui/commands/shortcut_manager.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/axis_link.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/overlay/data_interaction.hpp"
 #include "ui/viewmodel/axes_view_model.hpp"
 #include "ui/viewmodel/figure_view_model.hpp"
@@ -718,8 +719,20 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
             {
                 handle_gutter_press(gutter, gutter_axes, button, x, y);
             }
+            // The box of the Select tool can start in the margin beside a plot.
+            else if (button == MOUSE_BUTTON_LEFT && tool_mode_ == ToolMode::Select && figure_
+                     && first_plot(*figure_))
+            {
+                handle_mouse_button_select(action, x, y);
+            }
             return;
         }
+    }
+
+    if (button == MOUSE_BUTTON_LEFT && action == ACTION_RELEASE && select_rect_active_)
+    {
+        handle_mouse_button_select(action, x, y);
+        return;
     }
 
     // Handle 3D axes camera interaction
@@ -943,6 +956,13 @@ void InputHandler::on_mouse_move(double x, double y)
 
     update_axes3d_arrow_hover(hit_base, x, y);
 
+    // Update select rectangle drag (Select mode)
+    if (select_rect_active_ && tool_mode_ == ToolMode::Select)
+    {
+        handle_mouse_move_select(x, y);
+        return;
+    }
+
     if (!active_axes_)
         return;
 
@@ -982,13 +1002,6 @@ void InputHandler::on_mouse_move(double x, double y)
     {
         handle_mouse_move_measure(x, y);
         // Don't return — allow cursor readout to update
-    }
-
-    // Update select rectangle drag (Select mode)
-    if (select_rect_active_ && tool_mode_ == ToolMode::Select)
-    {
-        handle_mouse_move_select(x, y);
-        return;
     }
 
     // Update region selection drag (ROI mode)

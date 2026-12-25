@@ -382,6 +382,35 @@ TEST_F(ContextMenuInputGpu, ALegendDoubleClickIsOneUndoStep)
     EXPECT_EQ(shown(), "abc");
 }
 
+// Shift and a box add to the selection, as Shift and a click do.
+TEST_F(ContextMenuInputGpu, AShiftBoxAddsToTheSelection)
+{
+    std::vector<float> x     = {0.0f, 10.0f};
+    Series*            other = &axes_->line(x, x);
+    const auto         box   = [&](std::vector<Series*> hits)
+    {
+        std::vector<DataInteraction::RectSelectedEntry> entries;
+        for (Series* s : hits)
+            entries.push_back({&fig_, axes_, 0, s, 0});
+        ui_->select_series_in_rect(entries);
+    };
+    const auto& sel = ui_->selection_context();
+    frame(1.0f, 599.0f);
+    box({line_});
+    ASSERT_TRUE(sel.is_selected(line_));
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+    frame(1.0f, 599.0f);
+    box({other});
+    EXPECT_TRUE(sel.is_selected(line_));
+    EXPECT_TRUE(sel.is_selected(other));
+    box({});
+    EXPECT_EQ(sel.selected_count(), 2u);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+    frame(1.0f, 599.0f);
+    box({other});
+    EXPECT_FALSE(sel.is_selected(line_));
+}
+
 // On a 3D plot every drag orbits: the tools that need a 2D one are dimmed.
 TEST_F(ContextMenuInputGpu, ToolsFor2DPlotsAreDimmedInA3DFigure)
 {

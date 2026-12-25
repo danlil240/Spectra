@@ -870,6 +870,8 @@ class ImGuiIntegration
 
     // Deselect any currently selected series (canvas click on empty area)
     void deselect_series();
+    // Shift or Ctrl is held: a click or a box adds to the series selection.
+    bool multi_select_key_held() const;
 
     // Select multiple series from rectangle drag (replaces current selection)
     void select_series_in_rect(const std::vector<DataInteraction::RectSelectedEntry>& entries);

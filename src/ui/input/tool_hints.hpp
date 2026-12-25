@@ -34,7 +34,8 @@ constexpr const char* tool_status_hint(ToolMode mode, bool plot_3d = false)
         case ToolMode::BoxZoom:
             return "?: shortcuts  \xC2\xB7  Drag a box to zoom to it  \xC2\xB7  Esc: cancel";
         case ToolMode::Select:
-            return "?: shortcuts  \xC2\xB7  Drag a box to select points  \xC2\xB7  Esc: cancel";
+            return "?: shortcuts  \xC2\xB7  Click or drag a box to select series (Shift: add)  "
+                   "\xC2\xB7  Esc: cancel";
         case ToolMode::Measure:
             return "?: shortcuts  \xC2\xB7  Drag between two points to measure  \xC2\xB7  Esc: "
                    "cancel";

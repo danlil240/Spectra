@@ -813,24 +813,8 @@ void Inspector::draw_series_browser(Figure& fig)
                                               : static_cast<AxesBase*>(ctx_.axes.get());
             if (!target)
             {
-                if (!fig.all_axes().empty())
-                {
-                    for (auto& ab : fig.all_axes_mut())
-                        if (ab)
-                        {
-                            target = ab.get();
-                            break;
-                        }
-                }
-                if (!target)
-                {
-                    for (auto& ax : fig.axes_mut())
-                        if (ax)
-                        {
-                            target = ax.get();
-                            break;
-                        }
-                }
+                if (const auto slots = figure_axes_slots(fig); !slots.empty())
+                    target = slots.front().base;
             }
             if (target)
             {
@@ -1407,8 +1391,7 @@ void Inspector::draw_series_browser(Figure& fig)
     };
 
     // Iterate all axes (2D + 3D + twinx() secondary Y axes) with subplot headers when > 1 axes.
-    int        ax_idx         = 0;
-    const bool multi_axes     = (fig.all_axes().size() > 1) || (fig.axes().size() > 1);
+    const bool multi_axes     = fig.all_axes().size() + fig.axes().size() > 1;
     auto       draw_with_twin = [&](AxesBase* ax_base, int idx)
     {
         if (!ax_base)
@@ -1427,22 +1410,8 @@ void Inspector::draw_series_browser(Figure& fig)
             draw_axes_series(ax2d->twin(), idx + 100);
         }
     };
-    if (!fig.all_axes().empty())
-    {
-        for (auto& ax_base : fig.all_axes_mut())
-        {
-            draw_with_twin(ax_base.get(), ax_idx);
-            ax_idx++;
-        }
-    }
-    else
-    {
-        for (auto& ax : fig.axes_mut())
-        {
-            draw_with_twin(ax.get(), ax_idx);
-            ax_idx++;
-        }
-    }
+    for (const AxesSlot& slot : figure_axes_slots(fig))
+        draw_with_twin(slot.base, slot.index);
 
     // Apply deferred series reorder (safe: iteration is complete).  Axes
     // destroyed meanwhile (the handle went null): drop the pending move.

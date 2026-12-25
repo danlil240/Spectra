@@ -1942,6 +1942,25 @@ TEST_F(InspectorImGui, ResetToDefaultsUndoesAStylePreset)
     EXPECT_EQ(fig.style_name(), "dark-paper");
 }
 
+// The series list left out the 2D plots of a figure that has 3D plots too.
+TEST_F(InspectorImGui, SeriesListShows2DAnd3DPlots)
+{
+    std::vector<float> v = {0.0f, 1.0f, 2.0f};
+    Figure             fig;
+    fig.subplot(1, 2, 1).line(v, v).label("flat_curve");
+    fig.subplot3d(1, 2, 2).line3d(v, v, v).label("space_curve");
+    SelectionContext ctx;
+    ctx.select_series_browser(&fig);
+    Inspector insp;
+    insp.set_context(ctx);
+    // The names are drawn, not logged: count the rows by their buttons.
+    SeriesClipboard clip;
+    insp.set_series_clipboard(&clip);
+    const std::string out = draw(insp, fig);
+    EXPECT_NE(out.find("Axes 1"), std::string::npos) << out;
+    EXPECT_NE(out.find("Axes 2"), std::string::npos) << out;
+}
+
 // QA S4-30: "1 axes", and a series page headed "Line Series: temp_c" over a
 // "Line Series" row.
 TEST_F(InspectorImGui, FigureAndSeriesWording)

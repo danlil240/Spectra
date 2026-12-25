@@ -283,16 +283,16 @@ LineSeries& Axes::fplot(std::function<double(double)> func,
                         std::string_view              fmt)
 {
     n = std::max(n, 2);
-    std::vector<float> xs(static_cast<size_t>(n));
-    std::vector<float> ys(static_cast<size_t>(n));
-    const double       dx = (xmax - xmin) / static_cast<double>(n - 1);
+    std::vector<double> xs(static_cast<size_t>(n));
+    std::vector<double> ys(static_cast<size_t>(n));
+    const double        dx = (xmax - xmin) / static_cast<double>(n - 1);
     for (int i = 0; i < n; ++i)
     {
         const double x             = xmin + dx * static_cast<double>(i);
-        xs[static_cast<size_t>(i)] = static_cast<float>(x);
-        ys[static_cast<size_t>(i)] = static_cast<float>(func(x));
+        xs[static_cast<size_t>(i)] = x;
+        ys[static_cast<size_t>(i)] = func(x);
     }
-    return plot(xs, ys, fmt);
+    return plot(std::span<const double>(xs), std::span<const double>(ys), fmt);
 }
 
 // --- Statistical series creation ---

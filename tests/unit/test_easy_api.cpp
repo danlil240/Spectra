@@ -572,6 +572,29 @@ TEST_F(EasyAPITest, VlineCreatesVerticalReferenceLine)
     EXPECT_FLOAT_EQ(x[1], 1.5f);
 }
 
+// Times of today, a second apart.
+TEST_F(EasyAPITest, LimitsAndShapesKeepSeconds)
+{
+    constexpr double T = 1'734'000'000.0;
+    spectra::fplot([](double t) { return t - T; }, T, T + 100.0, 101);
+    const auto& line = dynamic_cast<const spectra::LineSeries&>(*spectra::gca()->series().back());
+    for (size_t i = 0; i < 101; ++i)
+    {
+        ASSERT_EQ(line.x_offset() + line.x_data()[i], T + double(i));
+        ASSERT_EQ(line.y_offset() + line.y_data()[i], double(i));
+    }
+    spectra::xlim(T, T + 60.0);
+    spectra::ylim(5540000.1, 5540000.3);
+    EXPECT_EQ(spectra::gca()->x_limits().min, T);
+    EXPECT_EQ(spectra::gca()->x_limits().max, T + 60.0);
+    EXPECT_EQ(spectra::gca()->y_limits().min, 5540000.1);
+    EXPECT_EQ(spectra::gca()->y_limits().max, 5540000.3);
+    EXPECT_EQ(spectra::rect(T + 1.0, 0.0, 2.0, 1.0).shapes()[0].params[0], T + 1.0);
+    EXPECT_EQ(spectra::text_annotation(T + 1.0, 0.0, "a").text_annotations()[0].x, T + 1.0);
+    spectra::zlim(T, T + 60.0);
+    EXPECT_EQ(spectra::gca3d()->z_limits().max, T + 60.0);
+}
+
 TEST_F(EasyAPITest, FplotSamplesFunction)
 {
     auto& line = spectra::fplot([](double x) { return x * x; }, -2.0, 2.0, 5);

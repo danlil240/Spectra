@@ -808,6 +808,56 @@ TEST_F(ViewInputFixture, HomeOfAnAutomaticPlotIsAutomatic)
     EXPECT_DOUBLE_EQ(axes().y_limits().max, 6.0);
 }
 
+// An axis that runs backwards stays so: an image with row 0 at the top is not
+// turned upside down.
+TEST_F(ViewInputFixture, AFitKeepsTheDirectionOfAnAxis)
+{
+    AnimationController      anim;
+    const std::vector<float> v{0.0f, 100.0f};
+    axes().line(v, v);
+    axes().twinx().line(v, v);
+    Axes& right = *axes().twin();
+    axes().auto_fit();
+    const AxisLimits x = axes().x_limits();
+    const AxisLimits y = axes().y_limits();
+    const AxisLimits r = right.y_limits();
+    for (const bool animated : {false, true})
+    {
+        SCOPED_TRACE(animated);
+        handler_.set_animation_controller(animated ? &anim : nullptr);
+        axes().xlim(20.0, 40.0);
+        axes().ylim(40.0, 20.0);
+        right.ylim(30.0, 10.0);
+        axes().mark_twin_y_synced();
+        handler_.fit_axes_with_links(&axes(), "Fit");
+        for (int i = 0; i < 20; ++i)
+        {
+            handler_.update(0.05f);
+            axes().sync_twin_y();
+        }
+        EXPECT_FALSE(axes().explicit_xlim().has_value());
+        EXPECT_DOUBLE_EQ(axes().x_limits().min, x.min);
+        EXPECT_DOUBLE_EQ(axes().y_limits().min, y.max);
+        EXPECT_DOUBLE_EQ(axes().y_limits().max, y.min);
+        EXPECT_DOUBLE_EQ(right.y_limits().min, r.max);
+        EXPECT_DOUBLE_EQ(right.y_limits().max, r.min);
+    }
+
+    axes().xlim(40.0, 20.0);
+    axes().ylim(20.0, 40.0);
+    fit_view(axes());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, x.max);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, x.min);
+    EXPECT_FALSE(axes().explicit_ylim().has_value());
+
+    // Home is the view the plot started with, its direction too.
+    axes().ylim(40.0, 20.0);
+    const HomeView home{x, y, true, true};
+    fit_view(axes(), &home);
+    EXPECT_FALSE(axes().explicit_xlim().has_value());
+    EXPECT_FALSE(axes().explicit_ylim().has_value());
+}
+
 // QA S3-36: double-click on the tick labels fits that axis only: Y to the data
 // visible in the current X range, X to all the data.
 TEST_F(ViewInputFixture, DoubleClickOnAGutterFitsThatAxis)

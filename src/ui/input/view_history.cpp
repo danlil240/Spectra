@@ -52,7 +52,23 @@ AxesView axes_view_of(Axes& ax)
 
 AxesView fit_view(Axes& ax, const HomeView* home)
 {
+    const auto backwards = [](const AxisLimits& l) { return l.min > l.max; };
+    Axes*      right     = ax.twin();
+    const bool flip_x    = !home && backwards(ax.x_limits());
+    const bool flip_y    = !home && backwards(ax.y_limits());
+    const bool flip_r    = !home && right && backwards(right->y_limits());
     ax.auto_fit();
+    // An axis that runs backwards stays so (an image with row 0 at the top).
+    // Automatic limits never do: these are fixed ones.
+    if (const AxisLimits l = ax.x_limits(); flip_x && !ax.is_presented_buffer_following())
+        ax.xlim(l.max, l.min);
+    if (const AxisLimits l = ax.y_limits(); flip_y)
+        ax.ylim(l.max, l.min);
+    if (flip_r)
+    {
+        const AxisLimits l = right->y_limits();
+        right->ylim(l.max, l.min);
+    }
     if (home)
     {
         if (!home->auto_x)
@@ -64,7 +80,7 @@ AxesView fit_view(Axes& ax, const HomeView* home)
     }
     // Both y axes are where they belong: the right one must not be moved
     // along with the left one's change.
-    if (ax.twin())
+    if (right)
         ax.mark_twin_y_synced();
     return axes_view_of(ax);
 }

@@ -1342,6 +1342,89 @@ TEST_F(InspectorImGui, EveryInputHasAVisibleOutline)
     }
 }
 
+// Heights, paddings and icons of the widgets kept their pixels of 100 % on a
+// scaled display, next to text twice as large.
+TEST_F(InspectorImGui, WidgetsGrowWithTheUiScale)
+{
+    bool                                                             open = true;
+    bool                                                             on   = false;
+    spectra::Color                                                   color{0.2f, 0.4f, 0.6f, 0.5f};
+    const std::vector<std::pair<const char*, std::function<void()>>> items = {
+        {"section_header",
+         [&]
+         {
+             const float top = ImGui::GetCursorScreenPos().y;
+             widgets::section_header("LAYOUT", &open);
+             // The header moves the cursor on; make its height the item's.
+             ImGui::Dummy(ImVec2(1.0f, ImGui::GetCursorScreenPos().y - top));
+         }},
+        {"chip", [&] { widgets::chip("Paper", false); }},
+        {"toggle_field", [&] { widgets::toggle_field("Visible", on); }},
+        {"icon_button_small", [&] { widgets::icon_button_small("x"); }},
+        {"toolbar_button", [&] { widgets::toolbar_button(Icon::Copy, "Copy", false); }},
+        {"status_pill", [&] { widgets::status_pill("Live", tm_.colors().success, true); }},
+    };
+    auto height_of = [&](const std::function<void()>& item)
+    {
+        float h = 0.0f;
+        for (int i = 0; i < 2; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(1000, 600));
+            ImGui::Begin("scale_test", nullptr, ImGuiWindowFlags_NoDecoration);
+            item();
+            h = ImGui::GetItemRectSize().y;
+            ImGui::End();
+            ImGui::Render();
+        }
+        return h;
+    };
+    for (const auto& [name, item] : items)
+    {
+        SCOPED_TRACE(name);
+        tm_.set_ui_scale(1.0f);
+        tm_.apply_to_imgui();
+        const float at_100 = height_of(item);
+        tm_.set_ui_scale(2.0f);
+        const float at_200 = height_of(item);
+        ASSERT_GT(at_100, 0.0f);
+        EXPECT_NEAR(at_200, at_100 * 2.0f, at_100 * 0.15f);
+    }
+    // The swatch of a colour is centred on its label, at any scale.
+    for (const float scale : {1.0f, 2.0f})
+    {
+        SCOPED_TRACE(scale);
+        tm_.set_ui_scale(scale);
+        float swatch_cy = 0.0f, label_cy = 0.0f, swatch_h = 0.0f;
+        for (int i = 0; i < 2; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(1000, 600));
+            ImGui::Begin("swatch_test", nullptr, ImGuiWindowFlags_NoDecoration);
+            label_cy          = ImGui::GetCursorScreenPos().y + ImGui::GetFrameHeight() * 0.5f;
+            ImDrawList* dl    = ImGui::GetWindowDrawList();
+            const int   first = dl->VtxBuffer.Size;
+            widgets::color_field("Color", color);
+            const ImU32 fill = ImGui::ColorConvertFloat4ToU32(ImVec4(0.2f, 0.4f, 0.6f, 0.5f));
+            float       lo = FLT_MAX, hi = 0.0f;
+            for (int k = first; k < dl->VtxBuffer.Size; ++k)
+                if (dl->VtxBuffer[k].col == fill)
+                {
+                    lo = std::min(lo, dl->VtxBuffer[k].pos.y);
+                    hi = std::max(hi, dl->VtxBuffer[k].pos.y);
+                }
+            swatch_cy = (lo + hi) * 0.5f;
+            swatch_h  = hi - lo;
+            ImGui::End();
+            ImGui::Render();
+        }
+        EXPECT_NEAR(swatch_h, 28.0f * scale, 1.5f);
+        EXPECT_NEAR(swatch_cy, label_cy, 1.0f);
+    }
+}
+
 // Types `text` into a drag field (Ctrl+click turns it into a text box, the
 // same text box a double-click opens) and presses Enter.  `draw_field` draws
 // the field once per frame.

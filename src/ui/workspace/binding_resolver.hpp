@@ -228,6 +228,10 @@ std::string csv_read_options(std::span<Figure* const> figures, const std::string
 // How many series of @p figures were plotted from the CSV file at @p path.
 size_t count_csv_series(std::span<Figure* const> figures, const std::string& path);
 
+// Which ones: their Series::instance_id().
+std::vector<std::uint64_t> csv_series_ids(std::span<Figure* const> figures,
+                                          const std::string&       path);
+
 struct CsvReload
 {
     size_t      series = 0;   // that have new samples
@@ -248,12 +252,15 @@ CsvReload reload_csv(UndoManager*                   undo,
 // from then on, and so do labels that tell files apart ("alt (run1)").  A series
 // whose columns @p to does not have stays one of @p from, as it is.
 // @p was: the contents of @p from, if at hand, which say how its dates were read.
-CsvReload replace_csv(UndoManager*                   undo,
-                      std::span<Figure* const>       figures,
-                      const std::string&             from,
-                      const std::string&             to,
-                      std::shared_ptr<const CsvData> data,
-                      const CsvData*                 was = nullptr);
+// @p only: of the series of @p from those with these IDs (csv_series_ids()), when
+// others may have come to it since.
+CsvReload replace_csv(UndoManager*                      undo,
+                      std::span<Figure* const>          figures,
+                      const std::string&                from,
+                      const std::string&                to,
+                      std::shared_ptr<const CsvData>    data,
+                      const CsvData*                    was  = nullptr,
+                      const std::vector<std::uint64_t>* only = nullptr);
 
 // What the csv:// binding @p binding reads and @p data does not have ("no column
 // 'alt'"); "" when nothing is missing.

@@ -167,7 +167,25 @@ std::vector<CsvMatch> match_csv_files(const std::vector<std::string>& bindings,
                            ec ? files[f] : full.lexically_normal().string(),
                            fits[f][s].missing});
         }
-    return out;
+    std::vector<CsvMatch> ordered;
+    while (!out.empty())
+    {
+        auto next = std::ranges::find_if(
+            out,
+            [&](const CsvMatch& m)
+            {
+                const std::string file = fs::path(m.file).generic_string();
+                return std::ranges::none_of(
+                    out,
+                    [&](const CsvMatch& other)
+                    { return &other != &m && same_csv_source(other.source, file); });
+            });
+        if (next == out.end())
+            next = out.begin();
+        ordered.push_back(std::move(*next));
+        out.erase(next);
+    }
+    return ordered;
 }
 
 void use_csv_matches(WorkspaceData& data, const std::vector<CsvMatch>& matches)

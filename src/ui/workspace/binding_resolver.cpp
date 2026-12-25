@@ -463,6 +463,14 @@ size_t count_csv_series(std::span<Figure* const> figures, const std::string& pat
     return series_of_csv(figures, path).size();
 }
 
+std::vector<std::uint64_t> csv_series_ids(std::span<Figure* const> figures, const std::string& path)
+{
+    std::vector<std::uint64_t> out;
+    for (const CsvSeries& s : series_of_csv(figures, path))
+        out.push_back(s.series->instance_id());
+    return out;
+}
+
 std::string missing_in_csv(const CsvData& data, const DataBinding& binding)
 {
     const auto missing = [&](const std::string& column)
@@ -513,17 +521,22 @@ CsvReload reload_csv(UndoManager*                   undo,
     return replace_csv(undo, figures, path, path, std::move(data));
 }
 
-CsvReload replace_csv(UndoManager*                   undo,
-                      std::span<Figure* const>       figures,
-                      const std::string&             from,
-                      const std::string&             to,
-                      std::shared_ptr<const CsvData> data,
-                      const CsvData*                 was)
+CsvReload replace_csv(UndoManager*                      undo,
+                      std::span<Figure* const>          figures,
+                      const std::string&                from,
+                      const std::string&                to,
+                      std::shared_ptr<const CsvData>    data,
+                      const CsvData*                    was,
+                      const std::vector<std::uint64_t>* only)
 {
     CsvReload         result;
     const std::string source  = fs::path(to).generic_string();
     const bool        another = fs::path(from).generic_string() != source;
-    const auto        found   = series_of_csv(figures, from);
+    auto              found   = series_of_csv(figures, from);
+    if (only)
+        std::erase_if(found,
+                      [&](const CsvSeries& s)
+                      { return std::ranges::find(*only, s.series->instance_id()) == only->end(); });
     if (found.empty() || !data || !data->error.empty())
         return result;
 

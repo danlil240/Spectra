@@ -1089,34 +1089,46 @@ void ImGuiIntegration::replace_csv_file(const std::string& from, const std::stri
 {
     std::error_code   ec;
     const std::string full = std::filesystem::absolute(to, ec).lexically_normal().string();
-    pending_csv_replacements_.emplace_back(from, ec ? to : full);
+    const auto*       csv  = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr;
+    const auto        figures =
+        inspector_.live_figures() ? inspector_.live_figures()() : std::vector<Figure*>{};
+    CsvReplacement next;
+    next.from   = from;
+    next.to     = ec ? to : full;
+    next.curves = csv_series_ids(figures, from);
+    next.was    = csv ? csv->file_data(from) : nullptr;
+    // Read like the file it takes the place of, which the Data panel may not have
+    // (that of a layout).
+    next.options =
+        next.was ? next.was->options : csv_options_from_text(csv_read_options(figures, from));
+    pending_csv_replacements_.push_back(std::move(next));
 }
 
-void ImGuiIntegration::finish_csv_replacement(const std::string&             from,
-                                              const std::string&             to,
-                                              std::shared_ptr<const CsvData> data)
+void ImGuiIntegration::finish_csv_replacement(std::shared_ptr<const CsvData> data)
 {
-    const std::string from_name = std::filesystem::path(from).filename().string();
-    const std::string to_name   = std::filesystem::path(to).filename().string();
+    const auto [from, to, curves, was, options] = std::exchange(csv_replacement_, {});
+    const std::string from_name                 = std::filesystem::path(from).filename().string();
+    const std::string to_name                   = std::filesystem::path(to).filename().string();
     if (!data->error.empty())
     {
         if (toasts_)
             toasts_->error("Could not load " + to_name, data->error);
         return;
     }
-    const auto* csv = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr;
-    const auto  was = csv ? csv->file_data(from) : nullptr;
-    const auto  figures =
+    const auto figures =
         inspector_.live_figures() ? inspector_.live_figures()() : std::vector<Figure*>{};
     if (undo_manager_)
         undo_manager_->begin_group("Replace " + from_name + " with " + to_name);
-    const CsvReload done = replace_csv(undo_manager_, figures, from, to, data, was.get());
+    const CsvReload done = replace_csv(undo_manager_, figures, from, to, data, was.get(), &curves);
     // Nothing of it fits: all stays as it is.
     const bool useless = done.series == 0 && done.kept > 0;
     if (!useless)
     {
         if (data_sidebar_)
-            data_sidebar_->replace_csv_file(from, to, std::move(data), done.kept > 0);
+            data_sidebar_->replace_csv_file(from,
+                                            to,
+                                            std::move(data),
+                                            count_csv_series(figures, from) > 0);
         if (csv_replaced_cb_ && done.series > 0)
             csv_replaced_cb_(from, to);
     }

@@ -2281,6 +2281,25 @@ TEST(CsvMatch, AFileOfTheSameNameComesFirst)
     fs::remove_all(root);
 }
 
+// The matches are put in place one by one: the name of a file is free by then.
+TEST(CsvMatch, AFileThatIsASourceTooComesAfterItsOwnMatch)
+{
+    const fs::path root = temp_path("match_order");
+    write_text(root / "b.csv", "t,u\n0,1\n");
+    write_text(root / "c.csv", "t,u,v\n0,1,2\n");
+    const std::string              b = (root / "b.csv").generic_string();
+    const std::vector<std::string> bindings{"csv://" + (root / "a.csv").generic_string() + "?x=t#u",
+                                            "csv://" + b + "?x=t#u",
+                                            "csv://" + b + "?x=t#v"};
+    const auto                     matches =
+        match_csv_files(bindings, {(root / "b.csv").string(), (root / "c.csv").string()});
+    ASSERT_EQ(matches.size(), 2u);
+    EXPECT_EQ(matches[0].source, b);
+    EXPECT_EQ(fs::path(matches[0].file).filename(), "c.csv");
+    EXPECT_EQ(fs::path(matches[1].file).filename(), "b.csv");
+    fs::remove_all(root);
+}
+
 // A formula names its columns too, and the files may be long.
 TEST(CsvMatch, FormulasAndLongFiles)
 {

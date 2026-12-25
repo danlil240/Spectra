@@ -2351,16 +2351,9 @@ void ImGuiIntegration::process_pending_opens()
     read_csv_runs();
     if (!csv_load_ && !pending_csv_replacements_.empty())
     {
-        const auto [from, to] = std::move(pending_csv_replacements_.front());
+        csv_replacement_ = std::move(pending_csv_replacements_.front());
         pending_csv_replacements_.pop_front();
-        // Read like the file it takes the place of, which the Data panel may not have
-        // (that of a layout).
-        const auto* csv     = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr;
-        const auto  old     = csv ? csv->file_data(from) : nullptr;
-        CsvOptions  options = old ? old->options : CsvOptions{};
-        if (!old && inspector_.live_figures())
-            options = csv_options_from_text(csv_read_options(inspector_.live_figures()(), from));
-        start_csv_load(to, options, from);
+        start_csv_load(csv_replacement_.to, csv_replacement_.options, csv_replacement_.from);
     }
     draw_csv_loading();
     // The same for a large log.
@@ -2578,7 +2571,7 @@ void ImGuiIntegration::csv_loaded(const std::string&             path,
                                   std::shared_ptr<const CsvData> data)
 {
     if (!replaces.empty())
-        finish_csv_replacement(replaces, path, std::move(data));
+        finish_csv_replacement(std::move(data));
     else if (csv_runs_plot_)
         add_csv_run(path, std::move(data));
     else

@@ -19,6 +19,7 @@
 
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -618,6 +619,83 @@ TEST_F(GlfwFileDropTest, AWorkspaceOpensWithTheLargeFileGivenWithIt)
     EXPECT_FALSE(ui->imgui_ui->csv_dialog_open());
     EXPECT_TRUE(ui->undo_mgr.can_undo());
     app.shutdown_runtime();
+}
+
+// The files given with a workspace may have the names of its own files, for others.
+class GivenFilesOfAWorkspace : public GlfwFileDropTest
+{
+   protected:
+    // Opens a workspace with a curve per binding ("run1.csv?x=t#u") and `files`, and
+    // checks the last value of each curve and the files of the Data panel.
+    void check(const std::vector<std::string>& bindings,
+               const std::vector<std::string>& files,
+               const std::vector<double>&      values,
+               const std::vector<std::string>& listed)
+    {
+        const fs::path file = dir_ / "dash.spectra";
+        {
+            Figure      fig;
+            const float x[] = {0.0f, 1.0f};
+            const float y[] = {0.0f, 0.0f};
+            auto&       ax  = fig.subplot(1, 1, 1);
+            for (const std::string& binding : bindings)
+                ax.line(x, y).set_data_binding("csv://" + (dir_ / "").generic_string() + binding);
+            WorkspaceDocumentContents contents;
+            contents.workspace_json = Workspace::serialize_json(
+                Workspace::capture({&fig}, 0, "dark", true, 300.0f, false));
+            std::ostringstream blob(std::ios::binary);
+            ASSERT_TRUE(FigureSerializer::save(blob, fig));
+            contents.figure_blobs.push_back(blob.str());
+            ASSERT_TRUE(
+                WorkspaceDocument::write_file(file.string(), WorkspaceDocument::encode(contents)));
+        }
+        AppConfig config{.headless = false, .socket_path = ""};
+        config.open_layout = file.string();
+        for (const std::string& name : files)
+            config.open_files.push_back((dir_ / name).string());
+        App app(config);
+        if (!app.ok())
+            GTEST_SKIP() << "No Vulkan device / window";
+        app.init_runtime();
+        auto* ui = app.ui_context();
+        if (!ui || !ui->imgui_ui)
+            GTEST_SKIP() << "No window";
+        step(app, 6);
+        std::vector<double> last;
+        for (const auto* line : all_lines(app))
+            last.push_back(line->point_count() == 0
+                               ? -1.0
+                               : line->y_offset() + line->y_at(line->point_count() - 1));
+        EXPECT_EQ(last, values);
+        std::vector<std::string> names;
+        for (const std::string& path : ui->data_sidebar.files())
+            names.push_back(fs::path(path).filename().string());
+        std::sort(names.begin(), names.end());
+        EXPECT_EQ(names, listed);
+        app.shutdown_runtime();
+    }
+};
+
+// b.csv is for the curve of a.csv, and c.csv for those of b.csv.
+TEST_F(GivenFilesOfAWorkspace, AFileTakesTheNameOfAnotherThatIsReplaced)
+{
+    write("a.csv", "t,u\n0,1\n1,2\n");
+    write("b.csv", "t,u\n0,3\n1,4\n");
+    write("c.csv", "t,u,v\n0,5,7\n1,6,8\n");
+    check({"a.csv?x=t#u", "b.csv?x=t#u", "b.csv?x=t#v"},
+          {"b.csv", "c.csv"},
+          {4.0, 6.0, 8.0},
+          {"b.csv", "c.csv"});
+}
+
+TEST_F(GivenFilesOfAWorkspace, TwoFilesSwapTheirNames)
+{
+    write("a.csv", "t,u,v\n0,1,7\n1,2,8\n");
+    write("b.csv", "t,u\n0,3\n1,4\n");
+    check({"a.csv?x=t#u", "b.csv?x=t#u", "b.csv?x=t#v"},
+          {"a.csv", "b.csv"},
+          {4.0, 2.0, 8.0},
+          {"a.csv", "b.csv"});
 }
 
 // Runs of one test: one picker, one plot, one undo step.

@@ -22,7 +22,9 @@ struct CsvMatch
 // @p bindings.  A file fits a source when it has the columns that its bindings
 // read; of several, the one of the same name, else the first in order.  Then a
 // file that has the columns of only some of the bindings may take a source that
-// is left.  Reads the beginning of the files.
+// is left.  Reads the beginning of the files.  They can be put in place one after
+// another: a file that is a source too comes after the match of that source, unless
+// files take each other's place.
 std::vector<CsvMatch> match_csv_files(const std::vector<std::string>& bindings,
                                       const std::vector<std::string>& files);
 

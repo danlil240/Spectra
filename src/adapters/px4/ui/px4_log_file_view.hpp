@@ -168,6 +168,8 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void draw(Figure* figure) override;
     void field_plotted(Axes& ax, LineSeries& line, const spectra::logs::LogField& field) override;
     void update_figure(Figure& figure) override;
+    // Not when it is only drawn against another log there.
+    bool shows(const Figure& figure) const override;
     void before_undo(Figure& figure) override { view_.take_marks_off(figure); }
 
    private:
@@ -203,6 +205,7 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void                 finish_layout(LoadingLayout& l, Figure& figure);
     Figure*              figure_of(const LoadingLayout& l) const;
     const LoadingLayout* loading_in(const Figure& figure) const;
+    bool                 has_plots_in(const Figure& figure) const;
     // Waits for the layout `figure` is waiting for, if any.
     void finish_loading(const Figure& figure);
     void report_layout(const std::string& name, const Px4PresetPlot& out);

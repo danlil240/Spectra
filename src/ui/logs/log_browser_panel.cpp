@@ -568,6 +568,7 @@ void LogBrowserPanel::draw(Figure* figure)
         ImGui::PopStyleColor();
     }
     const bool filtering = filter_buf_[0] != '\0';
+    unfold_now_          = file_to_unfold(figure);
     for (auto& f : files_)
         draw_file(f, filtering);
     ImGui::EndChild();
@@ -581,12 +582,51 @@ void LogBrowserPanel::draw(Figure* figure)
     }
 }
 
+uint32_t LogBrowserPanel::file_to_unfold(const Figure* figure)
+{
+    const auto viewed = [](const OpenFile& f) { return f.view != nullptr; };
+    if (std::count_if(files_.begin(), files_.end(), viewed) < 2)
+    {
+        // Alone it stays as the user has it; the last one of several is unfolded again.
+        const auto     only = std::find_if(files_.begin(), files_.end(), viewed);
+        const uint32_t was  = std::exchange(unfolded_file_, 0);
+        front_figure_       = figure;
+        newest_file_        = files_.empty() ? 0 : files_.back().id;
+        return was != 0 && only != files_.end() && only->id != was ? only->id : 0;
+    }
+    uint32_t want = 0;
+    if (files_.back().id != newest_file_ && files_.back().view)
+        want = files_.back().id;
+    else if (!find_file(unfolded_file_) || figure != front_figure_)
+    {
+        const LogFileView* now   = file_view(unfolded_file_);
+        const auto         shown = std::find_if(files_.rbegin(),
+                                        files_.rend(),
+                                        [&](const OpenFile& f)
+                                        { return figure && f.view && f.view->shows(*figure); });
+        if (now && figure && now->shows(*figure))
+            want = 0;
+        else if (shown != files_.rend())
+            want = shown->id;
+        else if (!now)
+            want = std::find_if(files_.rbegin(), files_.rend(), viewed)->id;
+    }
+    newest_file_  = files_.back().id;
+    front_figure_ = figure;
+    if (want != 0)
+        unfolded_file_ = want;
+    return want;
+}
+
 void LogBrowserPanel::draw_file(OpenFile& file, bool filtering)
 {
     ImGui::PushID(static_cast<int>(file.id));
     const std::string header =
         file.name + "  [" + std::string(file.reader->format_name()) + "]###file";
-    ImGui::SetNextItemOpen(true, ImGuiCond_Appearing);
+    if (file.view && unfold_now_ != 0)
+        ImGui::SetNextItemOpen(file.id == unfold_now_);
+    else
+        ImGui::SetNextItemOpen(true, ImGuiCond_Appearing);
     const bool open = ImGui::CollapsingHeader(header.c_str());
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", file.path.c_str());

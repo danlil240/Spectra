@@ -245,6 +245,9 @@ class LogBrowserPanel
     // Asks the factories, in order, for a view of `file` (one without a view).
     void make_view(OpenFile& file);
     void draw_file(OpenFile& file, bool filtering);
+    // The file with a view to unfold now, the others folded: the one opened last, then that of
+    // `figure` when another one comes on screen.  0: leave them as they are.
+    uint32_t file_to_unfold(const Figure* figure);
     // Returns true if any leaf under `node` passes the filter.
     bool draw_node(const OpenFile& file, const spectra::logs::LogFieldNode& node, bool filtering);
     // Fills file.matches for the nodes under `node`; true if any matched.
@@ -276,6 +279,11 @@ class LogBrowserPanel
     bool        visible_         = false;
     char        filter_buf_[128] = {};
     uint32_t    pending_close_   = 0;   // file closed after the frame's draw
+    // See file_to_unfold(): what it saw last, and what it answered.
+    uint32_t      newest_file_   = 0;
+    const Figure* front_figure_  = nullptr;
+    uint32_t      unfolded_file_ = 0;
+    uint32_t      unfold_now_    = 0;
 };
 
 // Runs `change`, which plots fields into `figure`, as one undo step named `label`.  `find`

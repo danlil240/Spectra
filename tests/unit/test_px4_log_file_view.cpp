@@ -632,6 +632,19 @@ void show_figure(LogBrowserPanel& panel, Figure& figure, float width)
     }
 }
 
+// Child windows of this frame with this name, whatever they are in.
+std::vector<const ImGuiWindow*> windows_named(const std::string& name)
+{
+    std::vector<const ImGuiWindow*> out;
+    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+    {
+        const std::string full(w->Name);
+        const size_t      own = full.rfind('/');
+        if (w->Active && own != std::string::npos && full.compare(own + 1, name.size(), name) == 0)
+            out.push_back(w);
+    }
+    return out;
+}
 }   // namespace
 
 // Beside two columns of plots the legends take half of a narrow canvas.
@@ -667,6 +680,60 @@ TEST_F(Px4LogFileViewTest, APresetHasOneColumnOnANarrowCanvas)
     ASSERT_NE(&wide, &narrow);
     show_figure(panel_, wide, 1400.0f);
     EXPECT_EQ(wide.grid_cols(), 2);
+}
+
+// Of two logs the one of the figure on screen is unfolded, and has the height of the panel.
+TEST_F(Px4LogFileViewTest, ThePanelShowsTheLogOfTheFigureOnScreen)
+{
+    const std::string other_path = write_flight_ulog("front_log");
+    ASSERT_TRUE(panel_.open_file(other_path)) << panel_.status();
+    const uint32_t  other_id = panel_.files().back().id;
+    Px4LogFileView* first    = find_px4_file_view(panel_, id_);
+    Px4LogFileView* second   = find_px4_file_view(panel_, other_id);
+    ASSERT_TRUE(first && second);
+    Figure a, b;
+    ASSERT_NE(first->plot_field("battery_status", "voltage_v", 0, &a.subplot(1, 1, 1)), nullptr);
+    ASSERT_NE(second->plot_field("battery_status", "voltage_v", 0, &b.subplot(1, 1, 1)), nullptr);
+    EXPECT_TRUE(first->shows(a) && second->shows(b));
+    EXPECT_FALSE(first->shows(b) || second->shows(a));
+
+    const Headless imgui(1000.0f, 900.0f);
+    panel_.set_visible(true);
+    // The panel of a log is drawn below the header of its section; which one it is shows from
+    // where it is.
+    const auto unfolded_at = [&](Figure* figure) -> float
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            ImGui::NewFrame();
+            panel_.draw(figure);
+            ImGui::Render();
+        }
+        const auto shown = windows_named("##ulog_panel");
+        EXPECT_EQ(shown.size(), 1u);
+        if (shown.empty())
+            return 0.0f;
+        EXPECT_GT(shown.front()->Size.y, 200.0f);
+        const auto tree = windows_named("##log_tree");
+        EXPECT_FALSE(tree.empty());
+        if (!tree.empty())
+        {
+            EXPECT_LE(tree.front()->ScrollMax.y, 0.0f) << "a scroll bar around the log";
+        }
+        return shown.front()->Pos.y;
+    };
+    const float opened_last = unfolded_at(&a);
+    const float of_a        = unfolded_at(&b);   // still the second one: it shows `b`
+    EXPECT_FLOAT_EQ(opened_last, of_a);
+    EXPECT_LT(unfolded_at(&a), opened_last);
+    EXPECT_FLOAT_EQ(unfolded_at(&b), opened_last);
+
+    // A log that is only compared with is not the one of the figure.
+    ASSERT_TRUE(first->set_comparison(other_id, &a));
+    EXPECT_TRUE(first->shows(a));
+    EXPECT_FALSE(second->shows(a));
+    std::error_code ec;
+    std::filesystem::remove(other_path, ec);
 }
 
 TEST_F(Px4LogFileViewTest, OnlyULogsGetTheViewAndRemovingTheFactoryDropsIt)

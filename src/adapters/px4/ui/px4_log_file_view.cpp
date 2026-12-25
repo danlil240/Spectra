@@ -980,6 +980,32 @@ void Px4LogFileView::fit_columns(Figure& figure)
 #endif
 }
 
+bool Px4LogFileView::shows(const Figure& figure) const
+{
+    for (const auto& f : browser_.files())
+        if (const Px4LogFileView* view = find_px4_file_view(browser_, f.id);
+            view && view != this && view->comparison() == this && view->has_plots_in(figure))
+            return false;
+    return has_plots_in(figure);
+}
+
+bool Px4LogFileView::has_plots_in(const Figure& figure) const
+{
+    if (loading_in(figure))
+        return true;
+    return std::any_of(
+        figure.axes().begin(),
+        figure.axes().end(),
+        [&](const auto& ax)
+        {
+            return ax
+                   && (view_.derived_group(*ax)
+                       || std::any_of(ax->series().begin(),
+                                      ax->series().end(),
+                                      [&](const auto& s) { return view_.plotted_field(s.get()); }));
+        });
+}
+
 #ifndef SPECTRA_USE_IMGUI
 
 void Px4LogFileView::draw(Figure*) {}
@@ -1364,10 +1390,14 @@ void Px4LogFileView::draw(Figure* figure)
         ImGui::EndPopup();
     }
 
-    // With one log the panel fills the window; with several each gets a fixed height.
+    // The rest of the panel, without the headers of the files below this one.
+    const auto& files = browser_.files();
+    const auto  own =
+        std::find_if(files.begin(), files.end(), [&](const auto& f) { return f.id == file_id_; });
+    const auto  below = static_cast<float>(own == files.end() ? 0 : files.end() - own - 1);
     const float height =
-        browser_.files().size() == 1 ? 0.0f : ImGui::GetTextLineHeightWithSpacing() * 24.0f;
-    ImGui::BeginChild("##ulog_panel", ImVec2(0.0f, height), 0);
+        ImGui::GetContentRegionAvail().y - below * ImGui::GetFrameHeightWithSpacing();
+    ImGui::BeginChild("##ulog_panel", ImVec2(0.0f, std::max(height, 14.0f * ImGui::GetFontSize())), 0);
     view_.panel().draw_tabs();
     ImGui::EndChild();
 }

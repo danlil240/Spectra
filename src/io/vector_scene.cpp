@@ -729,11 +729,14 @@ bool clip_segment(double       ax,
 // Path data for a polyline, broken at non-finite samples (NaN gaps).  Segments
 // are clipped to the plot area plus a generous margin so reference lines
 // spanning +-1e12 (hline/vline) or far-off data keep sane coordinates.
+// A sample between two gaps goes to `dots` as a line of no length, which the
+// round caps make a dot (as line.vert).
 std::string polyline_path(std::span<const float> x,
                           std::span<const float> y,
                           const DataToSvg&       m,
                           double                 x_offset,
-                          double                 y_offset)
+                          double                 y_offset,
+                          std::string&           dots)
 {
     const double margin  = std::max(m.vp_w, m.vp_h) + 50.0;
     const double rect[4] = {m.vp_x - margin,
@@ -744,32 +747,43 @@ std::string polyline_path(std::span<const float> x,
     const size_t n    = std::min(x.size(), y.size());
     bool         pen  = false;   // path currently ends exactly at the previous sample
     bool         have = false;   // previous sample is valid
+    bool         lone = false;   // and the first after a gap
     double       px = 0, py = 0;
-    auto         put_pt = [&](char cmd, double ux, double uy)
+    auto         put_pt = [](std::string& out, char cmd, double ux, double uy)
     {
-        d += cmd;
-        put_num(d, ux);
-        d += ' ';
-        put_num(d, uy);
+        out += cmd;
+        put_num(out, ux);
+        out += ' ';
+        put_num(out, uy);
+    };
+    auto put_dot = [&]()
+    {
+        if (!lone || px < rect[0] || px > rect[1] || py < rect[2] || py > rect[3])
+            return;
+        put_pt(dots, 'M', px, py);
+        put_pt(dots, ' ', px, py);
     };
     for (size_t i = 0; i < n; ++i)
     {
         if (!std::isfinite(x[i]) || !std::isfinite(y[i]))
         {
+            put_dot();
             pen  = false;
             have = false;
+            lone = false;
             continue;
         }
         const double cx = m.map_x(x_offset + x[i]);
         const double cy = m.map_y(y_offset + y[i]);
+        lone            = !have;
         if (have)
         {
             double t0 = 0, t1 = 1;
             if (clip_segment(px, py, cx, cy, rect, t0, t1))
             {
                 if (!pen || t0 > 0.0)
-                    put_pt('M', px + (cx - px) * t0, py + (cy - py) * t0);
-                put_pt(' ', px + (cx - px) * t1, py + (cy - py) * t1);
+                    put_pt(d, 'M', px + (cx - px) * t0, py + (cy - py) * t0);
+                put_pt(d, ' ', px + (cx - px) * t1, py + (cy - py) * t1);
                 pen = t1 >= 1.0;
             }
             else
@@ -779,6 +793,8 @@ std::string polyline_path(std::span<const float> x,
         py   = cy;
         have = true;
     }
+    if (n > 1)
+        put_dot();
     return d;
 }
 
@@ -822,6 +838,28 @@ void emit_stroke_path(SceneContext&      c,
     s.dash        = dash_array(ls, width);
     s.cap         = VectorLineCap::Round;
     c.w.path(6, d, s);
+}
+
+// The line through the points, see polyline_path().
+void emit_polyline(SceneContext&          c,
+                   std::span<const float> x,
+                   std::span<const float> y,
+                   const DataToSvg&       m,
+                   double                 x_offset,
+                   double                 y_offset,
+                   const char*            cls,
+                   const Color&           col,
+                   float                  alpha,
+                   float                  width,
+                   LineStyle              ls)
+{
+    std::string dots;
+    std::string d = polyline_path(x, y, m, x_offset, y_offset, dots);
+    if (ls == LineStyle::Solid)
+        d += dots;
+    else   // the dashes are not for them
+        emit_stroke_path(c, dots, cls, col, alpha, width);
+    emit_stroke_path(c, d, cls, col, alpha, width, ls);
 }
 
 // Above this many points an export leaves out what cannot be seen.
@@ -1251,26 +1289,24 @@ void emit_line_path(SceneContext&          c,
             lx = kx;
             ly = ky;
         }
-        emit_stroke_path(c,
-                         polyline_path(lx, ly, m, xoff, yoff),
-                         p.name,
-                         p.color,
-                         p.color.a,
-                         p.size,
-                         p.line);
+        emit_polyline(c, lx, ly, m, xoff, yoff, p.name, p.color, p.color.a, p.size, p.line);
         return;
     }
     constexpr size_t PIECE_SEGMENTS = 8;
     for (size_t i = 0; i + 1 < lx.size(); i += PIECE_SEGMENTS)
     {
         const size_t len = std::min(PIECE_SEGMENTS + 1, lx.size() - i);
-        emit_stroke_path(c,
-                         polyline_path(lx.subspan(i, len), ly.subspan(i, len), m, xoff, yoff),
-                         p.name,
-                         p.color,
-                         p.color.a * density,
-                         p.size,
-                         p.line);
+        emit_polyline(c,
+                      lx.subspan(i, len),
+                      ly.subspan(i, len),
+                      m,
+                      xoff,
+                      yoff,
+                      p.name,
+                      p.color,
+                      p.color.a * density,
+                      p.size,
+                      p.line);
     }
 }
 
@@ -1377,17 +1413,17 @@ void emit_module_series(SceneContext&       c,
                         emit_line_path(c, p, xs.first(samples), ys.first(samples), m, xoff, yoff);
                     break;
                 }
-                emit_stroke_path(c,
-                                 polyline_path(xs.subspan(p.first, p.count),
-                                               ys.subspan(p.first, p.count),
-                                               m,
-                                               xoff,
-                                               yoff),
-                                 p.name,
-                                 p.color,
-                                 p.color.a,
-                                 p.size,
-                                 p.line);
+                emit_polyline(c,
+                              xs.subspan(p.first, p.count),
+                              ys.subspan(p.first, p.count),
+                              m,
+                              xoff,
+                              yoff,
+                              p.name,
+                              p.color,
+                              p.color.a,
+                              p.size,
+                              p.line);
                 break;
             case SeriesPrimitive::Kind::Markers:
             {

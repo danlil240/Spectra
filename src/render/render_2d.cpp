@@ -456,16 +456,25 @@ bool Renderer::draw_density_line(const Series&              line,
         density_grid_.reset(v.columns, v.rows);
         if (first_pt < end)
         {
-            double x_prev = px(first_pt);
-            double y_prev = py(first_pt);
+            double     x_prev = px(first_pt);
+            double     y_prev = py(first_pt);
+            const auto finite = [](double x, double y)
+            { return std::isfinite(x) && std::isfinite(y); };
+            bool lone = finite(x_prev, y_prev);   // the first after a gap: no segment yet
             for (size_t i = static_cast<size_t>(first_pt) + 1; i < end; ++i)
             {
-                const double x = px(i);
-                const double y = py(i);
+                const double x  = px(i);
+                const double y  = py(i);
+                const bool   ok = finite(x, y);
+                if (lone && !ok)   // a dot, as line.vert draws it
+                    density_grid_.add_segment(x_prev, y_prev, x_prev, y_prev, key.half_width);
                 density_grid_.add_segment(x_prev, y_prev, x, y, key.half_width);
+                lone   = ok && !finite(x_prev, y_prev);
                 x_prev = x;
                 y_prev = y;
             }
+            if (lone)
+                density_grid_.add_segment(x_prev, y_prev, x_prev, y_prev, key.half_width);
         }
         density_grid_.to_rgba(pc.color[0], pc.color[1], pc.color[2], pc.color[3], density_rgba_);
 

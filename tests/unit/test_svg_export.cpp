@@ -167,6 +167,29 @@ TEST(SvgExport, ContainsPathForLineSeries)
     EXPECT_NE(svg.find("stroke=\"#ff0000\""), std::string::npos);
 }
 
+// A sample between two gaps is a line without length, which its round caps make
+// a dot, and no dash pattern may leave it out.
+TEST(SvgExport, SampleBetweenTwoGapsIsADot)
+{
+    const float              gap = std::nanf("");
+    const std::vector<float> x   = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
+    const std::vector<float> y   = {1.0f, gap, 3.0f, gap, 2.0f};
+    for (const LineStyle style : {LineStyle::Solid, LineStyle::Dashed})
+    {
+        Figure fig({.width = 800, .height = 600});
+        fig.subplot(1, 1, 1).line(x, y).line_style(style);
+        fig.compute_layout();
+        const std::string svg = SvgExporter::to_string(fig);
+        ASSERT_NE(svg.find("class=\"axes\""), std::string::npos);
+        const size_t start = svg.find("<path class=\"line\"");
+        ASSERT_NE(start, std::string::npos);
+        const std::string path = svg.substr(start, svg.find('>', start) - start);
+        EXPECT_EQ(count_of(path, "M"), 3) << path;
+        EXPECT_NE(path.find("stroke-linecap=\"round\""), std::string::npos) << path;
+        EXPECT_EQ(path.find("stroke-dasharray"), std::string::npos) << path;
+    }
+}
+
 TEST(SvgExport, ContainsCirclesForScatterSeries)
 {
     auto        fig = make_scatter_figure();

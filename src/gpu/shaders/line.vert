@@ -70,7 +70,8 @@ layout(location = 3) flat out vec4 v_seg3;
 layout(location = 4) flat out vec4 v_seg4;
 // Dash phase at the start of v_seg2 in px (0 without a phase buffer).
 layout(location = 5) flat out float v_phase;
-// Bit k set: v_seg<k> exists (0: i-2, 1: i-1, 3: i+1, 4: i+2).
+// Bit k set: v_seg<k> exists (0: i-2, 1: i-1, 3: i+1, 4: i+2).  Bit 5: v_seg2 is
+// the dot of a lone sample.
 layout(location = 6) flat out uint v_neighbours;
 
 const uint  PHASE_FLAG   = 0x80000000u;
@@ -168,16 +169,41 @@ void main()
         pts[k]      = ok[k] ? to_screen(p, mvp) : vec2(0.0);
     }
 
+    // Point i-3, which only tells whether point i-2 is alone.
+    int  before    = segment_index - 3;
+    bool ok_before = connected && ok[0] && !ok[1] && before >= int(poly_first)
+                     && finite2(load_point(before));
+
     vec4 segs[5];
     bool drawable = false;
     uint nb       = 0u;
     for (int k = 0; k < 5; ++k)
     {
-        bool exists = ok[k] && ok[k + 1] && clip_segment(pts[k], pts[k + 1], segs[k]);
+        // A sample between two gaps has no segment.  It is drawn as one without
+        // length, a round dot: the segment that starts at it, or the last one of
+        // the polyline, which ends at it.
+        int  idx   = segment_index - 2 + k;
+        int  p     = k;
+        int  q     = k + 1;
+        bool lone  = connected && ok[k] != ok[k + 1] && idx < int(last_idx);
+        if (lone && ok[k])
+        {
+            lone = !(k > 0 ? ok[k - 1] : ok_before);
+            q    = k;
+        }
+        else if (lone)
+        {
+            lone = idx + 1 == int(last_idx);
+            p    = k + 1;
+        }
+        bool exists = (lone || (ok[k] && ok[k + 1])) && clip_segment(pts[p], pts[q], segs[k]);
         if (!exists)
             segs[k] = vec4(0.0);
         else if (k == 2)
+        {
             drawable = true;
+            nb |= lone ? 1u << 5 : 0u;
+        }
         else
             nb |= 1u << k;
     }

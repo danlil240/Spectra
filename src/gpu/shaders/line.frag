@@ -114,7 +114,8 @@ void main()
     float aa = 1.0 / ps;
 
     float dist = d;
-    if (dash_count > 0 && dash_total > 0.0)
+    bool  lone = (nb & 32u) != 0u;   // a dot, whatever the dashes
+    if (dash_count > 0 && dash_total > 0.0 && !lone)
     {
         vec2  ab  = b - a;
         float len = length(ab);

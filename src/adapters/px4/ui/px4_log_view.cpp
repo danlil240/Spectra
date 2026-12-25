@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
 #include <format>
 #include <fstream>
 #include <numbers>
@@ -804,13 +803,8 @@ bool Px4LogView::export_csv(const Figure&             figure,
     }
     Px4CsvExportStats s;
     const bool        ok = px4_write_csv(std::move(columns), {}, out, s, error);
-    out.close();
-    if (!ok)
-    {
-        std::error_code ec;
-        std::filesystem::remove(path, ec);
+    if (!px4_close_csv(out, path, ok, error))
         return false;
-    }
     if (stats)
         *stats = s;
     return true;

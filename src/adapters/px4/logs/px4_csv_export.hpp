@@ -98,6 +98,10 @@ bool px4_write_csv(std::vector<Px4CsvColumn>  columns,
                    Px4CsvExportStats&         stats,
                    std::string&               error);
 
+// Closes the CSV at `path`, which is `written` as far as the stream knows.  False with `error`
+// set when it could not all be written (a full disk); then the file is removed.
+bool px4_close_csv(std::ofstream& file, const std::string& path, bool written, std::string& error);
+
 // Opens `ulog_path`, writes the CSV to `csv_path`, prints problems to `err`.
 // Returns the process exit code: 0 on success, 1 otherwise.  The output file is
 // removed again when the export fails.

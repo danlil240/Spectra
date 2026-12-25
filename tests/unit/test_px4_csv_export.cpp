@@ -531,3 +531,18 @@ TEST(Px4Spectrum, PsdFromMicrosecondTimestamps)
     opts.nperseg = 64;
     EXPECT_EQ(px4_psd_us(t_us, y, opts).nperseg, 64u);
 }
+
+// The last block of a file is written when it is closed: a disk that is full by then
+// must not be reported as a finished export.
+TEST(Px4CsvExport, AFullDiskIsReported)
+{
+    if (!std::filesystem::exists("/dev/full"))
+        GTEST_SKIP() << "no /dev/full on this system";
+    const std::string   ulog = write_two_topic_log("full");
+    Px4CsvExportOptions opts;
+    opts.columns = {"vehicle_attitude.roll"};
+    std::ostringstream err;
+    EXPECT_NE(px4_export_csv_file(ulog, "/dev/full", opts, err), 0);
+    EXPECT_NE(err.str().find("/dev/full"), std::string::npos) << err.str();
+    std::filesystem::remove(ulog);
+}

@@ -536,6 +536,7 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
                      std::span<const double> y,
                      std::vector<double>&    rx,
                      std::vector<double>&    ry) { xform.apply_y(x, y, rx, ry); };
+    out.available     = [xform]() { return xform.is_available(); };
     out.suffix        = transform_suffix(name);
     out.description   = "Transform: " + name;
     const auto t      = xform.type();
@@ -659,6 +660,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             };
             spec.fn(values(xs), values(logical_y), x, y);
         }
+        if (spec.available && !spec.available())
+            return {};
         const size_t n = std::min(x.size(), y.size());
         x.resize(n);
         y.resize(n);

@@ -1510,6 +1510,18 @@ App::StepResult App::run_frame(double idle_wait_s)
 #endif
                     rt.frame_state);
     rt.active_figure = rt.frame_state.active_figure;
+#ifdef SPECTRA_USE_IMGUI
+    // What a plugin did wrong: it is switched off, the user should know.
+    if (!config_.headless)
+        for (const PluginFault& fault : take_plugin_faults())
+        {
+            WindowUIContext* ui = ui_context();   // tick() may have closed the window
+            if (!ui || fault.name == "spectra_plugin_init")
+                continue;   // load_plugin() says why
+            ui->toasts.error("A plugin failed: " + fault.name, fault.reason);
+            rt.session.redraw_tracker().mark_dirty("plugin failed");
+        }
+#endif
     if (capture_theme)
     {
         capture_theme.reset();

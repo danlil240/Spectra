@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace spectra
 {
@@ -50,6 +51,17 @@ PluginCallResult plugin_guard_invoke(const char* context_name,
                                      void (*fn)(void*),
                                      void*              arg,
                                      PluginDiagnostics* diag = nullptr);
+
+/// A fault that a guarded call caught.
+struct PluginFault
+{
+    std::string name;     ///< The @p context_name of the call.
+    std::string reason;   ///< What was thrown, or the signal.
+};
+
+/// The faults since the last call, oldest first, for the app to show; the oldest
+/// ones of a long row are dropped.  Thread-safe.
+std::vector<PluginFault> take_plugin_faults();
 
 /// Convenience overload for lambdas and functors.
 template <typename Fn>

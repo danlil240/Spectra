@@ -12,6 +12,9 @@
 #include <limits>
 #include <numeric>
 #include <sstream>
+#include <utility>
+
+#include "core/plugin_guard.hpp"
 
 namespace spectra
 {
@@ -236,6 +239,15 @@ void DataTransform::apply_y(std::span<const float> x_in,
     narrow(ry, y_out);
 }
 
+template <typename Fn>
+bool DataTransform::run_custom(Fn&& fn) const
+{
+    if (plugin_guard_invoke(name_.c_str(), std::forward<Fn>(fn)) == PluginCallResult::Success)
+        return true;
+    custom_->enabled.store(false, std::memory_order_release);
+    return false;
+}
+
 void DataTransform::apply_y(std::span<const double> x_in,
                             std::span<const double> y_in,
                             std::vector<double>&    x_out,
@@ -303,7 +315,11 @@ void DataTransform::apply_y(std::span<const double> x_in,
                 const std::vector<float> y(y_in.begin(), y_in.end());
                 std::vector<float>       rx;
                 std::vector<float>       ry;
-                custom_->xy_func(x, y, rx, ry);
+                if (!run_custom([&]() { custom_->xy_func(x, y, rx, ry); }))
+                {
+                    apply_identity(x_in, y_in, x_out, y_out);
+                    break;
+                }
                 // x left as it was: not rounded either.
                 const bool same_x =
                     rx.size() <= x.size()
@@ -324,10 +340,13 @@ void DataTransform::apply_y(std::span<const double> x_in,
                 const size_t n = std::min(x_in.size(), y_in.size());
                 x_out.assign(x_in.begin(), x_in.begin() + static_cast<std::ptrdiff_t>(n));
                 y_out.resize(n);
-                for (size_t i = 0; i < n; ++i)
+                const auto each = [&]()
                 {
-                    y_out[i] = custom_->func(static_cast<float>(y_in[i]));
-                }
+                    for (size_t i = 0; i < n; ++i)
+                        y_out[i] = custom_->func(static_cast<float>(y_in[i]));
+                };
+                if (!run_custom(each))
+                    apply_identity(x_in, y_in, x_out, y_out);
             }
             else
             {
@@ -366,9 +385,11 @@ float DataTransform::apply_scalar(float value) const
             if (!custom_)
                 return value;
             std::shared_lock lock(custom_->mutex);
-            if (is_available() && custom_->func)
-                return custom_->func(value);
-            return value;   // unavailable: identity
+            float            result = value;   // unavailable or failed: identity
+            if (is_available() && custom_->func
+                && !run_custom([&]() { result = custom_->func(value); }))
+                return value;
+            return result;
         }
         default:
             return std::numeric_limits<float>::quiet_NaN();
@@ -1131,8 +1152,8 @@ bool TransformRegistry::get_transform(const std::string& name, DataTransform& ou
 
     // Check custom transforms first
     auto it = custom_transforms_.find(name);
-    // (Transforms of a disabled plugin are skipped.)
-    if (it != custom_transforms_.end() && it->second.enabled)
+    // (Transforms of a disabled plugin and failed ones are skipped.)
+    if (it != custom_transforms_.end() && it->second.enabled && it->second.transform.is_available())
     {
         out = it->second.transform;
         return true;
@@ -1189,7 +1210,7 @@ std::vector<std::string> TransformRegistry::available_transforms() const
     // Custom transforms
     for (const auto& [k, entry] : custom_transforms_)
     {
-        if (entry.enabled)
+        if (entry.enabled && entry.transform.is_available())
             names.push_back(k);
     }
 

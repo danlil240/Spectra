@@ -87,7 +87,11 @@ struct SeriesTransformSpec
                                     const data::SampleView& y_in,
                                     std::vector<double>&    x_out,
                                     std::vector<double>&    y_out)>;
-    FnAt        fn_at;
+    FnAt fn_at;
+    // Empty, or false once the function has failed (a plugin's that threw):
+    // nothing is applied then.
+    std::function<bool()> available{};
+
     std::string suffix;        // appended to series names: "<name> · <suffix>"
     std::string description;   // undo/redo menu text
     // Output is in different units (derivative, FFT, log): in overwrite mode,

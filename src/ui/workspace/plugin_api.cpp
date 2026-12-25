@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
+#include <stdexcept>
 
 #include "adapters/data_source_registry.hpp"
 #include "core/config_paths.hpp"
@@ -282,6 +284,11 @@ extern "C"
                 x_out.resize(count);
                 y_out.resize(count);
                 cb(x_in.data(), y_in.data(), count, x_out.data(), y_out.data(), &out_count, ud);
+                // Caught by the transform, which fails then.
+                if (out_count > count)
+                    throw std::length_error("it wrote " + std::to_string(out_count)
+                                            + " values, there is room for "
+                                            + std::to_string(count));
                 x_out.resize(out_count);
                 y_out.resize(out_count);
             },
@@ -543,11 +550,13 @@ extern "C"
        public:
         explicit CDataSourceAdapter(const SpectraDataSourceDesc& desc) : desc_(desc) {}
 
+        // The registry guards start(), stop() and poll(); these are guarded here.
         [[nodiscard]] const char* name() const override
         {
+            const char* name = desc_.name;
             if (desc_.name_fn)
-                return desc_.name_fn(desc_.user_data);
-            return desc_.name ? desc_.name : "Unknown";
+                guarded([&]() { name = desc_.name_fn(desc_.user_data); });
+            return name ? name : "Unknown";
         }
 
         void start() override
@@ -564,9 +573,10 @@ extern "C"
 
         [[nodiscard]] bool is_running() const override
         {
+            int running = 0;
             if (desc_.is_running_fn)
-                return desc_.is_running_fn(desc_.user_data) != 0;
-            return false;
+                guarded([&]() { running = desc_.is_running_fn(desc_.user_data); });
+            return running != 0;
         }
 
         std::vector<DataPoint> poll() override
@@ -600,11 +610,18 @@ extern "C"
         void build_ui() override
         {
             if (desc_.build_ui_fn)
-                desc_.build_ui_fn(desc_.user_data);
+                guarded([&]() { desc_.build_ui_fn(desc_.user_data); });
         }
 
        private:
-        SpectraDataSourceDesc desc_;
+        // Not called again after some faults (PluginDiagnostics::quarantined).
+        void guarded(const std::function<void()>& fn) const
+        {
+            plugin_guard_invoke(desc_.name ? desc_.name : "data source", [&fn]() { fn(); }, &diag_);
+        }
+
+        SpectraDataSourceDesc     desc_;
+        mutable PluginDiagnostics diag_;
     };
 
     int spectra_register_data_source(SpectraDataSourceRegistry    registry,

@@ -127,7 +127,8 @@ extern "C"
     // Scalar transform: applied per Y element.
     typedef float (*SpectraTransformCallback)(float value, void* user_data);
 
-    // XY transform: can change both axes and output length.
+    // XY transform: can change both axes and output length.  x_out and y_out have
+    // room for `count` values and *out_count starts as `count`: never write more.
     typedef void (*SpectraXYTransformCallback)(const float* x_in,
                                                const float* y_in,
                                                size_t       count,

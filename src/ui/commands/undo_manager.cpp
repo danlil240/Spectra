@@ -6,6 +6,8 @@
 #include <span>
 #include <spectra/logger.hpp>
 
+#include "core/plugin_guard.hpp"
+
 namespace spectra
 {
 
@@ -23,6 +25,13 @@ size_t bytes_of(std::span<const UndoAction> actions)
     for (const UndoAction& a : actions)
         n += bytes_of(a);
     return n;
+}
+
+// Whether the callbacks of the step reach a plugin's code.
+bool reaches_plugin(const UndoAction& a)
+{
+    const auto plugin = [](const void* owner) { return owner && owner != &UI_STATE_OWNER; };
+    return plugin(a.owner) || std::ranges::any_of(a.owners, plugin);
 }
 
 }   // namespace
@@ -142,11 +151,28 @@ bool UndoManager::waiting() const
     return check && check();
 }
 
+bool UndoManager::run(const std::function<void()>& fn, const std::string& guard_name)
+{
+    if (!fn)
+        return true;
+    ++running_;
+    bool ok = true;
+    if (guard_name.empty())
+        fn();
+    else
+        ok =
+            plugin_guard_invoke(guard_name.c_str(), [&fn]() { fn(); }) == PluginCallResult::Success;
+    --running_;
+    return ok;
+}
+
 bool UndoManager::undo()
 {
     if (waiting())
         return false;
     std::function<void()> fn;
+    std::string           guard_name;
+    uint64_t              revision = 0;
     {
         std::lock_guard lock(mutex_);
         if (undo_stack_.empty())
@@ -155,19 +181,22 @@ bool UndoManager::undo()
         auto action = std::move(undo_stack_.back());
         undo_stack_.pop_back();
         SPECTRA_LOG_TRACE("undo", "Undo: {}", action.description);
-        ++revision_;
-        fn = action.undo_fn;
+        revision = ++revision_;
+        fn       = action.undo_fn;
+        if (reaches_plugin(action))
+            guard_name = action.description.empty() ? "undo step" : action.description;
         redo_stack_.push_back(std::move(action));
     }
     // Execute outside lock
-    if (fn)
+    const bool ok = run(fn, guard_name);
+    if (!ok)
     {
-        ++running_;
-        fn();
-        --running_;
+        std::lock_guard lock(mutex_);
+        if (revision_ == revision && !redo_stack_.empty())
+            redo_stack_.pop_back();
     }
     trim();
-    return true;
+    return ok;
 }
 
 bool UndoManager::redo()
@@ -175,6 +204,8 @@ bool UndoManager::redo()
     if (waiting())
         return false;
     std::function<void()> fn;
+    std::string           guard_name;
+    uint64_t              revision = 0;
     {
         std::lock_guard lock(mutex_);
         if (redo_stack_.empty())
@@ -183,19 +214,22 @@ bool UndoManager::redo()
         auto action = std::move(redo_stack_.back());
         redo_stack_.pop_back();
         SPECTRA_LOG_TRACE("undo", "Redo: {}", action.description);
-        ++revision_;
-        fn = action.redo_fn;
+        revision = ++revision_;
+        fn       = action.redo_fn;
+        if (reaches_plugin(action))
+            guard_name = action.description.empty() ? "undo step" : action.description;
         undo_stack_.push_back(std::move(action));
     }
     // Execute outside lock
-    if (fn)
+    const bool ok = run(fn, guard_name);
+    if (!ok)
     {
-        ++running_;
-        fn();
-        --running_;
+        std::lock_guard lock(mutex_);
+        if (revision_ == revision && !undo_stack_.empty())
+            undo_stack_.pop_back();
     }
     trim();
-    return true;
+    return ok;
 }
 
 // ─── Queries ─────────────────────────────────────────────────────────────────

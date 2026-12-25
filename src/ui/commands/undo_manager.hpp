@@ -95,10 +95,12 @@ class UndoManager
         push(std::move(action));
     }
 
-    // Undo the last action. Returns false if nothing to undo.
+    // Undo the last action. Returns false if nothing to undo, or when the
+    // callback of a plugin failed: that step is dropped.
     bool undo();
 
-    // Redo the last undone action. Returns false if nothing to redo.
+    // Redo the last undone action. Returns false if nothing to redo, or when
+    // the callback of a plugin failed: that step is dropped.
     bool redo();
 
     // undo() and redo() do nothing (return false) while @p waiting returns
@@ -206,6 +208,9 @@ class UndoManager
 
    private:
     void trim_locked();
+    // Runs a step's callback.  A plugin's (@p guard_name not empty) may throw or
+    // crash: false then.
+    bool run(const std::function<void()>& fn, const std::string& guard_name);
 
     std::atomic<UndoManager*> forward_to_{nullptr};
 

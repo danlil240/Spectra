@@ -291,14 +291,14 @@ spectra_register_transform(ctx->transform_registry,
                             "Clamp Y values to [-1, +1]");
 ```
 
-**XY transform** — can modify both axes and change the point count (e.g. decimation, interpolation):
+**XY transform** — can modify both axes and reduce the point count (e.g. decimation):
 
 ```cpp
 // Callback signature:
 //   void f(x_in, y_in, count, x_out, y_out, out_count, user_data)
 //
-// x_out / y_out are pre-allocated to at least `count` elements.
-// Write the actual output length into *out_count.
+// x_out / y_out have room for `count` values: never write more.
+// Write the actual output length into *out_count (it starts as `count`).
 static void derivative_xy(const float* x_in, const float* y_in,
                            size_t count,
                            float* x_out, float* y_out, size_t* out_count,
@@ -791,6 +791,10 @@ All callbacks are called from the **app thread** (the same thread that runs the 
 - Acquire locks held by the host (deadlock risk)
 
 If a plugin needs to produce data from a background thread, protect shared state with its own mutex and copy data out in `poll_fn`.
+
+### When a callback fails
+
+A callback that throws a C++ exception, or crashes on Linux and macOS, does not take Spectra along: the log and a message in the window name it, and it is switched off. A transform leaves the series as they were and disappears from the menu, an undo step is dropped, a panel stays empty, an overlay or export format is no longer called, a data source stops; a command is switched off after three failures. Disabling and enabling the plugin in the Plugins panel brings a transform or panel back. Do not rely on this: catch your own exceptions.
 
 ### Registry access
 

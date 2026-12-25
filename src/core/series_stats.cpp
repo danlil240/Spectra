@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 
@@ -753,8 +754,8 @@ void HistogramSeries::rebuild_geometry()
         bin_edges_[i] = static_cast<float>(lo + static_cast<double>(i) * bin_width);
     bin_edges_[bins_] = static_cast<float>(hi);
 
-    // Count values in each bin
-    bin_counts_.resize(bins_, 0.0f);
+    // Count values in each bin, as integers: a float stays at 2^24 when 1 is added.
+    std::vector<uint64_t> counts(static_cast<size_t>(bins_), 0);
     for (float v : raw_values_)
     {
         double t   = (static_cast<double>(v) - lo) / bin_width;
@@ -763,25 +764,23 @@ void HistogramSeries::rebuild_geometry()
             idx = t <= 0.0 ? 0 : static_cast<int>(t);
         if (idx >= bins_)
             idx = bins_ - 1;
-        bin_counts_[idx] += 1.0f;
+        ++counts[static_cast<size_t>(idx)];
     }
 
     // Cumulative
     if (cumulative_)
     {
-        for (int i = 1; i < bins_; ++i)
-            bin_counts_[i] += bin_counts_[i - 1];
+        for (size_t i = 1; i < counts.size(); ++i)
+            counts[i] += counts[i - 1];
     }
 
     // Density normalization. A cumulative density histogram is a CDF, so it is normalized
     // by the sample count only and ends at 1; a plain density is divided by bin width too.
-    if (density_)
-    {
-        auto   total   = static_cast<double>(raw_values_.size());
-        double divisor = cumulative_ ? total : total * bin_width;
-        for (int i = 0; i < bins_; ++i)
-            bin_counts_[i] = static_cast<float>(bin_counts_[i] / divisor);
-    }
+    const auto   total   = static_cast<double>(raw_values_.size());
+    const double divisor = !density_ ? 1.0 : cumulative_ ? total : total * bin_width;
+    bin_counts_.reserve(counts.size());
+    for (uint64_t count : counts)
+        bin_counts_.push_back(static_cast<float>(static_cast<double>(count) / divisor));
 
     // ── Fill: one filled quad per bin ──
     for (int i = 0; i < bins_; ++i)

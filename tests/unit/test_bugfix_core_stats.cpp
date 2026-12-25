@@ -132,6 +132,20 @@ TEST(BugfixCoreStats, HistogramPlainDensityStillIntegratesToOne)
     EXPECT_NEAR(area, 1.0f, 1e-4f);
 }
 
+// A bin counts on past 2^24, where a float plus one stays the same float.
+TEST(BugfixCoreStats, HistogramCountsMoreValuesThanAFloatCanCount)
+{
+    constexpr size_t   MANY = (size_t{1} << 24) + 8;
+    std::vector<float> data(MANY, 0.0f);
+    data.resize(MANY + 8, 1.0f);
+    HistogramSeries hist(data, 2);
+    ASSERT_EQ(hist.bin_counts().size(), 2u);
+    EXPECT_EQ(hist.bin_counts()[0], static_cast<float>(MANY));
+    EXPECT_EQ(hist.bin_counts()[1], 8.0f);
+    hist.cumulative(true);
+    EXPECT_EQ(hist.bin_counts()[1], static_cast<float>(MANY + 8));
+}
+
 // ─── Bug #76: box plot with an infinite sample ──────────────────────────────
 
 TEST(BugfixCoreStats, BoxPlotIgnoresInfiniteSamples)

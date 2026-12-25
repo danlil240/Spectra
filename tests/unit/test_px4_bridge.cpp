@@ -823,6 +823,88 @@ TEST(Px4BridgeSources, PlainNameFollowsTheVehicleAcrossConnections)
     EXPECT_EQ(bridge.channel_names(), (Names{"ATTITUDE@1:1", "ATTITUDE@7:1"}));
 }
 
+// Two batteries take turns in one message.  Each has a channel of its own.
+TEST(Px4BridgeSources, EachBatteryHasItsOwnChannel)
+{
+    const auto battery = [](uint8_t id, uint16_t millivolt)
+    {
+        std::vector<uint8_t> p(36, 0);
+        put<uint16_t>(p, 10, millivolt);
+        p[32] = id;
+        return make_frame(true, 147, 154, p);
+    };
+    const auto voltage = [](const Px4Bridge& b, const std::string& channel)
+    {
+        const auto m = b.channel_latest(channel);
+        return m ? field(*m, "voltages[0]") : -1.0;
+    };
+    Px4Bridge bridge;
+    bridge.begin_session();
+    feed(bridge, battery(1, 11000));
+    EXPECT_EQ(bridge.channel_names(), Names{"BATTERY_STATUS"});
+
+    feed(bridge, battery(0, 12000));
+    feed(bridge, battery(10, 5000));
+    feed(bridge, battery(1, 11500));
+    const auto infos = bridge.channel_infos();
+    ASSERT_EQ(infos.size(), 3u);
+    EXPECT_EQ(infos[0].name, "BATTERY_STATUS/0");
+    EXPECT_EQ(infos[1].name, "BATTERY_STATUS/1");
+    EXPECT_EQ(infos[2].name, "BATTERY_STATUS/10");
+    EXPECT_EQ(infos[1].message, "BATTERY_STATUS");
+    EXPECT_EQ(infos[1].instance, "1");
+    EXPECT_EQ(infos[1].count, 2u);
+    EXPECT_DOUBLE_EQ(voltage(bridge, "BATTERY_STATUS/0"), 12.0);
+    EXPECT_DOUBLE_EQ(voltage(bridge, "BATTERY_STATUS/1"), 11.5);
+    EXPECT_DOUBLE_EQ(voltage(bridge, "BATTERY_STATUS/1@1:1"), 11.5);
+
+    // The name without a number means the first battery, whichever came first.
+    EXPECT_DOUBLE_EQ(voltage(bridge, "BATTERY_STATUS"), 12.0);
+    EXPECT_DOUBLE_EQ(voltage(bridge, "BATTERY_STATUS@1:1"), 12.0);
+    for (const char* bad : {"BATTERY_STATUS/2", "BATTERY_STATUS/1@2:1", "BATTERY_STATUS/1@1"})
+        EXPECT_FALSE(bridge.channel_latest(bad).has_value()) << bad;
+}
+
+namespace
+{
+
+std::vector<uint8_t> named_value(const std::string& name, float value, uint32_t time_boot_ms = 1000)
+{
+    std::vector<uint8_t> p(18, 0);
+    put<uint32_t>(p, 0, time_boot_ms);
+    put<float>(p, 4, value);
+    std::copy_n(name.begin(), std::min<size_t>(name.size(), 10), p.begin() + 8);
+    return make_frame(true, 251, 170, p);
+}
+
+}   // namespace
+
+TEST(Px4BridgeSources, NamedValuesAreToldApartByName)
+{
+    Px4Bridge bridge;
+    bridge.begin_session();
+    feed(bridge, named_value("alpha", 1.0f));
+    EXPECT_EQ(bridge.channel_names(), Names{"NAMED_VALUE_FLOAT/alpha"});
+    feed(bridge, named_value("beta", 5.0f));
+    feed(bridge, named_value("a/b@1", 7.0f));   // these signs separate the parts of a name
+    EXPECT_EQ(
+        bridge.channel_names(),
+        (Names{"NAMED_VALUE_FLOAT/a_b_1", "NAMED_VALUE_FLOAT/alpha", "NAMED_VALUE_FLOAT/beta"}));
+    EXPECT_DOUBLE_EQ(field(*bridge.channel_latest("NAMED_VALUE_FLOAT/alpha"), "value"), 1.0);
+    EXPECT_DOUBLE_EQ(field(*bridge.channel_latest("NAMED_VALUE_FLOAT/beta"), "value"), 5.0);
+}
+
+TEST(Px4BridgeSources, NewNamesAllTheTimeDoNotFillTheMemory)
+{
+    Px4Bridge bridge;
+    bridge.begin_session();
+    for (int i = 0; i < 1000; ++i)
+        feed(bridge, named_value("v" + std::to_string(i), 1.0f));
+    EXPECT_LT(bridge.channel_names().size(), 300u);
+    EXPECT_DOUBLE_EQ(field(*bridge.channel_latest("NAMED_VALUE_FLOAT/v0"), "value"), 1.0);
+    EXPECT_FALSE(bridge.channel_latest("NAMED_VALUE_FLOAT/v999").has_value());
+}
+
 TEST(Px4BridgeSources, VehiclesWithDifferentBootTimesShareTheTimeAxis)
 {
     double    now = 100.0;

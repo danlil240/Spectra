@@ -3,8 +3,8 @@
 
 The table describes every message of development.xml and what it includes
 (common.xml, standard.xml, minimal.xml), which is the dialect PX4 builds: name,
-CRC_EXTRA, wire sizes, and each field's type, wire offset, unit, scale and mark for
-"no value".
+CRC_EXTRA, wire sizes, which field tells instances of a message apart, and each
+field's type, wire offset, unit, scale and mark for "no value".
 
 The header is committed, so builds need neither this script nor the network.
 To move to a newer MAVLink, set COMMIT below (or pass --commit), run the script,
@@ -75,6 +75,8 @@ UNITS = {
 }
 # Scaled fields whose name repeats the wire unit keep it.
 UNIT_SUFFIXES = {"mm": "_mm", "cm": "_cm", "mV": "_mv", "mA": "_ma"}
+# Messages that come once per instance without instance="true" in the definition.
+INSTANCE_FIELDS = {"DEBUG": "ind"}
 INTEGER_LIMITS = {
     f"{sign}INT{bits}_{end}": value
     for bits in (8, 16, 32)
@@ -149,6 +151,7 @@ class Field:
             num, _, den = node.get("multiplier").partition("/")
             self.scale = repr(float(num) / float(den) if den else float(num))
         self.mark = invalid_mark(node.get("invalid"), self.ctype, enums)
+        self.instance = node.get("instance") == "true"
 
 
 class Message:
@@ -162,6 +165,11 @@ class Message:
                 extension = True
             elif child.tag == "field":
                 self.fields.append(Field(child, extension, enums))
+
+        own = INSTANCE_FIELDS.get(self.name)
+        self.instance = next(
+            (i for i, f in enumerate(self.fields) if f.instance or f.name == own), None
+        )
 
         # On the wire the base fields are ordered by the size of their type,
         # largest first; extension fields follow in the order they are defined.
@@ -235,16 +243,17 @@ def render(messages, files, commit, date):
             out.append(
                 f'    {{"{f.name}", "{f.unit}", {f.scale}, {f.tag}, {f.array_len}, {f.offset}{mark}}},'
             )
+        instance = f", {m.instance}" if m.instance is not None else ""
         rows.append(
             f'    {{"{m.name}", {m.id}, {index}, {len(m.fields)}, {m.crc_extra}, '
-            f"{m.min_len}, {m.max_len}}},"
+            f"{m.min_len}, {m.max_len}{instance}}},"
         )
         index += len(m.fields)
     out += [
         "};",
         "",
         "// name, id, first field, field count, CRC_EXTRA, payload size without and with",
-        "// extension fields; sorted by id.",
+        "// extension fields, and the field that tells instances apart; sorted by id.",
         "inline constexpr MavMessageDef k_messages[] = {",
         *rows,
         "};",

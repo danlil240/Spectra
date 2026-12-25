@@ -6,6 +6,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <set>
 #include <tuple>
 
 namespace spectra::px4
@@ -36,12 +37,54 @@ constexpr double STREAM_GAP_S = 0.2;
 constexpr int      CURSOR_COUNT_BITS = 40;
 constexpr uint64_t CURSOR_COUNT_MASK = (uint64_t{1} << CURSOR_COUNT_BITS) - 1;
 
+constexpr int KEY_INSTANCE_SHIFT = 48;
+// More instances than this of one message share the channel "(more)": a sender that makes
+// up new names all the time must not fill the memory.
+constexpr size_t MAX_INSTANCES = 256;
+
 double value_of(const TelemetryMessage& msg, std::string_view name, double fallback)
 {
     for (const auto& f : msg.fields)
         if (f.name == name)
             return f.value;
     return fallback;
+}
+
+// The messages about it come once per name, not per number.
+bool has_named_instances(const MavMessageDef& def)
+{
+    return def.instance_field != MAV_NO_INSTANCE
+           && mav_fields(def)[def.instance_field].type == MavFieldType::Char;
+}
+
+// Which battery, sensor or named value `msg` is about, as it is shown; empty for a message
+// that comes only once.  A name keeps only what cannot be taken for a part of the channel's
+// name.
+std::string instance_of(const TelemetryMessage& msg)
+{
+    const MavMessageDef* def = find_mav_message(msg.msg_id);
+    if (!def || def->instance_field == MAV_NO_INSTANCE)
+        return {};
+    const std::string_view field = mav_fields(*def)[def->instance_field].name;
+    if (!has_named_instances(*def))
+    {
+        const double number = value_of(msg, field, 0.0);
+        return std::isfinite(number) ? std::to_string(static_cast<int64_t>(number)) : "0";
+    }
+    std::string name;
+    for (const auto& t : msg.texts)
+        if (t.name == field)
+            name = t.value;
+    for (char& c : name)
+        if (c < ' ' || c > '~' || c == '/' || c == '@' || c == '#' || c == '%')
+            c = '_';
+    return name.empty() ? "(no name)" : name;
+}
+
+// Numbers in their order: "2" before "10".
+bool number_before(const std::string& a, const std::string& b)
+{
+    return a.size() != b.size() ? a.size() < b.size() : a < b;
 }
 
 }   // namespace
@@ -290,61 +333,103 @@ std::string qualified_channel_name(std::string_view message, uint8_t sysid, uint
     return std::string(message) + "@" + std::to_string(sysid) + ":" + std::to_string(compid);
 }
 
-Px4Bridge::ChannelKey Px4Bridge::channel_key(uint8_t sysid, uint8_t compid, uint32_t msg_id)
+Px4Bridge::ChannelKey Px4Bridge::channel_key(uint8_t  sysid,
+                                             uint8_t  compid,
+                                             uint32_t msg_id,
+                                             size_t   instance)
 {
-    return (static_cast<uint64_t>(sysid) << 40) | (static_cast<uint64_t>(compid) << 32) | msg_id;
+    return (static_cast<uint64_t>(instance) << KEY_INSTANCE_SHIFT)
+           | (static_cast<uint64_t>(sysid) << 40) | (static_cast<uint64_t>(compid) << 32) | msg_id;
+}
+
+Px4Bridge::ChannelKey Px4Bridge::key_of(const TelemetryMessage& msg, std::string& instance)
+{
+    const ChannelKey source = channel_key(msg.sysid, msg.compid, msg.msg_id);
+    if (instance.empty())
+        return source;
+    std::vector<std::string>& known = instances_[source];
+    auto                      it    = std::find(known.begin(), known.end(), instance);
+    if (it == known.end() && known.size() >= MAX_INSTANCES)
+    {
+        instance = "(more)";
+        it       = std::find(known.begin(), known.end(), instance);
+    }
+    if (it == known.end())
+        it = known.insert(known.end(), instance);
+    return channel_key(msg.sysid,
+                       msg.compid,
+                       msg.msg_id,
+                       static_cast<size_t>(it - known.begin()) + 1);
 }
 
 const TelemetryChannel* Px4Bridge::find_channel(std::string_view name) const
 {
-    const size_t         at  = name.find('@');
-    const MavMessageDef* def = find_mav_message(name.substr(0, at));
+    // MESSAGE, MESSAGE/instance, and either of them with @system:component.
+    const size_t           at    = name.rfind('@');
+    const std::string_view plain = name.substr(0, at);
+    const size_t           slash = plain.find('/');
+    const MavMessageDef*   def   = find_mav_message(plain.substr(0, slash));
+    const std::string      instance =
+        slash == std::string_view::npos ? std::string() : std::string(plain.substr(slash + 1));
     if (!def)
         return nullptr;
 
-    ChannelKey key = 0;
+    const auto channel = [&](ChannelKey key) -> const TelemetryChannel*
+    {
+        const auto it = channels_.find(key);
+        return it == channels_.end() ? nullptr : it->second.get();
+    };
     if (at == std::string_view::npos)
     {
-        const auto it = plain_names_.find(def->id);
-        if (it == plain_names_.end())
-            return nullptr;
-        key = it->second.current;
-    }
-    else
-    {
-        const char* const end    = name.data() + name.size();
-        uint8_t           sysid  = 0;
-        uint8_t           compid = 0;
-        const auto        s      = std::from_chars(name.data() + at + 1, end, sysid);
-        if (s.ec != std::errc() || s.ptr == end || *s.ptr != ':')
-            return nullptr;
-        const auto comp = std::from_chars(s.ptr + 1, end, compid);
-        if (comp.ec != std::errc() || comp.ptr != end)
-            return nullptr;
-        key = channel_key(sysid, compid, def->id);
+        const auto it = plain_names_.find({def->id, instance});
+        return it == plain_names_.end() ? nullptr : channel(it->second.current);
     }
 
-    const auto it = channels_.find(key);
-    return it == channels_.end() ? nullptr : it->second.get();
+    const char* const end    = name.data() + name.size();
+    uint8_t           sysid  = 0;
+    uint8_t           compid = 0;
+    const auto        s      = std::from_chars(name.data() + at + 1, end, sysid);
+    if (s.ec != std::errc() || s.ptr == end || *s.ptr != ':')
+        return nullptr;
+    const auto comp = std::from_chars(s.ptr + 1, end, compid);
+    if (comp.ec != std::errc() || comp.ptr != end)
+        return nullptr;
+    const ChannelKey source = channel_key(sysid, compid, def->id);
+    const auto       found  = instances_.find(source);
+    if (found == instances_.end())
+        return instance.empty() ? channel(source) : nullptr;
+    const std::vector<std::string>& known = found->second;
+    auto                            it    = known.begin();
+    if (!instance.empty())
+        it = std::find(known.begin(), known.end(), instance);
+    else if (!has_named_instances(*def))
+        it = std::min_element(known.begin(), known.end(), number_before);
+    if (it == known.end())
+        return nullptr;
+    return channel(
+        channel_key(sysid, compid, def->id, static_cast<size_t>(it - known.begin()) + 1));
 }
 
 std::vector<std::pair<std::string, const TelemetryChannel*>> Px4Bridge::listed_channels() const
 {
-    // Per message: the newest connection that had it, and its sources there.
-    struct Sources
+    // Per message: the newest connection that had it, and what it had there.
+    struct Seen
     {
-        uint32_t session{0};
-        int      count{0};
+        uint32_t              session{0};
+        std::set<uint16_t>    sources;
+        std::set<std::string> instances;
     };
-    std::unordered_map<uint32_t, Sources> by_message;
+    std::unordered_map<uint32_t, Seen> by_message;
     for (const auto& entry : channels_)
     {
         const TelemetryChannel& ch = *entry.second;
-        Sources&                s  = by_message[ch.msg_id];
-        if (s.count == 0 || ch.session > s.session)
-            s = {ch.session, 1};
-        else if (ch.session == s.session)
-            ++s.count;
+        Seen&                   s  = by_message[ch.msg_id];
+        if (ch.session > s.session)
+            s = {ch.session, {}, {}};
+        if (ch.session < s.session)
+            continue;
+        s.sources.insert(static_cast<uint16_t>((ch.sysid << 8) | ch.compid));
+        s.instances.insert(ch.instance);
     }
 
     std::vector<std::pair<std::string, const TelemetryChannel*>> result;
@@ -352,11 +437,15 @@ std::vector<std::pair<std::string, const TelemetryChannel*>> Px4Bridge::listed_c
     for (const auto& entry : channels_)
     {
         const TelemetryChannel& ch = *entry.second;
-        const Sources&          s  = by_message[ch.msg_id];
-        if (ch.session == s.session)
-            result.emplace_back(
-                s.count == 1 ? ch.name : qualified_channel_name(ch.name, ch.sysid, ch.compid),
-                &ch);
+        const Seen&             s  = by_message[ch.msg_id];
+        if (ch.session != s.session)
+            continue;
+        std::string name = ch.name;
+        if (!ch.instance.empty() && (ch.named || s.instances.size() > 1))
+            name += "/" + ch.instance;
+        if (s.sources.size() > 1)
+            name = qualified_channel_name(name, ch.sysid, ch.compid);
+        result.emplace_back(std::move(name), &ch);
     }
     return result;
 }
@@ -381,21 +470,28 @@ std::vector<TelemetryChannelInfo> Px4Bridge::channel_infos() const
         for (auto& [name, ch] : listed_channels())
         {
             TelemetryChannelInfo info;
-            info.name    = std::move(name);
-            info.message = ch->name;
-            info.msg_id  = ch->msg_id;
-            info.sysid   = ch->sysid;
-            info.compid  = ch->compid;
-            info.rate_hz = ch->rate_hz.load(std::memory_order_relaxed);
-            info.count   = ch->sequence();
+            info.name     = std::move(name);
+            info.message  = ch->name;
+            info.instance = ch->instance;
+            info.msg_id   = ch->msg_id;
+            info.sysid    = ch->sysid;
+            info.compid   = ch->compid;
+            info.rate_hz  = ch->rate_hz.load(std::memory_order_relaxed);
+            info.count    = ch->sequence();
             infos.push_back(std::move(info));
         }
     }
     std::sort(infos.begin(),
               infos.end(),
-              [](const TelemetryChannelInfo& a, const TelemetryChannelInfo& b) {
-                  return std::tie(a.sysid, a.compid, a.message)
-                         < std::tie(b.sysid, b.compid, b.message);
+              [](const TelemetryChannelInfo& a, const TelemetryChannelInfo& b)
+              {
+                  const auto message_a = std::tie(a.sysid, a.compid, a.message);
+                  const auto message_b = std::tie(b.sysid, b.compid, b.message);
+                  if (message_a != message_b)
+                      return message_a < message_b;
+                  const MavMessageDef* def = find_mav_message(a.msg_id);
+                  return def && has_named_instances(*def) ? a.instance < b.instance
+                                                          : number_before(a.instance, b.instance);
               });
     return infos;
 }
@@ -801,7 +897,7 @@ double unwrap_near(double raw, double wrap_s, double reference)
 // and a channel is only compared with itself: another message may carry an
 // older stamp all the time.  One stamp older than the one before is a late
 // datagram; when the next one goes on from there, it was a reboot.
-double Px4Bridge::map_time(const TelemetryMessage& msg, double now_rel)
+double Px4Bridge::map_time(const TelemetryMessage& msg, ChannelKey key, double now_rel)
 {
     // A step back smaller than this is reordering.
     constexpr double kBackS = 1.0;
@@ -829,7 +925,7 @@ double Px4Bridge::map_time(const TelemetryMessage& msg, double now_rel)
     const uint64_t shared = (static_cast<uint64_t>(msg.sysid) << 16)
                             | (static_cast<uint64_t>(msg.compid) << 8)
                             | static_cast<uint64_t>(kind);
-    const uint64_t own = (uint64_t{1} << 63) | channel_key(msg.sysid, msg.compid, msg.msg_id);
+    const uint64_t own        = (uint64_t{1} << 63) | key;
     auto [clock, first_of_id] = clocks_.try_emplace(own);
     ChannelClock& c           = clock->second;
     double        src         = raw;
@@ -987,49 +1083,65 @@ size_t Px4Bridge::scan_frames(const uint8_t* data, size_t n, bool last, size_t& 
 void Px4Bridge::handle_message(TelemetryMessage msg, double now)
 {
     msg.timestamp_us = static_cast<uint64_t>(now * 1e6);
-    msg.time_s       = map_time(msg, now - origin_s_);
-
     if (msg.msg_id == MSG_COMMAND_ACK)
         handle_command_ack(msg);
 
-    TelemetryChannel& ch = get_channel(msg);
+    ChannelKey        key = 0;
+    TelemetryChannel& ch  = get_channel(msg, instance_of(msg), key);
+    msg.time_s            = map_time(msg, key, now - origin_s_);
     ch.push(std::move(msg));
     total_msg_count_.fetch_add(1, std::memory_order_relaxed);
     if (on_new_data_ && ch.awaited.exchange(false, std::memory_order_acq_rel))
         on_new_data_();
 }
 
-TelemetryChannel& Px4Bridge::get_channel(const TelemetryMessage& msg)
+TelemetryChannel& Px4Bridge::get_channel(const TelemetryMessage& msg,
+                                         std::string             instance,
+                                         ChannelKey&             key)
 {
-    const ChannelKey      key = channel_key(msg.sysid, msg.compid, msg.msg_id);
     const std::lock_guard lock(channels_mutex_);
+    key = key_of(msg, instance);
 
     auto& slot = channels_[key];
     if (!slot)
     {
-        slot         = std::make_unique<TelemetryChannel>();
-        slot->name   = std::string(msg.name);
-        slot->msg_id = msg.msg_id;
-        slot->sysid  = msg.sysid;
-        slot->compid = msg.compid;
-        slot->uid    = static_cast<uint32_t>(channels_.size() - 1);
+        const MavMessageDef* def = find_mav_message(msg.msg_id);
+        slot                     = std::make_unique<TelemetryChannel>();
+        slot->name               = std::string(msg.name);
+        slot->msg_id             = msg.msg_id;
+        slot->sysid              = msg.sysid;
+        slot->compid             = msg.compid;
+        slot->uid                = static_cast<uint32_t>(channels_.size() - 1);
+        slot->instance           = instance;
+        slot->named              = def && has_named_instances(*def);
     }
     slot->session = session_;
 
     // The plain name: whoever sends the message first.  Autopilots go before
     // other components, so that a ground station's or a companion computer's
     // heartbeat does not take the vehicle's place, and after a reconnect the
-    // source the name had before gets it back when it is there.
-    auto [it, first] = plain_names_.try_emplace(msg.msg_id);
-    PlainName& plain = it->second;
-    if (first)
-        plain.home = key;
-    const auto compid_of = [](ChannelKey k) { return static_cast<uint8_t>(k >> 32); };
-    if (msg.compid == 1 && compid_of(plain.home) != 1)
-        plain.home = key;
-    if (first || plain.session != session_ || key == plain.home)
-        plain.current = key;
-    plain.session = session_;
+    // source the name had before gets it back when it is there.  Of its batteries or
+    // sensors it means the one with the lowest number, whichever came first.
+    const auto take_name = [&](const std::string& of)
+    {
+        auto [it, first] = plain_names_.try_emplace({msg.msg_id, of});
+        PlainName& plain = it->second;
+        if (first)
+            plain.home = key;
+        const auto compid_of = [](ChannelKey k) { return static_cast<uint8_t>(k >> 32); };
+        const auto source_of = [](ChannelKey k)
+        { return k & ((ChannelKey{1} << KEY_INSTANCE_SHIFT) - 1); };
+        if ((msg.compid == 1 && compid_of(plain.home) != 1)
+            || (source_of(key) == source_of(plain.home) && !slot->named
+                && number_before(slot->instance, channels_[plain.home]->instance)))
+            plain.home = key;
+        if (first || plain.session != session_ || key == plain.home)
+            plain.current = key;
+        plain.session = session_;
+    };
+    take_name({});
+    if (!slot->instance.empty())
+        take_name(slot->instance);
     return *slot;
 }
 

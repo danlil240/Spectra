@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -69,7 +70,8 @@ const char* bridge_state_name(BridgeState s);
 std::string format_silence(double seconds);
 
 // ---------------------------------------------------------------------------
-// TelemetryChannel — ring buffer for one message of one source.
+// TelemetryChannel — ring buffer for one message of one source, or for one
+// instance of it (a battery, a sensor, a named value).
 // ---------------------------------------------------------------------------
 
 struct TelemetryChannel
@@ -102,6 +104,10 @@ struct TelemetryChannel
     uint8_t  sysid{0};
     uint8_t  compid{0};
     uint32_t uid{0};   // tells the channels of one bridge apart in read cursors
+    // Which battery, sensor, named value etc. it is: "1", "alpha"; empty for a message
+    // that comes only once (see MavMessageDef::instance_field).
+    std::string instance;
+    bool        named{false};   // `instance` is a name, not a number
 
     // Set by a reader, cleared by the next message (see Px4Bridge::set_on_new_data).
     mutable std::atomic<bool> awaited{false};
@@ -130,6 +136,7 @@ struct TelemetryChannelInfo
 {
     std::string      name;   // as in channel_names()
     std::string_view message;
+    std::string      instance;   // see TelemetryChannel::instance
     uint32_t         msg_id{0};
     uint8_t          sysid{0};
     uint8_t          compid{0};
@@ -234,9 +241,14 @@ class Px4Bridge
     // the qualified name.  Sources that were only there in an earlier connection
     // are left out when another one sends the message now.
     //
-    // Every accessor below takes either form.  The plain name means: the source
+    // A message about one of several things has a channel for each:
+    // "NAMED_VALUE_FLOAT/alpha", and "BATTERY_STATUS/0", "BATTERY_STATUS/1" as soon as
+    // there is more than one battery ("BATTERY_STATUS/1@2:1" with several sources).
+    //
+    // Every accessor below takes any form.  Without a source the name means: the source
     // seen first (an autopilot, component 1, goes before other components), and
-    // after a reconnect without that source, the one that sends now.
+    // after a reconnect without that source, the one that sends now.  Without an
+    // instance it means the one with the lowest number, or the name seen first.
     std::vector<std::string> channel_names() const;
 
     // The same list with rates, sorted by source, then name.
@@ -366,9 +378,13 @@ class Px4Bridge
     std::string last_error() const;
 
    private:
-    // Channel key: system id, component id, message id.
+    // Channel key: number of the instance, system id, component id, message id.  `instance`:
+    // 1 for the first one seen of that source and message, 0 for a message without any.
     using ChannelKey = uint64_t;
-    static ChannelKey channel_key(uint8_t sysid, uint8_t compid, uint32_t msg_id);
+    static ChannelKey channel_key(uint8_t  sysid,
+                                  uint8_t  compid,
+                                  uint32_t msg_id,
+                                  size_t   instance = 0);
 
     // What the plain name of a message means.
     struct PlainName
@@ -385,7 +401,7 @@ class Px4Bridge
     double now_s() const;
     void   reset_session(bool keep_origin);
     void   track_sequence(uint8_t sysid, uint8_t compid, uint8_t seq);
-    double map_time(const TelemetryMessage& msg, double now_rel);
+    double map_time(const TelemetryMessage& msg, ChannelKey key, double now_rel);
 
     // Decodes the frames in `data`.  `last`: nothing follows, so a frame that is
     // cut off at the end is not waited for.  Returns the number of bytes done.
@@ -396,8 +412,14 @@ class Px4Bridge
     // All rates are 0 and count only what comes after `now`.
     void restart_rates(double now);
 
-    // Get or create the channel of a message.
-    TelemetryChannel& get_channel(const TelemetryMessage& msg);
+    // Get or create the channel of a message about `instance` (may be empty), and its key.
+    TelemetryChannel& get_channel(const TelemetryMessage& msg,
+                                  std::string             instance,
+                                  ChannelKey&             key);
+    // The key of the channel of a message whose instance is `instance` (may be empty).
+    // Gives a new instance the next number, or changes `instance` to the one that takes all
+    // others when there are too many.  channels_mutex_ must be held.
+    ChannelKey key_of(const TelemetryMessage& msg, std::string& instance);
 
     // Channel of a plain or qualified name; nullptr when there is none.
     // channels_mutex_ must be held.
@@ -416,8 +438,12 @@ class Px4Bridge
 
     mutable std::mutex                                                channels_mutex_;
     std::unordered_map<ChannelKey, std::unique_ptr<TelemetryChannel>> channels_;
-    std::unordered_map<uint32_t, PlainName>                           plain_names_;   // by msg_id
-    uint32_t                                                          session_{0};
+    // By message id and instance; "" for the name without an instance.
+    std::map<std::pair<uint32_t, std::string>, PlainName> plain_names_;
+    // The instances of each message of a source, in the order they were seen: by the key
+    // without the number of the instance.
+    std::unordered_map<ChannelKey, std::vector<std::string>> instances_;
+    uint32_t                                                 session_{0};
 
     std::vector<uint8_t> stream_;   // unfinished frame of a byte stream
 

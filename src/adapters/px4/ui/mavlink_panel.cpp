@@ -321,9 +321,12 @@ void MavlinkLive::draw_rate_form(Connection&                                   c
 
     const auto sysid  = static_cast<uint8_t>(form.target >> 8);
     const auto compid = static_cast<uint8_t>(form.target & 0xFF);
+    double     now    = -1.0;   // of all batteries, sensors etc. together
     for (const auto& ch : channels)
         if (ch.sysid == sysid && ch.compid == compid && ch.msg_id == form.message)
-            ImGui::TextDisabled("Now: %.1f Hz", ch.rate_hz);
+            now = std::max(now, 0.0) + ch.rate_hz;
+    if (now >= 0.0)
+        ImGui::TextDisabled("Now: %.1f Hz", now);
 
     if (ImGui::Button("Request"))
         bridge.request_message_rate(sysid, compid, form.message, form.hz);
@@ -419,9 +422,9 @@ void MavlinkLive::draw_channel(Connection& c, const px4::TelemetryChannelInfo& c
     const std::string label =
         px4::live_channel_label(channel.name, px4::mav_value_names(*def).size(), channel.rate_hz);
     ImGui::PushID((channel.sysid << 8) | channel.compid);
-    const bool open = ImGui::TreeNode(
-        px4::stable_label(std::string_view(label).substr(0, label.find("###")), channel.message)
-            .c_str());
+    const std::string id   = std::string(channel.message) + "/" + channel.instance;
+    const bool        open = ImGui::TreeNode(
+        px4::stable_label(std::string_view(label).substr(0, label.find("###")), id).c_str());
     drag_source(c.id, channel.name, {});
     if (open)
     {

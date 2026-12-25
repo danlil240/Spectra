@@ -49,6 +49,8 @@ struct MavFieldDef
     double       no_value{0.0};
 };
 
+inline constexpr uint8_t MAV_NO_INSTANCE = 0xFF;
+
 struct MavMessageDef
 {
     const char* name;
@@ -58,6 +60,9 @@ struct MavMessageDef
     uint8_t     crc_extra;   // seeds the checksum with the layout of the base fields
     uint8_t     min_len;     // payload size without extension fields
     uint8_t     max_len;     // payload size with them
+    // Its field that says which battery, sensor or named value the message is about; one of
+    // the message's fields, or MAV_NO_INSTANCE.
+    uint8_t instance_field{MAV_NO_INSTANCE};
 };
 
 constexpr uint8_t mav_type_size(MavFieldType t)

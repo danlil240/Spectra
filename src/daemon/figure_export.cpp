@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "../core/utf8_path.hpp"
+#include "../render/renderer.hpp"
 
 #ifdef _WIN32
     #include <io.h>
@@ -110,6 +111,14 @@ FigureExportResult validate_export_request(const ipc::ReqExportFigurePayload& re
 FigureExportResult export_figure(const ipc::FigureDocument&         document,
                                  const ipc::ReqExportFigurePayload& req)
 {
+    std::unique_ptr<App> app;
+    return export_figure(document, req, app);
+}
+
+FigureExportResult export_figure(const ipc::FigureDocument&         document,
+                                 const ipc::ReqExportFigurePayload& req,
+                                 std::unique_ptr<App>&              kept)
+{
     FigureExportResult valid = validate_export_request(req);
     if (!valid.ok())
         return valid;
@@ -117,6 +126,31 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
     const fs::path    dest   = path_from_utf8(req.path);
     const fs::path    tmp    = temp_path_for(dest, format);
 
+    std::unique_ptr<Figure> fig = ipc::build_figure(document);
+    if (!fig)
+        return fail(500, "export: the figure's document does not build");
+    // A file is one frame: never let a live-streaming figure keep the
+    // headless runtime spinning.
+    fig->anim_ = FigureAnimState{};
+    ExportOptions opts;
+    opts.width        = req.width;
+    opts.height       = req.height;
+    opts.theme        = req.theme;
+    opts.transparent  = req.transparent;
+    opts.vectors_only = req.vectors_only;
+    bool queued       = false;
+    if (format == "svg")
+        queued = fig->save_svg(path_to_utf8(tmp), opts);
+    else if (format == "pdf")
+        queued = fig->save_pdf(path_to_utf8(tmp), opts);
+    else
+        queued = fig->save_png(path_to_utf8(tmp), opts);
+    if (!queued)
+        return fail(400, "export: cannot write to '" + req.path + "'");
+
+    // Held here while it draws, so that a failure of any kind does not leave a broken one.
+    std::unique_ptr<App> app = std::move(kept);
+    if (!app)
     {
         // Headless: renders offscreen even when SPECTRA_SOCKET is set.  The
         // user's saved theme and palette apply so the file matches their
@@ -124,40 +158,22 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
         AppConfig cfg;
         cfg.headless          = true;
         cfg.use_user_settings = true;
-        App app(cfg);
-        if (!app.ok())
-            return fail(503, "export: no render backend available (Vulkan failed to initialize)");
-
-        std::unique_ptr<Figure> fig = ipc::build_figure(document);
-        if (!fig)
-            return fail(500, "export: the figure's document does not build");
-        // A file is one frame: never let a live-streaming figure keep the
-        // headless runtime spinning.
-        fig->anim_ = FigureAnimState{};
-        ExportOptions opts;
-        opts.width        = req.width;
-        opts.height       = req.height;
-        opts.theme        = req.theme;
-        opts.transparent  = req.transparent;
-        opts.vectors_only = req.vectors_only;
-        bool queued       = false;
-        if (format == "svg")
-            queued = fig->save_svg(path_to_utf8(tmp), opts);
-        else if (format == "pdf")
-            queued = fig->save_pdf(path_to_utf8(tmp), opts);
-        else
-            queued = fig->save_png(path_to_utf8(tmp), opts);
-        if (!queued)
-            return fail(400, "export: cannot write to '" + req.path + "'");
-        app.figure_registry().register_figure(std::move(fig));
-        // Not run(): it takes SIGINT and SIGTERM over, which belong to the process
-        // that exports (a Python program with a local session).
-        app.init_runtime();
-        while (!app.step().should_exit)
-        {
-        }
-        app.shutdown_runtime();
+        app                   = std::make_unique<App>(cfg);
     }
+    if (!app->ok())
+        return fail(503, "export: no render backend available (Vulkan failed to initialize)");
+    Figure&        shown = *fig;
+    const FigureId id    = app->figure_registry().register_figure(std::move(fig));
+    // Not run(): it takes SIGINT and SIGTERM over, which belong to the process
+    // that exports (a Python program with a local session).
+    app->init_runtime();
+    while (!app->step().should_exit)
+    {
+    }
+    app->shutdown_runtime();
+    app->renderer()->notify_figure_removed(&shown);
+    app->figure_registry().unregister_figure(id);
+    app->renderer()->flush_all_deletions();
 
     std::error_code ec;
     if (!fs::exists(tmp, ec) || fs::file_size(tmp, ec) == 0 || ec)
@@ -176,9 +192,12 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
         fs::remove(tmp, ignore);
         return fail(500, "export: cannot move the image to '" + req.path + "': " + ec.message());
     }
+    kept = std::move(app);
     SPECTRA_LOG_INFO("daemon", "Exported figure {} to {}", document.figure_id, req.path);
     return {};
 }
+
+ExportQueue::ExportQueue(std::chrono::milliseconds keep_app) : keep_app_(keep_app) {}
 
 ExportQueue::~ExportQueue()
 {
@@ -217,12 +236,23 @@ std::vector<ExportQueue::Done> ExportQueue::take_done()
 
 void ExportQueue::run()
 {
-    std::unique_lock lock(mu_);
+    std::unique_ptr<App> app;
+    std::unique_lock     lock(mu_);
+    const auto           has_work = [this] { return stop_ || !jobs_.empty(); };
     while (true)
     {
-        wake_.wait(lock, [this] { return stop_ || !jobs_.empty(); });
+        if (app && !wake_.wait_for(lock, keep_app_, has_work))
+        {
+            lock.unlock();
+            app.reset();
+            lock.lock();
+        }
+        wake_.wait(lock, has_work);
         if (stop_)
+        {
+            lock.unlock();   // the App goes without it
             return;
+        }
         const Job job = std::move(jobs_.front());
         jobs_.pop_front();
         running_ = true;
@@ -233,7 +263,7 @@ void ExportQueue::run()
         done.request_id = job.request_id;
         try
         {
-            done.result = export_figure(job.document, job.request);
+            done.result = export_figure(job.document, job.request, app);
         }
         catch (const std::exception& e)
         {

@@ -204,6 +204,12 @@ class Renderer
     // GPU is guaranteed to have finished all previously submitted work
     // (e.g. right after begin_frame / fence wait).
     void flush_pending_deletions();
+    // The same for everything in the queue: no more frames may follow soon.
+    void flush_all_deletions()
+    {
+        for (uint32_t i = 0; i < DELETION_RING_SIZE; ++i)
+            flush_pending_deletions();
+    }
 
     Backend& backend() { return backend_; }
 

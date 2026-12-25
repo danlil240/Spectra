@@ -775,6 +775,10 @@ void App::init_runtime()
     {
         rt.scheduler.set_mode(FrameScheduler::Mode::VSync);
     }
+    else if (init_active && !rt.frame_state.has_animation)
+    {
+        rt.scheduler.set_mode(FrameScheduler::Mode::Uncapped);   // one frame: nothing to pace
+    }
 
 #ifdef SPECTRA_USE_FFMPEG
     rt.is_recording = (init_active != nullptr) && !init_active->export_req_.video_path.empty();

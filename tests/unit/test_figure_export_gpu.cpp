@@ -5,12 +5,17 @@
 #include <gtest/gtest.h>
 #include <spectra/app.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/logger.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_stats.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "daemon/figure_export.hpp"
@@ -295,6 +300,69 @@ TEST_F(FigureExportGpu, HeadlessRunWritesEveryQueuedRequest)
     ASSERT_EQ(h.size(), 24u);
     EXPECT_EQ((h[18] << 8) | h[19], 200);
     EXPECT_EQ((h[22] << 8) | h[23], 150);
+}
+
+// Starting the GPU for every file took several times longer than drawing it.
+TEST_F(FigureExportGpu, TheQueueStartsOneAppForManyFiles)
+{
+    // What an App of its own writes, to compare with.
+    const auto request = [&](const std::string& name, uint32_t width, const std::string& theme)
+    {
+        ipc::ReqExportFigurePayload req;
+        req.figure_id = fid_;
+        req.path      = (dir_ / name).string();
+        req.width     = name.ends_with(".png") ? width : 0;
+        req.height    = name.ends_with(".png") ? width / 2 : 0;
+        req.theme     = theme;
+        return req;
+    };
+    const std::vector<ipc::ReqExportFigurePayload> requests = {request("a.png", 640, ""),
+                                                               request("b.png", 1500, "light"),
+                                                               request("c.svg", 0, ""),
+                                                               request("d.png", 320, "")};
+    const auto                                     bytes    = [](const std::string& path)
+    {
+        std::ifstream f(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    };
+    std::vector<std::string> expected;
+    for (const auto& req : requests)
+    {
+        const auto res = daemon::export_figure(document(), req);
+        if (res.code == 503)
+            GTEST_SKIP() << "no Vulkan device: " << res.message;
+        ASSERT_TRUE(res.ok()) << res.message;
+        expected.push_back(bytes(req.path));
+        fs::remove(req.path);
+    }
+
+    auto       starts = std::make_shared<std::atomic<int>>(0);
+    const auto sink   = Logger::instance().add_sink(
+        [starts](const Logger::LogEntry& e)
+        {
+            if (e.message.find("Initializing Vulkan backend") != std::string::npos)
+                ++*starts;
+        });
+    {
+        daemon::ExportQueue queue;
+        for (const auto& req : requests)
+            queue.add({.document = document(), .request = req});
+        size_t done = 0;
+        for (int i = 0; i < 2000 && done < requests.size(); ++i)
+        {
+            for (const auto& d : queue.take_done())
+            {
+                EXPECT_TRUE(d.result.ok()) << d.result.message;
+                ++done;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        EXPECT_EQ(done, requests.size());
+    }
+    Logger::instance().remove_sink(sink);
+    EXPECT_EQ(starts->load(), 1);
+    for (size_t i = 0; i < requests.size(); ++i)
+        EXPECT_TRUE(bytes(requests[i].path) == expected[i]) << requests[i].path;
 }
 
 #ifdef __linux__

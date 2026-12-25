@@ -39,10 +39,12 @@ namespace
 struct FormulaSeries
 {
     std::vector<ExpressionSeriesData> refs;
-    std::deque<data::Column>          y_storage;   // shifted y; refs point into it
+    std::deque<data::Column>          storage;   // shifted or copied samples; refs point into it
 };
 
-std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure)
+// `copy`: with samples of its own, for a preset that reads other series (s0_y,
+// a series name): the Transforms menu runs it later, on any figure, with these.
+std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure, bool copy = false)
 {
     auto out = std::make_shared<FormulaSeries>();
     if (!figure)
@@ -59,8 +61,10 @@ std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure)
                                      detail::stored_y(*sp),
                                      sp->x_offset(),
                                      sp->label()};
-            if (sp->y_offset() != 0.0)
-                ref.y = out->y_storage.emplace_back(detail::column_of(ref.y, sp->y_offset()));
+            if (copy)
+                ref.x = out->storage.emplace_back(detail::column_of(ref.x));
+            if (copy || sp->y_offset() != 0.0)
+                ref.y = out->storage.emplace_back(detail::column_of(ref.y, sp->y_offset()));
             out->refs.push_back(std::move(ref));
         }
     }
@@ -125,41 +129,6 @@ ImVec4 opaque(const ui::Color& c)
     return ImVec4(c.r, c.g, c.b, 1.0f);
 }
 
-// Data of every line / scatter series of `figure`, copied, for a preset that
-// reads other series (s0_y, a series name): the Transforms menu runs it later,
-// on any figure, with these series.
-struct OwnedSeriesData
-{
-    data::Column x;
-    data::Column y;
-    double       x_offset = 0.0;
-    std::string  label;
-};
-
-std::shared_ptr<std::vector<OwnedSeriesData>> snapshot_series(const Figure* figure)
-{
-    auto out = std::make_shared<std::vector<OwnedSeriesData>>();
-    if (!figure)
-        return out;
-    for (const auto& ax : figure->axes())
-    {
-        if (!ax)
-            continue;
-        for (const auto& sp : ax->series())
-        {
-            if (!sp)
-                continue;
-            OwnedSeriesData od;
-            od.label    = sp->label();
-            od.x_offset = sp->x_offset();
-            od.x        = detail::column_of(detail::stored_x(*sp));
-            od.y        = detail::column_of(detail::stored_y(*sp));
-            out->push_back(std::move(od));
-        }
-    }
-    return out;
-}
-
 }   // namespace
 
 bool formula_reads_series(const std::string& formula)
@@ -183,8 +152,7 @@ bool register_formula_preset(const std::string& name,
             return false;
         one_result = reads_series && !ExpressionPoints(engine).reads_target_y();
     }
-    auto snapped = reads_series ? snapshot_series(series_from)
-                                : std::make_shared<std::vector<OwnedSeriesData>>();
+    const auto snapped = formula_series(reads_series ? series_from : nullptr, true);
     // x_origin: the target's x offset, so s<k>_y is matched by absolute time
     // as in Apply (nullopt: x is taken as the time, for registry callers
     // that have no offset to give).
@@ -198,11 +166,7 @@ bool register_formula_preset(const std::string& name,
         if (!compile_formula(engine, formula).ok)
             return;
 
-        std::vector<ExpressionSeriesData> refs;
-        refs.reserve(snapped->size());
-        for (const auto& od : *snapped)
-            refs.push_back(ExpressionSeriesData{od.x, od.y, od.x_offset, od.label});
-        run_formula(engine, std::move(refs), to_x, x_origin, x_in, y_in, x_out, y_out);
+        run_formula(engine, snapped->refs, to_x, x_origin, x_in, y_in, x_out, y_out);
     };
     TransformRegistry::instance().register_xy_transform(
         name,

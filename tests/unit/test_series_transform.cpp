@@ -1534,6 +1534,71 @@ TEST(SeriesTransformDialog, SavedCrossSeriesPresetKeepsTheTimeOrigin)
     clear_origin_transform(name);
 }
 
+// A pressure is stored as small numbers relative to its y offset, which the
+// preset's copy of the series dropped: "pressure_pa - 101325" gave -101325.
+TEST(SeriesTransformDialog, APresetOfANamedSeriesGivesWhatApplyGives)
+{
+    const std::string         name     = "PresetOffset_test";
+    const std::vector<double> time     = {1.7e9, 1.7e9 + 1, 1.7e9 + 2, 1.7e9 + 3};
+    const std::vector<double> pressure = {101325.125, 101325.5, 101325.75, 101326.125};
+    for (const char* formula : {"pressure_pa - 101325", "s0_y - 101325", "y + pressure_pa"})
+    {
+        SCOPED_TRACE(formula);
+        Figure fig;
+        Axes&  ax = fig.subplot(1, 1, 1);
+        auto&  s  = ax.line(time, pressure);
+        s.label("pressure_pa");
+        ASSERT_NE(s.x_offset(), 0.0);
+        ASSERT_NE(s.y_offset(), 0.0) << "stored as they are: this tests nothing";
+
+        ui::CustomTransformDialog dlg;
+        dlg.open(&fig);
+        dlg.set_formula(formula);
+        ASSERT_TRUE(dlg.apply());
+        ASSERT_EQ(ax.series().size(), 2u);
+        const Series& applied = *ax.series()[1];
+
+        ASSERT_TRUE(ui::register_formula_preset(name, formula, false, &fig));
+        const auto result = apply_series_transform({{&ax, &s}},
+                                                   registry_spec(name),
+                                                   SeriesTransformMode::Copy,
+                                                   nullptr);
+        TransformRegistry::instance().unregister_transform(name);
+        clear_origin_transform(name);
+        ASSERT_EQ(result.created.size(), 1u);
+        const Series& preset = *result.created[0];
+
+        ASSERT_EQ(detail::stored_y(applied).size(), 4u);
+        ASSERT_EQ(detail::stored_y(preset).size(), 4u);
+        for (size_t i = 0; i < 4; ++i)
+        {
+            const double expected = formula[0] == 'y' ? 2.0 * pressure[i] : pressure[i] - 101325.0;
+            EXPECT_DOUBLE_EQ(applied.y_offset() + detail::stored_y(applied)[i], expected);
+            EXPECT_DOUBLE_EQ(preset.y_offset() + detail::stored_y(preset)[i], expected);
+            EXPECT_DOUBLE_EQ(preset.x_offset() + detail::stored_x(preset)[i], time[i]);
+        }
+    }
+}
+
+// The preset keeps a copy of the series: it works after they are gone.
+TEST(SeriesTransformDialog, APresetOfANamedSeriesOutlivesTheSeries)
+{
+    const std::string name = "PresetCopy_test";
+    {
+        Figure fig;
+        add_line(fig.subplot(1, 1, 1), "base", {0, 1, 2}, {1, 2, 3}).y_offset(100.0);
+        ASSERT_TRUE(ui::register_formula_preset(name, "y - base", false, &fig));
+    }
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    auto&  s  = add_line(ax, "other", {0, 1, 2}, {111, 122, 133});
+    apply_series_transform({{&ax, &s}}, registry_spec(name), SeriesTransformMode::Copy, nullptr);
+    ASSERT_EQ(ax.series().size(), 2u);
+    EXPECT_EQ(y_of(*ax.series().back()), (std::vector<float>{10, 20, 30}));
+    TransformRegistry::instance().unregister_transform(name);
+    clear_origin_transform(name);
+}
+
 // S5-33: Save Preset keeps the preset in the settings (so it is back after a
 // restart), Delete removes it, and a saved preset is registered again from the
 // settings.

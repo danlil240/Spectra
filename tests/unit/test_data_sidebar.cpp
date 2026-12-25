@@ -601,18 +601,19 @@ TEST(DataSidebarProviders, FilesOfAWorkspaceAreListedUntilTheyAreOpened)
     hooks.open_file  = [&](const std::string& p) { opened.push_back(p); };
     CsvProvider* csv = install_builtin_providers(sidebar.model(), hooks);
     sidebar.set_csv_provider(csv);
-    sidebar.add_unloaded_files({path, "/gone/flight.ulg", "/gone/notes.pdf"});
+    const std::string gone = temp_path("flight.ulg");
+    sidebar.add_unloaded_files({path, gone, temp_path("notes.pdf")});
     sidebar.model().refresh();
 
     const auto& logs = sidebar.model().sources(0);
     ASSERT_EQ(logs.size(), 1u);
-    EXPECT_EQ(logs[0].name, "flight.ulg");
+    EXPECT_EQ(logs[0].name, "spectra_data_sidebar_flight.ulg");
     const auto& files = sidebar.model().sources(1);
     ASSERT_EQ(files.size(), 1u);
     EXPECT_EQ(files[0].name, "spectra_data_sidebar_unloaded.csv");
     EXPECT_EQ(files[0].detail, "not loaded");
     EXPECT_EQ(files[0].state, DataSource::State::NotLoaded);
-    const std::vector<std::string> all{"/gone/flight.ulg", path};
+    const std::vector<std::string> all{gone, path};
     EXPECT_EQ(sidebar.files(), all) << "saved again although they were not read";
 
     EXPECT_TRUE(csv->set_source_running(files[0].key, true));
@@ -636,7 +637,8 @@ TEST(DataSidebarProviders, FilesOfOneNameShowTheirFolder)
     for (const char* run : {"run1", "run2"})
     {
         std::filesystem::create_directories(std::filesystem::path(root) / run);
-        std::ofstream(std::filesystem::path(root) / run / "imu.csv") << "t,ax\n0,1\n1,2\n";
+        std::ofstream(std::filesystem::path(root) / run / "imu.csv", std::ios::binary)
+            << "t,ax\n0,1\n1,2\n";
     }
     std::ofstream(std::filesystem::path(root) / "gps.csv") << "t,lat\n0,1\n";
 

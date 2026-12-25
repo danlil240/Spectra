@@ -1433,7 +1433,7 @@ TEST(LayoutSession, ALogOpenedAfterTheLayoutFillsIt)
     {
         WorkspaceData data;
         ASSERT_TRUE(Workspace::load(layout.string(), data));
-        const std::string log = (root / "logs/flight1.ulg").string();
+        const std::string log = (root / "logs" / "flight1.ulg").string();
         Workspace::set_layout_logs(data, {log, log}, layout.string());
         EXPECT_EQ(data.data_logs, std::vector<std::string>{"../logs/flight1.ulg"});
         ASSERT_TRUE(Workspace::save(layout.string(), data));

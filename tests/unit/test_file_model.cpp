@@ -102,6 +102,18 @@ fs::path fresh_dir(const std::string& name)
     return dir;
 }
 
+// Removes the folder after the sessions declared behind it: a session keeps its
+// lock file open, and Windows does not delete an open file.
+struct RemoveAtEnd
+{
+    fs::path dir;
+    ~RemoveAtEnd()
+    {
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+};
+
 std::unique_ptr<Figure> figure_with_line()
 {
     auto                     fig = std::make_unique<Figure>();
@@ -981,11 +993,12 @@ TEST(DocumentSession, AutosaveWritesWhileModifiedAndCleansUp)
 // sample restarted the debounce, so a crash lost the edit.
 TEST(DocumentSession, AutosaveRunsWhileAnEditedFigureStreams)
 {
-    const fs::path  dir  = fresh_dir("autosave_live");
-    auto            fig  = figure_with_line();
-    auto&           ax   = *fig->axes()[0];
-    auto&           live = ax.line(std::vector<float>{0.0f}, std::vector<float>{0.0f});
-    DocumentSession doc;
+    const fs::path    dir = fresh_dir("autosave_live");
+    const RemoveAtEnd cleanup{dir};
+    auto              fig  = figure_with_line();
+    auto&             ax   = *fig->axes()[0];
+    auto&             live = ax.line(std::vector<float>{0.0f}, std::vector<float>{0.0f});
+    DocumentSession   doc;
     doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
     doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
     doc.enable_autosave(dir.string());
@@ -1007,16 +1020,16 @@ TEST(DocumentSession, AutosaveRunsWhileAnEditedFigureStreams)
     }
     EXPECT_TRUE(fs::exists(path));
     doc.discard_autosave();
-    fs::remove_all(dir);
 }
 
 // A figure that cannot be encoded fails the save: the old file, the modified
 // state and the autosave are all kept.
 TEST(DocumentSession, FailedEncodeKeepsFileStateAndAutosave)
 {
-    const fs::path dir  = fresh_dir("encode_fails");
-    const fs::path path = dir / "kept.spectra";
-    auto           fig  = figure_with_line();
+    const fs::path    dir = fresh_dir("encode_fails");
+    const RemoveAtEnd cleanup{dir};
+    const fs::path    path = dir / "kept.spectra";
+    auto              fig  = figure_with_line();
     {
         std::ofstream f(path, std::ios::binary);
         f << "old contents";
@@ -1070,13 +1083,13 @@ TEST(DocumentSession, FailedEncodeKeepsFileStateAndAutosave)
     fail = false;
     EXPECT_TRUE(doc.save_to(path.string()));
     EXPECT_FALSE(doc.is_modified());
-    fs::remove_all(dir);
 }
 
 TEST(DocumentSession, RecoveryOffersOrphansOfDeadProcessesOnly)
 {
-    const fs::path dir   = fresh_dir("recovery");
-    const auto     write = [&](const std::string& name)
+    const fs::path    dir = fresh_dir("recovery");
+    const RemoveAtEnd cleanup{dir};
+    const auto        write = [&](const std::string& name)
     { std::ofstream(dir / name, std::ios::binary) << WorkspaceDocument::encode({"{}", {}}); };
     write("autosave-999999-aaaa.spectra");   // dead
     // Another window of this process, which runs.
@@ -1137,7 +1150,6 @@ TEST(DocumentSession, RecoveryOffersOrphansOfDeadProcessesOnly)
     doc.discard_autosave();
     for (const auto& f : opened)
         EXPECT_FALSE(fs::exists(f));
-    fs::remove_all(dir);
 }
 
 // A process number is given out again: after a restart by chance, in a
@@ -1303,7 +1315,8 @@ TEST(DocumentSession, ADamagedAutosaveIsKeptAndNeverReplacesTheFile)
         GTEST_SKIP() << "test pid is in use";
     for (const bool opens : {false, true})
     {
-        const fs::path    dir      = fresh_dir("recovery_damaged");
+        const fs::path    dir = fresh_dir("recovery_damaged");
+        const RemoveAtEnd cleanup{dir};
         const std::string original = (dir / "run.spectra").string();
         const std::string orphan   = (dir / "autosave-999999-aaaa.spectra").string();
         std::ofstream(orphan, std::ios::binary) << "half of a file";
@@ -1343,7 +1356,6 @@ TEST(DocumentSession, ADamagedAutosaveIsKeptAndNeverReplacesTheFile)
         // The next start does not offer it again.
         EXPECT_TRUE(DocumentSession::find_orphan_autosaves(dir.string()).empty());
         in.close();
-        fs::remove_all(dir);
     }
 }
 

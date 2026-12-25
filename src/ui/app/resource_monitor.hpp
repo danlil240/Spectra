@@ -8,7 +8,7 @@
 // Usage:
 //   ResourceMonitor monitor;           // default: log every 5s
 //   // each frame:
-//   monitor.tick(frame_ms, gpu_ms);
+//   monitor.tick(frame_ms);
 
 #include <spectra/logger.hpp>
 
@@ -36,13 +36,12 @@ class ResourceMonitor
 #endif
     }
 
-    // Call once per frame with wall-clock frame time and GPU frame time (both ms).
+    // Call once per frame with wall-clock frame time (ms).
     // Logs when the interval elapses.
-    void tick(double frame_ms, double gpu_ms = 0.0)
+    void tick(double frame_ms)
     {
         // Accumulate for averages
         frame_ms_acc_ += frame_ms;
-        gpu_ms_acc_ += gpu_ms;
         ++sample_count_;
 
         auto   now     = Clock::now();
@@ -51,7 +50,6 @@ class ResourceMonitor
             return;
 
         double avg_frame_ms = sample_count_ > 0 ? frame_ms_acc_ / sample_count_ : 0.0;
-        double avg_gpu_ms   = sample_count_ > 0 ? gpu_ms_acc_ / sample_count_ : 0.0;
         double avg_fps      = avg_frame_ms > 0.0 ? 1000.0 / avg_frame_ms : 0.0;
 
         double cpu_pct = read_cpu_percent(elapsed);
@@ -61,24 +59,20 @@ class ResourceMonitor
         if (cpu_pct < 0.0)
         {
             frame_ms_acc_ = 0.0;
-            gpu_ms_acc_   = 0.0;
             sample_count_ = 0;
             last_log_     = now;
             return;
         }
 
         SPECTRA_LOG_DEBUG("resources",
-                          "CPU: {:.1f}%  RAM: {:.0f} MB  frame: {:.1f} ms ({:.0f} fps)  GPU: "
-                          "{:.2f} ms",
+                          "CPU: {:.1f}%  RAM: {:.0f} MB  frame: {:.1f} ms ({:.0f} fps)",
                           cpu_pct,
                           rss_mb,
                           avg_frame_ms,
-                          avg_fps,
-                          avg_gpu_ms);
+                          avg_fps);
 
         // Reset accumulators
         frame_ms_acc_ = 0.0;
-        gpu_ms_acc_   = 0.0;
         sample_count_ = 0;
         last_log_     = now;
     }
@@ -89,7 +83,6 @@ class ResourceMonitor
     double            interval_s_;
     Clock::time_point last_log_;
     double            frame_ms_acc_ = 0.0;
-    double            gpu_ms_acc_   = 0.0;
     uint64_t          sample_count_ = 0;
 
 #ifdef __linux__

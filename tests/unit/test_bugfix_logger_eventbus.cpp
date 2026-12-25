@@ -172,6 +172,23 @@ TEST(BugfixLogger, FormatExtraPlaceholdersAndArgs)
     EXPECT_EQ(cap.entries[1].message, "1");
 }
 
+// Numbers with a format, as the resource line in the log has them.
+TEST(BugfixLogger, NumbersFollowTheirFormat)
+{
+    LoggerCapture cap;
+    Logger::instance().set_level(LogLevel::Trace);
+    Logger::instance().log_formatted(LogLevel::Info,
+                                     "t",
+                                     "CPU: {:.1f}%  RAM: {:.0f} MB  format 0x{:x}  {} of {:>4}",
+                                     3.14159,
+                                     180.4f,
+                                     44u,
+                                     std::string("{:.1f}"),
+                                     -7);
+    ASSERT_EQ(cap.entries.size(), 1u);
+    EXPECT_EQ(cap.entries[0].message, "CPU: 3.1%  RAM: 180 MB  format 0x2c  {:.1f} of   -7");
+}
+
 // ─── Bug #72: Off level silences everything ────────────────────────────────
 
 TEST(BugfixLogger, OffLevelDisablesAllLogging)

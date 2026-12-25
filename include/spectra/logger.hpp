@@ -84,10 +84,24 @@ class Logger
     std::vector<std::pair<SinkId, LogSink>> sinks_;
     SinkId                                  next_sink_id_ = 1;
 
+    // @p v as std::format() writes it with @p spec, such as ":.1f".
+    static std::string format_number(std::string_view spec, double v);
+    static std::string format_number(std::string_view spec, long long v);
+    static std::string format_number(std::string_view spec, unsigned long long v);
+
     template <typename T>
-    static std::string arg_to_string(T&& v)
+    static std::string arg_to_string(T&& v, std::string_view spec)
     {
         using D = std::decay_t<T>;
+        if constexpr ((std::is_arithmetic_v<D> && !std::is_same_v<D, bool>) || std::is_enum_v<D>)
+        {
+            using Wide = std::conditional_t<
+                std::is_floating_point_v<D>,
+                double,
+                std::conditional_t<std::is_signed_v<D>, long long, unsigned long long>>;
+            if (!spec.empty())
+                return format_number(spec, static_cast<Wide>(v));
+        }
         if constexpr (std::is_same_v<D, std::string>)
             return v;
         else if constexpr (std::is_same_v<D, std::string_view>)
@@ -113,11 +127,17 @@ class Logger
             size_t search_from  = 0;
             auto   replace_next = [&](auto&& arg)
             {
-                auto pos = result.find("{}", search_from);
-                if (pos != std::string::npos)
+                // "{}", or "{:.1f}" for a number
+                auto pos = result.find('{', search_from);
+                while (pos != std::string::npos && result.compare(pos, 2, "{}") != 0
+                       && result.compare(pos, 2, "{:") != 0)
+                    pos = result.find('{', pos + 1);
+                const auto end = pos == std::string::npos ? pos : result.find('}', pos);
+                if (end != std::string::npos)
                 {
-                    std::string replacement = arg_to_string(std::forward<decltype(arg)>(arg));
-                    result.replace(pos, 2, replacement);
+                    const std::string spec  = result.substr(pos + 1, end - pos - 1);
+                    std::string replacement = arg_to_string(std::forward<decltype(arg)>(arg), spec);
+                    result.replace(pos, end - pos + 1, replacement);
                     search_from = pos + replacement.size();
                 }
             };

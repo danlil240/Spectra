@@ -781,7 +781,7 @@ TEST_F(UiBridgeFixture, PlotAsHistogramLeavesNothing)
         {*snap},
         label,
         [](std::function<void(FigureId)>) {},
-        [](FigureId) {},
+        [](FigureId) { return std::function<void()>(); },
         "Plot as Histogram");
 
     EXPECT_EQ(ui_->undo_mgr.undo_count(), steps + 1) << "the histogram pushed no undo step";

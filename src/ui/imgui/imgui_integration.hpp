@@ -1387,15 +1387,15 @@ class ImGuiIntegration
     NewFigureFn new_figure_fn_;
 
    public:
-    // Closes a figure (undo of a histogram that opened one).  Unset: such a
-    // figure stays open on undo.
-    void set_close_figure_callback(std::function<void(FigureId)> fn)
+    // Closes a figure (undo of a plot that opened one) and returns what opens
+    // it again (redo).  Unset: such a figure stays open on undo.
+    void set_close_figure_callback(std::function<std::function<void()>(FigureId)> fn)
     {
         close_figure_fn_ = std::move(fn);
     }
 
    private:
-    std::function<void(FigureId)> close_figure_fn_;
+    std::function<std::function<void()>(FigureId)> close_figure_fn_;
 
    public:
     // ── File model: unsaved changes, recovery, toasts (imgui_file_model.cpp) ──

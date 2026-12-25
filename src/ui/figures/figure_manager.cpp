@@ -87,7 +87,7 @@ FigureId FigureManager::create_figure(const FigureConfig& config)
     return id;
 }
 
-bool FigureManager::close_figure(FigureId index, bool keep_window)
+bool FigureManager::close_figure(FigureId index, bool keep_window, UndoneFigure* undone)
 {
     size_t pos = id_to_pos(index);
     if (pos == SIZE_MAX)
@@ -119,7 +119,13 @@ bool FigureManager::close_figure(FigureId index, bool keep_window)
 
     // Remove from ordered list and registry
     ordered_ids_.erase(ordered_ids_.begin() + static_cast<std::ptrdiff_t>(pos));
-    discard_figure(index);
+    if (undone)
+    {
+        undone->state  = std::move(states_[index]);
+        undone->figure = registry_.release(index);
+    }
+    else
+        discard_figure(index);
     states_.erase(index);
 
     // Adjust active index
@@ -673,9 +679,9 @@ bool FigureManager::process_pending()
     // moved-out copy.  A switch asked for before wins over the tab that the
     // closing itself makes active.
     const FigureId wanted = std::exchange(pending_switch_, INVALID_FIGURE_ID);
-    for (const auto& [id, keep_window] : std::exchange(pending_closes_, {}))
+    for (const auto& [id, keep_window, undone] : std::exchange(pending_closes_, {}))
     {
-        close_figure(id, keep_window);
+        close_figure(id, keep_window, undone.get());
         changed = true;
     }
 
@@ -705,12 +711,31 @@ void FigureManager::queue_create(std::function<void(FigureId)> on_created)
 
 void FigureManager::queue_close(FigureId index)
 {
-    pending_closes_.emplace_back(index, false);
+    pending_closes_.push_back({index, false});
 }
 
 void FigureManager::queue_close_keep_window(FigureId index)
 {
-    pending_closes_.emplace_back(index, true);
+    pending_closes_.push_back({index, true});
+}
+
+std::function<void()> FigureManager::queue_close_for_undo(FigureId index)
+{
+    if (id_to_pos(index) == SIZE_MAX)
+        return {};
+    auto undone = std::make_shared<UndoneFigure>();
+    undone->id  = index;
+    pending_closes_.push_back({index, true, undone});
+    return [this, undone] { open_undone(*undone); };
+}
+
+void FigureManager::open_undone(UndoneFigure& undone)
+{
+    // Redone before the frame's end closed it: it stays.
+    std::erase_if(pending_closes_,
+                  [&](const PendingClose& close) { return close.undone.get() == &undone; });
+    if (undone.figure && registry_.register_figure(undone.id, std::move(undone.figure)))
+        add_figure(undone.id, std::move(undone.state));
 }
 
 void FigureManager::queue_switch(FigureId index)

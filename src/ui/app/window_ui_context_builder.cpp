@@ -690,23 +690,15 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                             target->remove_series(i);
                             break;
                         }
-                    auto       first  = std::make_shared<bool>(true);
                     const auto placed = plot_histograms(
                         imgui->series_ops_host(),
                         fig_id,
                         target,
                         {*snap},
                         label,
-                        [fm, first](std::function<void(FigureId)> on_created)
-                        {
-                            // At once the first time (the field is plotted
-                            // now), from the next frame on for redo.
-                            if (std::exchange(*first, false))
-                                on_created(fm->create_figure(FigureConfig{}));
-                            else
-                                fm->queue_create(std::move(on_created));
-                        },
-                        [fm](FigureId id) { fm->queue_close_keep_window(id); },
+                        [fm](const std::function<void(FigureId)>& on_created)
+                        { on_created(fm->create_figure(FigureConfig{})); },
+                        [fm](FigureId id) { return fm->queue_close_for_undo(id); },
                         "Plot as Histogram");
                     *counts = series_ops::count_series(imgui->series_ops_host());
                     return placed.made.empty() ? nullptr : placed.made.front();
@@ -895,7 +887,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             [fig_mgr_ptr](std::function<void(FigureId)> on_created)
             { fig_mgr_ptr->queue_create(std::move(on_created)); });
         ui->imgui_ui->set_close_figure_callback([fig_mgr_ptr](FigureId id)
-                                                { fig_mgr_ptr->queue_close_keep_window(id); });
+                                                { return fig_mgr_ptr->queue_close_for_undo(id); });
         ui->imgui_ui->set_figure_ptr_callback([fig_mgr_ptr](FigureId id) -> Figure*
                                               { return fig_mgr_ptr->get_figure(id); });
         ui->imgui_ui->set_figure_id_callback([fig_mgr_ptr](const Figure* fig) -> FigureId

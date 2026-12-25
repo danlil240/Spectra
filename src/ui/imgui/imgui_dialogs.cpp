@@ -659,7 +659,6 @@ bool ImGuiIntegration::plot_csv_selection()
         if (request.z_col < 0)
         {
             plot_as_one_step(series_ops_host_,
-                             new_figure_fn_,
                              close_figure_fn_,
                              "Plot CSV columns",
                              [&]() { csv_plot_cb_(request); });

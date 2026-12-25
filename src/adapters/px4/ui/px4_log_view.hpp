@@ -111,6 +111,10 @@ class Px4LogView
     // One group of a preset into `ax`, an empty subplot.
     Px4PresetPlot plot_group(Axes& ax, SubplotGroup group);
 
+    // Computes the spectra or the trajectory on `ax` again, with those of `comparison` beside
+    // them, or without any when it is null.
+    void compare_group(Axes& ax, Px4LogView* comparison);
+
     // A series of this log plotted elsewhere (the data sidebar reads fields
     // through the generic reader): decorates `ax` and counts `s` as a field.
     void adopt(Axes&         ax,
@@ -175,26 +179,32 @@ class Px4LogView
     // decorations are all gone (the user cleared the plot).
     void update(Figure& figure);
 
-    // The flight modes on the first time axes of a figure, for their names.
+    // The flight modes drawn on `ax`, for their names; none when they are not shown there.
     struct ModeBand
     {
         const Px4ModeSpan* span{nullptr};
         const Series*      band{nullptr};
     };
-    struct ModeStrip
+    std::vector<ModeBand> mode_bands(const Axes& ax) const;
+
+    // The dropouts and events drawn on `ax` (log time, seconds); none when they are not shown.
+    struct EventMark
     {
-        const Axes*           axes{nullptr};   // null: none shown
-        std::vector<ModeBand> bands;
+        double        t0{0.0};
+        double        t1{0.0};
+        const Series* mark{nullptr};
     };
-    ModeStrip mode_strip(const Figure& figure) const;
+    std::vector<EventMark> event_marks(const Axes& ax) const;
 
     // The axes of `figure` this log decorates (its time axes).
     std::vector<Axes*> time_axes(Figure& figure) const;
 
     // Brings `t` (log time, seconds) into view on the time axes of `figure` and marks it
-    // with a line (one of the events, so Events off hides it).  False when `figure` has
-    // none.
-    bool center_on(Figure& figure, double t);
+    // with a line (one of the events, so Events off hides it).  With `half_width`, shows that
+    // many seconds on each side of it.  False when `figure` has none.
+    bool center_on(Figure& figure, double t, double half_width = 0.0);
+    // The marked time, while it is shown.
+    std::optional<double> marked_time() const { return show_events_ ? mark_ : std::nullopt; }
 
     // Moves the time axes of `figure` just enough to show `t`: half a view on when it is not in
     // view.

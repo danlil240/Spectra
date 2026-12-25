@@ -214,6 +214,18 @@ TEST(Px4PresetsTest, EveryBuiltinPresetParsesAndHasSignals)
     EXPECT_STREQ(default_preset_name(), "Flight Overview");
 }
 
+// Drawn first is drawn below and gets the first colour: the signal is the solid line that
+// comes first in the legend, its setpoint is on top of it, in every preset.
+TEST(Px4PresetsTest, ASignalComesBeforeItsSetpoint)
+{
+    for (const auto& p : builtin_presets())
+        for (const auto& g : parse_preset(p).groups)
+            for (size_t i = 0; i < g.fields.size(); ++i)
+                for (size_t k = i + 1; k < g.fields.size(); ++k)
+                    EXPECT_NE(g.fields[i].label, g.fields[k].label + " sp")
+                        << p.name << ": " << g.title;
+}
+
 TEST(Px4PresetsTest, FlightOverviewKeepsTheOldAutoPlotGroups)
 {
     const Px4Session s = parse_preset(*find_builtin_preset("Flight Overview"));

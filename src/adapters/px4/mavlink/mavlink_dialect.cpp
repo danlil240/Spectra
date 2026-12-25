@@ -30,6 +30,8 @@ constexpr bool table_is_consistent()
             return false;
         if (m.first_field != next_field || m.min_len > m.max_len)
             return false;
+        if (m.instance_field != MAV_NO_INSTANCE && m.instance_field >= m.field_count)
+            return false;
         next_field += m.field_count;
         if (next_field > std::size(k_fields))
             return false;

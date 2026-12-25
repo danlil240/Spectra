@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace spectra::px4
@@ -183,6 +184,10 @@ enum class LogSeverityTone
 };
 LogSeverityTone log_severity_tone(uint8_t level) noexcept;
 
+// A logged message as {the module that wrote it, in its brackets, the rest}: "[commander] Takeoff
+// detected" is {"[commander]", "Takeoff detected"}.  Without a module the first is empty.
+std::pair<std::string_view, std::string_view> split_log_module(std::string_view message);
+
 // Indices of the messages that pass the severity filter and whose text contains `text`
 // (case-insensitive), in log order.  A message with an unknown level passes every severity
 // filter: it is better shown than lost.
@@ -272,6 +277,8 @@ std::string parameter_change_text(const ParamRow& row,
 
 // A time as the plots show it: "12.340 s", or "12:00:15.123" as the time of day.
 std::string plot_time_text(double t, bool time_of_day);
+// The same without the decimals of a whole second: "300 s".
+std::string ruler_time_text(double t, bool time_of_day);
 
 // QGroundControl parameter file: a comment header, then one line per parameter
 // "<vehicle id>\t<component id>\t<name>\t<value>\t<MAV_PARAM_TYPE>" (9 = REAL32,

@@ -902,6 +902,27 @@ bool doc_layout(doc::fb::FigureDocT&        value,
         twin_entry->twin_of = static_cast<int>(host_index);
         fresh.push_back(std::move(twin_entry));
     }
+    // Groups that share an axis name their first axes, which may be another one now.
+    for (const auto member : {&doc::fb::AxesEntryT::share_x, &doc::fb::AxesEntryT::share_y})
+    {
+        std::vector<int>   group(fresh.size(), -1);
+        std::map<int, int> first;   // of each group, by the old index of its first axes
+        for (size_t k = 0; k < old_to_new.size(); ++k)
+        {
+            if (old_to_new[k] >= fresh.size())
+                continue;
+            const int now        = static_cast<int>(old_to_new[k]);
+            const int shares     = (*fresh[old_to_new[k]]).*member;
+            group[old_to_new[k]] = shares >= 0 ? shares : static_cast<int>(k);
+            const auto at        = first.try_emplace(group[old_to_new[k]], now).first;
+            at->second           = std::min(at->second, now);
+        }
+        for (size_t i = 0; i < fresh.size(); ++i)
+        {
+            const int to        = group[i] >= 0 ? first[group[i]] : -1;
+            (*fresh[i]).*member = to < static_cast<int>(i) ? to : -1;
+        }
+    }
     value.axes = std::move(fresh);
 
     // Every series takes its axes' new index, then the series follow their

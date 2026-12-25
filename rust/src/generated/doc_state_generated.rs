@@ -12284,6 +12284,8 @@ impl<'a> AxesEntry<'a> {
   pub const VT_TWIN_OF: flatbuffers::VOffsetT = 10;
   pub const VT_ANNOTATIONS: flatbuffers::VOffsetT = 12;
   pub const VT_ID: flatbuffers::VOffsetT = 14;
+  pub const VT_SHARE_X: flatbuffers::VOffsetT = 16;
+  pub const VT_SHARE_Y: flatbuffers::VOffsetT = 18;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -12296,6 +12298,8 @@ impl<'a> AxesEntry<'a> {
   ) -> flatbuffers::WIPOffset<AxesEntry<'bldr>> {
     let mut builder = AxesEntryBuilder::new(_fbb);
     builder.add_id(args.id);
+    builder.add_share_y(args.share_y);
+    builder.add_share_x(args.share_x);
     if let Some(x) = args.annotations { builder.add_annotations(x); }
     builder.add_twin_of(args.twin_of);
     builder.add_cell(args.cell);
@@ -12348,6 +12352,20 @@ impl<'a> AxesEntry<'a> {
     unsafe { self._tab.get::<u64>(AxesEntry::VT_ID, Some(0)).unwrap()}
   }
   #[inline]
+  pub fn share_x(&self) -> i32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<i32>(AxesEntry::VT_SHARE_X, Some(-1)).unwrap()}
+  }
+  #[inline]
+  pub fn share_y(&self) -> i32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<i32>(AxesEntry::VT_SHARE_Y, Some(-1)).unwrap()}
+  }
+  #[inline]
   #[allow(non_snake_case)]
   pub fn axes_as_axes_state(&self) -> Option<AxesState<'a>> {
     if self.axes_type() == AxesKind::AxesState {
@@ -12397,6 +12415,8 @@ impl flatbuffers::Verifiable for AxesEntry<'_> {
      .visit_field::<i32>("twin_of", Self::VT_TWIN_OF, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<AnnotationState>>>>("annotations", Self::VT_ANNOTATIONS, false)?
      .visit_field::<u64>("id", Self::VT_ID, false)?
+     .visit_field::<i32>("share_x", Self::VT_SHARE_X, false)?
+     .visit_field::<i32>("share_y", Self::VT_SHARE_Y, false)?
      .finish();
     Ok(())
   }
@@ -12408,6 +12428,8 @@ pub struct AxesEntryArgs<'a> {
     pub twin_of: i32,
     pub annotations: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<AnnotationState<'a>>>>>,
     pub id: u64,
+    pub share_x: i32,
+    pub share_y: i32,
 }
 impl<'a> Default for AxesEntryArgs<'a> {
   #[inline]
@@ -12419,6 +12441,8 @@ impl<'a> Default for AxesEntryArgs<'a> {
       twin_of: -1,
       annotations: None,
       id: 0,
+      share_x: -1,
+      share_y: -1,
     }
   }
 }
@@ -12451,6 +12475,14 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> AxesEntryBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_id(&mut self, id: u64) {
     self.fbb_.push_slot::<u64>(AxesEntry::VT_ID, id, 0);
+  }
+  #[inline]
+  pub fn add_share_x(&mut self, share_x: i32) {
+    self.fbb_.push_slot::<i32>(AxesEntry::VT_SHARE_X, share_x, -1);
+  }
+  #[inline]
+  pub fn add_share_y(&mut self, share_y: i32) {
+    self.fbb_.push_slot::<i32>(AxesEntry::VT_SHARE_Y, share_y, -1);
   }
   #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> AxesEntryBuilder<'a, 'b, A> {
@@ -12495,6 +12527,8 @@ impl core::fmt::Debug for AxesEntry<'_> {
       ds.field("twin_of", &self.twin_of());
       ds.field("annotations", &self.annotations());
       ds.field("id", &self.id());
+      ds.field("share_x", &self.share_x());
+      ds.field("share_y", &self.share_y());
       ds.finish()
   }
 }

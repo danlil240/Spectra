@@ -14,8 +14,8 @@ namespace spectra::px4
 
 struct MavMessageDef;
 
-// One named numeric value of a message.  `name` refers to a string that lives as
-// long as the program (the message table).
+// One named numeric value of a message, NaN when the sender says it has none.  `name`
+// refers to a string that lives as long as the program (the message table).
 struct TelemetryField
 {
     std::string_view name;
@@ -63,7 +63,8 @@ enum class MavlinkFrameStatus
 // if data does not start with a valid frame.  For UnknownId the frame length is
 // returned so the caller can skip it.
 //
-// Field values are scaled to plain units (see MavFieldDef::scale).  Payload
+// Field values are scaled to plain units (see MavFieldDef::scale), and the marks for
+// "no value" (MavFieldDef::mark) become NaN.  Payload
 // bytes the sender left out (trailing zeros in MAVLink 2, extension fields an
 // older sender does not know) read as zero, and bytes behind the last known field
 // are ignored.  Signatures are skipped, not checked.

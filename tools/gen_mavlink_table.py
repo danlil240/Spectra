@@ -3,7 +3,8 @@
 
 The table describes every message of development.xml and what it includes
 (common.xml, standard.xml, minimal.xml), which is the dialect PX4 builds: name,
-CRC_EXTRA, wire sizes, and each field's type, wire offset, unit and scale.
+CRC_EXTRA, wire sizes, which field tells instances of a message apart, and each
+field's type, wire offset, unit, scale and mark for "no value".
 
 The header is committed, so builds need neither this script nor the network.
 To move to a newer MAVLink, set COMMIT below (or pass --commit), run the script,
@@ -29,7 +30,7 @@ ROOT_XML = "development.xml"
 URL = "https://raw.githubusercontent.com/mavlink/mavlink/{commit}/message_definitions/v1.0/{name}"
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-OUTPUT = REPO / "src" / "io" / "mavlink" / "mavlink_message_table.hpp"
+OUTPUT = REPO / "src" / "adapters" / "px4" / "mavlink" / "mavlink_message_table.hpp"
 
 TYPES = {
     "uint8_t": ("U8", 1),
@@ -69,9 +70,23 @@ UNITS = {
     "mG": ("0.001", "G"),
     "mgauss": ("0.001", "gauss"),
     "cdegC": ("0.01", "degC"),
+    "d%": ("0.1", "%"),
+    "c%": ("0.01", "%"),
 }
 # Scaled fields whose name repeats the wire unit keep it.
 UNIT_SUFFIXES = {"mm": "_mm", "cm": "_cm", "mV": "_mv", "mA": "_ma"}
+# Messages that come once per instance without instance="true" in the definition.
+INSTANCE_FIELDS = {"DEBUG": "ind"}
+INTEGER_LIMITS = {
+    f"{sign}INT{bits}_{end}": value
+    for bits in (8, 16, 32)
+    for sign, end, value in (
+        ("U", "MIN", 0),
+        ("U", "MAX", 2**bits - 1),
+        ("", "MIN", -(2 ** (bits - 1))),
+        ("", "MAX", 2 ** (bits - 1) - 1),
+    )
+}
 
 
 def crc_accumulate(data, crc):
@@ -83,8 +98,38 @@ def crc_accumulate(data, crc):
     return crc
 
 
+def number(text, enums):
+    """A value in the definitions: a number, a limit such as UINT16_MAX or an enum entry."""
+    if text in INTEGER_LIMITS:
+        return float(INTEGER_LIMITS[text])
+    if text in enums:
+        return float(enums[text])
+    return float(int(text, 16)) if text.lower().startswith("0x") else float(text)
+
+
+def invalid_mark(text, ctype, enums):
+    """(MavNoValue, raw value) for the `invalid` attribute of a field.
+
+    https://mavlink.io/en/guide/xml_schema.html#invalid.  NaN needs no mark: it is
+    decoded as it is.
+    """
+    if not text or ctype == "char" or "," in text:
+        return None
+    array = text.startswith("[")
+    text = text.strip("[]")
+    if text.endswith(":"):
+        if text[:-1].lower() != "nan":
+            sys.exit(f"invalid={text!r} is not known")
+        return "NanFirst", 0.0
+    value = number(text, enums)
+    if value != value:
+        return None
+    # A quaternion or a velocity may have a 0 in it: "[0]" of floats is an array of zeros.
+    return ("AllMarked" if array and ctype in ("float", "double") else "Marked"), value
+
+
 class Field:
-    def __init__(self, node, extension):
+    def __init__(self, node, extension, enums):
         text = node.get("type")
         self.name = node.get("name")
         self.extension = extension
@@ -105,10 +150,12 @@ class Field:
         elif node.get("multiplier"):
             num, _, den = node.get("multiplier").partition("/")
             self.scale = repr(float(num) / float(den) if den else float(num))
+        self.mark = invalid_mark(node.get("invalid"), self.ctype, enums)
+        self.instance = node.get("instance") == "true"
 
 
 class Message:
-    def __init__(self, node):
+    def __init__(self, node, enums):
         self.id = int(node.get("id"))
         self.name = node.get("name")
         self.fields = []  # in the order of the definition
@@ -117,7 +164,12 @@ class Message:
             if child.tag == "extensions":
                 extension = True
             elif child.tag == "field":
-                self.fields.append(Field(child, extension))
+                self.fields.append(Field(child, extension, enums))
+
+        own = INSTANCE_FIELDS.get(self.name)
+        self.instance = next(
+            (i for i, f in enumerate(self.fields) if f.instance or f.name == own), None
+        )
 
         # On the wire the base fields are ordered by the size of their type,
         # largest first; extension fields follow in the order they are defined.
@@ -140,15 +192,18 @@ class Message:
         self.crc_extra = (crc & 0xFF) ^ (crc >> 8)
 
 
-def load_messages(read_xml, name, seen, messages):
+def load_messages(read_xml, name, seen, enums, messages):
     if name in seen:
         return
     seen.append(name)
     root = ET.fromstring(read_xml(name))
     for include in root.findall("include"):
-        load_messages(read_xml, include.text.strip(), seen, messages)
+        load_messages(read_xml, include.text.strip(), seen, enums, messages)
+    for entry in root.iterfind("./enums/enum/entry"):
+        if (entry.get("value") or "").isdigit():
+            enums[entry.get("name")] = int(entry.get("value"))
     for node in root.iterfind("./messages/message"):
-        m = Message(node)
+        m = Message(node, enums)
         if m.id in messages:
             sys.exit(f"duplicate message id {m.id}: {m.name}, {messages[m.id].name}")
         messages[m.id] = m
@@ -173,9 +228,10 @@ def render(messages, files, commit, date):
         "{",
         "",
         "using enum MavFieldType;",
+        "using enum MavNoValue;",
         "",
-        "// name, unit, scale, type, array length (0: scalar), wire offset; in the order",
-        "// of the message definition.",
+        "// name, unit, scale, type, array length (0: scalar), wire offset, and how the",
+        "// sender marks that there is no value; in the order of the message definition.",
         "inline constexpr MavFieldDef k_fields[] = {",
     ]
     rows = []
@@ -183,19 +239,21 @@ def render(messages, files, commit, date):
     for m in sorted(messages.values(), key=lambda m: m.id):
         out.append(f"    // {m.name}")
         for f in m.fields:
+            mark = f", {f.mark[0]}, {f.mark[1]!r}" if f.mark else ""
             out.append(
-                f'    {{"{f.name}", "{f.unit}", {f.scale}, {f.tag}, {f.array_len}, {f.offset}}},'
+                f'    {{"{f.name}", "{f.unit}", {f.scale}, {f.tag}, {f.array_len}, {f.offset}{mark}}},'
             )
+        instance = f", {m.instance}" if m.instance is not None else ""
         rows.append(
             f'    {{"{m.name}", {m.id}, {index}, {len(m.fields)}, {m.crc_extra}, '
-            f"{m.min_len}, {m.max_len}}},"
+            f"{m.min_len}, {m.max_len}{instance}}},"
         )
         index += len(m.fields)
     out += [
         "};",
         "",
         "// name, id, first field, field count, CRC_EXTRA, payload size without and with",
-        "// extension fields; sorted by id.",
+        "// extension fields, and the field that tells instances apart; sorted by id.",
         "inline constexpr MavMessageDef k_messages[] = {",
         *rows,
         "};",
@@ -223,7 +281,7 @@ def main():
             return response.read()
 
     files, messages = [], {}
-    load_messages(read_xml, ROOT_XML, files, messages)
+    load_messages(read_xml, ROOT_XML, files, {}, messages)
     text = render(messages, files, args.commit, args.date)
 
     if args.check:

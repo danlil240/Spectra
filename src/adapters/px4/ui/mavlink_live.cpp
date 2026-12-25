@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <optional>
 
 #include "core/live_objects.hpp"
 
@@ -151,6 +152,7 @@ bool MavlinkLive::remove(uint32_t id)
     connections_.erase(it);
     for (auto f = feeds_.begin(); f != feeds_.end();)
         f = f->second.connection == id ? feeds_.erase(f) : std::next(f);
+    std::erase_if(undone_, [id](const Feed& f) { return f.connection == id; });
     return true;
 }
 
@@ -287,6 +289,7 @@ LineSeries* MavlinkLive::plot(uint32_t           id,
         if (ax.xlabel().empty())
             ax.xlabel("Time (s)");
         ax.presented_buffer(static_cast<float>(view_s_));
+        place_window(ax);
     }
     ax.auto_fit();
     if (first && paused_)
@@ -316,6 +319,7 @@ LineSeries& MavlinkLive::plot_when_received(const std::string& channel,
         if (ax.xlabel().empty())
             ax.xlabel("Time (s)");
         ax.presented_buffer(static_cast<float>(view_s_));
+        place_window(ax);
     }
     return line;
 }
@@ -380,20 +384,94 @@ size_t MavlinkLive::pump(Series& s, Feed& feed)
     return added;
 }
 
+MavlinkLive::Feed* MavlinkLive::feed_of(const Figure& figure, const Series& s)
+{
+    auto it = feeds_.find(s.instance_id());
+    if (it == feeds_.end())
+    {
+        if (s.node_id() == 0)
+            return nullptr;
+        const auto had =
+            std::find_if(undone_.begin(),
+                         undone_.end(),
+                         [&](const Feed& f)
+                         { return f.figure == figure.instance_id() && f.node == s.node_id(); });
+        if (had == undone_.end())
+            return nullptr;
+        it = feeds_.emplace(s.instance_id(), std::move(*had)).first;
+        undone_.erase(had);
+    }
+    it->second.figure = figure.instance_id();
+    it->second.node   = s.node_id();
+    return &it->second;
+}
+
+void MavlinkLive::put_dead_feeds_aside()
+{
+    constexpr size_t kMaxUndone = 100;
+    for (auto it = feeds_.begin(); it != feeds_.end();)
+    {
+        if (live_series(it->first))
+        {
+            ++it;
+            continue;
+        }
+        if (it->second.node != 0)
+            undone_.push_back(std::move(it->second));
+        it = feeds_.erase(it);
+    }
+    if (undone_.size() > kMaxUndone)
+        undone_.erase(undone_.begin(), undone_.end() - kMaxUndone);
+}
+
+void MavlinkLive::place_window(Axes& ax) const
+{
+    if (!ax.has_presented_buffer())
+        return;
+    // The newest sample of any plot that shares the window.
+    std::optional<double> newest;
+    const auto            visit = [&](const Axes& a)
+    {
+        for (const auto& s : a.series())
+            if (const auto it = feeds_.find(s->instance_id());
+                it != feeds_.end() && it->second.has_last)
+                newest = std::max(newest.value_or(it->second.last_t), it->second.last_t);
+    };
+    visit(ax);
+    for (const Axes* a : ax.shared_x_axes())
+        visit(*a);
+
+    const double window = ax.presented_buffer_seconds();
+    const auto   edge   = ax.presented_buffer_right_edge();
+    // An edge set once stays set, so it must move with the samples.
+    if (newest.value_or(0.0) < window)
+    {
+        if (edge != window)
+            ax.set_presented_buffer_right_edge(window);
+    }
+    else if (edge && *edge != *newest)
+        ax.set_presented_buffer_right_edge(*newest);
+}
+
 size_t MavlinkLive::update(Figure& figure)
 {
-    if (feeds_.empty())
+    put_dead_feeds_aside();
+    if (feeds_.empty() && undone_.empty())
         return 0;
     size_t added = 0;
     auto   visit = [&](Axes& ax)
     {
+        bool live = false;
         for (const auto& sp : ax.series())
         {
-            const auto it = feeds_.find(sp->instance_id());
-            if (it == feeds_.end())
+            Feed* feed = feed_of(figure, *sp);
+            if (!feed)
                 continue;
-            added += pump(*sp, it->second);
+            added += pump(*sp, *feed);
+            live = true;
         }
+        if (live)
+            place_window(ax);
     };
     for (auto& axp : figure.axes_mut())
     {
@@ -443,6 +521,7 @@ bool MavlinkLive::apply_view(std::span<Figure* const> figures)
                 ax->resume_follow();
             else if (paused_ || !following)
                 ax->xlim(held.min, held.max);
+            place_window(*ax);
         }
     }
     return true;
@@ -462,9 +541,7 @@ bool MavlinkLive::tick(std::span<Figure* const> figures, std::span<Figure* const
         if (std::find(shown.begin(), shown.end(), fig) != shown.end())
             added += n;
     }
-    // A feed whose series was destroyed is dropped: its ID is never taken
-    // again, so the entry can only ever be stale.
-    std::erase_if(feeds_, [](const auto& f) { return live_series(f.first) == nullptr; });
+    put_dead_feeds_aside();
 
     bool changed = connections_.size() != last_states_.size();
     last_states_.resize(connections_.size());

@@ -297,6 +297,34 @@ TEST(DocImport, Version8KeepsSharedAxesAndStyle)
     EXPECT_EQ(dst.share_y(), ShareAxes::Col);
 }
 
+// Links made on single axes, as a flight log's presets and matplotlib's sharex= make them, have
+// no share mode of the figure.
+TEST(DocImport, Version8KeepsAxesThatShareWithEachOther)
+{
+    Figure     src;
+    const auto x = test::fixture_ramp(8, 1.0f);
+    for (int i = 1; i <= 4; ++i)
+        src.subplot(4, 1, i).line(x, test::fixture_ramp(8, 1.0f));
+    const auto axes = [](Figure& fig, size_t i) -> Axes& { return *fig.axes_mut()[i]; };
+    axes(src, 0).twinx().line(x, test::fixture_ramp(8, 3.0f));
+    axes(src, 2).sharex(axes(src, 0));
+    axes(src, 3).sharey(axes(src, 1));
+
+    std::ostringstream out(std::ios::binary);
+    ASSERT_TRUE(FigureSerializer::save(out, src));
+    std::istringstream in(out.str(), std::ios::binary);
+    Figure             dst;
+    ASSERT_TRUE(FigureSerializer::load(in, dst));
+    expect_same_figure(dst, src);
+    axes(dst, 2).xlim(2.0, 3.0);
+    EXPECT_DOUBLE_EQ(axes(dst, 0).x_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(axes(dst, 0).twin()->x_limits().min, 2.0);
+    EXPECT_NE(axes(dst, 1).x_limits().min, 2.0);
+    axes(dst, 3).ylim(4.0, 5.0);
+    EXPECT_DOUBLE_EQ(axes(dst, 1).y_limits().min, 4.0);
+    EXPECT_NE(axes(dst, 0).y_limits().min, 4.0);
+}
+
 // The live window of a streaming plot (Axes::presented_buffer) was in neither
 // the document nor version 7 files: a saved live plot lost its time window.
 TEST(DocImport, Version8KeepsTheLiveWindow)

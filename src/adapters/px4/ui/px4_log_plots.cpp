@@ -14,6 +14,7 @@
 #include "adapters/px4/logs/px4_instances.hpp"
 #include "adapters/px4/logs/px4_plot_kinds.hpp"
 #include "adapters/px4/logs/px4_presets.hpp"
+#include "core/axis_text_style.hpp"
 #include "math/spectrum_view.hpp"
 #include "ui/figures/subplot_ops.hpp"
 
@@ -83,8 +84,13 @@ std::vector<Series*> add_timeline(Axes&              ax,
                                           kDropoutOpacity));
     if (events)
         for (const Px4Event& ev : timeline.events)
-            added.push_back(
-                add_event_line(ax, ev.t - offset, px4_event_color_slot(ev.kind), ev.text));
+        {
+            Series* line =
+                add_event_line(ax, ev.t - offset, px4_event_color_slot(ev.kind), ev.text);
+            if (ev.kind == Px4EventKind::Message && ev.level >= kPx4MessageMaxLevel)
+                line->opacity(kWarningLineOpacity);   // behind arming, failsafes and errors
+            added.push_back(line);
+        }
     return added;
 }
 
@@ -213,6 +219,15 @@ std::pair<int, int> px4_auto_plot_grid(int n)
     return {(n + 1) / 2, 2};
 }
 
+bool fit_px4_columns(Figure& figure, float width)
+{
+    if (figure.axes().empty() || !figure.axes().front() || figure.grid_cols() != 2
+        || width >= kPx4TwoColumnsMinWidth * figure.axes().front()->text_scale())
+        return false;
+    figure.set_grid(static_cast<int>(figure.axes().size()), 1);
+    return true;
+}
+
 // ─── Presets ─────────────────────────────────────────────────────────────
 
 namespace
@@ -223,6 +238,12 @@ void label_group(Axes& ax, const SubplotGroup& group)
 {
     ax.title(group.title);
     ax.grid(true);
+    // A new subplot reads its X axis as its neighbour does, which may be a time of day.
+    if (group.kind == SubplotKind::Spectrum || group.kind == SubplotKind::Trajectory)
+    {
+        ax.xaxis_datetime(false);
+        ax.xaxis_time_origin(0.0);
+    }
     std::string y = group.ylabel;
     switch (group.kind)
     {
@@ -284,7 +305,8 @@ void resolve_groups(std::vector<SubplotGroup>& groups,
                           &missing);
 }
 
-// Each time field once more, from the comparison log.
+// Each field once more, from the comparison log.  A spectrogram is one image, and the range of a
+// spectrum is in the time of the first log.
 void add_comparison_fields(std::vector<SubplotGroup>& groups, const Px4LogFields& comparison)
 {
     for (const auto& g : groups)
@@ -293,18 +315,27 @@ void add_comparison_fields(std::vector<SubplotGroup>& groups, const Px4LogFields
                 return;   // the layout says where the comparison log goes
     for (auto& g : groups)
     {
-        if (g.kind != SubplotKind::Time)
+        const bool pairs = g.kind == SubplotKind::Trajectory;   // X, then Y
+        if (g.kind == SubplotKind::Spectrogram || g.has_range()
+            || (pairs && g.fields.size() % 2 == 1))
             continue;
         std::vector<AutoPlotField> copies;
-        for (const auto& f : g.fields)
+        for (size_t i = 0; i < g.fields.size(); ++i)
         {
+            const AutoPlotField& f = g.fields[i];
             if (f.live)
                 continue;
             AutoPlotField b = f;
             b.log_id        = 1;
             b.multi_id      = comparison.best_instance(f.topic);
             if (!comparison.has_field(b.topic, b.multi_id, b.key().path()))
+            {
+                if (pairs && i % 2 == 0)
+                    ++i;
+                else if (pairs)
+                    copies.pop_back();
                 continue;
+            }
             b.label = kComparisonPrefix + f.label;
             copies.push_back(std::move(b));
         }
@@ -412,10 +443,14 @@ Px4GroupData read_px4_group(const SubplotGroup&          group,
             out.missing.push_back(px4_default_field_label(f.topic, f.key().path(), f.multi_id));
             continue;
         }
-        // A motor the vehicle does not have is NaN for the whole flight.
         if (group.kind == SubplotKind::Time
             && std::all_of(values.begin(), values.end(), [](double v) { return std::isnan(v); }))
+        {
+            // A motor the vehicle does not have is NaN for the whole flight: nothing to tell.
+            if (!f.topic.starts_with("actuator_"))
+                out.no_values.push_back(group.title + ": " + f.label);
             continue;
+        }
         out.any = true;
         if (f.scale != 1.0)
             for (double& v : values)
@@ -474,6 +509,8 @@ Px4GroupData read_px4_group(const SubplotGroup&          group,
                                                 tracks[i + 1].values);
         if (!tr.x.empty())
             out.lines.push_back({tracks[i + 1].field, std::move(tr.x), std::move(tr.y)});
+        else
+            out.no_values.push_back(group.title + ": " + group.fields[tracks[i + 1].field].label);
     }
     return out;
 }
@@ -510,6 +547,7 @@ void draw_px4_group(Axes& ax, const SubplotGroup& group, Px4GroupData&& data, Px
     else if (data.any)
         out.time_axes.push_back(&ax);
     out.missing.insert(out.missing.end(), data.missing.begin(), data.missing.end());
+    out.no_values.insert(out.no_values.end(), data.no_values.begin(), data.no_values.end());
     out.warnings.insert(out.warnings.end(), data.warnings.begin(), data.warnings.end());
     ++out.groups;
 }
@@ -529,6 +567,11 @@ std::vector<Axes*> make_px4_subplots(Figure& figure, const std::vector<SubplotGr
     std::vector<Axes*> out;
     Axes*              time = nullptr;
     const auto [rows, cols] = px4_auto_plot_grid(static_cast<int>(groups.size()));
+    const bool unused       = std::all_of(figure.axes().begin(),
+                                    figure.axes().end(),
+                                    [](const auto& ax) { return !ax || ax->series().empty(); });
+    if (unused)   // room for the names of the flight modes above the first title
+        figure.style().margin_top = std::max(figure.style().margin_top, 46.0f);
     for (const SubplotGroup& g : groups)
     {
         Axes& ax = figure.subplot(rows, cols, static_cast<int>(out.size()) + 1);
@@ -633,7 +676,83 @@ Axes* empty_subplot(Figure& figure)
     for (auto& ax : figure.axes_mut())
         if (ax && ax->series().empty())
             return ax.get();
-    return add_subplot(figure, figure.axes().back().get(), /*right=*/false);
+    // A free place in the last row, else a new row, filled from the left.
+    const auto rows = static_cast<size_t>(std::max(1, figure.grid_rows()));
+    const auto cols = static_cast<size_t>(std::max(1, figure.grid_cols()));
+    const auto in3d = [](const auto& ax) { return ax != nullptr; };
+    if (std::none_of(figure.all_axes().begin(), figure.all_axes().end(), in3d))
+        for (size_t i = (rows - 1) * cols; i < rows * cols; ++i)
+            if (i >= figure.axes().size() || !figure.axes()[i])
+                return &figure.subplot(static_cast<int>(rows),
+                                       static_cast<int>(cols),
+                                       static_cast<int>(i) + 1);
+    const size_t last_row = std::min((rows - 1) * cols, figure.axes().size() - 1);
+    return add_subplot(figure, figure.axes()[last_row].get(), /*right=*/false);
+}
+
+bool scroll_to_subplot(Figure& figure, std::uint64_t axes_id, const Rect& area)
+{
+    for (const auto& ax : figure.axes())
+    {
+        if (!ax || ax->instance_id() != axes_id)
+            continue;
+        const Rect& at = ax->viewport();
+        if (at.h <= 0.0f || area.h <= 0.0f)
+            return false;
+        // With its time labels; the window keeps the offset within the page.
+        const float below = at.y + at.h + figure.style().margin_bottom - (area.y + area.h);
+        const float above = area.y + figure.style().margin_top - at.y;
+        if (below > 0.0f)
+            figure.set_scroll_offset_y(figure.scroll_offset_y() + below);
+        else if (above > 0.0f)
+            figure.set_scroll_offset_y(std::max(0.0f, figure.scroll_offset_y() - above));
+        return true;
+    }
+    return false;
+}
+
+StripPlace place_mode_strip(const Figure&                figure,
+                            std::span<const Axes* const> axes,
+                            const Rect&                  area,
+                            float                        strip_h)
+{
+    constexpr float kPad = 5.0f;   // between texts of a plot
+    StripPlace      inside;
+    for (const Axes* ax : axes)
+    {
+        const Rect& at = ax->viewport();
+        if (at.w <= 0.0f || at.h < 3.0f * strip_h || at.y + strip_h > area.y + area.h
+            || at.y + at.h < area.y + strip_h)
+            continue;
+        if (!inside.axes && at.y >= area.y)
+            inside = {ax, at.y};
+
+        const AxisTextMetrics text = axis_text_metrics(*ax);
+        const float title = ax->get_title().empty() ? 0.0f : text.title_px;   // its letters
+        const float y     = at.y - text.px(kPad) - title - strip_h;
+        // Below what stands above the plot: the figure's title, or a plot with its numbers.
+        float top = area.y;
+        if (const Rect& s = figure.suptitle_rect(); s.h > 0.0f && s.y < at.y)
+            top = std::max(top, s.y + s.h);
+        for (const auto& other : figure.axes())
+        {
+            if (!other || other.get() == ax)
+                continue;
+            const Rect& o = other->viewport();
+            if (o.y >= at.y || o.x >= at.x + at.w || o.x + o.w <= at.x)
+                continue;
+            const AxisTextMetrics below = axis_text_metrics(*other);
+            float                 end   = o.y + o.h + 0.5f * below.tick_length;
+            if (other->x_tick_labels_visible())
+                end += below.px(kPad) + PLOT_TEXT_LINE_FACTOR * below.tick_px;
+            if (!other->xlabel().empty())
+                end += below.px(kPad) + PLOT_TEXT_LINE_FACTOR * below.label_px;
+            top = std::max(top, end);
+        }
+        if (y >= top && !ax->has_presented_buffer())   // whose "Following" mark stands there
+            return {ax, y};
+    }
+    return inside;
 }
 
 // ─── Navigation ──────────────────────────────────────────────────────────

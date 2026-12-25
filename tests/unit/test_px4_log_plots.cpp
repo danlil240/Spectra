@@ -308,6 +308,20 @@ TEST_F(Px4LogPlotsTest, RefitNeverTouchesASeriesTheAxesNoLongerHold)
     EXPECT_LE(static_cast<double>(band->lower_values()[0]), -500.0);
 }
 
+// The warnings stay behind arming, failsafes and errors.
+TEST_F(Px4LogPlotsTest, WarningsAreFainterThanTheOtherEvents)
+{
+    Px4Timeline timeline;
+    timeline.events = {{1.0, 1.0, Px4EventKind::Armed, "Armed"},
+                       {2.0, 2.0, Px4EventKind::Message, "a warning", 4},
+                       {3.0, 3.0, Px4EventKind::Message, "an error", 3}};
+    Figure     fig;
+    const auto lines = add_timeline(fig.subplot(1, 1, 1), timeline, false, true);
+    ASSERT_EQ(lines.size(), 3u);
+    EXPECT_LT(lines[1]->opacity(), 0.5f * lines[0]->opacity());
+    EXPECT_FLOAT_EQ(lines[2]->opacity(), lines[0]->opacity());
+}
+
 TEST_F(Px4LogPlotsTest, PresetFigureHasOneSubplotPerGroupThatTheLogHolds)
 {
     const Px4LogFields   log(reader_);
@@ -366,6 +380,207 @@ TEST_F(Px4LogPlotsTest, PresetFigureDrawsSpectrumAndSpectrogramGroups)
     EXPECT_TRUE(sg.colorbar_visible());
     ASSERT_EQ(sg.series().size(), 1u);
     EXPECT_NE(dynamic_cast<const ImageSeries*>(sg.series().front().get()), nullptr);
+}
+
+// Two logs: every kind of plot shows both, not only those over time.
+TEST_F(Px4LogPlotsTest, ASpectrumAndATrajectoryShowTheComparedLogToo)
+{
+    ULogBuilder builder;
+    builder.add_format("sensor_test:uint64_t timestamp;float a;float b;float c");
+    builder.add_subscription(0, 1, "sensor_test");
+    for (uint64_t k = 0; k < 400; ++k)
+    {
+        const double t = 1.0 + static_cast<double>(k) / 100.0;
+        // 20 Hz, where the first log has 10 Hz.
+        const float v[3] = {static_cast<float>(std::sin(2.0 * std::numbers::pi * 20.0 * t)),
+                            static_cast<float>(k),
+                            1.0f};
+        builder.add_data(1,
+                         static_cast<uint64_t>(std::llround(t * 1e6)),
+                         reinterpret_cast<const uint8_t*>(v),
+                         sizeof(v));
+    }
+    const std::string   other_path = builder.write_to_file(path_ + ".other.ulg");
+    logs::ULogLogReader other_reader;
+    ASSERT_TRUE(other_reader.open(other_path));
+    const Px4LogFields log(reader_);
+    const Px4LogFields other(other_reader);
+
+    Px4Session          s = parse(R"({"version":1,"groups":[
+        {"title":"PSD","kind":"spectrum","fields":[{"topic":"sensor_test","field":"a"}]},
+        {"title":"Path","kind":"trajectory","fields":[
+            {"topic":"sensor_test","field":"a","label":"x"},
+            {"topic":"sensor_test","field":"a","label":"way"}]},
+        {"title":"Over time","kind":"spectrogram","fields":[
+            {"topic":"sensor_test","field":"a"}]}]})");
+    Figure              fig;
+    const Px4PresetPlot out = plot_px4_layout(fig, s.groups, {&log, &other, {}});
+    ASSERT_EQ(out.groups, 3u);
+    const auto peak_hz = [](const Series& series)
+    {
+        const auto& line = dynamic_cast<const LineSeries&>(series);
+        const auto  db   = line.y_data();
+        size_t      peak = 0;
+        for (size_t i = 1; i < db.size(); ++i)
+            if (db[i] > db[peak])
+                peak = i;
+        return line.x_offset() + static_cast<double>(line.x_data()[peak]);
+    };
+    const Axes& psd = *fig.axes()[0];
+    ASSERT_EQ(psd.series().size(), 2u);
+    EXPECT_NEAR(peak_hz(*psd.series()[0]), 10.0, 1.0);
+    EXPECT_NEAR(peak_hz(*psd.series()[1]), 20.0, 1.0);
+    EXPECT_EQ(psd.series()[1]->label().rfind(kComparisonPrefix, 0), 0u) << psd.series()[1]->label();
+    ASSERT_EQ(fig.axes()[1]->series().size(), 2u);
+    EXPECT_EQ(fig.axes()[1]->series()[1]->label(), "B: way");
+    EXPECT_EQ(fig.axes()[2]->series().size(), 1u);   // one image
+
+    std::error_code ec;
+    std::filesystem::remove(other_path, ec);
+}
+
+// A track needs both of its fields in the other log.
+TEST_F(Px4LogPlotsTest, ATrajectoryTheComparedLogLacksIsDrawnOnce)
+{
+    const auto* first = "battery_status:uint64_t timestamp;float voltage_v";   // no current_a
+    ULogBuilder builder;
+    builder.add_format(first);
+    builder.add_subscription(0, 1, "battery_status");
+    const float volts = 12.0f;
+    builder.add_data(1, 1000000, reinterpret_cast<const uint8_t*>(&volts), sizeof(volts));
+    const std::string   other_path = builder.write_to_file(path_ + ".other.ulg");
+    logs::ULogLogReader other_reader;
+    ASSERT_TRUE(other_reader.open(other_path));
+    const Px4LogFields log(reader_);
+    const Px4LogFields other(other_reader);
+    for (const char* order : {R"({"topic":"battery_status","field":"voltage_v"},
+                                 {"topic":"battery_status","field":"current_a"})",
+                              R"({"topic":"battery_status","field":"current_a"},
+                                 {"topic":"battery_status","field":"voltage_v"})"})
+    {
+        Px4Session               s = parse(std::string(R"({"version":1,"groups":[
+            {"title":"Path","kind":"trajectory","fields":[)")
+                             + order + "]}]}");
+        std::vector<std::string> missing;
+        const auto               plan = px4_plan_layout(s.groups, {&log, &other, {}}, missing);
+        ASSERT_EQ(plan.size(), 1u);
+        EXPECT_EQ(plan[0].fields.size(), 2u) << order;
+    }
+    std::error_code ec;
+    std::filesystem::remove(other_path, ec);
+}
+
+// Lines the log has a topic for but not one value of are named, not dropped in silence.
+TEST_F(Px4LogPlotsTest, LinesWithoutAValueAreNamed)
+{
+    ULogBuilder builder;
+    builder.add_format("fused:uint64_t timestamp;float good;float empty");
+    builder.add_format("actuator_motors:uint64_t timestamp;float control");
+    builder.add_subscription(0, 1, "fused");
+    builder.add_subscription(0, 2, "actuator_motors");
+    const float nan = std::nanf("");
+    for (uint64_t i = 1; i <= 4; ++i)
+    {
+        const float v[2] = {static_cast<float>(i), nan};
+        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(v), sizeof(v));
+        builder.add_data(2, i * 1000000, reinterpret_cast<const uint8_t*>(&nan), sizeof(nan));
+    }
+    const std::string   path = builder.write_to_file(path_ + ".nan.ulg");
+    logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    const Px4LogFields  log(reader);
+    Px4Session          s = parse(R"({"version":1,"groups":[{"title":"G","fields":[
+        {"topic":"fused","field":"good","label":"good"},
+        {"topic":"fused","field":"empty","label":"the empty one"},
+        {"topic":"actuator_motors","field":"control","label":"Motor 7"}]}]})");
+    Figure              fig;
+    const Px4PresetPlot out = plot_px4_preset(fig, s.groups, log);
+    EXPECT_EQ(out.no_values, std::vector<std::string>{"G: the empty one"});
+    EXPECT_TRUE(out.missing.empty());
+    ASSERT_EQ(fig.axes().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series().size(), 1u);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+// Five plots in two columns leave a place free: the sixth goes there, the seventh into a new
+// row, from the left.
+TEST(Px4LogPlots, ANewSubplotTakesTheFreePlaceFirst)
+{
+    Figure      fig;
+    const float x[2] = {0.0f, 1.0f};
+    for (int i = 1; i <= 5; ++i)
+        fig.subplot(3, 2, i).line(x, x);
+    Axes* sixth = empty_subplot(fig);
+    ASSERT_NE(sixth, nullptr);
+    ASSERT_EQ(fig.axes().size(), 6u);
+    EXPECT_EQ(fig.axes()[5].get(), sixth);
+    EXPECT_EQ(fig.grid_rows(), 3);
+    EXPECT_EQ(empty_subplot(fig), sixth);   // still empty
+    sixth->line(x, x);
+
+    Axes* seventh = empty_subplot(fig);
+    ASSERT_NE(seventh, nullptr);
+    EXPECT_EQ(fig.grid_rows(), 4);
+    EXPECT_EQ(fig.grid_cols(), 2);
+    ASSERT_GE(fig.axes().size(), 7u);
+    EXPECT_EQ(fig.axes()[6].get(), seventh);
+}
+
+TEST(Px4LogPlots, AWindowScrollsToANewSubplot)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(2, 1, 1);
+    Axes&  lo = fig.subplot(2, 1, 2);
+    EXPECT_FALSE(scroll_to_subplot(fig, lo.instance_id(), {0.0f, 0.0f, 800.0f, 600.0f}));
+
+    ax.set_viewport({60.0f, 40.0f, 700.0f, 300.0f});
+    lo.set_viewport({60.0f, 700.0f, 700.0f, 300.0f});
+    EXPECT_TRUE(scroll_to_subplot(fig, ax.instance_id(), {0.0f, 0.0f, 800.0f, 600.0f}));
+    EXPECT_FLOAT_EQ(fig.scroll_offset_y(), 0.0f);   // in view already
+    EXPECT_TRUE(scroll_to_subplot(fig, lo.instance_id(), {0.0f, 0.0f, 800.0f, 600.0f}));
+    EXPECT_GE(fig.scroll_offset_y(), 400.0f);
+    EXPECT_FALSE(scroll_to_subplot(fig, 0, {0.0f, 0.0f, 800.0f, 600.0f}));
+}
+
+// The names of the flight modes stand between the plots, not over their curves.
+TEST(Px4LogPlots, TheFlightModeStripStandsAboveATitle)
+{
+    Figure fig;
+    Axes&  first  = fig.subplot(2, 1, 1);
+    Axes&  second = fig.subplot(2, 1, 2);
+    first.title("Attitude");
+    second.title("Rates");
+    second.sharex(first);
+    const Axes* const both[] = {&first, &second};
+    const Rect        area{0.0f, 70.0f, 800.0f, 600.0f};
+
+    // Where a window puts them: 40 px of margin above, 50 px between two plots.
+    first.set_viewport({60.0f, 110.0f, 700.0f, 150.0f});
+    second.set_viewport({60.0f, 310.0f, 700.0f, 150.0f});
+    first.set_tick_labels_visible(false, true);
+    StripPlace at = place_mode_strip(fig, both, area, 16.0f);
+    EXPECT_EQ(at.axes, &first);
+    EXPECT_GE(at.y, area.y);
+    EXPECT_LE(at.y + 16.0f, 110.0f - 17.0f);   // clear of the title
+
+    // The page is scrolled: the first plot that has the strip in view.
+    first.set_viewport({60.0f, 40.0f, 700.0f, 150.0f});
+    second.set_viewport({60.0f, 240.0f, 700.0f, 150.0f});
+    at = place_mode_strip(fig, both, area, 16.0f);
+    EXPECT_EQ(at.axes, &second);
+    EXPECT_GT(at.y, 190.0f);
+    EXPECT_LE(at.y + 16.0f, 240.0f - 17.0f);
+
+    // Numbers below the plot above leave no room: along the top edge, as a last resort.
+    first.set_tick_labels_visible(true, true);
+    at = place_mode_strip(fig, both, area, 16.0f);
+    EXPECT_EQ(at.axes, &second);
+    EXPECT_FLOAT_EQ(at.y, 240.0f);
+
+    first.set_viewport({60.0f, -400.0f, 700.0f, 150.0f});
+    second.set_viewport({60.0f, -200.0f, 700.0f, 150.0f});
+    EXPECT_EQ(place_mode_strip(fig, both, area, 16.0f).axes, nullptr);
 }
 
 TEST_F(Px4LogPlotsTest, PresetTimeSubplotsShareTheirXAxis)

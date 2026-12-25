@@ -8,14 +8,14 @@
    "ylabel": "deg",
    "fields": [
     {
-     "topic": "vehicle_attitude_setpoint",
-     "field": "roll_deg",
-     "label": "roll sp"
-    },
-    {
      "topic": "vehicle_attitude",
      "field": "roll_deg",
      "label": "roll"
+    },
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "roll_deg",
+     "label": "roll sp"
     }
    ]
   },
@@ -24,14 +24,14 @@
    "ylabel": "deg",
    "fields": [
     {
-     "topic": "vehicle_attitude_setpoint",
-     "field": "pitch_deg",
-     "label": "pitch sp"
-    },
-    {
      "topic": "vehicle_attitude",
      "field": "pitch_deg",
      "label": "pitch"
+    },
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "pitch_deg",
+     "label": "pitch sp"
     }
    ]
   },
@@ -40,14 +40,14 @@
    "ylabel": "deg",
    "fields": [
     {
-     "topic": "vehicle_attitude_setpoint",
-     "field": "yaw_deg",
-     "label": "yaw sp"
-    },
-    {
      "topic": "vehicle_attitude",
      "field": "yaw_deg",
      "label": "yaw"
+    },
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "yaw_deg",
+     "label": "yaw sp"
     }
    ]
   },

@@ -415,7 +415,7 @@ TEST(Px4TimelineTest, SelectMessagesKeepsWarningsAndWorseOnly)
 TEST(Px4TimelineTest, SelectMessagesMergesConsecutiveIdenticalOnes)
 {
     const auto out = px4_select_message_events(
-        {msg(1, 4, "a"), msg(2, 4, "a"), msg(3, 4, "a"), msg(4, 4, "b"), msg(5, 4, "a")});
+        {msg(1, 3, "a"), msg(2, 3, "a"), msg(3, 3, "a"), msg(4, 3, "b"), msg(5, 3, "a")});
     ASSERT_EQ(out.size(), 3u);
     EXPECT_EQ(out[0].text, "a (x3)");
     EXPECT_DOUBLE_EQ(out[0].t, 1.0);
@@ -423,19 +423,37 @@ TEST(Px4TimelineTest, SelectMessagesMergesConsecutiveIdenticalOnes)
     EXPECT_EQ(out[2].text, "a");
 }
 
+// A warning that comes again and again with other numbers is one line on the plots; every
+// error is shown.
+TEST(Px4TimelineTest, AWarningThatOnlyChangesItsNumbersIsMarkedOnce)
+{
+    const auto out = px4_select_message_events({msg(1, 4, "arming denied: 3.5 V"),
+                                                msg(2, 4, "GPS lost"),
+                                                msg(3, 4, "arming denied: 12.25 V"),
+                                                msg(4, 3, "motor 1 failed"),
+                                                msg(5, 4, "arming denied: 7.0 V"),
+                                                msg(6, 3, "motor 2 failed")});
+    ASSERT_EQ(out.size(), 4u);
+    EXPECT_EQ(out[0].text, "arming denied: 3.5 V (x3)");
+    EXPECT_DOUBLE_EQ(out[0].t, 1.0);
+    EXPECT_EQ(out[1].text, "GPS lost");
+    EXPECT_EQ(out[2].text, "motor 1 failed");
+    EXPECT_EQ(out[3].text, "motor 2 failed");
+}
+
 TEST(Px4TimelineTest, SelectMessagesCapsBySeverityThenTime)
 {
     std::vector<Px4Event> in;
     for (int i = 0; i < 10; ++i)
-        in.push_back(msg(i, 4, "warn " + std::to_string(i)));
+        in.push_back(msg(i, 4, std::string("warn ") + static_cast<char>('a' + i)));
     in.push_back(msg(20, 3, "err late"));
     in.push_back(msg(21, 2, "crit later"));
 
     const auto out = px4_select_message_events(in, 4);
     ASSERT_EQ(out.size(), 4u);
     // The two severe ones plus the two earliest warnings, ordered by time.
-    EXPECT_EQ(out[0].text, "warn 0");
-    EXPECT_EQ(out[1].text, "warn 1");
+    EXPECT_EQ(out[0].text, "warn a");
+    EXPECT_EQ(out[1].text, "warn b");
     EXPECT_EQ(out[2].text, "err late");
     EXPECT_EQ(out[3].text, "crit later");
 }
@@ -446,7 +464,10 @@ TEST(Px4TimelineTest, ManyLoggedWarningsStayUnderTheCap)
     define_topics(log);
     log.status(1000000, 2, 2, false);
     for (int i = 0; i < 150; ++i)
-        log.message('4', 1100000 + static_cast<uint64_t>(i) * 1000, "warn " + std::to_string(i));
+        log.message('4',
+                    1100000 + static_cast<uint64_t>(i) * 1000,
+                    std::string("warn ") + static_cast<char>('a' + i / 26)
+                        + static_cast<char>('a' + i % 26));
     log.status(3000000, 2, 2, false);
 
     ULogReader  reader;

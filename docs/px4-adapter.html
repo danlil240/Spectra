@@ -115,8 +115,8 @@ sudo apt update &amp;&amp; sudo apt install spectra-px4
 spectra-px4 flight.ulg</code></pre>
           <p>Everything in the Spectra app is there, with the same menus and keys.
             <em>File &gt; Open...</em> (<code>Ctrl+O</code>) opens a <code>.ulg</code> log, as
-            dropping it on the window does. The last log, its plots and the link come back the next
-            time you start <code>spectra-px4</code>; <em>Help &gt; Keyboard Shortcuts and Mouse
+            dropping it on the window does. The last log, all its tabs of plots and the link come
+            back the next time you start <code>spectra-px4</code>; <em>Help &gt; Keyboard Shortcuts and Mouse
             Gestures</em> (<code>F1</code>) lists every key.</p>
           <p><strong>macOS (Apple Silicon, experimental)</strong>: install the Vulkan
             runtime, unpack <code>spectra-px4-X.Y.Z-Darwin.tar.gz</code> and run it from a terminal.
@@ -213,6 +213,12 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
           send it, the panel lists <code>ATTITUDE@1:1</code> and
           <code>ATTITUDE@2:1</code> (system and component id). A plot or preset that
           uses the plain name stays with the first vehicle.</p>
+          <h3>Several batteries, sensors and named values</h3>
+          <p>A message that numbers its batteries, sensors or outputs has a channel for
+          each when the vehicle sends more than one: <code>BATTERY_STATUS/0</code>,
+          <code>BATTERY_STATUS/1</code>. Named values are always listed with their name,
+          for example <code>NAMED_VALUE_FLOAT/alpha</code>. A value that the vehicle does
+          not know shows as <em>n/a</em>, and as a gap in a plot.</p>
           <h3>What Spectra sends</h3>
           <p>Nothing by itself. Two messages are available:
           <code>MAV_CMD_SET_MESSAGE_INTERVAL</code>, sent when you press
@@ -252,7 +258,8 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
               <code>temperature</code>, <code>local_position.vx</code>), and each
               topic shows its number of messages and its rate. The Messages tab lists
               the logged messages by severity and text; click one to centre the
-              plots on it. <em>Time</em> sets what time 0 is, and <em>Compare</em> draws
+              plots on it, double-click it to zoom to it. A double-click on a field
+              adds it to the plot you clicked last. <em>Time</em> sets what time 0 is, and <em>Compare</em> draws
               another open log against this one.</p>
             </article>
             <article class="card">
@@ -260,7 +267,8 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
               <p>Choose the MAVLink link, connect and disconnect, see the link
               state, packet loss and the rate of every message, and ask a
               vehicle for another rate of one message. <em>Pause</em> holds the plots
-              still while the samples keep being recorded.</p>
+              still while the samples keep being recorded. A double-click plots a
+              field, and undo takes it away again.</p>
             </article>
             <article class="card">
               <h3>Presets</h3>
@@ -279,7 +287,9 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
             <article class="card">
               <h3>Standard Spectra UI</h3>
               <p>Docking, command palette, undo / redo, timeline, recording,
-              themes, and workspace save / load: it is the Spectra app.</p>
+              themes, and workspace save / load: it is the Spectra app. With a log on
+              screen the Timeline (<code>T</code>) runs over the flight, shows its modes
+              and events, and moves a line through the plots.</p>
             </article>
           </div>
         </div>

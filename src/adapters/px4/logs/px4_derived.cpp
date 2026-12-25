@@ -207,6 +207,37 @@ std::vector<double> resample_linear(SignalView src, std::span<const double> dst_
     return out;
 }
 
+std::vector<double> resample_angle(SignalView src, std::span<const double> dst_t, double full_turn)
+{
+    const size_t n = signal_size(src);
+    if (std::equal(src.t.begin(),
+                   src.t.begin() + static_cast<std::ptrdiff_t>(n),
+                   dst_t.begin(),
+                   dst_t.end()))
+        return {src.v.begin(), src.v.begin() + static_cast<std::ptrdiff_t>(n)};
+    // Unwrapped, so that the line between two samples takes the shorter way round.
+    std::vector<double> turned(src.v.begin(), src.v.begin() + static_cast<std::ptrdiff_t>(n));
+    double              last = kNaN;
+    for (double& v : turned)
+    {
+        if (!std::isfinite(v))
+            continue;
+        if (std::isfinite(last))
+            v = last + std::remainder(v - last, full_turn);
+        last = v;
+    }
+    std::vector<double> out = resample_linear({src.t.first(n), turned}, dst_t);
+    // Back to the turn the samples are in: (-180, 180] or [0, 360).
+    const bool negative = std::any_of(src.v.begin(), src.v.end(), [](double v) { return v < 0.0; });
+    for (double& v : out)
+    {
+        v = std::remainder(v, full_turn);
+        if (!negative && v < 0.0)
+            v += full_turn;
+    }
+    return out;
+}
+
 std::vector<std::vector<double>> align_to_first(std::span<const SignalView> operands)
 {
     std::vector<std::vector<double>> cols;
@@ -474,6 +505,40 @@ std::vector<std::string> available_derived_signals(std::string_view     topic,
 namespace
 {
 
+// A tailsitter flies as a plane with its nose where the top of the multicopter is.  PX4 logs the
+// attitude of the multicopter all the time, but the setpoint of the plane while it flies as one:
+// turn the attitude to match, as Flight Review does.
+void turn_tailsitter(const FieldReader&         read,
+                     const std::vector<double>& t,
+                     std::vector<double> (&wxyz)[4])
+{
+    constexpr double    kFixedWing = 2.0;   // vehicle_status.vehicle_type
+    std::vector<double> times;
+    std::vector<double> values;
+    if (!read("vehicle_status", 0, "is_vtol_tailsitter", times, values)
+        || std::none_of(values.begin(), values.end(), [](double v) { return v == 1.0; })
+        || !read("vehicle_status", 0, "vehicle_type", times, values))
+        return;
+    size_t n = t.size();
+    for (const auto& c : wxyz)
+        n = std::min(n, c.size());
+    const std::vector<double> type = resample_hold({times, values}, {t.data(), n});
+    const double              h    = std::sqrt(0.5);   // 90 degrees about the pitch axis
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (type[i] != kFixedWing)
+            continue;
+        const double w = wxyz[0][i];
+        const double x = wxyz[1][i];
+        const double y = wxyz[2][i];
+        const double z = wxyz[3][i];
+        wxyz[0][i]     = h * (w - y);
+        wxyz[1][i]     = h * (x - z);
+        wxyz[2][i]     = h * (y + w);
+        wxyz[3][i]     = h * (z + x);
+    }
+}
+
 // The angles of the quaternion array `path`; null when it cannot be read.
 const EulerCache::Angles* euler_angles(const std::string& topic,
                                        uint8_t            multi_id,
@@ -491,8 +556,11 @@ const EulerCache::Angles* euler_angles(const std::string& topic,
     {
         if (!read(topic, multi_id, indexed(path, k), times[k], values[k]) || times[k].empty())
             return nullptr;
-        views.push_back({times[k], values[k]});
     }
+    if (topic == "vehicle_attitude")
+        turn_tailsitter(read, times[0], values);
+    for (int k = 0; k < 4; ++k)
+        views.push_back({times[k], values[k]});
     EulerCache::Angles& a = cache.angles[key];
     euler_from_quaternion_series(views, a.t, a.rpy[0], a.rpy[1], a.rpy[2]);
     return &a;
@@ -771,7 +839,8 @@ bool evaluate_formula(const ParsedFormula&                              formula,
                       const std::function<uint8_t(const std::string&)>& best_instance,
                       std::vector<double>&                              t,
                       std::vector<double>&                              v,
-                      std::string&                                      error)
+                      std::string&                                      error,
+                      const FieldIsState&                               is_state)
 {
     t.clear();
     v.clear();
@@ -798,11 +867,22 @@ bool evaluate_formula(const ParsedFormula&                              formula,
         }
     }
 
-    std::vector<SignalView> views;
-    views.reserve(count);
-    for (size_t k = 0; k < count; ++k)
-        views.push_back({times[k], values[k]});
-    const auto cols = align_to_first(views);
+    // Every operand at the times of the first one.
+    std::vector<std::vector<double>> cols;
+    cols.reserve(count);
+    cols.push_back(values[0]);
+    for (size_t k = 1; k < count; ++k)
+    {
+        const FormulaOperand& op = formula.operands[k];
+        const SignalView      src{times[k], values[k]};
+        const double          full_turn = angle_full_turn(op.topic, op.path);
+        if (is_state && is_state(op.topic, op.path))
+            cols.push_back(resample_hold(src, times[0]));
+        else if (full_turn > 0.0)
+            cols.push_back(resample_angle(src, times[0], full_turn));
+        else
+            cols.push_back(resample_linear(src, times[0]));
+    }
 
     ExpressionEngine engine;
     CompileOptions   options;

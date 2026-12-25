@@ -805,6 +805,10 @@ table AxesEntry
     twin_of: int = -1;                   // index of the host axes (twinx), -1 = none
     annotations: [AnnotationState];      // 2D only, in draw order
     id: ulong;                           // node ID, see above
+    // Index of an earlier entry this one shares its axis with (Axes::sharex()
+    // / sharey()), -1 = none.  FigureState.share_x / share_y are the mode only.
+    share_x: int = -1;
+    share_y: int = -1;
 }
 
 table SeriesEntry

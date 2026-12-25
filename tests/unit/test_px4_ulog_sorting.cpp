@@ -445,7 +445,7 @@ TEST_F(Px4UlogSortingTest, MessagesWrapInANarrowPanel)
     for (int i = 0; i < 40; ++i)
         lengthy += "Preflight ";   // 400 characters of 7 pixels
     ULogBuilder builder;
-    builder.add_log_message('3', 1'000'000, lengthy);
+    builder.add_log_message('3', 1'000'000, "[commander] " + lengthy);
     builder.add_log_message('6', 2'000'000, "Armed");
     builder.write_to_file(path);
     spectra::logs::ULogLogReader log;
@@ -454,7 +454,13 @@ TEST_F(Px4UlogSortingTest, MessagesWrapInANarrowPanel)
 
     ULogFilePanel       panel(log.ulog(), fields);
     std::vector<double> seeks;
-    panel.set_seek_callback([&](double t) { seeks.push_back(t); });
+    bool                zoomed = false;
+    panel.set_seek_callback(
+        [&](double t, bool zoom)
+        {
+            seeks.push_back(t);
+            zoomed = zoomed || zoom;
+        });
     PanelDriver  ui(panel, 340.0f);
     const ImVec2 tab = ui.tab_center("Messages");
     ASSERT_LT(tab.x, 340.0f) << "every tab is in view";
@@ -465,12 +471,19 @@ TEST_F(Px4UlogSortingTest, MessagesWrapInANarrowPanel)
         if (w->Active && std::strstr(w->Name, "LogList"))
             list = w;
     ASSERT_NE(list, nullptr);
-    // 280 pixels hold 4 of the words: ten lines and the one of the time.
+    // 280 pixels hold 4 of the words: ten lines and the one of the time, where
+    // the module stands too.
     const float line = ImGui::GetTextLineHeight();
     const float x    = list->Pos.x + 100.0f;
     const float y    = list->DC.CursorStartPos.y;
     ui.click(ImVec2(x, y + line * 9.5f));
     EXPECT_EQ(seeks, (std::vector<double>{1.0}));
+    EXPECT_FALSE(zoomed);
+    ui.click(ImVec2(x, y + line * 9.5f));   // soon after the first: a double-click
+    EXPECT_TRUE(zoomed);
+    std::string text;
+    ui.frame(ImVec2(-1.0f, -1.0f), false, &text);
+    EXPECT_NE(text.find("[commander]"), std::string::npos) << text;
     EXPECT_GT(list->ContentSize.y, line * 12.0f);
     EXPECT_LE(list->ContentSize.x, list->Size.x);
     fs::remove(path);

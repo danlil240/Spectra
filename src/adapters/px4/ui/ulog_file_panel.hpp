@@ -83,8 +83,9 @@ class ULogFilePanel
     const std::string& load_error() const { return load_error_; }
 
     // Called with the log time (seconds) of a clicked Messages row that has a
-    // timestamp; the shell centres its plots on it.
-    using SeekCallback = std::function<void(double)>;
+    // timestamp; the shell brings it into view on its plots, and with `zoom` (a
+    // double-click) shows the seconds around it.
+    using SeekCallback = std::function<void(double t, bool zoom)>;
     void set_seek_callback(SeekCallback cb) { seek_cb_ = std::move(cb); }
     // Seconds subtracted from the times in the Messages tab (the plots' time
     // origin).  The seek callback still receives the logged boot time.
@@ -260,7 +261,6 @@ class ULogFilePanel
     std::string             airframe_text_;
     std::string             utc_start_text_;
     char                    param_text_buf_[96]{};
-    char                    param_export_path_[512]{};
     std::string             param_export_status_;
     std::string             param_export_dir_;
     // Set by the save dialog, which may outlive this panel.

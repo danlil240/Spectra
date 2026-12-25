@@ -12,6 +12,7 @@
 //   vehicle_attitude_setpoint.roll_deg / pitch_deg / yaw_deg from q_d[0..3]
 //   vehicle_attitude.roll_error_deg / pitch_error_deg / yaw_error_deg
 //                                  setpoint minus estimate, on the estimate's times
+//       (of a tailsitter that flies as a plane: q turned by 90 degrees of pitch)
 //   vehicle_local_position.speed_h / speed_3d                from vx, vy, vz
 //   vehicle_local_position.x_error / y_error / z_error       setpoint minus estimate
 //   vehicle_thrust_setpoint.thrust_norm                      from xyz[0..2]
@@ -72,8 +73,11 @@ struct SignalView
 //    last sample.
 //  - resample_linear: linear interpolation; NaN outside [first, last] (no
 //    extrapolation).
+//  - resample_angle: resample_linear() the shorter way round, for an angle
+//    that wraps at `full_turn`.
 std::vector<double> resample_hold(SignalView src, std::span<const double> dst_t);
 std::vector<double> resample_linear(SignalView src, std::span<const double> dst_t);
+std::vector<double> resample_angle(SignalView src, std::span<const double> dst_t, double full_turn);
 
 // Sample count of a view (the shorter of times and values).
 size_t signal_size(SignalView s);
@@ -234,8 +238,12 @@ bool parse_formula(const std::string& text, ParsedFormula& out, std::string& err
 // whole text when two operands have the same path or the formula does not parse.
 std::string formula_short_label(const std::string& text);
 
+// True for a field that holds a state, a flag or a counter (any whole-number type).
+using FieldIsState = std::function<bool(const std::string& topic, const std::string& path)>;
+
 // Evaluates a parsed formula.  Operands are linearly resampled onto the first
-// operand's times; samples where an operand is missing or the result is not
+// operand's times, an angle the shorter way round; one that `is_state` keeps the
+// value logged last.  Samples where an operand is missing or the result is not
 // finite leave a break.  `t` inside a formula is the time since the first sample
 // in seconds.  `best_instance` picks the instance of an operand that named
 // none (empty: instance 0).  Samples without a result break the line.
@@ -244,6 +252,7 @@ bool evaluate_formula(const ParsedFormula&                              formula,
                       const std::function<uint8_t(const std::string&)>& best_instance,
                       std::vector<double>&                              t,
                       std::vector<double>&                              v,
-                      std::string&                                      error);
+                      std::string&                                      error,
+                      const FieldIsState&                               is_state = {});
 
 }   // namespace spectra::px4

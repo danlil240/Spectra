@@ -32,6 +32,7 @@
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/logs/log_browser_panel.hpp"
+#include "ui/overlay/canvas_overlay_layer.hpp"
 #include "ui/theme/theme.hpp"
 #include "core/data_binding.hpp"
 #include "ulog_builder.hpp"
@@ -349,29 +350,61 @@ TEST(Px4LogPlayhead, TheTimelineRunsOverTheLog)
     const auto                      text = [](double t) { return std::to_string(std::lround(t)); };
     const spectra::px4::Px4TimeSpan span{100.0, 246.0};
 
-    auto shown = playhead.update(timeline, 1, span, text);
+    auto shown = playhead.update(timeline, 1, span, 90.0, text);
     ASSERT_TRUE(shown);
     EXPECT_FLOAT_EQ(timeline.duration(), 146.0f);
     EXPECT_FLOAT_EQ(timeline.view_end(), 146.0f);
     EXPECT_DOUBLE_EQ(shown->t, 100.0);
     EXPECT_FALSE(shown->moved);
-    EXPECT_EQ(timeline.time_text(46.0f), "146");
+    EXPECT_EQ(timeline.time_text(46.0f), "56");   // the plots start at 90 s
+    EXPECT_TRUE(timeline.recorded());
+    timeline.set_playback_speed(20.0f);
 
     timeline.scrub_to(50.0f);
-    shown = playhead.update(timeline, 1, span, text);
+    shown = playhead.update(timeline, 1, span, 90.0, text);
     ASSERT_TRUE(shown);
-    EXPECT_NEAR(shown->t, 150.0, 0.02);
+    EXPECT_NEAR(shown->t, 150.0, 1e-4);
     EXPECT_TRUE(shown->moved);
-    shown = playhead.update(timeline, 1, span, text);
+    shown = playhead.update(timeline, 1, span, 90.0, text);
     EXPECT_FALSE(shown->moved);
 
     // Another log starts at its own beginning; without one the timeline is as before.
-    shown = playhead.update(timeline, 2, spectra::px4::Px4TimeSpan{5.0, 25.0}, text);
+    shown = playhead.update(timeline, 2, spectra::px4::Px4TimeSpan{5.0, 25.0}, 0.0, text);
     ASSERT_TRUE(shown);
     EXPECT_DOUBLE_EQ(shown->t, 5.0);
-    EXPECT_FALSE(playhead.update(timeline, 2, std::nullopt, text));
+    EXPECT_FALSE(playhead.update(timeline, 2, std::nullopt, 0.0, text));
     EXPECT_FLOAT_EQ(timeline.duration(), 10.0f);
     EXPECT_EQ(timeline.time_text(1.0f), "1.00s");
+    EXPECT_FALSE(timeline.recorded());
+    EXPECT_FLOAT_EQ(timeline.playback_speed(), 1.0f);
+}
+
+// The Timeline shows the same flight modes and events as the plots, in the same colours.
+TEST_F(Px4LogFileViewTest, TheTimelineHasTheMarksOfThePlots)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    EXPECT_TRUE(spectra::px4::timeline_marks(view_->log(), fig).empty());
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+    panel_.update_figure(fig);
+
+    const auto& timeline = view_->log().timeline();
+    const auto  span     = spectra::px4::px4_log_time_span(view_->log().fields().reader());
+    ASSERT_TRUE(span);
+    auto marks = spectra::px4::timeline_marks(view_->log(), fig);
+    ASSERT_EQ(marks.size(),
+              timeline.spans.size() + timeline.dropouts.size() + timeline.events.size());
+    EXPECT_EQ(marks[1].name, timeline.spans[1].name);
+    EXPECT_NEAR(marks[1].t0, timeline.spans[1].t0 - span->first_s, 1e-3);
+    EXPECT_NEAR(marks[1].t1, timeline.spans[1].t1 - span->first_s, 1e-3);
+    EXPECT_NEAR(marks.back().t0, timeline.events.back().t - span->first_s, 1e-3);
+    EXPECT_EQ(marks.back().t0, marks.back().t1);
+    EXPECT_EQ(marks.back().name, timeline.events.back().text);
+
+    view_->log().set_show_events(false);
+    panel_.update_figure(fig);
+    marks = spectra::px4::timeline_marks(view_->log(), fig);
+    EXPECT_EQ(marks.size(), timeline.spans.size());
 }
 
 TEST_F(Px4LogFileViewTest, ThePlotsFollowThePlayheadOutOfView)
@@ -577,6 +610,12 @@ TEST_F(Px4LogFileViewTest, SeekShowsAndMarksTheTime)
     EXPECT_DOUBLE_EQ(ax.x_limits().min, 1.0);
     panel_.update_figure(fig);
     EXPECT_EQ(event_line_count(ax), events + 1);
+    // A double-click shows the seconds around it.
+    ASSERT_TRUE(view_->center_on(fig, 3.0, 0.5));
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 2.5);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 3.5);
+    ASSERT_TRUE(view_->center_on(fig, 1.8));
+    ax.xlim(1.0, 2.0);
     ASSERT_TRUE(view_->center_on(fig, 4.0));   // not past the end of the log
     EXPECT_DOUBLE_EQ(ax.x_limits().min, 3.0);
     EXPECT_DOUBLE_EQ(ax.x_limits().max, 4.0);
@@ -653,6 +692,175 @@ TEST_F(Px4LogFileViewTest, OpensWideAndTallEnoughForTheULogTabs)
     EXPECT_LE(w->Pos.y + w->Size.y, io.DisplaySize.y);
     ImGui::DestroyContext();
     spectra::ui::ThemeManager::set_current(nullptr);
+}
+
+namespace
+{
+// An ImGui context without a window, for as long as it lives.
+struct Headless
+{
+    Headless(float w, float h)
+    {
+        spectra::ui::ThemeManager::set_current(&theme);
+        ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.DisplaySize = ImVec2(w, h);
+        io.DeltaTime   = 1.0f / 60.0f;
+        io.IniFilename = nullptr;
+        io.Fonts->AddFontDefault();
+        unsigned char* px = nullptr;
+        int            tw = 0, th = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+    }
+    ~Headless()
+    {
+        ImGui::DestroyContext();
+        spectra::ui::ThemeManager::set_current(nullptr);
+    }
+    spectra::ui::ThemeManager theme;
+};
+
+// Frames of `figure` shown `width` wide.
+void show_figure(LogBrowserPanel& panel, Figure& figure, float width)
+{
+    for (int frame = 0; frame < 5; ++frame)
+    {
+        ImGui::NewFrame();
+        spectra::ui::set_figure_area(&figure, {0.0f, 0.0f, width, 700.0f});
+        panel.update_figure(figure);
+        ImGui::EndFrame();
+    }
+}
+
+// Child windows of this frame with this name, whatever they are in.
+std::vector<const ImGuiWindow*> windows_named(const std::string& name)
+{
+    std::vector<const ImGuiWindow*> out;
+    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+    {
+        const std::string full(w->Name);
+        const size_t      own = full.rfind('/');
+        if (w->Active && own != std::string::npos && full.compare(own + 1, name.size(), name) == 0)
+            out.push_back(w);
+    }
+    return out;
+}
+}   // namespace
+
+// Beside two columns of plots the legends take half of a narrow canvas.
+TEST_F(Px4LogFileViewTest, APresetHasOneColumnOnANarrowCanvas)
+{
+    const Headless  imgui(1600.0f, 900.0f);
+    Px4LogFileView* view = find_px4_file_view(panel_, id_);
+    ASSERT_NE(view, nullptr);
+    std::vector<spectra::px4::SubplotGroup> groups;
+    for (const char* title : {"A", "B", "C", "D"})
+    {
+        spectra::px4::SubplotGroup g;
+        g.title = title;
+        spectra::px4::AutoPlotField f;
+        f.topic = "battery_status";
+        f.field = "voltage_v";
+        g.fields.push_back(f);
+        groups.push_back(g);
+    }
+    ASSERT_TRUE(view->draw_layout("Narrow", groups)) << panel_.status();
+    Figure& narrow = *figures_.back();
+    ASSERT_EQ(narrow.grid_cols(), 2);
+    show_figure(panel_, narrow, 890.0f);
+    EXPECT_EQ(narrow.grid_cols(), 1);
+    EXPECT_EQ(narrow.grid_rows(), 4);
+    // Only once: the grid is the user's from then on.
+    narrow.set_grid(2, 2);
+    show_figure(panel_, narrow, 890.0f);
+    EXPECT_EQ(narrow.grid_cols(), 2);
+
+    ASSERT_TRUE(view->draw_layout("Wide", groups)) << panel_.status();
+    Figure& wide = *figures_.back();
+    ASSERT_NE(&wide, &narrow);
+    show_figure(panel_, wide, 1400.0f);
+    EXPECT_EQ(wide.grid_cols(), 2);
+}
+
+// Of two logs the one of the figure on screen is unfolded, and has the height of the panel.
+TEST_F(Px4LogFileViewTest, ThePanelShowsTheLogOfTheFigureOnScreen)
+{
+    const std::string other_path = write_flight_ulog("front_log");
+    ASSERT_TRUE(panel_.open_file(other_path)) << panel_.status();
+    const uint32_t  other_id = panel_.files().back().id;
+    Px4LogFileView* first    = find_px4_file_view(panel_, id_);
+    Px4LogFileView* second   = find_px4_file_view(panel_, other_id);
+    ASSERT_TRUE(first && second);
+    Figure a, b;
+    ASSERT_NE(first->plot_field("battery_status", "voltage_v", 0, &a.subplot(1, 1, 1)), nullptr);
+    ASSERT_NE(second->plot_field("battery_status", "voltage_v", 0, &b.subplot(1, 1, 1)), nullptr);
+    EXPECT_TRUE(first->shows(a) && second->shows(b));
+    EXPECT_FALSE(first->shows(b) || second->shows(a));
+
+    const Headless imgui(1000.0f, 900.0f);
+    panel_.set_visible(true);
+    // The panel of a log is drawn below the header of its section; which one it is shows from
+    // where it is.
+    const auto unfolded_at = [&](Figure* figure) -> float
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            ImGui::NewFrame();
+            panel_.draw(figure);
+            ImGui::Render();
+        }
+        const auto shown = windows_named("##ulog_panel");
+        EXPECT_EQ(shown.size(), 1u);
+        if (shown.empty())
+            return 0.0f;
+        EXPECT_GT(shown.front()->Size.y, 200.0f);
+        const auto tree = windows_named("##log_tree");
+        EXPECT_FALSE(tree.empty());
+        if (!tree.empty())
+        {
+            EXPECT_LE(tree.front()->ScrollMax.y, 0.0f) << "a scroll bar around the log";
+        }
+        return shown.front()->Pos.y;
+    };
+    const float opened_last = unfolded_at(&a);
+    const float of_a        = unfolded_at(&b);   // still the second one: it shows `b`
+    EXPECT_FLOAT_EQ(opened_last, of_a);
+    EXPECT_LT(unfolded_at(&a), opened_last);
+    EXPECT_FLOAT_EQ(unfolded_at(&b), opened_last);
+
+    // A log that is only compared with is not the one of the figure.
+    ASSERT_TRUE(first->set_comparison(other_id, &a));
+    EXPECT_TRUE(first->shows(a));
+    EXPECT_FALSE(second->shows(a));
+    std::error_code ec;
+    std::filesystem::remove(other_path, ec);
+}
+
+// On a small window the buttons take one row and all tabs are there.
+TEST_F(Px4LogFileViewTest, ANarrowPanelKeepsRoomForItsTables)
+{
+    const Headless imgui(1280.0f, 720.0f);
+    panel_.set_visible(true);
+    panel_.set_status({}, false);
+    ImGui::GetStyle().FramePadding = ImVec2(12.0f, 10.0f);   // as Spectra has it
+    Figure fig;
+    for (int i = 0; i < 4; ++i)
+    {
+        ImGui::NewFrame();
+        ImGui::SetWindowSize("Log Browser", ImVec2(300.0f, 560.0f));
+        panel_.draw(&fig);
+        ImGui::Render();
+    }
+    const auto shown = windows_named("##ulog_panel");
+    ASSERT_EQ(shown.size(), 1u);
+    EXPECT_LE(shown.front()->Size.x, 300.0f);
+    EXPECT_GT(shown.front()->Size.y, 380.0f);
+    auto& bars = ImGui::GetCurrentContext()->TabBars;
+    ASSERT_EQ(bars.GetAliveCount(), 1);
+    const ImGuiTabBar* bar = bars.TryGetMapData(0);
+    ASSERT_NE(bar, nullptr);
+    EXPECT_EQ(bar->Tabs.Size, 5);
+    EXPECT_LE(bar->WidthAllTabsIdeal, bar->BarRect.GetWidth() + 0.5f);
 }
 
 TEST_F(Px4LogFileViewTest, OnlyULogsGetTheViewAndRemovingTheFactoryDropsIt)
@@ -1092,6 +1300,52 @@ TEST_F(Px4LogFileViewTest, AFormulaThatCannotBeReadSaysWhy)
     EXPECT_TRUE(figure.axes().empty());   // nothing was added for it
 }
 
+// A second log that is chosen while a trajectory is on screen joins it, and leaves with the
+// comparison.
+TEST(Px4LogFileView, ATrajectoryThatIsThereShowsTheComparedLog)
+{
+    const auto write = [](const char* name, float north)
+    {
+        ULogBuilder builder;
+        builder.add_format("vehicle_local_position:uint64_t timestamp;float x;float y");
+        builder.add_subscription(0, 1, "vehicle_local_position");
+        for (uint64_t i = 1; i <= 5; ++i)
+        {
+            const float p[2] = {north, static_cast<float>(i)};
+            builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(p), sizeof(p));
+        }
+        return builder.write_to_file(temp_path(name));
+    };
+    const std::string first  = write("way_a.ulg", 1.0f);
+    const std::string second = write("way_b.ulg", 7.0f);
+    LogBrowserPanel   panel;
+    panel.add_file_view(spectra::px4::make_ulog_file_view_factory());
+    ASSERT_TRUE(panel.open_file(first) && panel.open_file(second)) << panel.status();
+    Px4LogFileView* view = find_px4_file_view(panel, panel.files().front().id);
+    ASSERT_NE(view, nullptr);
+
+    Figure figure{spectra::FigureConfig{}};
+    ASSERT_TRUE(view->add_trajectory(&figure)) << panel.status();
+    Axes& ax = *figure.axes_mut().front();
+    ASSERT_EQ(fields_of(ax).size(), 1u);
+    const std::string own = fields_of(ax)[0]->label();
+
+    ASSERT_TRUE(view->set_comparison(panel.files().back().id, &figure));
+    auto lines = fields_of(ax);
+    ASSERT_EQ(lines.size(), 2u);
+    EXPECT_EQ(lines[0]->label(), own);
+    EXPECT_EQ(lines[1]->label(), "B: " + own);
+    EXPECT_FLOAT_EQ(lines[1]->y_data()[0] + static_cast<float>(lines[1]->y_offset()), 7.0f);
+
+    ASSERT_TRUE(view->set_comparison(0, &figure));
+    lines = fields_of(ax);
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_EQ(lines[0]->label(), own);
+    std::error_code ec;
+    std::filesystem::remove(first, ec);
+    std::filesystem::remove(second, ec);
+}
+
 TEST(Px4LogFileView, TheTrajectoryIsPlottedOncePerFigure)
 {
     ULogBuilder builder;
@@ -1118,6 +1372,16 @@ TEST(Px4LogFileView, TheTrajectoryIsPlottedOncePerFigure)
     EXPECT_NEAR(first_x(*fields_of(ax).front()), 10.0, 1e-6);   // east
     ASSERT_TRUE(view->add_trajectory(&figure));
     EXPECT_EQ(figure.axes().size(), 1u);
+
+    // Nor is the time of day of the plot above it.
+    Figure plots{spectra::FigureConfig{}};
+    Axes&  over_time = plots.subplot(1, 1, 1);
+    ASSERT_NE(view->plot_field("vehicle_local_position", "x", 0, &over_time), nullptr);
+    over_time.xaxis_datetime(true);
+    over_time.xaxis_time_origin(1.7e9);
+    ASSERT_TRUE(view->add_trajectory(&plots));
+    ASSERT_EQ(plots.axes().size(), 2u);
+    EXPECT_FALSE(plots.axes()[1]->xaxis_datetime());
 
     // A time origin is nothing to a map.
     ASSERT_TRUE(view->set_time_origin(spectra::px4::TimeOrigin::LogStart));

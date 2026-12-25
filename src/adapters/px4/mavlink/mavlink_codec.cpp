@@ -3,7 +3,9 @@
 #include "mavlink_dialect.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace spectra::px4
 {
@@ -197,10 +199,24 @@ size_t decode_mavlink_frame(const uint8_t*      data,
             out.texts.push_back({f.name, std::string(reinterpret_cast<const char*>(p), n)});
             continue;
         }
-        const size_t size  = mav_type_size(f.type);
-        const size_t count = f.array_len == 0 ? 1 : f.array_len;
+        const size_t size   = mav_type_size(f.type);
+        const size_t count  = f.array_len == 0 ? 1 : f.array_len;
+        const auto   raw    = [&](size_t i) { return read_value(p + i * size, f.type); };
+        const auto   marked = [&](size_t i) { return raw(i) == f.no_value; };
+        bool         none   = false;   // of the elements holds
+        if (f.mark == MavNoValue::NanFirst)
+            none = std::isnan(raw(0));
+        else if (f.mark == MavNoValue::AllMarked)
+            for (size_t i = 0; i < count && (none = marked(i)); ++i)
+            {
+            }
         for (size_t i = 0; i < count; ++i)
-            out.fields.push_back({names[next++], read_value(p + i * size, f.type) * f.scale});
+        {
+            const bool no_value = none || (f.mark == MavNoValue::Marked && marked(i));
+            out.fields.push_back(
+                {names[next++],
+                 no_value ? std::numeric_limits<double>::quiet_NaN() : raw(i) * f.scale});
+        }
     }
 
     st = MavlinkFrameStatus::Ok;

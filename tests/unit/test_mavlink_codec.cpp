@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <set>
 #include <string>
 #include <string_view>
@@ -157,6 +159,17 @@ TEST(MavlinkTable, ValueNamesAndUnits)
     EXPECT_EQ(mav_value_unit(battery, "current_battery"), "A");
     EXPECT_EQ(mav_value_unit(battery, "type"), "");
     EXPECT_EQ(mav_value_unit(battery, "no_such"), "");
+
+    // Loads and losses come in tenths and hundredths of a percent.
+    const MavMessageDef& status = *find_mav_message("SYS_STATUS");
+    EXPECT_EQ(mav_value_unit(status, "load"), "%");
+    EXPECT_EQ(mav_value_unit(status, "drop_rate_comm"), "%");
+    for (const MavMessageDef& def : mav_messages())
+        for (const MavFieldDef& f : mav_fields(def))
+        {
+            const std::string_view unit = f.unit;
+            EXPECT_FALSE(unit.size() == 2 && unit[1] == '%') << def.name << "." << f.name;
+        }
 }
 
 // Two values of the same name would share a plot.
@@ -190,7 +203,16 @@ TEST(MavlinkVectors, DecodeToThePackedValues)
         EXPECT_EQ(m.seq, v.seq);
 
         for (const auto& [name, expected] : v.values)
-            EXPECT_NEAR(value(m, name), expected, std::abs(expected) * 1e-12) << name;
+        {
+            if (std::isnan(expected))
+            {
+                EXPECT_TRUE(std::isnan(value(m, name))) << name;
+            }
+            else
+            {
+                EXPECT_NEAR(value(m, name), expected, std::abs(expected) * 1e-12) << name;
+            }
+        }
         ASSERT_EQ(m.texts.size(), v.texts.size());
         for (size_t i = 0; i < v.texts.size(); ++i)
         {
@@ -267,8 +289,88 @@ TEST(MavlinkDecodeTable, HandBuiltBatteryStatus)
     EXPECT_DOUBLE_EQ(value(m, "voltages[9]"), 3.9);
     EXPECT_DOUBLE_EQ(value(m, "current_battery"), 12.34);
     EXPECT_DOUBLE_EQ(value(m, "id"), 2.0);
-    EXPECT_DOUBLE_EQ(value(m, "battery_remaining"), -1.0);
+    EXPECT_TRUE(std::isnan(value(m, "battery_remaining")));   // -1: the sender does not know
     EXPECT_DOUBLE_EQ(value(m, "voltages_ext[0]"), 3.8);
+}
+
+// A sender that has no value for a field sends a mark instead.  It is no measurement:
+// 65535 mV are not 65.5 V, and -1 cA no current.
+TEST(MavlinkDecodeTable, MarksForNoValueAreNotValues)
+{
+    const auto put16 = [](std::vector<uint8_t>& p, size_t at, int v)
+    {
+        p[at]     = static_cast<uint8_t>(v & 0xFF);
+        p[at + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+    };
+    const auto decode = [](uint32_t id, uint8_t crc_extra, const std::vector<uint8_t>& p)
+    {
+        const auto       f = frame_v2(id, crc_extra, p);
+        TelemetryMessage m;
+        EXPECT_EQ(decode_mavlink_frame(f.data(), f.size(), m), f.size());
+        return m;
+    };
+
+    std::vector<uint8_t> status(31, 0);
+    put16(status, 12, 335);
+    put16(status, 14, 0xFFFF);
+    put16(status, 16, -1);
+    put16(status, 18, 125);
+    status[30]         = 0xFF;
+    TelemetryMessage m = decode(1, 124, status);
+    EXPECT_DOUBLE_EQ(value(m, "load"), 33.5);
+    EXPECT_DOUBLE_EQ(value(m, "drop_rate_comm"), 1.25);
+    EXPECT_TRUE(std::isnan(value(m, "voltage_battery")));
+    EXPECT_TRUE(std::isnan(value(m, "current_battery")));
+    EXPECT_TRUE(std::isnan(value(m, "battery_remaining")));
+
+    // Of an array, only the elements that carry the mark.
+    std::vector<uint8_t> battery(54, 0);
+    put16(battery, 8, 0x7FFF);
+    put16(battery, 10, 4200);
+    put16(battery, 12, 0xFFFF);
+    put16(battery, 30, -2);   // a small charge current, not the mark
+    m = decode(147, 154, battery);
+    EXPECT_TRUE(std::isnan(value(m, "temperature")));
+    EXPECT_DOUBLE_EQ(value(m, "voltages[0]"), 4.2);
+    EXPECT_TRUE(std::isnan(value(m, "voltages[1]")));
+    EXPECT_DOUBLE_EQ(value(m, "current_battery"), -0.02);
+
+    // ATTITUDE_QUATERNION: an offset of zeros is none; one with a zero in it is one.
+    std::vector<uint8_t> attitude(48, 0);
+    attitude[4] = 1;   // so that the frame is not one zero byte
+    m           = decode(31, 246, attitude);
+    EXPECT_TRUE(std::isnan(value(m, "repr_offset_q[0]")));
+    EXPECT_TRUE(std::isnan(value(m, "repr_offset_q[3]")));
+    EXPECT_DOUBLE_EQ(value(m, "q2"), 0.0);
+    const float one = 1.0f;
+    std::memcpy(attitude.data() + 32, &one, sizeof one);
+    m = decode(31, 246, attitude);
+    EXPECT_DOUBLE_EQ(value(m, "repr_offset_q[0]"), 1.0);
+    EXPECT_DOUBLE_EQ(value(m, "repr_offset_q[1]"), 0.0);
+}
+
+// "[NaN:]" in the definition: the first element speaks for the whole array.
+TEST(MavlinkDecodeTable, ACovarianceThatStartsWithNaNIsUnknown)
+{
+    const MavMessageDef& def = *find_mav_message("ATTITUDE_QUATERNION_COV");
+    const MavFieldDef*   cov = nullptr;
+    for (const MavFieldDef& f : mav_fields(def))
+        if (std::string_view(f.name) == "covariance")
+            cov = &f;
+    ASSERT_NE(cov, nullptr);
+    EXPECT_EQ(cov->mark, MavNoValue::NanFirst);
+
+    std::vector<uint8_t> p(def.max_len, 0);
+    const float          nan  = std::numeric_limits<float>::quiet_NaN();
+    const float          half = 0.5f;
+    std::memcpy(p.data() + cov->offset, &nan, sizeof nan);
+    std::memcpy(p.data() + cov->offset + 4, &half, sizeof half);
+    const auto       f = frame_v2(def.id, def.crc_extra, p);
+    TelemetryMessage m;
+    ASSERT_EQ(decode_mavlink_frame(f.data(), f.size(), m), f.size());
+    EXPECT_TRUE(std::isnan(value(m, "covariance[0]")));
+    EXPECT_TRUE(std::isnan(value(m, "covariance[1]")));
+    EXPECT_TRUE(std::isnan(value(m, "covariance[8]")));
 }
 
 // A newer sender's extension fields that the table does not have are ignored.

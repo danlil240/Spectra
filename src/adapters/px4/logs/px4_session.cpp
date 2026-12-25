@@ -5,7 +5,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -136,6 +138,69 @@ bool field_from_json(const json& j, AutoPlotField& out)
     return true;
 }
 
+json groups_to_json(const std::vector<SubplotGroup>& groups)
+{
+    json groups_json = json::array();
+    for (const auto& g : groups)
+    {
+        json gj;
+        gj["title"]  = g.title;
+        gj["ylabel"] = g.ylabel;
+        if (!g.ylabel_right.empty())
+            gj["ylabel_right"] = g.ylabel_right;
+        if (g.kind != SubplotKind::Time)
+            gj["kind"] = subplot_kind_name(g.kind);
+        if (!g.xlabel.empty())
+            gj["xlabel"] = g.xlabel;
+        if (g.has_range())
+            gj["range_s"] = json::array({g.range_from, g.range_to});
+        json fields = json::array();
+        for (const auto& f : g.fields)
+            fields.push_back(field_to_json(f));
+        gj["fields"] = std::move(fields);
+        groups_json.push_back(std::move(gj));
+    }
+    return groups_json;
+}
+
+std::vector<SubplotGroup> groups_from_json(const json& list)
+{
+    std::vector<SubplotGroup> out;
+    if (!list.is_array())
+        return out;
+    for (const auto& gj : list)
+    {
+        if (!gj.is_object())
+            continue;
+        SubplotGroup group;
+        group.title        = get_string(gj, "title");
+        group.ylabel       = get_string(gj, "ylabel");
+        group.ylabel_right = get_string(gj, "ylabel_right");
+        group.kind         = subplot_kind_from_name(get_string(gj, "kind"));
+        group.xlabel       = get_string(gj, "xlabel");
+        if (const auto range = gj.find("range_s"); range != gj.end() && range->is_array()
+                                                   && range->size() == 2 && (*range)[0].is_number()
+                                                   && (*range)[1].is_number())
+        {
+            group.range_from = (*range)[0].get<double>();
+            group.range_to   = (*range)[1].get<double>();
+        }
+        const auto fields_it = gj.find("fields");
+        if (fields_it != gj.end() && fields_it->is_array())
+        {
+            for (const auto& fj : *fields_it)
+            {
+                AutoPlotField f;
+                if (field_from_json(fj, f))
+                    group.fields.push_back(std::move(f));
+            }
+        }
+        if (!group.fields.empty())
+            out.push_back(std::move(group));
+    }
+    return out;
+}
+
 }   // namespace
 
 std::string Px4Session::default_path()
@@ -146,6 +211,15 @@ std::string Px4Session::default_path()
 std::string Px4Session::default_presets_dir()
 {
     return (user_config_dir() / "presets").string();
+}
+
+std::vector<Px4Session::Tab> Px4Session::tabs() const
+{
+    std::vector<Tab> out = other_tabs;
+    if (!groups.empty())
+        out.insert(out.begin() + static_cast<std::ptrdiff_t>(std::min(tab_index, out.size())),
+                   {title, groups});
+    return out;
 }
 
 std::string Px4Session::to_json_text() const
@@ -171,27 +245,17 @@ std::string Px4Session::to_json_text() const
         root["comparison_manual_offset_s"] = comparison_manual_offset_s;
     }
 
-    json groups_json = json::array();
-    for (const auto& g : groups)
+    root["groups"] = groups_to_json(groups);
+    if (!title.empty())
+        root["title"] = title;
+    if (!other_tabs.empty())
     {
-        json gj;
-        gj["title"]  = g.title;
-        gj["ylabel"] = g.ylabel;
-        if (!g.ylabel_right.empty())
-            gj["ylabel_right"] = g.ylabel_right;
-        if (g.kind != SubplotKind::Time)
-            gj["kind"] = subplot_kind_name(g.kind);
-        if (!g.xlabel.empty())
-            gj["xlabel"] = g.xlabel;
-        if (g.has_range())
-            gj["range_s"] = json::array({g.range_from, g.range_to});
-        json fields = json::array();
-        for (const auto& f : g.fields)
-            fields.push_back(field_to_json(f));
-        gj["fields"] = std::move(fields);
-        groups_json.push_back(std::move(gj));
+        json others = json::array();
+        for (const Tab& t : other_tabs)
+            others.push_back({{"title", t.title}, {"groups", groups_to_json(t.groups)}});
+        root["tab_index"]  = tab_index;
+        root["other_tabs"] = std::move(others);
     }
-    root["groups"] = std::move(groups_json);
 
     // Invalid UTF-8 (a label from a damaged log) is replaced, not thrown on.
     return root.dump(2, ' ', false, json::error_handler_t::replace) + "\n";
@@ -247,37 +311,17 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
             error = "session file is damaged: \"groups\" is not a list";
             return false;
         }
-        for (const auto& gj : *groups_it)
-        {
-            if (!gj.is_object())
-                continue;
-            SubplotGroup group;
-            group.title        = get_string(gj, "title");
-            group.ylabel       = get_string(gj, "ylabel");
-            group.ylabel_right = get_string(gj, "ylabel_right");
-            group.kind         = subplot_kind_from_name(get_string(gj, "kind"));
-            group.xlabel       = get_string(gj, "xlabel");
-            if (const auto range = gj.find("range_s");
-                range != gj.end() && range->is_array() && range->size() == 2
-                && (*range)[0].is_number() && (*range)[1].is_number())
-            {
-                group.range_from = (*range)[0].get<double>();
-                group.range_to   = (*range)[1].get<double>();
-            }
-            const auto fields_it = gj.find("fields");
-            if (fields_it != gj.end() && fields_it->is_array())
-            {
-                for (const auto& fj : *fields_it)
-                {
-                    AutoPlotField f;
-                    if (field_from_json(fj, f))
-                        group.fields.push_back(std::move(f));
-                }
-            }
-            if (!group.fields.empty())
-                s.groups.push_back(std::move(group));
-        }
+        s.groups = groups_from_json(*groups_it);
     }
+    s.title = get_string(root, "title");
+    if (const auto others = root.find("other_tabs"); others != root.end() && others->is_array())
+        for (const auto& tj : *others)
+            if (tj.is_object() && tj.contains("groups"))
+                if (auto shown = groups_from_json(tj["groups"]); !shown.empty())
+                    s.other_tabs.push_back({get_string(tj, "title"), std::move(shown)});
+    const double place = get_number(root, "tab_index", 0.0);
+    s.tab_index =
+        static_cast<size_t>(std::clamp(place, 0.0, static_cast<double>(s.other_tabs.size())));
 
     *this = std::move(s);
     return true;
@@ -318,8 +362,10 @@ bool Px4Session::save(const std::string& path, std::string& error) const
             return false;
         }
         f << text;
-        if (!f.good())
+        f.close();   // a full disk may only show now
+        if (!f)
         {
+            std::filesystem::remove(tmp, ec);
             error = "write failed: " + tmp.string();
             return false;
         }

@@ -34,6 +34,7 @@
     #include "ui/data_sidebar/data_sidebar_model.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/logs/log_browser_panel.hpp"
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/panel_registry.hpp"
@@ -165,10 +166,12 @@ class Px4Window
                                [&]
                                {
                                    const auto shown = host_.shown_figures();
-                                   Axes*      ax    = nullptr;
-                                   if (new_subplot && !shown.empty() && shown.front())
-                                       ax = empty_subplot(*shown.front());
-                                   plot_live(connection, channel, field, ax);
+                                   plot_live(
+                                       connection,
+                                       channel,
+                                       field,
+                                       nullptr,
+                                       new_subplot && !shown.empty() ? shown.front() : nullptr);
                                });
             });
 
@@ -206,6 +209,18 @@ class Px4Window
                 problem_.guard("live update", [&] { live_.update(figure); });
                 problem_.guard("timeline", [&] { move_through_log(figure); });
                 problem_.guard("flight mode names", [&] { draw_mode_names(); });
+                problem_.guard("new live plot",
+                               [&]
+                               {
+                                   if (new_live_subplot_ != 0
+                                       && scroll_to_subplot(figure,
+                                                            new_live_subplot_,
+                                                            ui::figure_area(&figure)))
+                                   {
+                                       new_live_subplot_ = 0;
+                                       wake_();   // seen in the next frame
+                                   }
+                               });
             });
         // Every pass of the main loop, also while the window is idle: every
         // figure is fed (one in a hidden tab keeps its history), only shown
@@ -311,11 +326,13 @@ class Px4Window
         view->plot_payload(payload, axes);
     }
 
-    // A field of a MAVLink channel, or all of them when @p field is empty.
+    // A field of a MAVLink channel, or all of them when @p field is empty; as one undo step.
+    // @p subplot_of: into a new subplot of this figure.
     void plot_live(uint32_t           connection,
                    const std::string& channel,
                    const std::string& field,
-                   Axes*              axes)
+                   Axes*              axes,
+                   Figure*            subplot_of = nullptr)
     {
         ui::logs::LogBrowserPanel* logs = host_.log_browser();
         const auto*                c    = live_.find(connection);
@@ -324,16 +341,29 @@ class Px4Window
         const std::vector<std::string> fields =
             field.empty() ? ui::live::MavlinkLive::channel_fields(*c, channel)
                           : std::vector<std::string>{field};
-        // One axes for all of them; without one a figure is made.
-        Axes* ax = fields.empty() ? nullptr : logs->axes_for(axes);
-        if (!ax)
+        if (fields.empty())
             return;
-        for (const std::string& f : fields)
-        {
-            std::string error;
-            if (!live_.plot(connection, channel, f, *ax, error))
-                host_.toasts().error("Could not plot " + channel, error);
-        }
+        logs->edit(subplot_of,
+                   axes,
+                   fields.size() > 1 ? "Plot channel" : "Plot field",
+                   [&]
+                   {
+                       if (subplot_of)
+                       {
+                           axes              = empty_subplot(*subplot_of);
+                           new_live_subplot_ = axes ? axes->instance_id() : 0;
+                       }
+                       // One axes for all of them; without one a figure is made.
+                       Axes* ax = logs->axes_for(axes);
+                       if (!ax)
+                           return;
+                       for (const std::string& f : fields)
+                       {
+                           std::string error;
+                           if (!live_.plot(connection, channel, f, *ax, error))
+                               host_.toasts().error("Could not plot " + channel, error);
+                       }
+                   });
     }
 
     // ─── Started for PX4 (spectra --addon PX4) ───────────────────────────
@@ -410,8 +440,20 @@ class Px4Window
         return redraw;
     }
 
+    // The figure a window starts with, as long as nothing was put into it; else null.
+    Figure* untouched_figure()
+    {
+        const auto shown = host_.shown_figures();
+        if (shown.size() != 1 || !shown.front() || !shown.front()->all_axes().empty())
+            return nullptr;
+        for (const auto& ax : shown.front()->axes())
+            if (ax && (!ax->series().empty() || !ax->annotations().empty() || !ax->title().empty()))
+                return nullptr;   // a title: a preset that is being read
+        return shown.front();
+    }
+
     // Draws the usual plots of the logs the user opened since the last look.  In a Spectra
-    // that was not started for PX4 only when the window shows no figure yet.
+    // that was not started for PX4 only when the window shows no plot yet.
     bool open_new_logs()
     {
         ui::logs::LogBrowserPanel* logs = host_.log_browser();
@@ -424,18 +466,20 @@ class Px4Window
         bool drawn = false;
         for (const uint32_t id : fresh)
         {
-            Px4LogFileView* view = find_px4_file_view(*logs, id);
-            if (!view || (!start_ && !host_.shown_figures().empty()))
+            Px4LogFileView* view  = find_px4_file_view(*logs, id);
+            Figure* const   empty = start_ ? nullptr : untouched_figure();
+            if (!view || (!start_ && !empty && !host_.shown_figures().empty()))
                 continue;
-            open_log(*view);
+            open_log(*view, empty);
             drawn = true;
         }
         return drawn;
     }
 
     // The plots of a log the user opened: those of the last run for the first
-    // one (another log when the last one is gone), else the usual ones.
-    void open_log(Px4LogFileView& view)
+    // one (another log when the last one is gone), else the usual ones, in `empty` when it
+    // is not null.
+    void open_log(Px4LogFileView& view, Figure* empty)
     {
         if (compare_with_ != 0)
             view.set_comparison(std::exchange(compare_with_, 0), nullptr);
@@ -452,15 +496,44 @@ class Px4Window
                     other->set_time_origin(last.comparison_time_origin);
                 other->set_manual_offset(last.comparison_manual_offset_s);
             }
-            if (!last.groups.empty() && view.draw_layout("Last session", last.groups))
+            if (draw_last_plots(view, last))
                 return;
         }
         // Drawn for the user, not asked for: a log without these fields opens
         // with its usual line, not with an error.
         ui::logs::LogBrowserPanel& logs   = *host_.log_browser();
         const std::string          status = logs.status();
-        if (!view.apply_preset(default_preset_name()))
+        if (!view.apply_preset(default_preset_name(), empty))
             logs.set_status(status, false);
+        else if (empty)
+            for (const FigureId id : host_.figures().figure_ids())
+                if (host_.figures().get_figure(id) == empty)
+                    host_.figures().set_title(id, default_preset_name());
+    }
+
+    // The plots of the last session, each figure in its tab; false when the log has nothing of
+    // them.
+    bool draw_last_plots(Px4LogFileView& view, const Px4Session& last)
+    {
+        const auto tabs  = last.tabs();
+        FigureId   front = INVALID_FIGURE_ID;
+        size_t     drawn = 0;
+        for (size_t i = 0; i < tabs.size(); ++i)
+        {
+            if (!view.draw_layout(tabs[i].title.empty() ? "Last session" : tabs[i].title,
+                                  tabs[i].groups))
+                continue;
+            if (++drawn == 1 || i == last.tab_index)
+                front = host_.figures().active_index();
+        }
+        if (drawn > 1)
+        {
+            host_.figures().queue_switch(front);
+            host_.log_browser()->set_status(
+                "Last session: " + std::to_string(drawn) + " tabs of plots",
+                false);
+        }
+        return drawn > 0;
     }
 
     // ─── The last session ────────────────────────────────────────────────
@@ -507,8 +580,11 @@ class Px4Window
         }
         if (!cfg.ulog_file.empty())
         {
-            if (only_live(last.groups))
+            if (only_live(last))
+            {
                 last.groups.clear();
+                last.other_tabs.clear();
+            }
         }
         else
         {
@@ -522,12 +598,13 @@ class Px4Window
         restore_ = std::move(last);
     }
 
-    static bool only_live(const std::vector<SubplotGroup>& groups)
+    static bool only_live(const Px4Session& session)
     {
-        for (const auto& g : groups)
-            for (const auto& f : g.fields)
-                if (!f.live)
-                    return false;
+        for (const auto& tab : session.tabs())
+            for (const auto& g : tab.groups)
+                for (const auto& f : g.fields)
+                    if (!f.live)
+                        return false;
         return true;
     }
 
@@ -535,13 +612,15 @@ class Px4Window
     void restore_live_plots()
     {
         ui::logs::LogBrowserPanel* logs = host_.log_browser();
-        if (!restore_ || !logs || restore_->groups.empty() || !only_live(restore_->groups))
+        const auto tabs = restore_ ? restore_->tabs() : std::vector<Px4Session::Tab>{};
+        if (!logs || tabs.empty() || !only_live(*restore_))
             return;
-        if (Figure* figure = logs->new_figure("Live"))
-        {
-            plot_px4_layout(*figure, restore_->groups, {nullptr, nullptr, live_fields().plot});
-            restore_.reset();
-        }
+        for (const auto& tab : tabs)
+            if (Figure* figure = logs->new_figure(tab.title.empty() ? "Live" : tab.title))
+            {
+                plot_px4_layout(*figure, tab.groups, {nullptr, nullptr, live_fields().plot});
+                restore_.reset();
+            }
     }
 
     Px4Session capture_session()
@@ -581,11 +660,7 @@ class Px4Window
             s.send_heartbeat = c.bridge->send_heartbeat();
             s.rate_requests  = c.bridge->rate_requests_allowed();
         }
-        const auto shown = host_.shown_figures();
-        if (!shown.empty() && shown.front())
-            s.groups =
-                view ? view->layout_of(*shown.front())
-                     : capture_px4_layout(*shown.front(), nullptr, nullptr, live_fields().describe);
+        capture_tabs(s, view);
         // The last log did not open (moved, on another drive, cancelled): it and
         // its plots stay remembered until something else is plotted.
         if (restore_ && s.groups.empty())
@@ -598,6 +673,47 @@ class Px4Window
             return kept;
         }
         return s;
+    }
+
+    // The plots of every figure of this window.  Those of another log are left out.
+    void capture_tabs(Px4Session& s, Px4LogFileView* view)
+    {
+        const auto    shown  = host_.shown_figures();
+        const Figure* active = shown.empty() ? nullptr : shown.front();
+        const auto*   logs   = host_.log_browser();
+        const auto*   log    = view && logs ? logs->find_file(view->file_id()) : nullptr;
+        for (const FigureId id : host_.figures().figure_ids())
+        {
+            const Figure* figure = host_.figures().get_figure(id);
+            if (!figure)
+                continue;
+            Px4Session::Tab tab;
+            tab.groups =
+                view ? view->layout_of(*figure)
+                     : capture_px4_layout(*figure, nullptr, nullptr, live_fields().describe);
+            if (tab.groups.empty())
+                continue;
+            // The name of the log is added again when several are open.
+            tab.title = host_.figures().get_title(id);
+            if (const std::string of = log ? " - " + log->name : std::string();
+                !of.empty() && tab.title.ends_with(of))
+                tab.title.resize(tab.title.size() - of.size());
+            if (figure == active)
+            {
+                s.tab_index = s.other_tabs.size();
+                s.title     = std::move(tab.title);
+                s.groups    = std::move(tab.groups);
+            }
+            else
+                s.other_tabs.push_back(std::move(tab));
+        }
+        if (!s.groups.empty() || s.other_tabs.empty())
+            return;
+        // The tab in front shows nothing of the log.
+        s.title  = std::move(s.other_tabs.front().title);
+        s.groups = std::move(s.other_tabs.front().groups);
+        s.other_tabs.erase(s.other_tabs.begin());
+        s.tab_index = 0;
     }
 
     // What changed since save_session() last looked.  Not when the plots or the
@@ -659,9 +775,11 @@ class Px4Window
             playhead_.update(*timeline,
                              view->file_id(),
                              px4_log_time_span(view->log().fields().reader()),
-                             [=](double t) { return plot_time_text(t - offset, time_of_day); });
+                             offset,
+                             [=](double t) { return ruler_time_text(t, time_of_day); });
         if (!shown)
             return;
+        timeline->set_marks(timeline_marks(view->log(), figure));
         if (shown->moved)
             view->log().follow(figure, shown->t);
         for (Figure* f : host_.shown_figures())
@@ -674,11 +792,12 @@ class Px4Window
         const auto* logs = host_.log_browser();
         if (!logs || logs->files().empty())
             return;
-        for (const Figure* figure : host_.shown_figures())
+        for (Figure* figure : host_.shown_figures())
             for (const auto& f : logs->files())
                 if (const Px4LogFileView* view = find_px4_file_view(*logs, f.id); view && figure)
                 {
                     view->draw_mode_names(*figure);
+                    view->draw_time_mark(*figure);
                     view->draw_loading_notes(*figure);
                 }
     }
@@ -856,6 +975,7 @@ class Px4Window
     uint64_t                        frame_update_        = 0;
     uint64_t                        tick_                = 0;
     uint64_t                        status_segment_      = 0;
+    uint64_t                        new_live_subplot_    = 0;   // to scroll to
     Px4LogPlayhead                  playhead_;
 };
 

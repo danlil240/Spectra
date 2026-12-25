@@ -64,6 +64,8 @@ class DataEditor
     void draw_series_selector(AxesBase& axes);
     void draw_data_table_2d(Series& series, int series_idx, float table_h);
     void draw_data_table_3d(Series& series, int series_idx, float table_h);
+    // The text field of the cell being edited; true when Enter was pressed.
+    bool draw_edit_field(const char* id);
     // Runs @p change (a cell edit of point @p point of @p series) as one undo
     // step by node ID on the figure drawn (edit_structure(), a Points op), or
     // plainly without an undo manager.
@@ -88,6 +90,7 @@ class DataEditor
     // Edit state
     bool editing_           = false;
     bool edit_just_started_ = false;
+    bool edit_first_clicks_ = false;   // only the click(s) that opened the field so far
     int  edit_row_          = -1;
     int  edit_col_          = -1;
     int  edit_series_       = -1;

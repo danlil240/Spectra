@@ -9,9 +9,15 @@
 #include "ui/overlay/data_editor.hpp"
 #include "ui/overlay/readout_format.hpp"
 #include "ui/shell/floating_panel.hpp"
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+    #include <imgui_internal.h>
 
-// DataEditor is behind SPECTRA_USE_IMGUI guard, so we test the data model
-// aspects that don't require ImGui.  The UI rendering is verified manually.
+    #include "ui/theme/theme.hpp"
+#endif
+
+// DataEditor is behind SPECTRA_USE_IMGUI guard, so most tests here cover the
+// data model, which does not need ImGui.  DataEditorEdit clicks in the table.
 
 using namespace spectra;
 
@@ -373,6 +379,174 @@ TEST(DataEditorText, TablesShareThePanel)
     EXPECT_FLOAT_EQ(data_table_height(800.0f, 30.0f, 2), 370.0f);
     EXPECT_FLOAT_EQ(data_table_height(800.0f, 30.0f, 10), 200.0f) << "the panel scrolls";
 }
+
+#ifdef SPECTRA_USE_IMGUI
+// ─── Editing a cell with the mouse ──────────────────────────────────────────
+
+class DataEditorEdit : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        ui::ThemeManager::set_current(&theme_);
+        ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.DisplaySize = ImVec2(600.0f, 500.0f);
+        io.DeltaTime   = 1.0f / 60.0f;
+        io.IniFilename = nullptr;
+        (void)ui::theme();   // the first use sets ImGui's sizes
+        io.Fonts->AddFontDefault();
+        unsigned char* px = nullptr;
+        int            w = 0, h = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+        editor_.select_series(0);
+    }
+    void TearDown() override
+    {
+        ImGui::DestroyContext();
+        ui::ThemeManager::set_current(nullptr);
+    }
+
+    void frame(int n = 1)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+            ImGui::SetNextWindowSize(ImVec2(600.0f, 500.0f));
+            ImGui::Begin("Data Editor", nullptr, ImGuiWindowFlags_NoMove);
+            editor_.draw(fig_);
+            ImGui::End();
+            ImGui::Render();
+        }
+    }
+    // Left end of the text in the last row's cell of @p column (0 is the index).
+    ImVec2 last_row_cell(int column)
+    {
+        frame(4);   // the window and the table find their sizes
+        auto& tables = ImGui::GetCurrentContext()->Tables;
+        EXPECT_EQ(tables.GetMapSize(), 1);
+        const ImGuiTable* t = tables.TryGetMapData(0);
+        return {t->Columns[column].WorkMinX, (t->RowPosY1 + t->RowPosY2) * 0.5f};
+    }
+    void press(ImVec2 at)
+    {
+        ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame(3);
+    }
+    void release()
+    {
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frame(3);
+    }
+    void click(ImVec2 at)
+    {
+        press(at);
+        release();
+    }
+    // Longer than the time between the clicks of a double click.
+    void wait() { frame(60); }
+    void type_and_enter(const char* text)
+    {
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        frame(2);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+        frame();
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+        frame(2);
+    }
+
+    ui::ThemeManager theme_;
+    Figure           fig_;
+    ui::DataEditor   editor_;
+};
+
+// The second click of the double click landed in the field that the first one
+// had opened, and selected one word of it: 0.0699 became 50699.
+TEST_F(DataEditorEdit, ADoubleClickSelectsTheWholeValue)
+{
+    LineSeries&  line = fig_.subplot(1, 1, 1).line(std::vector<float>{1.0f, 2.0f},
+                                                  std::vector<float>{0.5f, 0.0699f});
+    const ImVec2 cell = last_row_cell(2);
+    const ImVec2 at{cell.x + 4.0f, cell.y};
+    click(at);
+    click(at);
+    type_and_enter("5");
+    EXPECT_EQ(line.y_data()[1], 5.0f);
+
+    // The same after a double click that moves a little, and with three clicks.
+    wait();
+    line.set_y(std::vector<float>{0.5f, 0.0699f});
+    click(at);
+    press(at);
+    ImGui::GetIO().AddMousePosEvent(at.x + 3.0f, at.y);
+    frame(2);
+    release();
+    type_and_enter("6");
+    EXPECT_EQ(line.y_data()[1], 6.0f);
+
+    wait();
+    line.set_y(std::vector<float>{0.5f, 0.0699f});
+    for (int i = 0; i < 4; ++i)
+        click(at);
+    type_and_enter("7");
+    EXPECT_EQ(line.y_data()[1], 7.0f);
+    EXPECT_EQ(line.y_data()[0], 0.5f);
+}
+
+TEST_F(DataEditorEdit, ADoubleClickSelectsTheWholeValueOf3DData)
+{
+    const std::vector<float> v    = {0.5f, 0.0699f};
+    LineSeries3D&            line = fig_.subplot3d(1, 1, 1).line3d(v, v, v);
+    for (const int column : {1, 2, 3})
+    {
+        const ImVec2 cell = last_row_cell(column);
+        const ImVec2 at{cell.x + 4.0f, cell.y};
+        click(at);
+        click(at);
+        type_and_enter("5");
+        wait();
+    }
+    EXPECT_EQ(line.x_data()[1], 5.0f);
+    EXPECT_EQ(line.y_data()[1], 5.0f);
+    EXPECT_EQ(line.z_data()[1], 5.0f);
+}
+
+TEST_F(DataEditorEdit, AClickSelectsTheWholeValue)
+{
+    LineSeries&  line = fig_.subplot(1, 1, 1).line(std::vector<float>{1.0f, 2.0f},
+                                                  std::vector<float>{0.5f, 0.0699f});
+    const ImVec2 cell = last_row_cell(2);
+    click({cell.x + 4.0f, cell.y});
+    wait();
+    type_and_enter("5");
+    EXPECT_EQ(line.y_data()[1], 5.0f);
+}
+
+// Clicks in a field that is already open are the text field's own.
+TEST_F(DataEditorEdit, ALaterClickPlacesTheCursor)
+{
+    LineSeries&  line = fig_.subplot(1, 1, 1).line(std::vector<float>{1.0f, 2.0f},
+                                                  std::vector<float>{0.5f, 0.0699f});
+    const ImVec2 cell = last_row_cell(2);
+    click({cell.x + 4.0f, cell.y});
+    wait();
+    click({cell.x + 1.0f, cell.y});   // in front of the 0
+    type_and_enter("5");
+    EXPECT_FLOAT_EQ(line.y_data()[1], 50.0699f);
+
+    wait();
+    line.set_y(std::vector<float>{0.5f, 0.0699f});
+    click({cell.x + 4.0f, cell.y});
+    wait();
+    click({cell.x + 1.0f, cell.y});
+    click({cell.x + 1.0f, cell.y});   // a double click selects a word, "0."
+    type_and_enter("5");
+    EXPECT_EQ(line.y_data()[1], 50699.0f);
+}
+#endif
 
 TEST(FloatingPanel, StaysOnTheScreen)
 {

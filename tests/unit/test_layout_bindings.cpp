@@ -368,6 +368,24 @@ TEST(LayoutFile, SaveStoresBindingsAndNoSessionState)
     fs::remove(path);
 }
 
+// The figures before the cut opened without a word, and saving lost the rest.
+TEST(LayoutFile, ACutOffFileIsRefused)
+{
+    auto fig = make_dashboard();
+    fig->subplot(2, 1, 1).title("a \"quoted\" } ] title \\");
+    const std::string whole = Workspace::serialize_json(capture_layout(*fig));
+    WorkspaceData     data;
+    ASSERT_TRUE(Workspace::deserialize_json(whole, data));
+    EXPECT_TRUE(Workspace::deserialize_json(whole + "\r\n  \n", data));
+    const size_t last = whole.rfind('}');
+    for (size_t size = 0; size <= last; ++size)
+    {
+        WorkspaceData cut;
+        ASSERT_FALSE(Workspace::deserialize_json(whole.substr(0, size), cut)) << size;
+    }
+    EXPECT_FALSE(Workspace::deserialize_json(whole + "}", data));
+}
+
 TEST(LayoutFile, RoundTripPreservesStylesLimitsAndTransforms)
 {
     auto       fig  = make_dashboard();

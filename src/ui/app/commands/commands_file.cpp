@@ -844,14 +844,18 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     };
 
     // Open a layout: new figures (tabs) whose series re-resolve their bindings.
-    auto open_json_layout = [&, restore_addon_settings, figures_of](const std::string& path) -> bool
+    // Returns why it could not, or "".
+    auto open_json_layout =
+        [&, restore_addon_settings, figures_of](const std::string& path) -> const char*
     {
         WorkspaceData data;
         if (!Workspace::load(path, data))
         {
             SPECTRA_LOG_WARN("layout", "Could not open layout {}", path);
-            return false;
+            return "The layout file is damaged, cut off or from a newer Spectra";
         }
+        if (data.figures.empty())
+            return "The layout file has no figures";
         validate_workspace_data(data);
         if (!data.layout_only)
             SPECTRA_LOG_INFO("layout",
@@ -933,7 +937,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                          result.count(BindingStatus::Unresolved));
         layout_session.adopt(std::move(result));
         layout_session.recent().push(path);
-        return true;
+        return "";
     };
 
     // A workspace document (File > Save): its figures, with data, become new
@@ -1151,9 +1155,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     toasts.success("Opened " + name, ui::ToastQueue::folder_detail(path));
                     return true;
                 case SpectraFileKind::Json:
-                    if (!open_json_layout(path))
+                    if (const std::string error = open_json_layout(path); !error.empty())
                     {
-                        toasts.error("Could not open " + name, "Not a valid Spectra layout");
+                        toasts.error("Could not open " + name, error);
                         return false;
                     }
                     document.figures_opened();

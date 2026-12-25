@@ -750,8 +750,45 @@ static std::vector<std::string> parse_json_string_array(const std::string& json,
     return out;
 }
 
+// Every bracket has its partner and nothing follows the last one: false for a
+// file that was cut off.
+static bool json_is_complete(const std::string& json)
+{
+    std::string open;
+    for (size_t i = 0; i < json.size(); ++i)
+    {
+        const char c = json[i];
+        if (c == '"')
+        {
+            for (++i; i < json.size() && json[i] != '"'; ++i)
+                if (json[i] == '\\')
+                    ++i;
+            if (i >= json.size() || open.empty())
+                return false;
+        }
+        else if (c == '{' || c == '[')
+        {
+            open += c;
+        }
+        else if (c == '}' || c == ']')
+        {
+            if (open.empty() || open.back() != (c == '}' ? '{' : '['))
+                return false;
+            open.pop_back();
+            if (open.empty())
+                return std::all_of(json.begin() + static_cast<std::ptrdiff_t>(i) + 1,
+                                   json.end(),
+                                   [](char r)
+                                   { return r == ' ' || r == '\t' || r == '\r' || r == '\n'; });
+        }
+    }
+    return false;
+}
+
 bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
 {
+    if (!json_is_complete(json))
+        return false;
     data.version = static_cast<uint32_t>(read_number_value(json, "version", 1));
     if (data.version > WorkspaceData::FORMAT_VERSION)
         return false;

@@ -60,6 +60,20 @@ bool get_blob(std::string_view bytes, size_t& pos, std::string& out)
     return true;
 }
 
+// Replacing a file needs only a folder that can be written, so the file itself
+// has to be asked.
+bool is_read_only(const std::filesystem::path& file, const std::filesystem::file_status& status)
+{
+#ifdef _WIN32
+    (void)file;
+    return (status.permissions() & std::filesystem::perms::owner_write)
+           == std::filesystem::perms::none;
+#else
+    (void)status;
+    return ::access(file.c_str(), W_OK) != 0;
+#endif
+}
+
 // Waits until the closed file @p path is on the disk.  False on a write error;
 // a file system that cannot flush is not one.
 bool flush_to_disk(const std::filesystem::path& path)
@@ -255,6 +269,10 @@ bool WorkspaceDocument::write_file(const std::string& path,
     }
     if (target.has_parent_path() && !fs::exists(target.parent_path(), ec))
         return fail("folder " + target.parent_path().string() + " does not exist");
+    const fs::file_status old      = fs::status(target, ec);
+    const bool            replaces = old.type() == fs::file_type::regular;
+    if (replaces && is_read_only(target, old))
+        return fail("the file is read-only");
 
     const std::string tmp = target.string() + ".tmp";
     const FileTurn    turn(tmp);
@@ -262,6 +280,9 @@ bool WorkspaceDocument::write_file(const std::string& path,
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f.is_open())
             return fail("cannot write to " + path + " (permission denied?)");
+        // A private file stays private, also while it is written.
+        if (replaces)
+            fs::permissions(tmp, old.permissions(), ec);
         std::string why;
         bool        written = false;
         try

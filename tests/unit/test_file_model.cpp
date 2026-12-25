@@ -447,6 +447,32 @@ TEST(WorkspaceDocument, WriteFileReportsFailures)
     fs::remove_all(dir);
 }
 
+// A file the user protected stays as it is, and a private one stays private.
+TEST(WorkspaceDocument, WriteFileKeepsThePermissions)
+{
+    const fs::path dir  = fresh_dir("write_mode");
+    const fs::path file = dir / "a.spectra";
+    std::string    error;
+    ASSERT_TRUE(WorkspaceDocument::write_file(file.string(), "old", &error));
+
+    #ifndef _WIN32
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+    ASSERT_TRUE(WorkspaceDocument::write_file(file.string(), "private", &error)) << error;
+    EXPECT_EQ(fs::status(file).permissions(), fs::perms::owner_read | fs::perms::owner_write);
+    if (::geteuid() == 0)
+        GTEST_SKIP() << "root may write everything";
+    #endif
+
+    fs::permissions(file, fs::perms::owner_read);
+    EXPECT_FALSE(WorkspaceDocument::write_file(file.string(), "new", &error));
+    EXPECT_NE(error.find("read-only"), std::string::npos) << error;
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+    std::string back;
+    ASSERT_TRUE(WorkspaceDocument::read_file(file.string(), back));
+    EXPECT_NE(back, "new");
+    fs::remove_all(dir);
+}
+
 TEST(FigureSerializerStream, RoundTripsThroughMemory)
 {
     auto               fig = figure_with_line();

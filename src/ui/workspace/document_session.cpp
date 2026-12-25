@@ -375,11 +375,10 @@ DocumentTracker::Snapshot DocumentSession::snapshot() const
     return snapshot_fn_ ? snapshot_fn_() : DocumentTracker::Snapshot{};
 }
 
-void DocumentSession::toast_error(const std::string& title, const std::string& detail)
+uint64_t DocumentSession::toast_error(const std::string& title, const std::string& detail)
 {
     SPECTRA_LOG_WARN("document", "{}: {}", title, detail);
-    if (toasts_)
-        toasts_->error(title, detail);
+    return toasts_ ? toasts_->error(title, detail) : 0;
 }
 
 bool DocumentSession::refuse_empty_save()
@@ -598,7 +597,9 @@ bool DocumentSession::finish(SaveJob& job)
     auto              tracker = std::exchange(saved_tracker_, std::nullopt);
     if (!job.ok)
     {
-        toast_error("Could not save " + name, job.error);
+        const uint64_t toast = toast_error("Could not save " + name, job.error);
+        if (toasts_ && (ask_save_path_async_fn_ || ask_save_path_fn_))
+            toasts_->set_action(toast, "Save As...", [this] { save_as(); });
     }
     else
     {

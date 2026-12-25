@@ -350,7 +350,7 @@ class DocumentSession
     const std::string& target_path() const;
 
     DocumentTracker::Snapshot snapshot() const;
-    void                      toast_error(const std::string& title, const std::string& detail);
+    uint64_t                  toast_error(const std::string& title, const std::string& detail);
     // True (and says so) when the window has no figure to save.
     bool refuse_empty_save();
     // Forgets path() once every figure of that file is closed: what is left

@@ -198,13 +198,14 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
     app->renderer()->notify_figure_removed(&shown);
     app->figure_registry().unregister_figure(id);
     app->renderer()->flush_all_deletions();
+    std::error_code ec;
     if (!unknown.empty())
     {
+        fs::remove(tmp, ec);   // shutdown_runtime() has written it, in another theme
         kept = std::move(app);
         return fail(400, unknown);
     }
 
-    std::error_code ec;
     if (!fs::exists(tmp, ec) || fs::file_size(tmp, ec) == 0 || ec)
     {
         fs::remove(tmp, ec);

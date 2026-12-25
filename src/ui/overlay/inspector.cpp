@@ -2435,7 +2435,7 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
     else if (mesh)
         type_name = "Mesh";
     const bool has_line_style = (line2d || band_s || stem_s || contour_s);
-    const bool has_markers    = (line2d || scatter2d || stem_s || scatter3d);
+    const bool has_markers    = (line2d || scatter2d || scatter3d);
 
     // The series' name; its type is on the swatch row below, so the header
     // does not say it twice (QA S4-30).
@@ -2490,7 +2490,14 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
             }
             draw_series_y_axis_field(s);
 
+            // Coloured by value: the series' own colour is drawn nowhere.  (A
+            // contour takes a picked colour in place of its colormap.)
+            const bool by_value = image_s || (scatter2d && scatter2d->has_colormap())
+                                  || (scatter3d && scatter3d->has_colormap())
+                                  || (surface && !surface->cmap().is_none());
             spectra::Color col = s.color();
+            ImGui::BeginGroup();
+            ImGui::BeginDisabled(by_value);
             if (widgets::color_field("Color", col))
             {
                 if (figure_vm_)
@@ -2498,6 +2505,13 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 else
                     s.set_color(col);
             }
+            ImGui::EndDisabled();
+            ImGui::EndGroup();
+            if (by_value && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s",
+                                  image_s && image_s->is_rgba()
+                                      ? "The image has its own colors"
+                                      : "The colors come from the colormap");
 
             bool vis = s.visible();
             if (widgets::toggle_field("Visible", vis))
@@ -2608,13 +2622,22 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 }
             }
 
+            // The end of a stem is a dot, whatever the marker style is.
+            if (stem_s)
+            {
+                bool dots = stem_s->show_heads();
+                if (widgets::toggle_field("Dots", dots))
+                    doc_write("Change stem plot", [&] { stem_s->show_heads(dots); });
+            }
+
             // Marker size: always there (greyed out without a marker), so
             // picking a marker does not push the rows below down under the
             // pointer (QA S4-13).  A scatter's markers are drawn at its
             // Point Size, so it has no Marker Size.
-            if (has_markers && !scatter2d && !scatter3d)
+            if (line2d || stem_s)
             {
-                ImGui::BeginDisabled(s.marker_style() == spectra::MarkerStyle::None);
+                ImGui::BeginDisabled(stem_s ? !stem_s->show_heads()
+                                            : s.marker_style() == spectra::MarkerStyle::None);
                 float msz = s.marker_size();
                 if (widgets::slider_field("Marker Size", msz, 1.0f, 30.0f, "%.1f px"))
                 {

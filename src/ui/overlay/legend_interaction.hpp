@@ -3,9 +3,11 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <algorithm>
+    #include <chrono>
     #include <cstddef>
     #include <cstdint>
     #include <functional>
+    #include <optional>
     #include <spectra/color.hpp>
     #include <spectra/figure.hpp>
     #include <spectra/series.hpp>
@@ -85,8 +87,12 @@ class LegendInteraction
 
     // ─── Queries ────────────────────────────────────────────────────────
 
-    // A row is still fading after the last update().
-    bool animating() const { return rows_fading_; }
+    // A row is still fading after the last update(), or the time a legend stays in
+    // its corner is over and it is due to look for a better one.
+    bool animating() const
+    {
+        return rows_fading_ || (corner_due_ && std::chrono::steady_clock::now() >= *corner_due_);
+    }
 
     // Series whose legend row the pointer was over at the last draw (its
     // instance ID, 0 when none).  Its axes' other visible series are dimmed
@@ -252,7 +258,9 @@ class LegendInteraction
     // When that corner last changed (ImGui time), for the move rate limit.
     std::unordered_map<OffsetKey, double> best_corner_moved_at_;
     // What that corner was decided from (legend_layout::best_corner_inputs).
-    std::unordered_map<OffsetKey, uint64_t>                     best_corner_inputs_;
+    std::unordered_map<OffsetKey, uint64_t> best_corner_inputs_;
+    // When the first legend held by the rate limit may move.
+    std::optional<std::chrono::steady_clock::time_point>        corner_due_;
     std::unordered_map<OffsetKey, legend_layout::StreamingData> streaming_;
 
     // "+N more" cell per (figure, axes), as drawn by the last draw().

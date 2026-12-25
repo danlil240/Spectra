@@ -409,6 +409,7 @@ void LegendInteraction::update(float dt, Figure& figure)
     // The row hovered during the last legend draw emphasises its series.
     hovered_series_id_     = hovered_this_frame_id_;
     hovered_this_frame_id_ = 0;
+    corner_due_.reset();
 
     // Animate opacity for all tracked series
     rows_fading_ = false;
@@ -624,7 +625,9 @@ bool LegendInteraction::draw(AxesBase&           axes,
         const bool mouse_held = ImGui::IsMouseDown(ImGuiMouseButton_Left)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Right)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
-        position = legend_layout::hold_best_corner(
+        const bool frozen = following || streaming || mouse_held;
+        const auto inputs = legend_layout::best_corner_inputs(axes, viewport, legend_w, legend_h);
+        position          = legend_layout::hold_best_corner(
             prev,
             [&] {
                 return legend_layout::resolve_position(axes,
@@ -634,12 +637,22 @@ bool LegendInteraction::draw(AxesBase&           axes,
                                                        requested,
                                                        prev);
             },
-            following || streaming || mouse_held,
+            frozen,
             ImGui::GetTime(),
             best_corner_moved_at_[key],
-            legend_layout::best_corner_inputs(axes, viewport, legend_w, legend_h),
+            inputs,
             best_corner_inputs_[key]);
         best_corner_[key] = position;
+        if (!frozen && best_corner_inputs_[key] != inputs)
+        {
+            const std::chrono::duration<double> left(best_corner_moved_at_[key]
+                                                     + legend_layout::BEST_CORNER_MIN_INTERVAL_S
+                                                     - ImGui::GetTime());
+            const auto                          due =
+                std::chrono::steady_clock::now()
+                + std::chrono::duration_cast<std::chrono::steady_clock::duration>(left);
+            corner_due_ = corner_due_ ? std::min(*corner_due_, due) : due;
+        }
     }
 
     auto&      offset = get_offset(figure_id, axes_index);

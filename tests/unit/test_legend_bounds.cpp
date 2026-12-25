@@ -162,7 +162,8 @@ TEST(LegendBounds, CornersAreScoredOnlyWhenTheLegendMayMove)
     // Changed, but it moved less than BEST_CORNER_MIN_INTERVAL_S ago.
     EXPECT_EQ(frame(LP::BottomLeft, false, 82.0, 61), LP::TopLeft);
     EXPECT_EQ(scored, 2);
-    EXPECT_EQ(frame(LP::BottomLeft, false, 90.0, 62), LP::BottomLeft);
+    // Looked at when that time is over, though nothing changed since.
+    EXPECT_EQ(frame(LP::BottomLeft, false, 90.0, 61), LP::BottomLeft);
     EXPECT_EQ(scored, 3);
 }
 
@@ -838,9 +839,9 @@ TEST(LegendBoundsImGui, OverflowCellIsDiscoverable)
     ImGui::DestroyContext();
 }
 
-// S4-R5: a Best legend that was held by the rate limit after a pan must not
-// jump later, on a frame where nothing it depends on changed (a click in the
-// Inspector, a selection): it is re-decided only after a change.
+// S4-R5: a Best legend held by the rate limit after a pan moves when that time is
+// over, and not later, on a frame where nothing it depends on changed (a click in
+// the Inspector, a selection).
 TEST(LegendBoundsImGui, BestCornerStaysPutWhileNothingChanges)
 {
     ImGui::CreateContext();
@@ -892,13 +893,17 @@ TEST(LegendBoundsImGui, BestCornerStaysPutWhileNothingChanges)
     ax.ylim(0.95, 2.0);
     EXPECT_FLOAT_EQ(legend_y(0.5f), bottom);
 
-    // Seconds later, frames where nothing changed: still at the bottom.
-    for (int i = 0; i < 8; ++i)
+    // Over: it moves to the top, and stays while nothing changes.
+    for (int i = 0; i < 4; ++i)
         EXPECT_FLOAT_EQ(legend_y(1.0f), bottom) << "frame " << i;
+    const float top = legend_y(1.0f);
+    EXPECT_LT(top, vp.y + vp.h * 0.5f);
+    for (int i = 0; i < 8; ++i)
+        EXPECT_FLOAT_EQ(legend_y(1.0f), top) << "frame " << i;
 
-    // The next change of the view lets it move, to the top.
-    ax.ylim(0.9, 2.0);
-    EXPECT_LT(legend_y(1.0f), vp.y + vp.h * 0.5f);
+    // It stayed there long enough: the next change moves it at once.
+    ax.ylim(0.0, 1.1);
+    EXPECT_FLOAT_EQ(legend_y(1.0f), bottom);
 
     ImGui::DestroyContext();
 }

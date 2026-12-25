@@ -412,18 +412,13 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
         {
             case SwatchKind::Line:
             {
-                const float lw = std::clamp(swatch.line_width, 1.0f, 4.0f);
-                pc.line_width  = lw;
-                pc.line_style  = static_cast<uint32_t>(swatch.line_style);
-                if (swatch.line_style != LineStyle::Solid && swatch.line_style != LineStyle::None)
-                {
-                    // Shorter-than-usual dashes so a pattern repeat fits the swatch.
-                    const DashPattern dp = get_dash_pattern(swatch.line_style, lw * 0.6f);
-                    for (int k = 0; k < dp.count && k < 8; ++k)
-                        pc.dash_pattern[k] = dp.segments[k];
-                    pc.dash_total = dp.total;
-                    pc.dash_count = dp.count;
-                }
+                pc.line_width        = legend_line_width(swatch);
+                pc.line_style        = static_cast<uint32_t>(swatch.line_style);
+                const DashPattern dp = legend_dash_pattern(swatch.line_style, WIDTH);
+                for (int k = 0; k < dp.count && k < 8; ++k)
+                    pc.dash_pattern[k] = dp.segments[k];
+                pc.dash_total = dp.total;
+                pc.dash_count = dp.count;
                 add(AnnotationDraw::Kind::Segment, b.segment(x, cy, x + WIDTH, cy), 2, pc);
                 if (swatch.marker != MarkerStyle::None)
                     marker(swatch.marker, cy, std::clamp(swatch.marker_size, 4.0f, 10.0f));

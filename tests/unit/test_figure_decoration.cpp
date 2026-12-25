@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -478,6 +479,65 @@ TEST(FigureDecoration, ColormappedScatterShowsTheMiddleOfItsColormapInTheLegend)
         return rgba;
     };
     EXPECT_EQ(swatch(true), swatch(false));
+}
+
+// Whatever the width of the line, on screen, in PNG and in SVG.
+TEST(FigureDecoration, LegendTellsTheDashStylesApart)
+{
+    constexpr LineStyle STYLES[] = {LineStyle::Dashed,
+                                    LineStyle::Dotted,
+                                    LineStyle::DashDot,
+                                    LineStyle::DashDotDot};
+    for (const float width : {1.0f, 2.0f, 3.0f, 4.0f, 10.0f})
+    {
+        SCOPED_TRACE(width);
+        std::set<std::string>        exported;
+        std::set<std::vector<float>> drawn;
+        for (const LineStyle style : STYLES)
+        {
+            SCOPED_TRACE(static_cast<int>(style));
+            Figure fig({.width = 600, .height = 400});
+            fig.subplot(1, 1, 1).line(kX, kY).line_style(style).width(width).label("a");
+            fig.compute_layout();
+
+            // The sample is the last dashed line of the picture.
+            const std::string svg  = SvgExporter::to_string(fig);
+            const size_t      dash = svg.rfind("stroke-dasharray=\"");
+            ASSERT_NE(dash, std::string::npos);
+            const size_t      first = dash + 18;
+            const std::string array = svg.substr(first, svg.find('"', first) - first);
+            exported.insert(array);
+            const std::string tag = svg.substr(svg.rfind('<', dash), 600);
+            EXPECT_EQ(tag.rfind("<line", 0), 0u) << tag;
+            const size_t       at     = tag.find("stroke-width=\"");
+            const float        stroke = std::stof(tag.substr(at + 14));
+            std::istringstream in(array);
+            float              on = 0, off = 0, period = 0;
+            char               comma = 0;
+            while (in >> on >> comma >> off)
+            {
+                EXPECT_GE(off - stroke, 1.0f) << array;   // the caps leave a gap
+                period += on + off;
+                in >> comma;
+            }
+            EXPECT_GT(period, 0.0f) << array;
+            EXPECT_LE(period, legend_swatch_size::WIDTH) << array;
+
+            GpuFrame   gpu(fig);
+            const auto sample =
+                std::find_if(gpu.backend.draws.rbegin(),
+                             gpu.backend.draws.rend(),
+                             [](const LoggedDraw& d) { return d.pipeline == PipelineType::Line; });
+            ASSERT_NE(sample, gpu.backend.draws.rend());
+            EXPECT_GT(sample->pc.dash_total, 0.0f);
+            EXPECT_LE(sample->pc.dash_total, legend_swatch_size::WIDTH);
+            EXPECT_LE(sample->pc.line_width, 2.0f);
+            drawn.insert(std::vector<float>(sample->pc.dash_pattern,
+                                            sample->pc.dash_pattern + sample->pc.dash_count));
+        }
+        EXPECT_EQ(exported.size(), 4u);
+        EXPECT_EQ(drawn.size(), 4u);
+    }
 }
 
 TEST(FigureDecoration, ExportedFillSwatchIsASmallSquare)

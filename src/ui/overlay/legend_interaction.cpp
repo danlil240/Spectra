@@ -67,41 +67,19 @@ void draw_line_sample(ImDrawList* dl,
                       float       w,
                       ImU32       col)
 {
-    // on / off run lengths in pixels, repeated; short enough that a repeat
-    // fits the swatch.
-    float pattern[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-    int   n          = 0;
-    switch (style)
-    {
-        case LineStyle::Dashed:
-            pattern[0] = 5.0f, pattern[1] = 2.5f, n = 2;
-            break;
-        case LineStyle::Dotted:
-            pattern[0] = 2.0f, pattern[1] = 2.5f, n = 2;
-            break;
-        case LineStyle::DashDot:
-            pattern[0] = 6.0f, pattern[1] = 2.5f, pattern[2] = 2.0f, pattern[3] = 2.5f, n = 4;
-            break;
-        case LineStyle::DashDotDot:
-            pattern[0] = 5.0f, pattern[1] = 2.0f, pattern[2] = 2.0f, pattern[3] = 2.0f;
-            pattern[4] = 2.0f, pattern[5] = 2.0f, n = 6;
-            break;
-        case LineStyle::None:
-        case LineStyle::Solid:
-            break;
-    }
-    if (n == 0)
+    const DashPattern pattern = legend_dash_pattern(style, x1 - x0);
+    if (!(pattern.total > 0.0f))
     {
         dl->AddLine(ImVec2(x0, y), ImVec2(x1, y), col, w);
         return;
     }
     float x = x0;
-    for (int k = 0; x < x1; k = (k + 1) % n)
+    for (int k = 0; x < x1; k = (k + 1) % pattern.count)
     {
-        const float end = std::min(x + pattern[k], x1);
+        const float end = std::min(x + pattern.segments[k], x1);
         if (k % 2 == 0)
             dl->AddLine(ImVec2(x, y), ImVec2(end, y), col, w);
-        x += pattern[k];
+        x += pattern.segments[k];
     }
 }
 
@@ -209,7 +187,7 @@ void draw_series_swatch(ImDrawList* dl, const Series& s, float x, float cy, ImU3
                              x + SWATCH_SIZE * scale,
                              cy,
                              swatch.line_style,
-                             std::clamp(swatch.line_width, 1.5f, 4.0f) * scale,
+                             std::max(legend_line_width(swatch), 1.5f) * scale,
                              col);
             if (swatch.marker != MarkerStyle::None)
                 draw_marker_sample(dl,

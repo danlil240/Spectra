@@ -25,6 +25,7 @@
 
     #include "../../third_party/inter_font.hpp"
     #include "ui/overlay/legend_interaction.hpp"
+    #include "ui/overlay/legend_swatch.hpp"
     #include "ui/theme/theme.hpp"
 #endif
 
@@ -483,6 +484,37 @@ TEST(LegendScroll, HiddenEntriesAreThoseBeforeAndAfterTheVisibleRun)
 }
 
 #ifdef SPECTRA_TEST_IMGUI_LEGEND
+
+// A display of 200 % shows the same line sample, twice as large.
+TEST(LegendBoundsImGui, DashesOfASampleHaveTheScaleOfTheDisplay)
+{
+    ImGui::CreateContext();
+    ImGui::GetIO().Fonts->AddFontDefault();
+    ImGui::GetStyle().AntiAliasedLines = false;
+    const auto sample                  = [](LineStyle style, float scale)
+    {
+        ImDrawList dl(ImGui::GetDrawListSharedData());
+        dl._ResetForNewFrame();
+        dl.Flags = ImDrawListFlags_None;
+        draw_line_sample(&dl, 0.0f, 20.0f * scale, 0.0f, style, 2.0f * scale, 0xFFFFFFFFu);
+        std::vector<float> x;
+        for (const ImDrawVert& v : dl.VtxBuffer)
+            x.push_back(v.pos.x - 0.5f);   // AddLine() draws at the centre of a pixel
+        return x;
+    };
+    for (const LineStyle style :
+         {LineStyle::Dashed, LineStyle::Dotted, LineStyle::DashDot, LineStyle::DashDotDot})
+    {
+        SCOPED_TRACE(static_cast<int>(style));
+        const std::vector<float> one = sample(style, 1.0f);
+        const std::vector<float> two = sample(style, 2.0f);
+        ASSERT_GT(one.size(), 4u);
+        ASSERT_EQ(two.size(), one.size());
+        for (size_t i = 0; i < one.size(); ++i)
+            EXPECT_NEAR(two[i], 2.0f * one[i], 0.01f);
+    }
+    ImGui::DestroyContext();
+}
 
 // The interactive legend's ImGui window stays inside a narrow viewport even
 // with a very long label, and the label text does not run past its column.

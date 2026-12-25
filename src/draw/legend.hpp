@@ -39,6 +39,13 @@ struct LegendSwatch
 
 LegendSwatch legend_swatch(const Series& s);
 
+// The dashes of a line sample @p length long, whatever the width of its line:
+// they fill it from end to end and show every part of the pattern.
+DashPattern legend_dash_pattern(LineStyle style, float length);
+
+// Width of the line in a swatch: dashes can only be told in a thin one.
+float legend_line_width(const LegendSwatch& swatch);
+
 // Swatch sizes of the static legends (pixels).  The swatch column is wide
 // enough to show a line's dash pattern; the other kinds are centred in it.
 namespace legend_swatch_size

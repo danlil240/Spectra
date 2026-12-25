@@ -803,11 +803,8 @@ std::string polyline_path(std::span<const float> x,
 // line.frag draws it: pattern lengths are visual, the round caps (one width
 // across) sit inside each dash, so every dash shrinks by one width and every
 // gap grows by as much.  A dash no longer than the width becomes a dot.
-std::vector<float> dash_array(LineStyle ls, float width)
+std::vector<float> dash_array(const DashPattern& dp, float width)
 {
-    if (ls == LineStyle::Solid || ls == LineStyle::None)
-        return {};
-    const DashPattern  dp = get_dash_pattern(ls, width);
     std::vector<float> out;
     for (int i = 0; i + 1 < dp.count && i < 8; i += 2)
     {
@@ -816,6 +813,11 @@ std::vector<float> dash_array(LineStyle ls, float width)
         out.push_back(dp.segments[i + 1] + (dp.segments[i] - on));
     }
     return out;
+}
+
+std::vector<float> dash_array(LineStyle ls, float width)
+{
+    return dash_array(get_dash_pattern(ls, width), width);
 }
 
 // line.frag keeps full coverage out to width/2 and feathers over one more
@@ -2109,9 +2111,9 @@ void emit_legend(SceneContext& c, const AxesBase& axes, const LegendConfig& cfg)
         {
             case SwatchKind::Line:
             {
-                const float lw = std::clamp(swatch.line_width, 1.0f, 4.0f);
+                const float lw = legend_line_width(swatch);
                 VectorStyle s  = stroke_style(e.color, lw + LINE_AA_EXTRA_PX, e.alpha);
-                s.dash         = dash_array(swatch.line_style, std::min(lw, 1.5f));
+                s.dash         = dash_array(legend_dash_pattern(swatch.line_style, WIDTH), lw);
                 s.cap          = VectorLineCap::Round;
                 c.w.line(6, ex, ey, ex + WIDTH, ey, s);
                 if (swatch.marker != MarkerStyle::None)

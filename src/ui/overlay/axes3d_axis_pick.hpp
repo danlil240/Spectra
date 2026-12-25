@@ -49,7 +49,7 @@ inline Axis3DArrowPick pick_axes3d_axis_arrow(const Axes3D& axes,
                                               float         hit_radius_px = 28.0f)
 {
     const auto& vp = axes.viewport();
-    if (vp.w <= 0.0f || vp.h <= 0.0f)
+    if (vp.w <= 0.0f || vp.h <= 0.0f || !axes.axes_visible())
         return Axis3DArrowPick::None;
 
     const auto  xlim        = axes.x_limits();

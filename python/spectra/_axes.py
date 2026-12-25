@@ -702,6 +702,11 @@ class Axes:
     def grid(self, visible: bool = True) -> None:
         self._set_properties({"grid": bool(visible)})
 
+    def show_axes(self, visible: bool = True) -> None:
+        """``False`` hides all that is drawn around the data: grid, border or
+        3D box, ticks, axis labels and 3D arrows.  The title and the legend stay."""
+        self._set_properties({"axes_visible": bool(visible)})
+
     def set_xticks(self, ticks=None, labels=None) -> None:
         """Fixed x ticks at ``ticks`` (inside the limits), labelled with
         ``labels`` or the formatted values; ``[]`` hides the ticks and
@@ -1499,6 +1504,9 @@ class _AxesBatchContext:
 
     def grid(self, visible: bool = True) -> None:
         self._add({"grid": bool(visible)})
+
+    def show_axes(self, visible: bool = True) -> None:
+        self._add({"axes_visible": bool(visible)})
 
     def legend(self, visible: bool = True) -> None:
         # The backend ignores it (a window's legend is its own).

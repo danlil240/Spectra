@@ -1610,6 +1610,11 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
         if (widgets::begin_animated_section("GRID & BORDER"))
         {
             widgets::begin_group("grid");
+            bool shown = ax.axes_visible();
+            if (widgets::checkbox_field("Show Axes", shown))
+            {
+                ax.show_axes(shown);
+            }
             bool grid = ax.grid_enabled();
             if (widgets::checkbox_field("Show Grid", grid))
             {
@@ -1923,6 +1928,11 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
         if (widgets::begin_animated_section("GRID & BOX"))
         {
             widgets::begin_group("axes3d_grid");
+            bool shown = ax.axes_visible();
+            if (widgets::checkbox_field("Show Axes", shown))
+            {
+                doc_write("Change 3D grid", [&] { ax.show_axes(shown); });
+            }
             bool grid = ax.grid_enabled();
             if (widgets::checkbox_field("Show Grid", grid))
             {

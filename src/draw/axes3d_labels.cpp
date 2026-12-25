@@ -189,6 +189,8 @@ void place_arrow_labels(const Axes3D&      axes,
     const std::string* names[3]   = {&axes.get_xlabel(), &axes.get_ylabel(), &axes.get_zlabel()};
     const char*        letters[3] = {"X", "Y", "Z"};
     const auto         arrows     = axis_arrows(axes, view, placer.cell());
+    if (arrows.empty())
+        return;
     for (int a = 0; a < 3; ++a)
     {
         const auto ai   = static_cast<size_t>(a);

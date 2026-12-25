@@ -199,6 +199,12 @@ class AxesBase
     bool border_enabled() const { return border_enabled_; }
     void show_border(bool enabled) { border_enabled_ = enabled; }
 
+    /// @brief Whether the axes themselves are drawn: grid, border or 3D box, ticks,
+    /// tick and axis labels, 3D axis arrows.  Off leaves the title, the series,
+    /// the legend and the colorbar (matplotlib's axis("off")).
+    bool axes_visible() const { return axes_visible_; }
+    void show_axes(bool visible) { axes_visible_ = visible; }
+
     /// @brief Whether minor grid lines are drawn between the major ones (2D axes;
     /// only while the grid is on).  On by default.
     bool minor_grid_enabled() const { return minor_grid_enabled_; }
@@ -263,6 +269,7 @@ class AxesBase
     std::string                          colorbar_label_;
     bool                                 grid_enabled_        = true;
     bool                                 border_enabled_      = true;
+    bool                                 axes_visible_        = true;
     bool                                 colorbar_visible_    = false;
     bool                                 minor_grid_enabled_  = true;
     bool                                 minor_ticks_enabled_ = false;

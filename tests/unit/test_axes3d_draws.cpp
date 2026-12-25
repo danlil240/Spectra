@@ -1018,3 +1018,61 @@ TEST(Axes3DDraws, ExportKeepsTheTickLabelsOfTheWindow)
             EXPECT_EQ(ticks(named), ticks(fig));
         }
 }
+
+TEST(Axes3DDraws, HiddenAxesLeaveOnlyTheTitleAndTheData)
+{
+    constexpr const char* PARTS[] = {"class=\"grid\"",
+                                     "class=\"box\"",
+                                     "class=\"tick-marks\"",
+                                     "class=\"axis-arrow\"",
+                                     "depth (m)"};
+
+    Figure fig({.width = 1200, .height = 800});
+    auto&  ax = cell(fig, 1);
+    ax.surface(kGrid, kGrid, heights());
+    ax.title("sea bed");
+    ax.zlabel("depth (m)");
+    // The draws around the series, and the text.
+    auto decoration = [](const GpuFrame& frame)
+    {
+        std::pair<size_t, size_t> n{};
+        for (const LoggedDraw& d : frame.backend.draws)
+        {
+            n.first += d.pipeline == PipelineType::Grid3D
+                       || d.pipeline == PipelineType::GridOverlay3D
+                       || d.pipeline == PipelineType::Arrow3D;
+            n.second += d.pipeline == PipelineType::Text || d.pipeline == PipelineType::TextDepth
+                            ? d.vertices
+                            : 0;
+        }
+        return n;
+    };
+    GpuFrame   frame(fig);
+    const auto shown     = decoration(frame);
+    const auto shown_svg = SvgExporter::to_string(fig);
+    ASSERT_GT(shown.first, 0u);
+    for (const char* part : PARTS)
+        ASSERT_NE(shown_svg.find(part), std::string::npos) << part;
+
+    ax.show_axes(false);
+    frame.draw(fig);
+    const auto hidden     = decoration(frame);
+    const auto hidden_svg = SvgExporter::to_string(fig);
+    EXPECT_EQ(hidden.first, 0u);
+    EXPECT_GT(hidden.second, 0u) << "the title";
+    EXPECT_LT(hidden.second, shown.second);
+    for (const char* part : PARTS)
+        EXPECT_EQ(hidden_svg.find(part), std::string::npos) << part;
+    EXPECT_NE(hidden_svg.find("sea bed"), std::string::npos);
+    EXPECT_NE(frame.backend.geometry_of(PipelineType::Surface3D), "");
+
+    ax.title("");
+    frame.draw(fig);
+    EXPECT_EQ(decoration(frame).second, 0u) << "a tick or arrow label is left";
+
+    // Shown again, although the view did not move since.
+    ax.title("sea bed");
+    ax.show_axes(true);
+    frame.draw(fig);
+    EXPECT_EQ(decoration(frame), shown);
+}

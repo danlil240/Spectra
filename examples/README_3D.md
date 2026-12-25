@@ -205,6 +205,9 @@ ax.grid_planes(Axes3D::GridPlane::None);
 // Bounding box
 ax.show_bounding_box(true);
 
+// Only the data: no box, grid, arrows, ticks or labels (2D axes have it too)
+ax.show_axes(false);
+
 // Auto-fit to data
 ax.auto_fit();
 ```

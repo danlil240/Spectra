@@ -53,6 +53,8 @@ void Renderer::render_axes3d_frame(Axes3D&           axes,
                                    const Rect&       cell,
                                    const FrameUBO&   ubo)
 {
+    if (!axes.axes_visible())
+        return;
     auto&          gpu  = axes_gpu_data_[&axes];
     const uint32_t slot = backend_.current_flight_frame() % FRAME_BUFFER_SLOTS;
 
@@ -139,8 +141,8 @@ void Renderer::render_arrows(Axes3D&           axes,
                              const Rect&       cell,
                              const FrameUBO&   ubo)
 {
-    auto&                          gpu    = axes_gpu_data_[&axes];
-    const std::array<AxisArrow, 3> arrows = axis_arrows(axes, view, cell);
+    auto&                        gpu    = axes_gpu_data_[&axes];
+    const std::vector<AxisArrow> arrows = axis_arrows(axes, view, cell);
 
     // In normalized space, box_half_size is the reference for arrow thickness.
     float hs = spectra::Axes3D::box_half_size();

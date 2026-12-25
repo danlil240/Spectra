@@ -2496,9 +2496,11 @@ TickResult Axes::ticks_of(bool x_axis) const
     const ScaleType scale   = x_axis ? xscale_ : yscale_;
 
     std::lock_guard lock(tick_mutex_);
-    TickCache&      c = tick_cache_[x_axis ? 0 : 1];
+    TickCache&      c     = tick_cache_[x_axis ? 0 : 1];
+    const auto      label = tick_label_style();
+    const int       style = static_cast<int>(label.format) * 256 + label.decimal_separator;
     if (c.valid && c.limits.min == lim.min && c.limits.max == lim.max && c.axis_px == axis_px
-        && c.scale == scale && c.datetime == datetime
+        && c.scale == scale && c.datetime == datetime && c.style == style
         && detail::series_content_key_matches(c.content, series_))
         return c.ticks;
     c.content  = detail::make_series_content_key(series_);
@@ -2506,6 +2508,7 @@ TickResult Axes::ticks_of(bool x_axis) const
     c.axis_px  = axis_px;
     c.scale    = scale;
     c.datetime = datetime;
+    c.style    = style;
     c.ticks    = make_ticks(series_, x_axis, lim, axis_px, scale, datetime);
     c.valid    = true;
     return c.ticks;

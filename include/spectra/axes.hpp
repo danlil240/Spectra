@@ -795,6 +795,7 @@ class Axes : public AxesBase
         double                     axis_px  = 0.0;
         ScaleType                  scale    = ScaleType::Linear;
         bool                       datetime = false;
+        int                        style    = 0;   // of the labels: tick_label_style()
         bool                       valid    = false;
         TickResult                 ticks;
     };

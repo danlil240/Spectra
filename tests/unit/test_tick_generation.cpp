@@ -634,6 +634,27 @@ TEST(TickFormatting, NarrowRangeNearZeroHasDistinctLabels)
         EXPECT_NE(t.labels[i], t.labels[i - 1]);
 }
 
+// The ticks an open plot keeps are made again.
+TEST(TickLabelStyle, ReachesAxesThatAreOpen)
+{
+    struct Restore
+    {
+        ~Restore() { set_tick_label_style({}); }
+    } restore;
+    Axes ax;
+    ax.xlim(0.0, 400.0);
+    ax.ylim(0.0, 1.5);
+    with_viewport(ax, 600.0f, 300.0f);
+    const auto x = ax.compute_x_ticks();
+    const auto y = ax.compute_y_ticks();
+    set_tick_label_style({TickNumberFormat::Scientific, ','});
+    EXPECT_NE(ax.compute_x_ticks().labels, x.labels);
+    EXPECT_NE(ax.compute_y_ticks().labels, y.labels);
+    set_tick_label_style({});
+    EXPECT_EQ(ax.compute_x_ticks().labels, x.labels);
+    EXPECT_EQ(ax.compute_y_ticks().labels, y.labels);
+}
+
 // Settings -> Plot Defaults: tick number format and decimal separator.
 TEST(TickLabelStyle, FormatAndDecimalSeparator)
 {

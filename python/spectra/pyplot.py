@@ -624,7 +624,7 @@ def plot(*args, **kwargs):
 
     ``fmt`` colours, line styles ("-", "--", ":", "-.") and markers ("o", "s",
     "^", ...) are drawn like matplotlib, as are ``linestyle=``/``ls=`` and
-    ``marker=``.
+    ``marker=``, which adds markers to the line.
     """
     style = _style(kwargs)
     width = _pop_alias(kwargs, "linewidth", "lw")
@@ -651,7 +651,7 @@ def plot(*args, **kwargs):
             # Category names on x, like matplotlib: point i sits at x = i.
             x = list(range(len(names)))
         pos = (y,) if x is None else (x, y)
-        points_only = mk not in (None, "none") and ls is None
+        points_only = fmarker is not None and fline is None and linestyle is None
         size = float(markersize) if markersize is not None else None
         if points_only:
             if size is None:

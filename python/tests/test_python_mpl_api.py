@@ -639,6 +639,41 @@ def test_pyplot_plot_line_with_markers_and_keywords(fake_plt):
     assert len(w) == 2  # unsupported dash tuple and marker warn instead of failing
 
 
+# What matplotlib 3.10 draws: a line (its style, None: the default "-") or loose
+# points, and the marker.
+@pytest.mark.parametrize("fmt, keywords, line, marker", [
+    ("", {"marker": "o"}, "-", "o"),
+    ("r", {"marker": "s"}, "-", "s"),
+    ("C1", {"marker": "o"}, "-", "o"),
+    ("--", {"marker": "o"}, "--", "o"),
+    ("", {"marker": "o", "ls": ":"}, ":", "o"),
+    ("", {"marker": "o", "drawstyle": "steps"}, "-", "o"),
+    ("", {"marker": "o", "ls": ""}, "none", "o"),
+    ("r-", {"marker": "o", "linestyle": "none"}, "none", "o"),
+    ("o", {}, "none", "o"),
+    ("ro", {}, "none", "o"),
+    ("C1^", {}, "none", "^"),
+    ("o", {"marker": "s"}, "none", "s"),
+    ("o", {"ls": "-"}, "-", "o"),
+    ("o", {"ls": ""}, "none", "o"),
+    ("o-", {}, "-", "o"),
+    ("-o", {}, "-", "o"),
+    ("k-.s", {}, "-.", "s"),
+    ("r", {}, "-", None),
+    (":", {}, ":", None),
+])
+def test_pyplot_marker_keyword_keeps_the_line(fake_plt, fmt, keywords, line, marker):
+    (s,) = plt.plot([0, 1, 2], [1, 2, 0], *([fmt] if fmt else []), **keywords)
+    drawn = "none" if s.kind == "scatter" else s.line_style or "-"
+    assert (drawn, s.marker_style) == (line, marker)
+
+
+def test_pyplot_unsupported_marker_in_a_format_draws_no_line(fake_plt):
+    with pytest.warns(UserWarning, match="marker '1'"):
+        (s,) = plt.plot([0, 1], [1, 2], "1")
+    assert s.kind == "scatter"
+
+
 def test_pyplot_unknown_kwargs_warn_once(fake_plt):
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")

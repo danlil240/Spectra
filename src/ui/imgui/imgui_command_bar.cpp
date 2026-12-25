@@ -1045,21 +1045,32 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
     std::vector<MenuItem> axes_items;
 
     // Commands that act on the current plot (the last one clicked).
-    auto run = [this](const char* id)
+    auto command = [this, &axes_items](const char* label, const char* id)
     {
-        return [this, id]()
-        {
-            if (command_registry_)
-                command_registry_->execute(id);
-        };
+        const Command* cmd = command_registry_->find(id);
+        if (!cmd)
+            return;
+        const std::string reason = cmd->unavailable_reason();
+        MenuItem          item(label, nullptr);
+        if (reason.empty())
+            item.callback = [this, id]()
+            {
+                if (command_registry_)
+                    command_registry_->execute(id);
+            };
+        else
+            item.tooltip = [reason]() { return reason; };
+        if (cmd->checked)
+            item.checked = [on = cmd->checked()]() { return on; };
+        axes_items.push_back(std::move(item));
     };
     if (command_registry_ && command_registry_->find("axes.toggle_x_datetime"))
     {
-        axes_items.emplace_back("X Axis as Date/Time", run("axes.toggle_x_datetime"));
-        axes_items.emplace_back("Toggle Log Scale (X Axis)", run("axes.toggle_x_log"));
-        axes_items.emplace_back("Toggle Log Scale (Y Axis)", run("axes.toggle_y_log"));
-        axes_items.emplace_back("Add Subplot Below", run("figure.add_subplot_below"));
-        axes_items.emplace_back("Add Subplot Right", run("figure.add_subplot_right"));
+        command("X Axis as Date/Time", "axes.toggle_x_datetime");
+        command("Log Scale (X Axis)", "axes.toggle_x_log");
+        command("Log Scale (Y Axis)", "axes.toggle_y_log");
+        command("Add Subplot Below", "figure.add_subplot_below");
+        command("Add Subplot Right", "figure.add_subplot_right");
         axes_items.emplace_back("", nullptr);
     }
 

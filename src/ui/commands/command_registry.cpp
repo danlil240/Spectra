@@ -513,6 +513,13 @@ void CommandRegistry::set_unavailable(const std::string& id, std::function<std::
         it->second.unavailable = std::move(reason);
 }
 
+void CommandRegistry::set_checked(const std::string& id, std::function<bool()> checked)
+{
+    std::lock_guard lock(mutex_);
+    if (auto it = commands_.find(id); it != commands_.end())
+        it->second.checked = std::move(checked);
+}
+
 void CommandRegistry::set_on_unavailable(UnavailableHandler handler)
 {
     std::lock_guard lock(mutex_);

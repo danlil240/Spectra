@@ -219,6 +219,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                                  [run, on]() { run(!on); },
                                                  [run, on]() { run(on); },
                                                  &DATETIME_STEP_OWNER});
+                    },
+                    [command_axes]()
+                    {
+                        const Axes* ax = command_axes();
+                        return ax && ax->xaxis_datetime();
                     }});
 
     // ─── Add subplot ─────────────────────────────────────────────────────
@@ -281,6 +286,19 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                             }
                         }
                         undo_mgr.end_group();
+                    },
+                    [&]()
+                    {
+                        if (!active_figure)
+                            return false;
+                        for (const auto& ax : active_figure->axes())
+                            if (ax && ax->grid_enabled())
+                                return true;
+                        for (const auto& ax_base : active_figure->all_axes())
+                            if (const auto* ax3d = dynamic_cast<const Axes3D*>(ax_base.get()))
+                                if (ax3d->grid_planes() != Axes3D::GridPlane::None)
+                                    return true;
+                        return false;
                     }});
 
     // ─── Toggle Crosshair ────────────────────────────────────────────────
@@ -309,7 +327,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                                    data_interaction->set_crosshair(new_val);
                                            }});
                         }
-                    }});
+                    },
+                    [&]() { return data_interaction && data_interaction->crosshair_active(); }});
 
     // ─── 3D spike lines (hover guides to the back panes) ─────────────────
     cmds.push_back(
@@ -350,7 +369,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                           if (data_interaction)
                                               data_interaction->set_spikes3d(new_val);
                                       }});
-         }});
+         },
+         [&]() { return data_interaction && data_interaction->spikes3d_active(); }});
 
     // ─── Compare at X (crosshair readout of every series) ────────────────
     cmds.push_back({"view.toggle_compare_at_x",
@@ -377,6 +397,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         if (!on && *brought_crosshair)
                             data_interaction->set_crosshair(false);
                         *brought_crosshair = false;
+                    },
+                    [&]()
+                    {
+                        return data_interaction && data_interaction->crosshair_active()
+                               && data_interaction->compare_enabled();
                     }});
 
     // ─── Remove all data tips and the measurement ────────────────────────
@@ -437,7 +462,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         if (!active_figure)
                             return;
                         undoable_toggle_legend(&undo_mgr, *active_figure);
-                    }});
+                    },
+                    [&]() { return active_figure && active_figure->legend().visible; }});
 
     // ─── Toggle Border ───────────────────────────────────────────────────
     cmds.push_back({"view.toggle_border",
@@ -566,7 +592,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                     fig_mgr.queue_switch(dock_system.active_figure_index());
                             }
                             fs.maximized = false;
-                        }});
+                        },
+                        [state]() { return state->active; }});
     }
 
     // ─── Home ────────────────────────────────────────────────────────────
@@ -892,6 +919,16 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                      }
                      edit(&undo_mgr, *fig, new_val ? "Equal 3D aspect" : "Free 3D aspect", change);
                  });
+         },
+         [&]()
+         {
+             if (const auto* ax3d = dynamic_cast<const Axes3D*>(input_handler.active_axes_base()))
+                 return ax3d->equal_aspect();
+             if (active_figure)
+                 for (const auto& ax_base : active_figure->all_axes())
+                     if (const auto* ax3d = dynamic_cast<const Axes3D*>(ax_base.get()))
+                         return ax3d->equal_aspect();
+             return false;
          }});
 
     // ─── View history (Back / Forward) ───────────────────────────────────

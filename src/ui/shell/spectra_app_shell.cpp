@@ -1241,9 +1241,12 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     add_menu_skeleton(bar, {"Axes", "Transforms"});
     const RegistrySource registry = [imgui]() { return imgui->command_registry_; };
 
-    // Menu item that runs a registry command and shows that command's shortcut.
+    // Menu item that runs a registry command and shows that command's shortcut,
+    // a check mark while what it switches is on, and why it is greyed out.
     auto command = [imgui](const char* label, const char* command_id)
     {
+        auto find = [imgui, id = std::string(command_id)]() -> const Command*
+        { return imgui->command_registry_ ? imgui->command_registry_->find(id) : nullptr; };
         MenuAction action;
         action.label      = label;
         action.command_id = command_id;
@@ -1252,6 +1255,18 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
             if (imgui->command_registry_)
                 imgui->command_registry_->execute(id);
         };
+        action.tooltip = [find]()
+        {
+            const Command* cmd = find();
+            return cmd ? cmd->unavailable_reason() : std::string();
+        };
+        action.enabled = [tooltip = action.tooltip]() { return tooltip().empty(); };
+        if (const Command* cmd = find(); cmd && cmd->checked)
+            action.checked = [find]()
+            {
+                const Command* now = find();
+                return now && now->checked && now->checked();
+            };
         return action;
     };
 
@@ -1350,10 +1365,10 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     view.add(command("Zoom Out", "view.zoom_out"));
     view.add(command("Previous View", "view.back"));
     view.add(command("Next View", "view.forward"));
-    view.add(command("Toggle Grid", "view.toggle_grid"));
-    view.add(command("Toggle Legend", "view.toggle_legend"));
+    view.add(command("Grid", "view.toggle_grid"));
+    view.add(command("Legend", "view.toggle_legend"));
     if (window_command("view.fullscreen"))
-        view.add(command("Toggle Fullscreen Canvas", "view.fullscreen"));
+        view.add(command("Fullscreen Canvas", "view.fullscreen"));
     if (window_command("view.ui_scale_increase"))
     {
         MenuAction scale;
@@ -1378,7 +1393,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         view3d.submenu.push_back({.separator = true});
         view3d.submenu.push_back(
             command("Toggle Perspective / Orthographic", "view.3d_toggle_projection"));
-        view3d.submenu.push_back(command("Toggle Equal Aspect", "view.3d_equal_aspect"));
+        view3d.submenu.push_back(command("Equal Aspect", "view.3d_equal_aspect"));
         view.add(std::move(view3d));
     }
     // Crosshair readouts: the compare-at-X tooltip and how it reads the series.

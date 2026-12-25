@@ -130,13 +130,30 @@ TEST(AxesContextMenu, CommandItemsCarryRegistryShortcuts)
 
     const auto* grid = find_command(items, "view.toggle_grid");
     ASSERT_NE(grid, nullptr);
-    EXPECT_EQ(grid->label, "Toggle Grid");
+    EXPECT_EQ(grid->label, "Grid");
+    EXPECT_FALSE(grid->checked);
     EXPECT_EQ(grid->shortcut, "G");
 
     const auto* fit = find_command(items, "view.autofit");
     ASSERT_NE(fit, nullptr);
     EXPECT_EQ(fit->shortcut, "A");
     EXPECT_EQ(fit->label, "Fit Active Axes");   // the menu and palette name (S6-24)
+}
+
+// The entry shows whether it is on, so the name needs no "Toggle".
+TEST(AxesContextMenu, AnEntryThatIsOnHasACheckMark)
+{
+    CommandRegistry reg;
+    register_menu_commands(reg);
+    bool grid_on = true;
+    reg.set_checked("view.toggle_grid", [&grid_on]() { return grid_on; });
+    for (const bool on : {true, false})
+    {
+        grid_on          = on;
+        const auto items = build_axes_context_menu({}, &reg);
+        EXPECT_EQ(find_command(items, "view.toggle_grid")->checked, on);
+        EXPECT_FALSE(find_command(items, "view.toggle_legend")->checked);
+    }
 }
 
 TEST(AxesContextMenu, MissingCommandsAreSkipped)

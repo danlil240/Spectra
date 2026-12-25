@@ -1561,10 +1561,13 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         // Width: widest label + shortcut column
         constexpr float kShortcutGap = 32.0f;
         constexpr float kItemPadX    = 16.0f;
-        float           item_w       = 200.0f;
+        // A check mark goes to the right of the shortcuts, as ImGui::MenuItem() puts it in
+        // the submenus.
+        const float check_w = ImGui::GetTextLineHeight() * 1.2f;
+        float       item_w  = 200.0f;
         for (const auto& it : items)
         {
-            float w = ImGui::CalcTextSize(it.label.c_str()).x + kItemPadX;
+            float w = ImGui::CalcTextSize(it.label.c_str()).x + kItemPadX + check_w;
             if (!it.shortcut.empty())
                 w += ImGui::CalcTextSize(it.shortcut.c_str()).x + kShortcutGap;
             item_w = std::max(item_w, w);
@@ -2136,13 +2139,22 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             const bool clicked   = ImGui::Selectable(id.c_str(), false, 0, ImVec2(item_w, item_h));
             ImGui::PopStyleColor();
 
+            const ImVec2 rmin = ImGui::GetItemRectMin();
+            const ImVec2 rmax = ImGui::GetItemRectMax();
+            if (it.checked)
+            {
+                const float mark = ImGui::GetTextLineHeight() * 0.866f;
+                ImGui::RenderCheckMark(ImGui::GetWindowDrawList(),
+                                       ImVec2(rmax.x - check_w + (check_w - mark) * 0.5f,
+                                              rmin.y + (rmax.y - rmin.y - mark) * 0.5f),
+                                       ImGui::GetColorU32(ui::to_imvec4(colors.text_primary)),
+                                       mark);
+            }
             if (!it.shortcut.empty())
             {
-                ImVec2 rmin = ImGui::GetItemRectMin();
-                ImVec2 rmax = ImGui::GetItemRectMax();
-                ImVec2 ts   = ImGui::CalcTextSize(it.shortcut.c_str());
+                ImVec2 ts = ImGui::CalcTextSize(it.shortcut.c_str());
                 ImGui::GetWindowDrawList()->AddText(
-                    ImVec2(rmax.x - ts.x - kItemPadX * 0.5f,
+                    ImVec2(rmax.x - ts.x - kItemPadX * 0.5f - check_w,
                            rmin.y + (rmax.y - rmin.y - ts.y) * 0.5f),
                     ImGui::ColorConvertFloat4ToU32(ImVec4(colors.text_tertiary.r,
                                                           colors.text_tertiary.g,

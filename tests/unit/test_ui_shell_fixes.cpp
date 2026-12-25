@@ -299,6 +299,63 @@ TEST_F(UiShellFixture, MenuBarFollowsTheSharedSkeleton)
     EXPECT_EQ(ui.imgui_ui->about_app_name(), "Spectra");
 }
 
+// A menu entry that switches something shows whether it is on, and one that
+// is greyed out says why.
+TEST_F(UiShellFixture, MenuEntriesShowTheirStateAndWhyTheyAreGrey)
+{
+    auto fig = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    fig->subplot(1, 1, 1).line(std::vector<float>{1.0f, 2.0f}, std::vector<float>{1.0f, 2.0f});
+    initial_id_       = registry_.register_figure(std::move(fig));
+    active_figure_id_ = initial_id_;
+    active_figure_    = registry_.get(initial_id_);
+    auto& ui          = build(true);
+    ui.app_shell->ensure_initialized();
+
+    const auto item = [&ui](const char* menu, const char* label)
+    {
+        auto&      m = ui.app_shell->menu_bar().menu(menu);
+        const auto rows =
+            m.item_source() ? m.item_source()() : ui::shell::to_imgui_menu_items(m.items(), {});
+        for (const auto& row : rows)
+            if (row.label == label)
+                return row;
+        ADD_FAILURE() << "no " << menu << " > " << label;
+        return ImGuiIntegration::MenuItem("");
+    };
+    const std::pair<const char*, const char*> switches[] = {{"View", "Grid"},
+                                                            {"View", "Legend"},
+                                                            {"View", "Crosshair"},
+                                                            {"View", "Compare at X"},
+                                                            {"View", "Fullscreen Canvas"},
+                                                            {"Axes", "X Axis as Date/Time"},
+                                                            {"Axes", "Log Scale (X Axis)"},
+                                                            {"Axes", "Log Scale (Y Axis)"}};
+    for (const auto& [menu, label] : switches)
+    {
+        SCOPED_TRACE(label);
+        const auto before = item(menu, label);
+        ASSERT_TRUE(before.checked);
+        ASSERT_TRUE(before.callback);
+        const bool was = before.checked();
+        before.callback();
+        EXPECT_NE(item(menu, label).checked(), was);
+    }
+
+    const std::pair<const char*, const char*> grey[] = {{"Cut Series", "No series is selected"},
+                                                        {"Copy Series", "No series is selected"},
+                                                        {"Paste Series", "No series was copied"},
+                                                        {"Delete Series", "No series is selected"},
+                                                        {"Redo", "Nothing to redo"}};
+    for (const auto& [label, why] : grey)
+    {
+        SCOPED_TRACE(label);
+        const auto row = item("Edit", label);
+        EXPECT_FALSE(row.callback);
+        ASSERT_TRUE(row.tooltip);
+        EXPECT_EQ(row.tooltip(), why);
+    }
+}
+
 TEST_F(UiShellFixture, CorePanelListMatchesShellRegistry)
 {
     auto& ui = build(true);

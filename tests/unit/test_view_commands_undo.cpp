@@ -39,6 +39,8 @@ class ViewCommandsUndo : public ::testing::Test
         ui_.fig_mgr       = ui_.fig_mgr_owned.get();
         CommandContext ctx{ui_, registry_, &active_fig_, &active_id_};
         commands_ = make_view_commands(ctx);
+        for (CommandDescriptor& c : make_axes_style_commands(ctx))
+            commands_.push_back(std::move(c));
     }
 
     const CommandDescriptor* find(const std::string& id) const
@@ -300,6 +302,34 @@ TEST_F(ViewCommandsUndo, AddSubplotIsOneUndoStep)
     EXPECT_EQ(live_axes(), 2u);
     ui_.undo_mgr.redo();
     EXPECT_EQ(live_axes(), 3u);
+}
+
+// Axes > Log Scale is for the plot that was clicked last, as the entries around
+// it are, and its check mark is that plot's: on the menu the pointer hovers none.
+TEST_F(ViewCommandsUndo, LogScaleIsForTheClickedPlot)
+{
+    auto f = std::make_unique<Figure>(FigureConfig{900, 700});
+    for (int i = 1; i <= 2; ++i)
+    {
+        Axes& ax = f->subplot(2, 1, i);
+        ax.line(std::vector<float>{1.0f, 2.0f}, std::vector<float>{1.0f, 2.0f});
+        ax.set_viewport(Rect{100.0f, i == 1 ? 50.0f : 400.0f, 700.0f, 250.0f});
+    }
+    Figure& fig = add(std::move(f));
+    ui_.input_handler.set_figure(&fig);
+    ui_.input_handler.on_mouse_button(0, 1, 0, 400.0, 500.0);
+    ui_.input_handler.on_mouse_button(0, 0, 0, 400.0, 500.0);
+    ui_.input_handler.on_mouse_move(20.0, 5.0);
+    ASSERT_EQ(ui_.input_handler.active_axes(), nullptr);
+
+    const CommandDescriptor* log = find("axes.toggle_y_log");
+    ASSERT_NE(log, nullptr);
+    ASSERT_TRUE(log->checked);
+    EXPECT_FALSE(log->checked());
+    log->action();
+    EXPECT_EQ(fig.axes()[0]->yscale(), ScaleType::Linear);
+    EXPECT_EQ(fig.axes()[1]->yscale(), ScaleType::Log10);
+    EXPECT_TRUE(log->checked());
 }
 
 #else

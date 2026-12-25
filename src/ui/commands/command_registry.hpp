@@ -35,6 +35,10 @@ struct Command
     std::function<std::string()> unavailable;
 
     std::string unavailable_reason() const { return unavailable ? unavailable() : std::string(); }
+
+    // Set for a command that switches something on and off: whether it is on.
+    // Menus show it as a check mark.
+    std::function<bool()> checked;
 };
 
 // Result from a fuzzy search query.
@@ -116,6 +120,8 @@ class CommandRegistry
 
     // Sets Command::unavailable of a registered command (no-op otherwise).
     void set_unavailable(const std::string& id, std::function<std::string()> reason);
+    // Sets Command::checked of a registered command (no-op otherwise).
+    void set_checked(const std::string& id, std::function<bool()> checked);
     // Called instead of the command when it is unavailable, with the reason.
     using UnavailableHandler = std::function<void(const Command&, const std::string& reason)>;
     void set_on_unavailable(UnavailableHandler handler);

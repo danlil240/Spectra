@@ -44,6 +44,12 @@ MenuAction command_menu_item(std::string    label,
         const spectra::CommandRegistry* r = registry ? registry() : nullptr;
         return r && r->find(id) != nullptr;
     };
+    action.tooltip = [registry, id = action.command_id]()
+    {
+        const spectra::CommandRegistry* r   = registry ? registry() : nullptr;
+        const spectra::Command*         cmd = r ? r->find(id) : nullptr;
+        return cmd ? cmd->unavailable_reason() : std::string();
+    };
     return action;
 }
 

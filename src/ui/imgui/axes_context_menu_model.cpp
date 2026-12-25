@@ -33,6 +33,7 @@ class MenuBuilder
         item.label      = label ? label : cmd->label;
         item.shortcut   = cmd->shortcut;
         item.command_id = id;
+        item.checked    = cmd->checked && cmd->checked();
         items_.push_back(std::move(item));
     }
 
@@ -224,11 +225,11 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
         m.command("view.back");
         m.command("view.forward");
     }
-    m.command("view.toggle_grid");
-    m.command("view.toggle_legend");
+    m.command("view.toggle_grid", "Grid");
+    m.command("view.toggle_legend", "Legend");
     if (!state.is_3d)
     {
-        m.command("view.toggle_crosshair");
+        m.command("view.toggle_crosshair", "Crosshair");
         m.command("view.toggle_compare_at_x", "Compare at X");
     }
     else
@@ -240,7 +241,7 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
         m.command("view.3d_front", "Front View");
         m.command("view.3d_right", "Right View");
         m.command("view.3d_toggle_projection", "Toggle Perspective / Orthographic");
-        m.command("view.3d_equal_aspect", "Toggle Equal Aspect");
+        m.command("view.3d_equal_aspect", "Equal Aspect");
     }
     if (!state.is_3d)
     {

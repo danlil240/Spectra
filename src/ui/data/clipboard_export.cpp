@@ -142,20 +142,26 @@ void append_value(std::string& out, double stored, const ExportColumnFormat& for
 }
 
 // The largest step of a day, a second or a part of it that every time fits.  One
-// for the column: dates of two forms do not read back.
+// for the column: dates of two forms do not read back.  0, no dates, when some of
+// the times would be written with a date and some without.
 double date_step_of(double offset, const data::SampleView& stored)
 {
     constexpr double DAY       = 86400.0;
     constexpr double PRECISION = 5e-7;   // of a double with the seconds since 1970
     constexpr int    DIGITS    = 6;
     bool             days      = true;
+    bool             clock     = false;
+    bool             dated     = false;
     int              digits    = 0;
-    for (size_t i = 0; i < stored.size() && digits < DIGITS; ++i)
+    for (size_t i = 0; i < stored.size(); ++i)
     {
         const double t = offset + stored[i];
         if (!std::isfinite(t))
             continue;
-        days = days && std::fmod(t, DAY) == 0.0 && !is_time_of_day(t);
+        (is_time_of_day(t) ? clock : dated) = true;
+        if (clock && dated)
+            return 0.0;
+        days = days && !clock && std::fmod(t, DAY) == 0.0;
         while (digits < DIGITS)
         {
             const double scale = std::pow(10.0, digits);

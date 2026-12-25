@@ -257,4 +257,11 @@ TEST(ClipboardExport, TimesOnADateAxisAreWrittenAsDates)
               "date,v\n2025-01-02 00:00:00.00,1.5\n2025-01-02 00:00:00.25,1.5\n");
     EXPECT_EQ(table({T, T + 1.0}, false), "date,v\n1735776000,1.5\n1735776001,1.5\n");
     EXPECT_EQ(table({36000.0, 36001.0}), "date,v\n10:00:00,1.5\n10:00:01,1.5\n");
+    EXPECT_EQ(table({86399.0, 86401.0}), "date,v\n23:59:59,1.5\n00:00:01,1.5\n");   // past midnight
+    // Times without a date up to a later day: seconds, a clock could not say them.
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ax.xaxis_datetime(true);
+    ax.line(std::vector<double>{0.0, 300000.0}, std::vector<double>{1.0, 2.0}).label("v");
+    EXPECT_EQ(figure_series_table(fig, {}, ','), "x,v\n0,1\n300000,2\n");
 }

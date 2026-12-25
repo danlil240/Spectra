@@ -6,6 +6,7 @@
 #include <limits>
 #include <numeric>
 #include <random>
+#include <stdexcept>
 #include <spectra/chunked_series.hpp>
 #include <vector>
 

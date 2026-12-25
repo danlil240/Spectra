@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <spectra/camera.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>

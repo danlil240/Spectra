@@ -1,31 +1,37 @@
-""
-    "Tests for the Python topic publisher reconnect path."
-    ""
+"""Tests for the Python topic publisher reconnect path."""
 
-    import os import shutil import sys import tempfile
+import os
+import shutil
+import sys
+import tempfile
 
-        import pytest
+import pytest
 
-            sys.path
-                .insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-                    from spectra import _protocol as P from spectra
-                ._codec import PayloadEncoder from spectra
-                ._errors import ConnectionError as SpectraConnectionError from
-    spectra._errors import TimeoutError as SpectraTimeoutError import spectra.topic as topic_mod
+from spectra import _protocol as P
+from spectra._codec import PayloadEncoder
+from spectra._errors import ConnectionError as SpectraConnectionError
+from spectra._errors import TimeoutError as SpectraTimeoutError
+import spectra.topic as topic_mod
 
-    def _welcome(session_id = 123)
-    : enc = PayloadEncoder() enc.put_u64(P.TAG_SESSION_ID, session_id) enc.put_u64(P.TAG_WINDOW_ID,
-                                                                                   0) return {
-    "header" : {"type" : P.WELCOME, "request_id" : 0},
-    "payload" : enc.take(),
-}
 
-            def _ok(request_id)
-    : return
-{
-    "header" : {"type" : P.RESP_OK, "request_id" : request_id}, "payload" : b "",
-}
+def _welcome(session_id=123):
+    enc = PayloadEncoder()
+    enc.put_u64(P.TAG_SESSION_ID, session_id)
+    enc.put_u64(P.TAG_WINDOW_ID, 0)
+    return {
+        "header": {"type": P.WELCOME, "request_id": 0},
+        "payload": enc.take(),
+    }
+
+
+def _ok(request_id):
+    return {
+        "header": {"type": P.RESP_OK, "request_id": request_id},
+        "payload": b"",
+    }
+
 
 class FakeTransport:
     def __init__(self, path, *, alive=True, welcome=True):

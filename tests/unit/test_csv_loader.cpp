@@ -8,6 +8,7 @@
 #include <format>
 #include <fstream>
 #include <future>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>

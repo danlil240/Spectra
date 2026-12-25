@@ -5,6 +5,7 @@
 #include <cfloat>
 #include <cstring>
 #include <format>
+#include <memory>
 #include <unordered_set>
 
 #include "topic_discovery.hpp"

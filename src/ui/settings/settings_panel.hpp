@@ -58,6 +58,10 @@ class SettingsPanel
 
     void draw();
 
+    // "Reset all settings...": everything but shortcuts and what the user collected (recent
+    // files, plugins, formula presets, last export).
+    void reset_all_settings();
+
     // Every change of a key binding goes through here: applied, saved, and
     // picked up by the other windows (sync_shortcuts(), called by draw()).
     void edit_shortcuts(const std::function<void(ShortcutConfig&)>& change);

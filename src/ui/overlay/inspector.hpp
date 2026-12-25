@@ -311,7 +311,26 @@ class Inspector
         double   p95         = 0.0;
     };
     CachedSeriesStats cached_series_stats_;
-    AxesExtentCache   axes_extent_;
+
+    // Samples of the Preview curve, kept the same way.
+    struct CachedSparkline
+    {
+        uint64_t           series_id  = 0;
+        uint64_t           generation = 0;
+        std::vector<float> samples;
+    };
+    CachedSparkline cached_sparkline_;
+
+    // Smallest distance between the bars whose Bar Width is shown.
+    struct BarSpacing
+    {
+        uint64_t series_id  = 0;
+        uint64_t generation = 0;
+        float    spacing    = 1.0f;
+    };
+    BarSpacing bar_spacing_;
+
+    AxesExtentCache axes_extent_;
 
     // Fonts
     ImFont* font_body_    = nullptr;

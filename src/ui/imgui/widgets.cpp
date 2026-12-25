@@ -605,6 +605,8 @@ static std::string format_slider_value(const char* fmt, float value)
         return std::format("{:.2f}", value);
     if (std::strcmp(fmt, "%.1f px") == 0)
         return std::format("{:.1f} px", value);
+    if (std::strcmp(fmt, "%.0f %%") == 0)
+        return std::format("{:.0f} %", value);
     return std::format("{:.2f}", value);
 }
 

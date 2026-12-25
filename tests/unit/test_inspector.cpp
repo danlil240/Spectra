@@ -1725,6 +1725,24 @@ TEST_F(InspectorImGui, MarkerSizeRowIsAlwaysThere)
     EXPECT_EQ(lines_before(none, "Opacity"), lines_before(circle, "Opacity"));
 }
 
+// Bar Width knew 0.05 to 1.0 in data units: bars 60 apart became hairlines at
+// the first touch of the slider.  It is a share of their distance.
+TEST_F(InspectorImGui, BarWidthIsAShareOfTheBarSpacing)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 60.0f, 120.0f, 180.0f};
+    auto&              s  = ax.bar(x, x).bar_width(48.0f);
+
+    SelectionContext ctx;
+    ctx.select_series(&fig, &ax, 0, &s, 0);
+    Inspector insp;
+    insp.set_context(ctx);
+    const std::string out = draw(insp, fig);
+    EXPECT_NE(out.find("80 %"), std::string::npos) << out;
+    EXPECT_FLOAT_EQ(s.bar_width(), 48.0f) << "showing the width must not change it";
+}
+
 // QA S4-30: "1 axes", and a series page headed "Line Series: temp_c" over a
 // "Line Series" row.
 TEST_F(InspectorImGui, FigureAndSeriesWording)

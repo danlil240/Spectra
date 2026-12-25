@@ -29,6 +29,7 @@
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/doc_edit.hpp"
+    #include "ui/commands/plot_kind.hpp"
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/style_undo.hpp"
     #include "ui/data/series_statistics.hpp"
@@ -2537,9 +2538,16 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
             }
             if (bar_s)
             {
-                float bw = bar_s->bar_width();
-                if (widgets::slider_field("Bar Width", bw, 0.05f, 1.0f, "%.2f"))
-                    bar_s->bar_width(bw);
+                // A share of the distance between two bars: positions can be 0.01
+                // or 86400 apart.
+                if (bar_spacing_.series_id != s.instance_id()
+                    || bar_spacing_.generation != s.change_generation())
+                    bar_spacing_ = {s.instance_id(),
+                                    s.change_generation(),
+                                    bar_width_for(bar_s->bar_positions()) / BAR_FILL_FRACTION};
+                float share = bar_s->bar_width() / bar_spacing_.spacing * 100.0f;
+                if (widgets::slider_field("Bar Width", share, 5.0f, 100.0f, "%.0f %%"))
+                    bar_s->bar_width(share * 0.01f * bar_spacing_.spacing);
             }
             else if (hist_s)
             {

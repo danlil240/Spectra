@@ -17,9 +17,9 @@ env:
 jobs:
   # ─── Gate: the tagged commit must have a green CI run ──────────────────
   # Waits for the CI workflow (ci.yml) run on the tagged SHA and fails unless it
-  # concluded "success". If the tag points at a commit CI never ran on, start CI
-  # for it with "Run workflow" on the tag (ci.yml has workflow_dispatch), then
-  # re-run this workflow.
+  # concluded "success". Pull request runs do not count: they skip some jobs.
+  # If the tag points at a commit CI never ran on, start CI for it with "Run
+  # workflow" on the tag (ci.yml has workflow_dispatch), then re-run this workflow.
   ci-gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -41,7 +41,7 @@ jobs:
           while :; do
             now=$(date +%s)
             run_json="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=50" \
-              --jq '.workflow_runs | sort_by(.created_at) | last // empty')"
+              --jq '.workflow_runs | map(select(.event != "pull_request")) | sort_by(.created_at) | last // empty')"
             if [ -z "$run_json" ]; then
               if [ $(( now - start )) -gt "$no_run_grace" ]; then
                 echo "::error::No CI run exists for $SHA. Run the CI workflow on this tag, then re-run Release."

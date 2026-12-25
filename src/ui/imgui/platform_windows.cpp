@@ -1,6 +1,8 @@
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/imgui/platform_windows.hpp"
 
+    #include <algorithm>
+    #include <cfloat>
     #include <climits>
     #include <imgui.h>
     #include <imgui_internal.h>
@@ -34,6 +36,8 @@ struct State
     PlatformWindowEvents events;
     std::vector<Retired> retired;
     std::vector<void*>   undrawn;
+    std::vector<ImGuiID> covered;            // panels in the Spectra window, under a dialog
+    std::vector<ImGuiID> hidden;             // those whose own window is off the screen
     int                  origin_x     = 0;   // of the Spectra window, on the screen
     int                  origin_y     = 0;
     bool                 keep_retired = true;
@@ -131,6 +135,51 @@ void destroy_platform_window(ImGuiViewport* viewport)
     viewport->PlatformUserData = viewport->PlatformHandle = viewport->PlatformHandleRaw = nullptr;
     if (!s->keep_retired)
         destroy_retired(*s, INT_MAX);
+}
+
+// A dialog, a menu or the command palette of the Spectra window: open for a
+// moment, and it has to be seen.
+bool belongs_over_panels(const ImGuiWindow& window)
+{
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    if (!window.Active || window.Hidden || window.Viewport != ImGui::GetMainViewport())
+        return false;
+    if (window.Flags & ImGuiWindowFlags_Popup)
+        return true;
+    return g.NavWindow && g.NavWindow->RootWindow == &window && !window.IsFallbackWindow
+           && !window.DockNode && !window.DockNodeAsHost
+           && !(window.Flags
+                & (ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_Tooltip
+                   | ImGuiWindowFlags_ChildWindow));
+}
+
+// A panel's own window is above everything in the Spectra window.  One that
+// overlaps a dialog is drawn in the Spectra window until the dialog is closed.
+void put_covered_panels_in_main(State& s)
+{
+    ImGuiContext& g    = *ImGui::GetCurrentContext();
+    auto*         main = static_cast<ImGuiViewportP*>(ImGui::GetMainViewport());
+    s.covered.clear();
+    for (int i = 1; i < g.Viewports.Size; ++i)
+    {
+        ImGuiViewportP* own   = g.Viewports[i];
+        ImGuiWindow*    panel = own->Window;
+        if (!panel || !own->PlatformWindowCreated || own->LastFrameActive < g.FrameCount
+            || (g.MovingWindow && g.MovingWindow->RootWindowDockTree == panel->RootWindowDockTree))
+            continue;
+        const bool covered = std::ranges::any_of(
+            g.Windows,
+            [&](const ImGuiWindow* w)
+            { return belongs_over_panels(*w) && w->Rect().Overlaps(own->GetMainRect()); });
+        if (!covered)
+            continue;
+        s.covered.push_back(own->ID);
+        for (ImGuiWindow* w : g.Windows)
+            if (w->Active && w->Viewport == own)
+                ImGui::SetWindowViewport(w, main);
+        // Nothing to draw there, and the pointer is over the Spectra window.
+        own->Flags |= ImGuiViewportFlags_IsMinimized | ImGuiViewportFlags_NoInputs;
+    }
 }
 
 void drop_platform_windows()
@@ -340,8 +389,11 @@ void keep_windows_in_main()
 
 void platform_windows_end_frame()
 {
-    if (state())
+    if (State* s = state())
+    {
         allow_platform_windows(true);
+        put_covered_panels_in_main(*s);
+    }
 }
 
 void present_platform_windows()
@@ -349,6 +401,19 @@ void present_platform_windows()
     State* s = state();
     if (!s)
         return;
+    std::erase_if(s->hidden,
+                  [&](ImGuiID id)
+                  {
+                      if (std::ranges::find(s->covered, id) != s->covered.end())
+                          return false;
+                      auto* v = static_cast<ImGuiViewportP*>(ImGui::FindViewportByID(id));
+                      if (v && v->PlatformWindowCreated)
+                      {
+                          v->LastPlatformPos = ImVec2(FLT_MAX, FLT_MAX);   // place it again
+                          show_window(v);
+                      }
+                      return true;
+                  });
     ImGui::UpdatePlatformWindows();
     ImGui::RenderPlatformWindowsDefault();
     for (void* window : std::exchange(s->undrawn, {}))
@@ -359,8 +424,22 @@ void present_platform_windows()
 
 void release_platform_windows()
 {
-    if (State* s = state())
-        destroy_retired(*s, ImGui::GetFrameCount() - KEEP_FRAMES + 1);
+    State* s = state();
+    if (!s)
+        return;
+    destroy_retired(*s, ImGui::GetFrameCount() - KEEP_FRAMES + 1);
+    for (const ImGuiID id : s->covered)
+    {
+        ImGuiViewport* v = ImGui::FindViewportByID(id);
+        if (!v || !v->PlatformHandle || std::ranges::find(s->hidden, id) != s->hidden.end())
+            continue;
+        const bool focused =
+            s->stock.Platform_GetWindowFocus && s->stock.Platform_GetWindowFocus(v);
+        native::hide(v->PlatformHandle);
+        if (focused && s->stock.Platform_SetWindowFocus)
+            s->stock.Platform_SetWindowFocus(ImGui::GetMainViewport());
+        s->hidden.push_back(id);
+    }
 }
 
 PlatformWindowScope::PlatformWindowScope()

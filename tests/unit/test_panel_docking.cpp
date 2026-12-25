@@ -45,6 +45,7 @@ void poison_free(void* at, void*)
 }
 
 int  fake_window    = 0;
+int  windows_shown  = 0;
 bool window_focused = true;
 
 // A platform and renderer backend that only pretend to open windows.
@@ -57,7 +58,7 @@ void fake_platform()
     platform.Platform_CreateWindow = [](ImGuiViewport* v)
     { v->PlatformUserData = v->PlatformHandle = &fake_window; };
     platform.Platform_DestroyWindow  = [](ImGuiViewport*) {};
-    platform.Platform_ShowWindow     = [](ImGuiViewport*) {};
+    platform.Platform_ShowWindow     = [](ImGuiViewport*) { ++windows_shown; };
     platform.Platform_SetWindowPos   = [](ImGuiViewport*, ImVec2) {};
     platform.Platform_SetWindowSize  = [](ImGuiViewport*, ImVec2) {};
     platform.Platform_SetWindowTitle = [](ImGuiViewport*, const char*) {};
@@ -479,6 +480,92 @@ TEST_F(PanelDockingTest, WhatIsDrawnBehindAndOverAllWindowsIsInTheSpectraWindow)
         ui::present_platform_windows();
     }
     EXPECT_EQ(ImGui::GetPlatformIO().Viewports.Size, 2);   // the window and the panel
+    ui::shutdown_platform_windows();
+    main->PlatformHandle = main->PlatformUserData = nullptr;
+}
+
+// A panel that floats is an OS window above the Spectra window.  A dialog, menu
+// or the command palette is a part of the Spectra window, so the panel hid it.
+TEST_F(PanelDockingTest, APanelIsUnderTheDialogsAndMenusItOverlaps)
+{
+    fake_platform();
+    ui::init_platform_windows();
+    ImGuiViewport* main        = ImGui::GetMainViewport();
+    bool           dialog      = false;
+    bool           palette     = false;
+    ImVec2         panel_pos   = ImVec2(400.0f, 200.0f);
+    int            panel_verts = 0;   // of the panel in the Spectra window
+    const auto     frame       = [&](int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            ui::finish_undrawn_frame();
+            ui::platform_windows_new_frame();
+            ImGui::NewFrame();
+            ui::keep_windows_in_main();
+            {
+                const ui::PlatformWindowScope outside;
+                ImGui::SetNextWindowPos(panel_pos);
+                ImGui::SetNextWindowSize(ImVec2(300.0f, 300.0f));
+                ImGui::Begin("panel", nullptr, ImGuiWindowFlags_NoFocusOnAppearing);
+                ImGui::TextUnformatted("text");
+                ImGui::End();
+            }
+            if (dialog && !ImGui::IsPopupOpen("dialog"))
+                ImGui::OpenPopup("dialog");
+            ImGui::SetNextWindowPos(ImVec2(500.0f, 300.0f));
+            ImGui::SetNextWindowSize(ImVec2(300.0f, 200.0f));
+            if (ImGui::BeginPopupModal("dialog"))
+            {
+                if (!dialog)
+                    ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+            if (palette)
+            {
+                ImGui::SetNextWindowPos(ImVec2(500.0f, 300.0f));
+                ImGui::SetNextWindowSize(ImVec2(300.0f, 200.0f));
+                ImGui::SetNextWindowFocus();
+                ImGui::Begin("palette");
+                ImGui::End();
+            }
+            ui::platform_windows_end_frame();
+            ImGui::Render();
+            panel_verts = 0;
+            for (const ImDrawList* list : ImGui::GetDrawData()->CmdLists)
+                if (list == ImGui::FindWindowByName("panel")->DrawList)
+                    panel_verts += list->VtxBuffer.Size;
+            ui::present_platform_windows();
+            ui::release_platform_windows();
+        }
+    };
+    const auto in_main = [&]() { return ImGui::FindWindowByName("panel")->Viewport == main; };
+
+    windows_shown = 0;
+    frame(4);
+    EXPECT_FALSE(in_main());
+    EXPECT_EQ(windows_shown, 1);
+
+    dialog = true;
+    frame(4);
+    EXPECT_TRUE(in_main());
+    EXPECT_GT(panel_verts, 0);
+    dialog = false;
+    frame(4);
+    EXPECT_FALSE(in_main());
+    EXPECT_EQ(panel_verts, 0);
+    EXPECT_EQ(windows_shown, 2);   // the same window, shown again
+    EXPECT_FALSE(ui::platform_windows_need_frame());
+
+    palette = true;
+    frame(4);
+    EXPECT_TRUE(in_main());
+    // Beside it the panel keeps its window.
+    panel_pos = ImVec2(1500.0f, 200.0f);
+    frame(4);
+    EXPECT_FALSE(in_main());
+
+    ui::finish_undrawn_frame();
     ui::shutdown_platform_windows();
     main->PlatformHandle = main->PlatformUserData = nullptr;
 }

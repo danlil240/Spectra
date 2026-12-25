@@ -47,7 +47,6 @@ struct PluginEntry
     // token to remove (unload) or gate (enable/disable) all of them.
     const void*              owner       = nullptr;
     SpectraPluginShutdownFn  shutdown_fn = nullptr;
-    std::vector<std::string> registered_commands;       // Commands registered by this plugin
     std::vector<std::string> registered_series_types;   // Custom series types from init
     // The exact registry entries behind registered_series_types: unloading only
     // removes these, never a same-named type registered later by another plugin.
@@ -167,9 +166,9 @@ class PluginManager
     mutable std::mutex       mutex_;
     std::vector<PluginEntry> plugins_;
 
-    // Remove the given commands and every registration owned by `owner` from
-    // all registries.  Caller holds mutex_.
-    void release_registrations(const std::vector<std::string>& command_ids, const void* owner);
+    // Remove every registration owned by `owner` from all registries.  Caller
+    // holds mutex_.
+    void release_registrations(const void* owner);
 
     // Remove the plugin's registrations, call its shutdown and close its
     // library.  Caller holds mutex_.

@@ -386,6 +386,4 @@ TEST_F(PluginTransformLoadTest, ContributionsSayWhatThePluginAddsAndWhere)
 
     PluginEntry nothing;
     EXPECT_EQ(mgr_.contributions(nothing), "Adds nothing yet");
-    nothing.registered_commands = {"a.cmd"};
-    EXPECT_EQ(mgr_.contributions(nothing), "Adds 1 command (command palette, Ctrl+K)");
 }

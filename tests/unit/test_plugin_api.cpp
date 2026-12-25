@@ -246,7 +246,7 @@ TEST(PluginEntryTest, DefaultValues)
     EXPECT_EQ(entry.api_version_minor, 0u);
     EXPECT_EQ(entry.handle, nullptr);
     EXPECT_EQ(entry.shutdown_fn, nullptr);
-    EXPECT_TRUE(entry.registered_commands.empty());
+    EXPECT_EQ(entry.owner, nullptr);
 }
 
 // ─── Plugin Context ──────────────────────────────────────────────────────────

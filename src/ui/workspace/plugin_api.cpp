@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <set>
 #include <stdexcept>
 
 #include "adapters/data_source_registry.hpp"
@@ -1216,7 +1217,7 @@ bool PluginManager::load_plugin(const std::string& path, std::string* error)
     if (result != 0)
     {
         unregister_series_types(series_type_reg_, plugin_series_entries);
-        release_registrations({}, owner);
+        release_registrations(owner);
         plugin_series_entries.clear();   // see close_plugin()
 #ifdef _WIN32
         FreeLibrary(static_cast<HMODULE>(handle));
@@ -1232,7 +1233,7 @@ bool PluginManager::load_plugin(const std::string& path, std::string* error)
     if (info.api_version_major != SPECTRA_PLUGIN_API_VERSION_MAJOR)
     {
         unregister_series_types(series_type_reg_, plugin_series_entries);
-        release_registrations({}, owner);
+        release_registrations(owner);
         plugin_series_entries.clear();   // see close_plugin()
 #ifdef _WIN32
         FreeLibrary(static_cast<HMODULE>(handle));
@@ -1278,13 +1279,10 @@ bool PluginManager::load_plugin(const std::string& path, std::string* error)
     return true;
 }
 
-void PluginManager::release_registrations(const std::vector<std::string>& command_ids,
-                                          const void*                     owner)
+void PluginManager::release_registrations(const void* owner)
 {
     if (registry_)
     {
-        for (const auto& cmd_id : command_ids)
-            registry_->unregister_command(cmd_id);
         for (const auto& cmd_id : registry_->ids_owned_by(owner))
         {
             registry_->unregister_command(cmd_id);
@@ -1318,13 +1316,13 @@ void PluginManager::close_plugin(PluginEntry& p)
     // GPU state is released now and they draw nothing until a type of that
     // name is registered again.
     unregister_series_types(series_type_reg_, p.registered_series_type_entries);
-    release_registrations(p.registered_commands, p.owner);
+    release_registrations(p.owner);
 
     if (p.shutdown_fn)
         plugin_guard_invoke("spectra_plugin_shutdown", [&]() { p.shutdown_fn(); });
 
     // Anything the plugin registered from its shutdown function.
-    release_registrations(p.registered_commands, p.owner);
+    release_registrations(p.owner);
 
     // A plugin that links spectra statically (Windows) created these entries'
     // shared_ptr control blocks in its own module; releasing the last weak
@@ -1417,8 +1415,6 @@ void PluginManager::set_plugin_enabled(const std::string& name, bool enabled)
             // Gate every extension the plugin registered, not just commands.
             if (registry_)
             {
-                for (const auto& cmd_id : p.registered_commands)
-                    registry_->set_enabled(cmd_id, enabled);
                 for (const auto& cmd_id : registry_->ids_owned_by(p.owner))
                     registry_->set_enabled(cmd_id, enabled);
             }
@@ -1489,12 +1485,22 @@ std::string PluginManager::contributions(const PluginEntry& plugin) const
             return;
         parts.push_back(std::to_string(n) + " " + (n == 1 ? one : many) + " (" + where + ")");
     };
-    const void* owner = plugin.owner;
+    const void*                    owner = plugin.owner;
+    const std::vector<std::string> menus =
+        ui_reg_ ? ui_reg_->menus_of(owner) : std::vector<std::string>();
+    std::string menu_names;
+    for (const auto& menu : std::set<std::string>(menus.begin(), menus.end()))
+        menu_names += (menu_names.empty() ? "" : ", ") + menu;
     add(owner && transform_reg_ ? transform_reg_->count_owned(owner) : 0,
         "transform",
         "transforms",
         "Transforms menu, Plugins");
-    add(plugin.registered_commands.size(), "command", "commands", "command palette, Ctrl+K");
+    add(registry_ ? registry_->ids_owned_by(owner).size() : 0,
+        "command",
+        "commands",
+        "command palette, Ctrl+K");
+    add(ui_reg_ ? ui_reg_->panels_of(owner) : 0, "panel", "panels", "rail and View menu");
+    add(menus.size(), "menu item", "menu items", menu_names.c_str());
     add(owner && overlay_reg_ ? overlay_reg_->count_owned(owner) : 0,
         "overlay",
         "overlays",

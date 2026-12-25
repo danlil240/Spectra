@@ -184,6 +184,15 @@ TEST_F(PluginPanels, RegisterDrawUnload)
 }
 
 // A throwing plugin command or panel ended the app.
+TEST_F(PluginPanels, ContributionsNameThePanelAndTheMenuItem)
+{
+    const PluginEntry* p = manager_.find_plugin(kPlugin);
+    ASSERT_NE(p, nullptr);
+    EXPECT_EQ(manager_.contributions(*p),
+              "Adds 1 command (command palette, Ctrl+K), 1 panel (rail and View menu), "
+              "1 menu item (Mock)");
+}
+
 TEST_F(PluginPanels, AThrowingPluginDoesNotEndTheApp)
 {
     ui_.sync();

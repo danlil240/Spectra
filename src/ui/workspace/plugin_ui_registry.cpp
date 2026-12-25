@@ -241,6 +241,24 @@ size_t PluginUiRegistry::panel_count() const
                                              [](const PanelRecord& r) { return r.alive; }));
 }
 
+size_t PluginUiRegistry::panels_of(const void* owner) const
+{
+    size_t n = 0;
+    for (const PanelRecord& rec : panel_records_)
+        if (owner && rec.alive && rec.owner == owner)
+            ++n;
+    return n;
+}
+
+std::vector<std::string> PluginUiRegistry::menus_of(const void* owner) const
+{
+    std::vector<std::string> menus;
+    for (const ItemRecord& rec : item_records_)
+        if (owner && rec.alive && rec.owner == owner)
+            menus.push_back(rec.menu);
+    return menus;
+}
+
 #ifdef SPECTRA_USE_IMGUI
 
 namespace

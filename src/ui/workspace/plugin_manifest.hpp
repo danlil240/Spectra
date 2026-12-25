@@ -40,6 +40,11 @@ struct PluginManifest
 
     /// Check if this plugin is compatible with the host API version.
     [[nodiscard]] bool is_api_compatible(uint32_t host_major, uint32_t host_minor) const;
+
+    /// Whether min_spectra_version is newer than the program's version
+    /// @p host_version ("1.2.3", missing numbers are 0).  False when it is empty
+    /// or no version.
+    [[nodiscard]] bool needs_newer_spectra(const std::string& host_version) const;
 };
 
 /// Load and parse a plugin manifest from a JSON file.
@@ -47,7 +52,8 @@ struct PluginManifest
 PluginManifest load_plugin_manifest(const std::string& json_path);
 
 /// Find the manifest path for a plugin library file.
-/// Looks for "plugin.json" in the same directory as the library.
+/// Looks for "<library name>.plugin.json" (without a "lib" in front), then for
+/// "plugin.json", in the same directory as the library.
 /// Returns empty string if not found.
 std::string find_plugin_manifest_path(const std::string& library_path);
 

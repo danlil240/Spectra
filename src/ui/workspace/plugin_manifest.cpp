@@ -1,9 +1,11 @@
 #include "plugin_manifest.hpp"
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <locale>
 #include <sstream>
 #include <system_error>
 
@@ -46,6 +48,23 @@ bool PluginManifest::is_api_compatible(uint32_t host_major, uint32_t host_minor)
     if (plugin_major != host_major)
         return false;
     return plugin_minor <= host_minor;
+}
+
+bool PluginManifest::needs_newer_spectra(const std::string& host_version) const
+{
+    const auto numbers = [](const std::string& text)
+    {
+        std::array<unsigned, 3> v{};
+        std::istringstream      in(text);
+        in.imbue(std::locale::classic());
+        for (unsigned& n : v)
+        {
+            if (!(in >> n) || in.get() != '.')
+                break;
+        }
+        return v;
+    };
+    return numbers(min_spectra_version) > numbers(host_version);
 }
 
 // ─── Minimal JSON parser helpers ─────────────────────────────────────────────
@@ -228,9 +247,15 @@ PluginManifest load_plugin_manifest(const std::string& json_path)
 std::string find_plugin_manifest_path(const std::string& library_path)
 {
     std::filesystem::path lib_path(library_path);
-    std::filesystem::path manifest_path = lib_path.parent_path() / "plugin.json";
-    if (std::filesystem::exists(manifest_path))
-        return manifest_path.string();
+    std::string           name = lib_path.stem().string();
+    if (name.starts_with("lib"))
+        name.erase(0, 3);
+    for (const std::string& file : {name + ".plugin.json", std::string("plugin.json")})
+    {
+        const std::filesystem::path manifest_path = lib_path.parent_path() / file;
+        if (std::filesystem::exists(manifest_path))
+            return manifest_path.string();
+    }
     return {};
 }
 

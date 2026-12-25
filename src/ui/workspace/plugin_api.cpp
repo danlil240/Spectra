@@ -17,6 +17,7 @@
 #include "render/backend.hpp"
 #include "render/series_type_registry.hpp"
 #include "spectra/logger.hpp"
+#include "spectra/version.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/commands/shortcut_manager.hpp"
 #include "ui/workspace/plugin_ui_registry.hpp"
@@ -1145,6 +1146,12 @@ bool PluginManager::load_plugin(const std::string& path, std::string* error)
                              manifest.author.empty() ? "unknown" : manifest.author,
                              manifest.api_version);
         }
+        if (manifest.needs_newer_spectra(SPECTRA_VERSION_STRING))
+            SPECTRA_LOG_WARN("plugin",
+                             "Plugin '{}' is made for Spectra {} or newer, this is {}",
+                             manifest.name.empty() ? path : manifest.name,
+                             manifest.min_spectra_version,
+                             SPECTRA_VERSION_STRING);
     }
 
     if (const std::string why = incomplete_library_reason(path); !why.empty())
@@ -1512,13 +1519,22 @@ std::string PluginManager::contributions(const PluginEntry& plugin) const
     add(owner && data_source_reg_ ? data_source_reg_->count_owned(owner) : 0,
         "data source",
         "data sources",
-        "Data sidebar");
+        "Topics panel, Data sources");
     add(plugin.registered_series_types.size(), "series type", "series types", "plot types");
     if (parts.empty())
         return "Adds nothing yet";
     std::string out = "Adds ";
     for (size_t i = 0; i < parts.size(); ++i)
         out += (i == 0 ? "" : ", ") + parts[i];
+    return out;
+}
+
+std::vector<std::string> PluginManager::notices(const PluginEntry& plugin) const
+{
+    std::vector<std::string> out;
+    if (plugin.manifest.needs_newer_spectra(SPECTRA_VERSION_STRING))
+        out.push_back("It is made for Spectra " + plugin.manifest.min_spectra_version
+                      + " or newer, this is " SPECTRA_VERSION_STRING ": parts of it may not work");
     return out;
 }
 

@@ -1670,6 +1670,11 @@ void ImGuiIntegration::draw_plugins_panel()
         ImGui::TextWrapped("%s", plugin_manager_->contributions(plugin).c_str());
 
         const auto& pc = theme_colors();
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImVec4(pc.warning.r, pc.warning.g, pc.warning.b, 1.0f));
+        for (const std::string& notice : plugin_manager_->notices(plugin))
+            ImGui::TextWrapped("%s", notice.c_str());
+        ImGui::PopStyleColor();
         if (plugin.diagnostics.quarantined)
         {
             ImGui::TextColored(ImVec4(pc.error.r, pc.error.g, pc.error.b, 1.0f),

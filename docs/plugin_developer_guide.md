@@ -1,7 +1,7 @@
 # Spectra Plugin Developer Guide
 
 > **API version covered**: v2.3 (current stable)  
-> **Custom Series Types** are available in API v2.0 via the `custom_series` registry.
+> **Custom series types** are available since API v2.0 (`series_type_registry`).
 
 ---
 
@@ -18,6 +18,7 @@
    - [Export format plugins (v1.3)](#export-format-plugins-v13)
    - [Data source plugins (v1.3)](#data-source-plugins-v13)
    - [Panels and menu items (v2.3)](#panels-and-menu-items-v23)
+   - [Custom series types (v2.0)](#custom-series-types-v20)
 6. [Native plugins (Linux)](#native-plugins-linux)
 7. [ABI rules](#abi-rules)
 8. [Lifetime and thread safety](#lifetime-and-thread-safety)
@@ -170,9 +171,11 @@ Manifest format:
   "description": "Short description",
   "capabilities": ["overlay", "transform"],
   "dependencies": [],
-  "min_spectra_version": "0.9.0"
+  "min_spectra_version": "0.5.1"
 }
 ```
+
+`min_spectra_version` is a hint for the user: an older Spectra loads the plugin all the same, and the log and the Plugins panel say that parts of it may not work. API v2.3 came with Spectra 0.5.1.
 
 `capabilities` is informational — it lists the extension point types the plugin registers. Valid values: `"command"`, `"transform"`, `"overlay"`, `"export_format"`, `"data_source"`, `"custom_series"`.
 
@@ -544,8 +547,8 @@ spectra_unregister_data_source(ctx->data_source_registry, "Sine Generator");
 
 A plugin can add ImGui panels and menu items to the window it is loaded
 into (the window whose commands it registers). When that window closes,
-Spectra reloads the plugin into another open window, which registers them
-there. Unloading the plugin removes them; disabling it hides its panels and
+Spectra moves them to another open window; the plugin stays loaded and keeps
+its state. Unloading the plugin removes them; disabling it hides its panels and
 greys out its menu items. Both appear at the window's next frame.
 
 ```cpp
@@ -589,6 +592,96 @@ host's `IMGUI_VERSION_NUM`, `-3` for an id or menu path already in use, and
 `-4` for a command that is not registered.
 
 See `examples/plugins/panel_hello.cpp` for a complete example.
+
+### Custom series types (v2.0)
+
+A plugin can add a plot type with shaders of its own. It registers a name, the SPIR-V code of a vertex and a fragment shader, and four callbacks:
+
+```cpp
+struct MyState { SpectraBufferHandle buffer; uint32_t count; };
+
+// Called when the data changed.  `slot` points to a void* that belongs to the series.
+static int my_upload(SpectraBackendHandle backend, const void* data, void* slot, size_t count, void*)
+{
+    auto** state = static_cast<MyState**>(slot);
+    const size_t bytes = count * sizeof(float);
+    if (*state)
+        spectra_backend_destroy_buffer(backend, (*state)->buffer);
+    else
+        *state = new MyState{};
+    (*state)->buffer = spectra_backend_create_buffer(backend, SPECTRA_BUFFER_USAGE_STORAGE, bytes);
+    (*state)->count  = static_cast<uint32_t>(count);
+    spectra_backend_upload_buffer(backend, (*state)->buffer, data, bytes, 0);
+    return 0;
+}
+
+// Called for each visible series and frame.
+static int my_draw(SpectraBackendHandle backend, SpectraPipelineHandle pipeline, const void* slot,
+                   const SpectraViewport*, const SpectraSeriesPushConst* constants, void*)
+{
+    const MyState* state = *static_cast<MyState* const*>(slot);
+    spectra_backend_bind_pipeline(backend, pipeline);
+    spectra_backend_bind_buffer(backend, state->buffer, 0);
+    spectra_backend_push_constants(backend, constants);
+    spectra_backend_draw_instanced(backend, 6, state->count, 0, 0);   // a quad for each value
+    return 0;
+}
+
+// What the axes show when they fit the data.
+static int my_bounds(const void* data, size_t count, SpectraRect* out, void*);
+
+// Called when the series is removed or the plugin unloads.
+static void my_cleanup(SpectraBackendHandle backend, void* slot, void*)
+{
+    auto** state = static_cast<MyState**>(slot);
+    if (*state)
+        spectra_backend_destroy_buffer(backend, (*state)->buffer);
+    delete *state;
+    *state = nullptr;
+}
+
+// In spectra_plugin_init (requires API v2.0+):
+if (spectra_plugin_api_at_least(ctx, 2, 0) && ctx->series_type_registry)
+{
+    SpectraSeriesTypeDesc desc{};
+    desc.type_name       = "my_type";
+    desc.vert_spirv      = my_vert;        // compiled with glslangValidator -V
+    desc.vert_spirv_size = sizeof(my_vert);
+    desc.frag_spirv      = my_frag;
+    desc.frag_spirv_size = sizeof(my_frag);
+    desc.topology        = SPECTRA_TOPOLOGY_TRIANGLE_LIST;
+    desc.upload_fn       = my_upload;
+    desc.draw_fn         = my_draw;
+    desc.bounds_fn       = my_bounds;
+    desc.cleanup_fn      = my_cleanup;
+    spectra_register_series_type(ctx->series_type_registry, &desc);
+}
+```
+
+A C++ program adds a series of the type with `spectra::CustomSeries("my_type")` (`<spectra/custom_series.hpp>`) and gives it a block of data, which reaches the callbacks as it is. The shaders read the frame constants from set 0, the series constants (`SpectraSeriesPushConst`) as push constants and the buffer from set 1, binding 0. `examples/plugins/series_heatmap.cpp` and `examples/plugins/shaders/` are a complete example, with the compilation of the shaders in `examples/plugins/CMakeLists.txt`.
+
+#### Vector (SVG) export of custom series (v2.2)
+
+SVG exports do not run GPU pipelines, so a custom series type only appears in them when it
+registers a CPU export callback after `spectra_register_series_type()`:
+
+```cpp
+static int my_export(const void* data, size_t count, const SpectraVectorSink* sink, void*)
+{
+    const float rgba[4] = {1.0f, 0.0f, 0.0f, sink->opacity};
+    sink->fill_rect(sink->host, 0.0f, 0.0f, 1.0f, 1.0f, rgba);   // data coordinates
+    return 0;                                                     // non-zero: series dropped
+}
+
+if (spectra_plugin_api_at_least(ctx, 2, 2))
+    spectra_register_series_vector_export(ctx->series_type_registry, "my_type", my_export, nullptr);
+```
+
+The sink offers `fill_polygon`, `stroke_polyline` and `fill_rect`; coordinates are data space
+(the host adds the series offset and applies the axes limits and log scales), colours straight
+RGBA in [0, 1]. `series_color` is the series colour as drawn and `opacity` the series opacity.
+Series whose type has no callback (or whose plugin is disabled) are replaced by an XML comment
+and a logged warning. 2D axes only.
 
 ---
 
@@ -721,35 +814,6 @@ attaching to a running backend. Core Spectra includes no add-on code;
 
 ---
 
-## Custom Series Types
-
-Custom series type registration requires **API v2.0** and depends on renderer decoupling work. A major version bump (`SPECTRA_PLUGIN_API_VERSION_MAJOR` → 2) will accompany the breaking `SpectraPluginContext` layout change.
-
-### Vector (SVG) export of custom series (v2.2)
-
-SVG exports do not run GPU pipelines, so a custom series type only appears in them when it
-registers a CPU export callback after `spectra_register_series_type()`:
-
-```cpp
-static int my_export(const void* data, size_t count, const SpectraVectorSink* sink, void*)
-{
-    const float rgba[4] = {1.0f, 0.0f, 0.0f, sink->opacity};
-    sink->fill_rect(sink->host, 0.0f, 0.0f, 1.0f, 1.0f, rgba);   // data coordinates
-    return 0;                                                     // non-zero: series dropped
-}
-
-if (spectra_plugin_api_at_least(ctx, 2, 2))
-    spectra_register_series_vector_export(ctx->series_type_registry, "my_type", my_export, nullptr);
-```
-
-The sink offers `fill_polygon`, `stroke_polyline` and `fill_rect`; coordinates are data space
-(the host adds the series offset and applies the axes limits and log scales), colours straight
-RGBA in [0, 1]. `series_color` is the series colour as drawn and `opacity` the series opacity.
-Series whose type has no callback (or whose plugin is disabled) are replaced by an XML comment
-and a logged warning. 2D axes only. See `examples/plugins/series_heatmap.cpp`.
-
----
-
 ## ABI rules
 
 ### What can cross the plugin boundary
@@ -770,7 +834,7 @@ and a logged warning. 2D axes only. See `examples/plugins/series_heatmap.cpp`.
 | C++ exceptions | Exception tables are ABI-specific |
 | `new`/`delete` from the host heap | Heap ownership mismatch across module boundaries |
 | ImGui types (`ImDrawList*`, `ImVec2`, …) | Not stable; use `spectra_overlay_draw_*` helpers |
-| Vulkan handles (`VkDevice`, `VkQueue`, …) | Not exposed in v1.x; reserved for v2.x custom series |
+| Vulkan handles (`VkDevice`, `VkQueue`, …) | Not exposed; custom series use the `spectra_backend_*` functions |
 | References to temporaries | Pointer must outlive the call |
 
 ---
@@ -821,8 +885,7 @@ Overlay callbacks are called inside an active `ImDrawList` scope. No allocations
 
 ### Commands registered by the plugin are not in the palette
 
-- Confirm the `id` field in `SpectraCommandDesc` is unique. Duplicate IDs are silently rejected.
-- The `category` field must be non-null; use `""` for no category rather than `NULL`.
+- Confirm the `id` field in `SpectraCommandDesc` is unique. A command with the ID of another one replaces it.
 
 ### Overlay is not rendered
 
@@ -831,17 +894,17 @@ Overlay callbacks are called inside an active `ImDrawList` scope. No allocations
 
 ### Transform does not appear in the menu
 
-- The `name` passed to `spectra_register_transform` must be unique within the registry. Re-registration of an existing name is silently ignored.
-- Transforms registered after the figure window is opened may require a menu rebuild. Reload the plugin if you do not see the transform listed.
+- The `name` passed to `spectra_register_transform` must be unique within the registry. A transform with the name of another one replaces it.
+- A transform that threw an exception is switched off. The log says why.
 
 ### API version mismatch warning in the log
 
 ```
-[PluginManager] warning: plugin "Foo" requests api_version_minor=5 but host supports 3
+Plugin 'Foo' requests API v2.5 but host only supports v2.3. Some features may not be available.
 ```
 
-The plugin will load, but fields added in minor versions 4+ will be `nullptr` in the context. The plugin must handle this gracefully with version guards.
+The plugin is loaded, but the context has no fields of the newer minor versions. The plugin must check the version before it uses them (`spectra_plugin_api_at_least()`).
 
 ### Debug logging
 
-Set the environment variable `SPECTRA_PLUGIN_LOG=1` before running Spectra to enable verbose plugin load/unload messages in the console output.
+Spectra logs the loading of each plugin and every failure under the category `plugin`. Set the environment variable `SPECTRA_LOG_LEVEL=debug` before running Spectra for more messages in the console.

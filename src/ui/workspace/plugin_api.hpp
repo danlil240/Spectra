@@ -142,6 +142,10 @@ class PluginManager
     // palette)".  "Adds nothing yet" when its registrations are none.
     std::string contributions(const PluginEntry& plugin) const;
 
+    // What the user should know about a loaded plugin, a line each: it wants a
+    // newer Spectra, or a shortcut it asks for belongs to something else.
+    std::vector<std::string> notices(const PluginEntry& plugin) const;
+
     // Serialize plugin state (enabled/disabled) to JSON.
     std::string serialize_state() const;
 

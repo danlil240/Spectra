@@ -617,6 +617,7 @@ void ShortcutManager::register_defaults()
 
     // Series
     bind({KEY_TAB, KeyMod::None}, "series.cycle_selection");
+    bind({KEY_TAB, KeyMod::Shift}, "series.cycle_selection_back");
 
     // Series clipboard
     bind({KEY_C, KeyMod::Control}, "series.copy");

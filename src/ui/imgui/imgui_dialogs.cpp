@@ -2249,7 +2249,9 @@ bool ImGuiIntegration::select_only_series(Figure& figure, Series* series)
     };
     bool found = false;
     for (size_t i = 0; !found && i < figure.axes().size(); ++i)
-        found = try_select(figure.axes()[i].get(), static_cast<int>(i));
+        if (const auto& ax = figure.axes()[i])
+            found = try_select(ax.get(), static_cast<int>(i))
+                    || try_select(ax->twin(), static_cast<int>(i));
     for (size_t i = 0; !found && i < figure.all_axes().size(); ++i)
         found = try_select(figure.all_axes()[i].get(), static_cast<int>(i));
     return found;

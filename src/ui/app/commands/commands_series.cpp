@@ -35,88 +35,44 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
     auto&  imgui_ui      = ui_ctx.imgui_ui;
     auto&  fig_mgr       = *ui_ctx.fig_mgr;
 
-    cmds.push_back({"series.cycle_selection",
-                    "Cycle Series Selection",
-                    "Tab",
+    // Tab and Shift+Tab: the next and the previous series of the figure, from the
+    // selected one, else from the plot under the pointer or pressed last.
+    const auto select_next = [&](bool back)
+    {
+        Figure* current_fig = fig_mgr.active_figure();
+        if (!current_fig)
+            current_fig = active_figure;
+        if (!current_fig || !imgui_ui || !imgui_ui->is_initialized())
+            return;
+        const auto& sel   = imgui_ui->selection_context();
+        AxesBase*   start = nullptr;
+        if (sel.figure == current_fig && sel.type == ui::SelectionType::Axes)
+            start =
+                sel.axes_base.get() ? sel.axes_base.get() : static_cast<AxesBase*>(sel.axes.get());
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (!start)
+            start = ui_ctx.input_handler.active_axes_base();
+        if (!start)
+            start = ui_ctx.input_handler.last_pressed_axes();
+    #endif
+        Series* next = series_ops::next_series(
+            *current_fig,
+            sel.type == ui::SelectionType::Series ? sel.series.get() : nullptr,
+            start,
+            back);
+        if (next && imgui_ui->select_only_series(*current_fig, next))
+            imgui_ui->set_inspector_section_series();
+    };
+    cmds.push_back(
+        {"series.cycle_selection", "Cycle Series Selection", "Tab", "Series", 0, [select_next]() {
+             select_next(false);
+         }});
+    cmds.push_back({"series.cycle_selection_back",
+                    "Cycle Series Selection Backwards",
+                    "Shift+Tab",
                     "Series",
                     0,
-                    [&]()
-                    {
-                        Figure* current_fig = fig_mgr.active_figure();
-                        if (!current_fig)
-                            current_fig = active_figure;
-                        if (!current_fig)
-                            return;
-                        if (!imgui_ui || !imgui_ui->is_initialized())
-                            return;
-                        auto& sel = imgui_ui->selection_context();
-
-                        // Prefer the currently selected axes, then the hovered/last-pressed
-                        // axes, otherwise fall back to the first populated axes.
-                        Axes* target_ax     = nullptr;
-                        int   target_idx    = -1;
-                        auto  find_2d_index = [&](const Axes* cand) -> int
-                        {
-                            if (!cand)
-                                return -1;
-                            for (size_t i = 0; i < current_fig->axes().size(); ++i)
-                            {
-                                if (current_fig->axes()[i].get() == cand)
-                                    return static_cast<int>(i);
-                            }
-                            return -1;
-                        };
-                        if (sel.figure == current_fig && sel.axes && !sel.axes->series().empty())
-                        {
-                            int idx = find_2d_index(sel.axes);
-                            if (idx >= 0)
-                            {
-                                target_ax  = sel.axes;
-                                target_idx = idx;
-                            }
-                        }
-    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-                        if (!target_ax)
-                        {
-                            Axes* cand = ui_ctx.input_handler.active_axes();
-                            if (!cand)
-                                cand = ui_ctx.input_handler.last_pressed_axes();
-                            int idx = find_2d_index(cand);
-                            if (idx >= 0 && !cand->series().empty())
-                            {
-                                target_ax  = cand;
-                                target_idx = idx;
-                            }
-                        }
-    #endif
-                        if (!target_ax)
-                        {
-                            for (size_t i = 0; i < current_fig->axes().size(); ++i)
-                            {
-                                auto* ax = current_fig->axes_mut()[i].get();
-                                if (ax && !ax->series().empty())
-                                {
-                                    target_ax  = ax;
-                                    target_idx = static_cast<int>(i);
-                                    break;
-                                }
-                            }
-                        }
-                        if (!target_ax || target_ax->series().empty())
-                            return;
-
-                        int next_s_idx = 0;
-                        if (sel.type == ui::SelectionType::Series && sel.axes == target_ax
-                            && sel.series_index >= 0)
-                        {
-                            next_s_idx = (sel.series_index + 1)
-                                         % static_cast<int>(target_ax->series().size());
-                        }
-
-                        auto* s = target_ax->series()[next_s_idx].get();
-                        imgui_ui->select_series(current_fig, target_ax, target_idx, s, next_s_idx);
-                        imgui_ui->set_inspector_section_series();
-                    }});
+                    [select_next]() { select_next(true); }});
 
     // Copy / cut / delete work on the selection after checking every entry
     // against the open figures (series_ops::live_selection): a series or

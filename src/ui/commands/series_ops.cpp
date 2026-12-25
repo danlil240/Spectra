@@ -112,6 +112,55 @@ std::vector<SeriesRef> live_selection(const Host& host, const ui::SelectionConte
 namespace
 {
 
+// The figure's plots in order, each with its right Y axis after it.
+std::vector<AxesBase*> all_axes_of(Figure& fig)
+{
+    std::vector<AxesBase*> out;
+    for (auto& ax : fig.axes_mut())
+        if (ax)
+        {
+            out.push_back(ax.get());
+            if (ax->twin())
+                out.push_back(ax->twin());
+        }
+    for (auto& ab : fig.all_axes_mut())
+        if (ab && std::find(out.begin(), out.end(), ab.get()) == out.end())
+            out.push_back(ab.get());
+    return out;
+}
+
+}   // namespace
+
+Series* next_series(Figure& fig, const Series* current, const AxesBase* start, bool back)
+{
+    std::vector<Series*> list;
+    size_t               from = 0;   // the series of `start` are list[from, to)
+    size_t               to   = 0;
+    const auto*          a2   = dynamic_cast<const Axes*>(start);
+    for (AxesBase* axes : all_axes_of(fig))
+    {
+        const size_t before = list.size();
+        for (auto& s : axes->series_mut())
+            if (s && s->visible())
+                list.push_back(s.get());
+        if (axes == start)
+            from = before;
+        if (axes == start || (a2 && a2->twin() && axes == a2->twin()))
+            to = list.size();
+    }
+    if (list.empty())
+        return nullptr;
+    const size_t n = list.size();
+    if (const auto at = std::find(list.begin(), list.end(), current); at != list.end())
+        return list[(static_cast<size_t>(at - list.begin()) + (back ? n - 1 : 1)) % n];
+    if (from == to)
+        return back ? list.back() : list.front();
+    return list[back ? to - 1 : from];
+}
+
+namespace
+{
+
 // One series of an operation.  `cell->live` is its current incarnation
 // (nullptr while it is removed); `snap` restores it.
 struct Item

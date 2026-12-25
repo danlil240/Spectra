@@ -116,6 +116,12 @@ bool can_snapshot(const Series& series);
 // with a selection that holds dangling pointers.
 std::vector<SeriesRef> live_selection(const Host& host, const ui::SelectionContext& sel);
 
+// The visible series after @p current (before it with @p back) in the figure's
+// plots, those of the right Y axis included, round and round.  Without a visible
+// @p current, the first (last) one of the plot of @p start, else of the figure.
+// nullptr when none is visible.
+Series* next_series(Figure& fig, const Series* current, const AxesBase* start, bool back);
+
 // Paste `snaps` into `target` as one undo step.  An empty target, or one
 // whose view was auto-fitted, is fitted to the new data.  Returns the new
 // series (empty when the target is gone).

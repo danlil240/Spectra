@@ -197,6 +197,38 @@ TEST(SeriesOps, CopyKeepsTheSource)
     EXPECT_TRUE(f.ax(2).series().empty());
 }
 
+// Tab and Shift+Tab go through the visible series of all plots, those of the
+// right Y axis included.
+TEST(SeriesOps, TabReachesEverySeriesOfTheFigure)
+{
+    Fixture            f;
+    Figure&            fig  = *f.figures[1];
+    std::vector<float> x    = {0.0f, 1.0f};
+    auto&              big  = f.ax(1).line(x, x).label("big");
+    auto&              gone = f.ax(1).line(x, x).label("hidden");
+    auto&              left = f.ax(1).twinx().line(x, x).label("small");
+    Axes&              low  = fig.subplot(2, 1, 2);
+    auto&              last = low.line(x, x).label("other plot");
+    gone.visible(false);
+
+    const auto next = [&](const Series* s)
+    { return series_ops::next_series(fig, s, nullptr, false); };
+    const auto back = [&](const Series* s)
+    { return series_ops::next_series(fig, s, nullptr, true); };
+    EXPECT_EQ(next(&big), &left);
+    EXPECT_EQ(next(&left), &last);
+    EXPECT_EQ(next(&last), &big);
+    EXPECT_EQ(back(&big), &last);
+    EXPECT_EQ(back(&last), &left);
+    EXPECT_EQ(back(&left), &big);
+
+    // Nothing selected: from the current plot.
+    EXPECT_EQ(next(nullptr), &big);
+    EXPECT_EQ(series_ops::next_series(fig, nullptr, &low, false), &last);
+    EXPECT_EQ(series_ops::next_series(fig, nullptr, &f.ax(1), true), &left);
+    EXPECT_EQ(series_ops::next_series(*f.figures[2], nullptr, nullptr, false), nullptr);
+}
+
 // Series context menu "Move to > New Subplot Below" (QA S2-05).
 TEST(SeriesOps, MoveToNewSubplotAddsARowAndIsOneUndoStep)
 {

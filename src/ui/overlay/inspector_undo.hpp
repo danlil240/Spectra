@@ -200,6 +200,7 @@ struct AxesPropsState
     std::string   ylabel;
     bool          grid        = true;
     bool          border      = true;
+    bool          axes_shown  = true;
     bool          minor_grid  = false;
     bool          minor_ticks = false;
     bool          despine     = false;
@@ -221,6 +222,7 @@ inline AxesPropsState capture_axes_props(const Axes& ax)
     st.ylabel      = ax.get_ylabel();
     st.grid        = ax.grid_enabled();
     st.border      = ax.border_enabled();
+    st.axes_shown  = ax.axes_visible();
     st.minor_grid  = ax.minor_grid_enabled();
     st.minor_ticks = ax.minor_ticks_enabled();
     st.despine     = ax.despined();
@@ -244,6 +246,8 @@ inline void apply_axes_props(Axes& ax, const AxesPropsState& st)
         ax.set_grid_enabled(st.grid);
     if (ax.border_enabled() != st.border)
         ax.set_border_enabled(st.border);
+    if (ax.axes_visible() != st.axes_shown)
+        ax.show_axes(st.axes_shown);
     if (ax.minor_grid_enabled() != st.minor_grid)
         ax.minor_grid(st.minor_grid);
     if (ax.minor_ticks_enabled() != st.minor_ticks)
@@ -283,6 +287,8 @@ inline std::string describe_axes_change(const AxesPropsState& a, const AxesProps
         what.push_back(b.grid ? "Show grid" : "Hide grid");
     if (a.border != b.border)
         what.push_back(b.border ? "Show border" : "Hide border");
+    if (a.axes_shown != b.axes_shown)
+        what.push_back(b.axes_shown ? "Show axes" : "Hide axes");
     if (a.minor_grid != b.minor_grid)
         what.push_back("Minor grid");
     if (a.minor_ticks != b.minor_ticks)

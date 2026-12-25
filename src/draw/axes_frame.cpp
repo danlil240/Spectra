@@ -4,6 +4,7 @@
 
 #include "core/axis_scale.hpp"
 #include "core/axis_text_style.hpp"
+#include "core/figure_layout.hpp"
 
 namespace spectra
 {
@@ -67,13 +68,15 @@ DataMap2D axes_data_map(const Axes& axes)
 
 AxesTicks axes_ticks(const Axes& axes)
 {
+    if (!axes_shown(axes))
+        return {};
     return {axes.compute_x_ticks(), axes.compute_y_ticks()};
 }
 
 GridLines grid_lines(const Axes& axes, const DataMap2D& map, const AxesTicks& ticks)
 {
     GridLines out;
-    if (!axes.grid_enabled())
+    if (!axes.grid_enabled() || !axes_shown(axes))
         return out;
     const FramePixels px{map};
     auto              add = [&px](std::vector<FrameLine>&    lines,
@@ -95,7 +98,9 @@ GridLines grid_lines(const Axes& axes, const DataMap2D& map, const AxesTicks& ti
 
 AxesFrame axes_frame(const Axes& axes, const DataMap2D& map, const AxesTicks& ticks)
 {
-    AxesFrame  out;
+    AxesFrame out;
+    if (!axes_shown(axes))
+        return out;
     const bool twin = axes.is_twin();   // draws its y axis on the right, and nothing else
     out.right_edge  = twin && axes.twin_host()->despined();
     if (axes.border_enabled())

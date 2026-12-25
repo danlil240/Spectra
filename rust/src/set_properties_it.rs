@@ -268,6 +268,31 @@ fn make_more(s: &Session) -> (Vec<u16>, String) {
     (kinds, docs)
 }
 
+#[test]
+fn show_axes_reaches_the_figures() {
+    let Some(s) = session("show_axes") else {
+        eprintln!("SPECTRA_BACKEND_PATH not set: skipping");
+        return;
+    };
+    let fig = s.figure("flat").unwrap();
+    let a = fig.subplot(1, 2, 1).unwrap();
+    let b = fig.subplot(1, 2, 2).unwrap();
+    let fig3 = s.figure("solid").unwrap();
+    let box3 = fig3.subplot3d(1, 1, 1).unwrap();
+    let hidden = |doc: String| doc.matches("axes_visible: false").count();
+    assert_eq!(hidden(document(&s, fig.id())), 0);
+    a.show_axes(false).unwrap();
+    box3.show_axes(false).unwrap();
+    b.batch(|b| {
+        b.show_axes(false);
+    })
+    .unwrap();
+    assert_eq!(hidden(document(&s, fig.id())), 2);
+    assert_eq!(hidden(document(&s, fig3.id())), 1);
+    a.show_axes(true).unwrap();
+    assert_eq!(hidden(document(&s, fig.id())), 1);
+}
+
 /// `line` with its number, if it ends in one, to 12 digits: the last ones of
 /// a sine depend on the platform's maths library.
 fn rounded(line: &str) -> String {

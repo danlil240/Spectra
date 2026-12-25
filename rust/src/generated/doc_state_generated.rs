@@ -6500,6 +6500,7 @@ impl<'a> AxesState<'a> {
   pub const VT_READOUT_SLOPE: flatbuffers::VOffsetT = 76;
   pub const VT_LIVE_WINDOW: flatbuffers::VOffsetT = 78;
   pub const VT_LIVE_WINDOW_EDGE: flatbuffers::VOffsetT = 80;
+  pub const VT_AXES_VISIBLE: flatbuffers::VOffsetT = 82;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -6534,6 +6535,7 @@ impl<'a> AxesState<'a> {
     if let Some(x) = args.ylabel { builder.add_ylabel(x); }
     if let Some(x) = args.xlabel { builder.add_xlabel(x); }
     if let Some(x) = args.title { builder.add_title(x); }
+    builder.add_axes_visible(args.axes_visible);
     builder.add_readout_slope(args.readout_slope);
     builder.add_colorbar_visible(args.colorbar_visible);
     builder.add_bar_mode(args.bar_mode);
@@ -6845,6 +6847,14 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Coordinate>(AxesState::VT_LIVE_WINDOW_EDGE, None)}
   }
+  /// The grid, border or box, ticks, labels and arrows; not the title or the data.
+  #[inline]
+  pub fn axes_visible(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(AxesState::VT_AXES_VISIBLE, Some(true)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for AxesState<'_> {
@@ -6893,6 +6903,7 @@ impl flatbuffers::Verifiable for AxesState<'_> {
      .visit_field::<bool>("readout_slope", Self::VT_READOUT_SLOPE, false)?
      .visit_field::<f32>("live_window", Self::VT_LIVE_WINDOW, false)?
      .visit_field::<Coordinate>("live_window_edge", Self::VT_LIVE_WINDOW_EDGE, false)?
+     .visit_field::<bool>("axes_visible", Self::VT_AXES_VISIBLE, false)?
      .finish();
     Ok(())
   }
@@ -6937,6 +6948,7 @@ pub struct AxesStateArgs<'a> {
     pub readout_slope: bool,
     pub live_window: f32,
     pub live_window_edge: Option<&'a Coordinate>,
+    pub axes_visible: bool,
 }
 impl<'a> Default for AxesStateArgs<'a> {
   #[inline]
@@ -6981,6 +6993,7 @@ impl<'a> Default for AxesStateArgs<'a> {
       readout_slope: true,
       live_window: 0.0,
       live_window_edge: None,
+      axes_visible: true,
     }
   }
 }
@@ -7147,6 +7160,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> AxesStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<&Coordinate>(AxesState::VT_LIVE_WINDOW_EDGE, live_window_edge);
   }
   #[inline]
+  pub fn add_axes_visible(&mut self, axes_visible: bool) {
+    self.fbb_.push_slot::<bool>(AxesState::VT_AXES_VISIBLE, axes_visible, true);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> AxesStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     AxesStateBuilder {
@@ -7203,6 +7220,7 @@ impl core::fmt::Debug for AxesState<'_> {
       ds.field("readout_slope", &self.readout_slope());
       ds.field("live_window", &self.live_window());
       ds.field("live_window_edge", &self.live_window_edge());
+      ds.field("axes_visible", &self.axes_visible());
       ds.finish()
   }
 }
@@ -7257,6 +7275,7 @@ impl<'a> Axes3DState<'a> {
   pub const VT_TICK_SIZE: flatbuffers::VOffsetT = 68;
   pub const VT_DEFAULT_LINE_WIDTH: flatbuffers::VOffsetT = 70;
   pub const VT_DEFAULT_MARKER_SIZE: flatbuffers::VOffsetT = 72;
+  pub const VT_AXES_VISIBLE: flatbuffers::VOffsetT = 74;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -7294,6 +7313,7 @@ impl<'a> Axes3DState<'a> {
     if let Some(x) = args.ylabel { builder.add_ylabel(x); }
     if let Some(x) = args.xlabel { builder.add_xlabel(x); }
     if let Some(x) = args.title { builder.add_title(x); }
+    builder.add_axes_visible(args.axes_visible);
     builder.add_camera_up_axis(args.camera_up_axis);
     builder.add_camera_projection(args.camera_projection);
     builder.add_light_mode(args.light_mode);
@@ -7570,6 +7590,14 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f32>(Axes3DState::VT_DEFAULT_MARKER_SIZE, Some(6.0)).unwrap()}
   }
+  /// The grid, border or box, ticks, labels and arrows; not the title or the data.
+  #[inline]
+  pub fn axes_visible(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(Axes3DState::VT_AXES_VISIBLE, Some(true)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for Axes3DState<'_> {
@@ -7614,6 +7642,7 @@ impl flatbuffers::Verifiable for Axes3DState<'_> {
      .visit_field::<f32>("tick_size", Self::VT_TICK_SIZE, false)?
      .visit_field::<f32>("default_line_width", Self::VT_DEFAULT_LINE_WIDTH, false)?
      .visit_field::<f32>("default_marker_size", Self::VT_DEFAULT_MARKER_SIZE, false)?
+     .visit_field::<bool>("axes_visible", Self::VT_AXES_VISIBLE, false)?
      .finish();
     Ok(())
   }
@@ -7654,6 +7683,7 @@ pub struct Axes3DStateArgs<'a> {
     pub tick_size: f32,
     pub default_line_width: f32,
     pub default_marker_size: f32,
+    pub axes_visible: bool,
 }
 impl<'a> Default for Axes3DStateArgs<'a> {
   #[inline]
@@ -7694,6 +7724,7 @@ impl<'a> Default for Axes3DStateArgs<'a> {
       tick_size: 0.0,
       default_line_width: 2.0,
       default_marker_size: 6.0,
+      axes_visible: true,
     }
   }
 }
@@ -7844,6 +7875,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> Axes3DStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot::<f32>(Axes3DState::VT_DEFAULT_MARKER_SIZE, default_marker_size, 6.0);
   }
   #[inline]
+  pub fn add_axes_visible(&mut self, axes_visible: bool) {
+    self.fbb_.push_slot::<bool>(Axes3DState::VT_AXES_VISIBLE, axes_visible, true);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> Axes3DStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     Axes3DStateBuilder {
@@ -7896,6 +7931,7 @@ impl core::fmt::Debug for Axes3DState<'_> {
       ds.field("tick_size", &self.tick_size());
       ds.field("default_line_width", &self.default_line_width());
       ds.field("default_marker_size", &self.default_marker_size());
+      ds.field("axes_visible", &self.axes_visible());
       ds.finish()
   }
 }

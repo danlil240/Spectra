@@ -18,6 +18,10 @@ summarise the main changes rather than listing every commit.
   panel would dock; dropped on the header of another panel it becomes a tab. A double-click on the header
   takes the panel out or docks it, a right-click lists the places. Fields can be dragged from a panel
   outside onto a plot. On native Wayland and in the browser panels float inside the window.
+- `show_axes(false)` leaves only the data and the title of a 2D or 3D plot: no frame, grid, ticks, labels
+  or 3D arrows, and in 2D the plot takes their room. In C++, Python and Rust, in the inspector as **Show
+  Axes**, and in SVG and PDF files. `plt.axis("off")` in `spectra.pyplot` does the same; before, it only
+  warned.
 
 #### Using plots
 
@@ -55,6 +59,8 @@ summarise the main changes rather than listing every commit.
 - `spectra.pyplot.imshow` puts row `i` at `y = i`, like matplotlib: with row 0 at the top, the y axis runs
   downwards. Points, lines and texts drawn on an image are now on the right row. If your code turned the
   rows round to make up for this, remove that. `spectra.imshow` is unchanged.
+- `plt.axis("on")` in `spectra.pyplot` shows the axes and keeps the limits, like matplotlib. Before, it
+  fitted the limits to the data.
 
 #### Using plots
 

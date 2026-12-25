@@ -468,6 +468,25 @@ def test_set_properties_gives_the_recorded_figure(session):
     assert _close(limits(box), (-4.0, 4.0, -3.0, 3.0))
 
 
+def test_show_axes_reaches_the_figure(session):
+    """2D and 3D, by itself and in a batch; and back."""
+    flat = session.figure()
+    a, b = flat.subplot(1, 2, 1), flat.subplot(1, 2, 2)
+    solid = session.figure()
+    box = solid.subplot3d(1, 1, 1)
+    # A document leaves out what is at its default (visible).
+    shown = lambda fig: [cell["axes"][1].get("axes_visible", True)   # noqa: E731
+                         for cell in _doc(session, fig.id)["axes"]]
+    assert (shown(flat), shown(solid)) == ([True, True], [True])
+    a.show_axes(False)
+    box.show_axes(False)
+    with b.batch() as batch:
+        batch.show_axes(False)
+    assert (shown(flat), shown(solid)) == ([False, False], [False])
+    a.show_axes()
+    assert shown(flat) == [True, False]
+
+
 def test_set_line_width_without_a_width_is_an_error(session):
     """Only line series have a width: a scatter says so, and sends nothing."""
     ax = session.figure().subplot(1, 1, 1)

@@ -524,6 +524,8 @@ session.close()
 
 [All properties, with their defaults](python_properties.md).
 
+`ax.show_axes(False)` leaves only the data and the title, without frame, grid, ticks and labels.
+
 ### Session Persistence
 
 ```python

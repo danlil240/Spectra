@@ -205,8 +205,15 @@ std::vector<Axes*> axes_with_twins(const Figure& fig)
     return out;
 }
 
+bool axes_shown(const Axes& axes)
+{
+    return axes.axes_visible() && (!axes.is_twin() || axes.twin_host()->axes_visible());
+}
+
 float left_label_extent(const Axes& axes)
 {
+    if (!axes_shown(axes))
+        return 0.0f;
     const AxisTextMetrics m      = axis_text_metrics(axes);
     float                 tick_w = 0.0f;
     if (axes.y_tick_labels_visible())
@@ -228,6 +235,8 @@ float left_label_extent(const Axes& axes)
 
 float bottom_label_extent(const Axes& axes, const AxisTextMetrics& m)
 {
+    if (!axes_shown(axes))
+        return 0.0f;
     // Tick marks, then the tick labels (hidden on inner shared axes).
     const bool  show_x = axes.x_tick_labels_visible();
     const float tick_h = m.tick_px * PLOT_TEXT_LINE_FACTOR;
@@ -259,7 +268,7 @@ float top_label_extent(const Axes& axes, const AxisTextMetrics& m)
     float need = 0.0f;
     if (!axes.title().empty())
         need = m.title_px * PLOT_TEXT_LINE_FACTOR + m.px(TITLE_PADDING);
-    const bool show_y     = axes.y_tick_labels_visible();
+    const bool show_y     = axes_shown(axes) && axes.y_tick_labels_visible();
     bool       offset_row = show_y && !axes.compute_y_ticks().offset_label.empty();
     if (Axes::LayoutHold& h = axes.layout_hold(); h.moving && show_y)
     {
@@ -283,7 +292,7 @@ AxesDecorations measure_decorations(const Axes& axes)
     // the plot edges by up to half their width.  That much is reserved wherever
     // the ticks are, so that a pan or zoom does not move the plot edges (and
     // with them the data under the pointer).
-    if (axes.x_tick_labels_visible() && vp.w > 0.0f)
+    if (axes_shown(axes) && axes.x_tick_labels_visible() && vp.w > 0.0f)
     {
         const TickResult xt    = axes.compute_x_ticks();
         const ScaleType  sc    = axes.xscale();

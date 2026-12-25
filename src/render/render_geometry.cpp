@@ -234,7 +234,7 @@ void Renderer::render_plot_text(Figure& figure)
         };
 
         // X axis label (ellipsized to the axes width left of the X offset)
-        if (!axes.get_xlabel().empty())
+        if (axes_shown(axes) && !axes.get_xlabel().empty())
         {
             const CenteredLabelSlot slot =
                 centered_label_slot(vp.x, vp.w, 0.0f, tick_text.x_offset_reserve);
@@ -266,7 +266,7 @@ void Renderer::render_plot_text(Figure& figure)
         }
 
         // Y axis label (rotated -90°)
-        if (!axes.get_ylabel().empty())
+        if (axes_shown(axes) && !axes.get_ylabel().empty())
         {
             // Rotated: the label runs along the axes height, so fit it to that.
             const FittedLabel fit =

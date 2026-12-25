@@ -1506,23 +1506,21 @@ def _get_ylim() -> Tuple[float, float]:
 def axis(arg=None, **kwargs):
     """axis() returns ``(xmin, xmax, ymin, ymax)``; axis([xmin, xmax, ymin, ymax]) sets them.
 
-    ``"tight"`` / ``"auto"`` / ``"on"`` refit the limits to the data.  Spectra
-    has no fixed aspect ratio and cannot hide the axes yet, so ``"equal"``,
-    ``"scaled"``, ``"square"``, ``"image"`` and ``"off"`` warn once and change
-    nothing.
+    ``"off"`` / ``False`` hides the grid, border, ticks and axis labels, and
+    ``"on"`` / ``True`` shows them again.  ``"tight"`` / ``"auto"`` refit the
+    limits to the data.  Spectra has no fixed aspect ratio, so ``"equal"``,
+    ``"scaled"``, ``"square"`` and ``"image"`` warn once and change nothing.
     """
     _ignore("axis", kwargs)
     if arg is None:
         return _current_limits(0) + _current_limits(1)
-    if isinstance(arg, str):
-        if arg in ("tight", "auto", "on"):
+    if isinstance(arg, (str, bool)):
+        if arg in ("on", "off", True, False):
+            _show_axes(arg in ("on", True))
+        elif arg in ("tight", "auto"):
             autoscale()
         else:
             _ignore("axis", {repr(arg): True})
-        return _current_limits(0) + _current_limits(1)
-    if isinstance(arg, bool):
-        if not arg:
-            _ignore("axis", {"False (hidden axes)": True})
         return _current_limits(0) + _current_limits(1)
     xmin, xmax, ymin, ymax = (_sp._coord(v) for v in arg)
     _sp.xlim(xmin, xmax)
@@ -1628,13 +1626,18 @@ def _set_title(label, **kwargs) -> None:
     title(label, **kwargs)
 
 
+def _show_axes(visible: bool) -> None:
+    _sp._current_axes_any().show_axes(visible)
+
+
 def _set_axis_off() -> None:
-    """Hiding the axes is not available yet: warns once and changes nothing."""
-    _ignore("set_axis_off", {"hidden axes": True})
+    """Hide the grid, border, ticks and axis labels; the title stays."""
+    _show_axes(False)
 
 
 def _set_axis_on() -> None:
-    """The axes are always drawn."""
+    """Draw the grid, border, ticks and axis labels again."""
+    _show_axes(True)
 
 
 # ─── Reference lines and spans ───────────────────────────────────────────────

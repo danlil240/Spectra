@@ -48,6 +48,10 @@ struct AxisTextMetrics;
 /// has one: the list the renderer, legend and exporters walk.
 std::vector<Axes*> axes_with_twins(const Figure& fig);
 
+/// Whether anything of the axes but its title is drawn (AxesBase::show_axes).
+/// A twinx() twin goes with its host.
+bool axes_shown(const Axes& axes);
+
 /// Pixels a 2D axes needs left of its plot area for the tick marks, y tick
 /// labels and the rotated y axis label (as drawn by the renderer and the SVG
 /// exporter), plus LEFT_LABEL_OUTER_PAD.  Uses the current viewport height

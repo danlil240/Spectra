@@ -66,6 +66,7 @@
      "AxesState",
      {
       "autoscale_mode": "Padded",
+      "axes_visible": true,
       "bar_mode": "Stacked",
       "border": true,
       "colorbar_label": "cb",
@@ -153,6 +154,7 @@
      "AxesState",
      {
       "autoscale_mode": "Padded",
+      "axes_visible": true,
       "bar_mode": "Grouped",
       "border": true,
       "colorbar_visible": false,
@@ -485,6 +487,7 @@
     "axes": [
      "Axes3DState",
      {
+      "axes_visible": true,
       "box_style": "Back",
       "camera_azimuth": 45.0,
       "camera_distance": 13.200000762939453,

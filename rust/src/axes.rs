@@ -1985,6 +1985,12 @@ impl Axes {
         self.set([axes_prop!(self, Grid, visible)])
     }
 
+    /// Show or hide all that is drawn around the data: grid, border or 3D box,
+    /// ticks, axis labels and 3D arrows. The title and the legend stay.
+    pub fn show_axes(&self, visible: bool) -> Result<&Self> {
+        self.set([axes_prop!(self, AxesVisible, visible)])
+    }
+
     /// Fixed x ticks at `ticks` (inside the limits), labelled with `labels`
     /// (same length) or the formatted values; `Some(&[])` hides the ticks and
     /// `None` goes back to automatic ticks.
@@ -2390,6 +2396,10 @@ impl AxesBatch {
     /// See [`Axes::grid`].
     pub fn grid(&mut self, visible: bool) -> &mut Self {
         self.push(axes_prop!(self.axes, Grid, visible))
+    }
+    /// See [`Axes::show_axes`].
+    pub fn show_axes(&mut self, visible: bool) -> &mut Self {
+        self.push(axes_prop!(self.axes, AxesVisible, visible))
     }
     /// See [`Axes::legend`].
     pub fn legend(&mut self, visible: bool) -> &mut Self {

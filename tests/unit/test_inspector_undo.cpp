@@ -136,6 +136,21 @@ TEST(InspectorUndo, AxesTitleAndLabels)
     EXPECT_EQ(describe_axes_change(before2, capture_axes_props(ax)), "Axes properties");
 }
 
+TEST(InspectorUndo, HidingTheAxesIsANamedStep)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+
+    UndoManager undo;
+    const auto  before = capture_axes_props(ax);
+    ax.show_axes(false);
+    EXPECT_EQ(push_axes_props_undo(&undo, fig, ax, before, capture_axes_props(ax)), "Hide axes");
+    undo.undo();
+    EXPECT_TRUE(ax.axes_visible());
+    undo.redo();
+    EXPECT_FALSE(ax.axes_visible());
+}
+
 TEST(InspectorUndo, FigureLegendPosition)
 {
     Figure fig;

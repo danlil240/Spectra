@@ -112,6 +112,7 @@ impl Sampled for Axes3dProp {
             (32, Self::TickSize(1.5)),
             (33, Self::DefaultLineWidth(3.5)),
             (34, Self::DefaultMarkerSize(7.5)),
+            (35, Self::AxesVisible(false)),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -151,6 +152,7 @@ impl Sampled for Axes3dProp {
             Self::TickSize(v) => v.same(s.tick_size()),
             Self::DefaultLineWidth(v) => v.same(s.default_line_width()),
             Self::DefaultMarkerSize(v) => v.same(s.default_marker_size()),
+            Self::AxesVisible(v) => v.same(s.axes_visible()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {
@@ -204,6 +206,7 @@ impl Sampled for AxesProp {
             (36, Self::ReadoutSlope(false)),
             (37, Self::LiveWindow(1.5)),
             (38, Self::LiveWindowEdge(Some(0.25))),
+            (39, Self::AxesVisible(false)),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -247,6 +250,7 @@ impl Sampled for AxesProp {
             Self::ReadoutSlope(v) => v.same(s.readout_slope()),
             Self::LiveWindow(v) => v.same(s.live_window()),
             Self::LiveWindowEdge(v) => v.same(s.live_window_edge()),
+            Self::AxesVisible(v) => v.same(s.axes_visible()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {

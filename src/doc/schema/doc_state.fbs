@@ -434,6 +434,8 @@ table AxesState (node: "spectra::Axes")
     // set_presented_buffer_right_edge()
     /// The live window's pinned right edge. Absent = the latest sample.
     live_window_edge: Coordinate (save, undo, affects: "view", map: "manual");
+    /// The grid, border or box, ticks, labels and arrows; not the title or the data.
+    axes_visible: bool = true (save, undo, affects: "layout", set: "show_axes");
 }
 
 // 3D axes (spectra::Axes3D).  The camera position follows from its orbit
@@ -505,6 +507,8 @@ table Axes3DState (node: "spectra::Axes3D")
     default_line_width: float = 2 (save, undo, affects: "none", map: "manual");
     /// Of series added later.
     default_marker_size: float = 6 (save, undo, affects: "none", map: "manual");
+    /// The grid, border or box, ticks, labels and arrows; not the title or the data.
+    axes_visible: bool = true (save, undo, affects: "layout", set: "show_axes");
 }
 
 // Text on 2D axes (spectra::TextAnnotation), at data coordinates.

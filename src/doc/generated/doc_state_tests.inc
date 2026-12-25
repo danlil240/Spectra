@@ -649,6 +649,13 @@ TEST(DocStateAxes3D, DefaultMarkerSize)
     check_property(s, Axes3DProp::DefaultMarkerSize);
 }
 
+TEST(DocStateAxes3D, AxesVisible)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.axes_visible = false;
+    check_property(s, Axes3DProp::AxesVisible);
+}
+
 TEST(DocStateAxes3D, AllProperties)
 {
     spectra::doc::fb::Axes3DStateT s;
@@ -687,6 +694,7 @@ TEST(DocStateAxes3D, AllProperties)
     s.tick_size = 1.5f;
     s.default_line_width = 3.5f;
     s.default_marker_size = 7.5f;
+    s.axes_visible = false;
     check_state(s);
 }
 
@@ -728,6 +736,7 @@ TEST(DocStateAxes3D, ResetsToDefaults)
     s.tick_size = 1.5f;
     s.default_line_width = 3.5f;
     s.default_marker_size = 7.5f;
+    s.axes_visible = false;
     check_reset(s);
 }
 
@@ -1019,6 +1028,13 @@ TEST(DocStateAxes, LiveWindowEdge)
     check_property(s, AxesProp::LiveWindowEdge);
 }
 
+TEST(DocStateAxes, AxesVisible)
+{
+    spectra::doc::fb::AxesStateT s;
+    s.axes_visible = false;
+    check_property(s, AxesProp::AxesVisible);
+}
+
 TEST(DocStateAxes, AllProperties)
 {
     spectra::doc::fb::AxesStateT s;
@@ -1065,6 +1081,7 @@ TEST(DocStateAxes, AllProperties)
     s.readout_slope = false;
     s.live_window = 1.5f;
     s.live_window_edge = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    s.axes_visible = false;
     check_state(s);
 }
 
@@ -1114,6 +1131,7 @@ TEST(DocStateAxes, ResetsToDefaults)
     s.readout_slope = false;
     s.live_window = 1.5f;
     s.live_window_edge = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    s.axes_visible = false;
     check_reset(s);
 }
 

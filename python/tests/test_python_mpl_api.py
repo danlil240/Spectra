@@ -163,6 +163,9 @@ class _FakeAxes:
     def grid(self, v=True):
         self.grid_on = v
 
+    def show_axes(self, v=True):
+        self.axes_on = v
+
     def legend(self, v=True):
         self.legend_on = v
 

@@ -1,136 +1,403 @@
-// readme_hero — renders the animated clips used at the top of README.md.
+// readme_hero: renders the clips at the top of README.md as PNG frames.
 //
-//   readme_hero stream  out.mp4   live multi-signal scope (2D)
-//   readme_hero surface out.mp4   orbiting lit 3D surface
+//   readme_hero wave out_dir   a line, a ridge plot, a lit surface and a heatmap: one signal
+//   readme_hero zoom out_dir   from 10 million points to single samples and back
 //
-// Headless, so it also runs in CI or over SSH.  Convert to a GIF with
-// tools/make_readme_gif.sh.  Requires SPECTRA_USE_FFMPEG=ON.
+// Both loop without a seam.  Headless, so it also runs over SSH.
+// tools/make_readme_gif.sh turns the frames into docs/images/hero/*.gif.
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <format>
 #include <iostream>
+#include <spectra/embed.hpp>
+#include <spectra/export.hpp>
 #include <spectra/spectra.hpp>
 #include <string>
 #include <vector>
 
-#ifdef SPECTRA_USE_FFMPEG
 namespace
 {
 
-constexpr float kDuration = 6.0f;
-constexpr float kFps      = 30.0f;
+using spectra::Color;
 
-int record_stream(const std::string& out)
+constexpr uint32_t WIDTH    = 1600;   // twice the GIF's
+constexpr uint32_t HEIGHT   = 900;
+constexpr int      FRAMES   = 135;    // 8.1 s of 6/100 s frames
+constexpr float    DURATION = 9.0f;   // the time the scenes below are written in
+constexpr float    PI       = 3.14159265358979f;
+
+// The colours of the banner.
+constexpr Color BACKGROUND{0.024f, 0.039f, 0.078f, 1.0f};
+constexpr Color BLUE{0.13f, 0.33f, 0.95f, 1.0f};
+constexpr Color INDIGO{0.36f, 0.28f, 0.95f, 1.0f};
+constexpr Color GLOW{0.10f, 0.68f, 1.0f, 1.0f};
+constexpr Color CYAN{0.36f, 0.92f, 0.96f, 1.0f};
+constexpr Color WHITE{0.92f, 1.0f, 1.0f, 1.0f};
+
+// 0 before a, 1 after b, with no jump in speed or acceleration.
+float smooth(float a, float b, float t)
 {
-    spectra::App app({.headless = true, .socket_path = "", .theme = "night"});
-    auto&        fig = app.figure({.width = 1280, .height = 720});
-
-    fig.legend().position = spectra::LegendPosition::TopRight;   // no jumping
-
-    constexpr size_t   N      = 4000;
-    constexpr float    window = 8.0f;
-    std::vector<float> x(N), a(N), b(N), c(N);
-
-    auto& top = fig.subplot(2, 1, 1);
-    auto& bot = fig.subplot(2, 1, 2);
-    top.title("Live sensor stream");
-    top.ylabel("Signal");
-    bot.xlabel("Time (s)");
-    bot.ylabel("Error");
-    top.ylim(-2.2f, 2.2f);
-    bot.ylim(-1.2f, 1.2f);
-
-    auto& la = top.line(x, a).label("accel x");
-    auto& lb = top.line(x, b).label("accel y");
-    auto& lc = bot.line(x, c).label("tracking error").color(spectra::rgb(0.65f, 0.89f, 0.63f));
-
-    auto fill = [&](float t)
-    {
-        for (size_t i = 0; i < N; ++i)
-        {
-            float s = t - window + window * static_cast<float>(i) / (N - 1);
-            x[i]    = s;
-            a[i]    = std::sin(2.1f * s) + 0.35f * std::sin(13.0f * s) + 0.1f * std::sin(57.0f * s);
-            b[i]    = 0.8f * std::cos(1.3f * s) + 0.25f * std::sin(23.0f * s + 1.0f);
-            c[i]    = 0.6f * std::sin(0.7f * s) * std::exp(-0.05f * std::fmod(s, 20.0f))
-                   + 0.15f * std::sin(31.0f * s);
-        }
-        la.set_x(x).set_y(a);
-        lb.set_x(x).set_y(b);
-        lc.set_x(x).set_y(c);
-        top.xlim(t - window, t);
-        bot.xlim(t - window, t);
-    };
-    fill(window);
-
-    fig.animate()
-        .fps(kFps)
-        .duration(kDuration)
-        .on_frame([&](spectra::Frame& f) { fill(window + f.elapsed_seconds()); })
-        .record(out);
-
-    app.run();
-    return 0;
+    const float u = std::clamp((t - a) / (b - a), 0.0f, 1.0f);
+    return u * u * u * (u * (6.0f * u - 15.0f) + 10.0f);
 }
 
-int record_surface(const std::string& out)
+Color mix(const Color& a, const Color& b, float s)
 {
-    spectra::App app({.headless = true, .socket_path = "", .theme = "night"});
-    auto&        fig = app.figure({.width = 1280, .height = 720});
-    auto&        ax  = fig.subplot3d(1, 1, 1);
-    ax.title("Lit 3D surface");
-    ax.light_dir(0.5f, 0.8f, 1.0f);
-    ax.lighting_enabled(true);
+    return {a.r + (b.r - a.r) * s, a.g + (b.g - a.g) * s, a.b + (b.b - a.b) * s, 1.0f};
+}
 
-    constexpr int      N = 90;
-    std::vector<float> xs(N), ys(N), zs(N * N);
-    for (int i = 0; i < N; ++i)
+// A smooth periodic curve through its keys (time, value) that never overshoots
+// them (monotone cubic).
+struct Track
+{
+    std::vector<std::array<float, 2>> keys;
+
+    float operator()(float t) const
     {
-        xs[i] = ys[i] = -4.0f + 8.0f * static_cast<float>(i) / (N - 1);
-    }
-    for (int j = 0; j < N; ++j)
-    {
-        for (int i = 0; i < N; ++i)
+        const int n   = static_cast<int>(keys.size());
+        auto      key = [&](int i)
         {
-            float r       = std::sqrt(xs[i] * xs[i] + ys[j] * ys[j]);
-            zs[j * N + i] = 2.0f * std::sin(r) / (0.3f + 0.25f * r);
-        }
+            const int turn = i < 0 ? -1 : i / n;
+            auto      k    = keys[static_cast<size_t>(i - turn * n)];
+            k[0] += static_cast<float>(turn) * DURATION;
+            return k;
+        };
+        auto slope = [&](int i)
+        {
+            const auto  a = key(i - 1), b = key(i), c = key(i + 1);
+            const float h0 = b[0] - a[0], h1 = c[0] - b[0];
+            const float d0 = (b[1] - a[1]) / h0, d1 = (c[1] - b[1]) / h1;
+            if (d0 * d1 <= 0.0f)
+                return 0.0f;
+            const float w0 = 2.0f * h1 + h0, w1 = h1 + 2.0f * h0;
+            return (w0 + w1) / (w0 / d0 + w1 / d1);
+        };
+        int i = 0;
+        while (i + 1 < n && keys[static_cast<size_t>(i + 1)][0] <= t)
+            ++i;
+        const auto  a = key(i), b = key(i + 1);
+        const float h = b[0] - a[0], u = (t - a[0]) / h, u2 = u * u, u3 = u2 * u;
+        return (2.0f * u3 - 3.0f * u2 + 1.0f) * a[1] + (u3 - 2.0f * u2 + u) * h * slope(i)
+               + (3.0f * u2 - 2.0f * u3) * b[1] + (u3 - u2) * h * slope(i + 1);
     }
-    ax.surface(xs, ys, zs)
-        .ambient(0.18f)
-        .specular(0.5f)
-        .shininess(48.0f)
-        .colormap(spectra::ColormapType::Viridis);
-    ax.xlim(-4.0f, 4.0f);
-    ax.ylim(-4.0f, 4.0f);
-    ax.camera().set_azimuth(30.0f).set_elevation(30.0f);
+};
 
-    fig.animate()
-        .fps(kFps)
-        .duration(kDuration)
-        .on_frame([&](spectra::Frame& f)
-                  { ax.camera().set_azimuth(30.0f + 60.0f * f.elapsed_seconds()); })
-        .record(out);
+// An offscreen figure that is all plot: no margins, on the banner's background.
+struct Clip
+{
+    spectra::EmbedSurface surface{{.width = WIDTH, .height = HEIGHT, .msaa = 4, .theme = "night"}};
+    spectra::Figure&      figure = surface.figure({.width = WIDTH, .height = HEIGHT});
 
-    app.run();
-    return 0;
+    Clip()
+    {
+        auto& style               = figure.style();
+        style.background          = BACKGROUND;
+        style.background_override = true;
+        style.margin_top = style.margin_bottom = 0.0f;
+        style.margin_left = style.margin_right = 0.0f;
+        figure.legend().visible                = false;
+    }
+
+    // Calls update(t) and saves the figure, for each frame.  Returns main()'s result.
+    template <typename Update>
+    int save(const std::string& dir, Update&& update)
+    {
+        std::filesystem::create_directories(dir);
+        std::vector<uint8_t> pixels(size_t{WIDTH} * HEIGHT * 4);
+        for (int i = 0; i < FRAMES; ++i)
+        {
+            update(DURATION * static_cast<float>(i) / FRAMES);
+            const std::string file = std::format("{}/{:03}.png", dir, i);
+            if (!surface.render_to_buffer(pixels.data())
+                || !spectra::ImageExporter::write_png(file, pixels.data(), WIDTH, HEIGHT))
+            {
+                std::cerr << "cannot render or write " << file << "\n";
+                return 1;
+            }
+        }
+        return 0;
+    }
+};
+
+// ─── The wave ────────────────────────────────────────────────────────────────
+
+constexpr float DEPTH = 1.6875f;   // x is -3 .. 3 and y this: 16:9 from above
+constexpr int   NX    = 384;
+constexpr int   NY    = 216;
+constexpr int   ROWS  = 44;
+
+// Two plane waves and two drops, all periodic in DURATION.
+float height(float x, float y, float t)
+{
+    const float w = 2.0f * PI * t / DURATION;
+    const float r = std::sqrt((x - 0.7f) * (x - 0.7f) + (y - 0.35f) * (y - 0.35f) + 0.05f);
+    const float q = std::sqrt((x + 1.6f) * (x + 1.6f) + (y + 0.5f) * (y + 0.5f) + 0.05f);
+    return 0.46f * std::sin(1.7f * x + 0.9f * y - w)
+           + 0.30f * std::sin(2.9f * x - 1.7f * y + 1.3f - 2.0f * w)
+           + 0.62f * std::sin(4.6f * r - 3.0f * w) * std::exp(-r * r / 2.0f)
+           + 0.42f * std::sin(5.4f * q - 3.0f * w + 1.0f) * std::exp(-q * q / 1.2f);
+}
+
+// The surface's colormap, faded in from the background.
+spectra::Colormap surface_colors(float shown)
+{
+    std::array<Color, 7> stops{Color{0.035f, 0.055f, 0.15f, 1.0f},
+                               Color{0.10f, 0.09f, 0.36f, 1.0f},
+                               Color{0.20f, 0.16f, 0.70f, 1.0f},
+                               Color{0.16f, 0.40f, 0.98f, 1.0f},
+                               Color{0.08f, 0.70f, 0.98f, 1.0f},
+                               CYAN,
+                               WHITE};
+    for (Color& c : stops)
+        c = mix(BACKGROUND, c, shown);
+    return spectra::Colormap::from_colors(stops);
+}
+
+int wave(const std::string& dir)
+{
+    Clip  clip;
+    auto& ax = clip.figure.subplot3d(1, 1, 1);
+    ax.show_axes(false);
+    ax.xlim(-3.0, 3.0);
+    ax.ylim(-3.0, 3.0);
+    ax.light_mode(spectra::LightMode::Fixed);
+
+    std::vector<float> x(NX), y(NY), z(static_cast<size_t>(NX) * NY), row_y(NX), row_z(NX);
+    for (int i = 0; i < NX; ++i)
+        x[static_cast<size_t>(i)] = -3.0f + 6.0f * static_cast<float>(i) / (NX - 1);
+    for (int j = 0; j < NY; ++j)
+        y[static_cast<size_t>(j)] = DEPTH * (2.0f * static_cast<float>(j) / (NY - 1) - 1.0f);
+    auto& surface = ax.surface(x, y, z).colormap_range(-1.15f, 1.12f).shininess(46.0f);
+
+    std::vector<spectra::LineSeries3D*> rows;
+    for (int r = 0; r < ROWS; ++r)
+        rows.push_back(&ax.line3d(x, row_y, row_z)
+                            .width(2.0f)
+                            .color(mix(CYAN, INDIGO, static_cast<float>(r) / (ROWS - 1))));
+    // The first line: wide faint copies under a bright one glow.
+    struct Glow
+    {
+        float                  width, opacity;
+        Color                  color;
+        spectra::LineSeries3D* line = nullptr;
+    };
+    std::array<Glow, 4> front{Glow{26.0f, 0.05f, GLOW},
+                              Glow{14.0f, 0.09f, GLOW},
+                              Glow{7.0f, 0.22f, GLOW},
+                              Glow{3.4f, 1.0f, mix(CYAN, WHITE, 0.8f)}};
+    for (Glow& g : front)
+        g.line = &ax.line3d(x, row_y, row_z).width(g.width).color(g.color);
+
+    //                      line                       ridges          surface heatmap line
+    const Track elevation{{{0.0f, 0.0f},
+                           {0.9f, 0.0f},
+                           {2.5f, 27.0f},
+                           {4.2f, 33.0f},
+                           {5.3f, 36.0f},
+                           {6.6f, 90.0f},
+                           {7.3f, 90.0f},
+                           {8.8f, 0.0f}}};
+    const Track azimuth{{{0.0f, -90.0f},
+                         {0.9f, -90.0f},
+                         {2.5f, -76.0f},
+                         {4.2f, -57.0f},
+                         {5.3f, -60.0f},
+                         {6.6f, -90.0f},
+                         {8.8f, -90.0f}}};
+    const Track distance{{{0.0f, 5.3f},
+                          {0.9f, 5.3f},
+                          {2.5f, 6.4f},
+                          {4.2f, 6.7f},
+                          {5.3f, 6.6f},
+                          {6.6f, 4.0f},
+                          {7.3f, 4.0f},
+                          {8.8f, 5.3f}}};
+    const Track relief{{{0.0f, 0.62f},
+                        {0.9f, 0.62f},
+                        {2.5f, 0.70f},
+                        {4.2f, 0.74f},
+                        {5.3f, 0.70f},
+                        {6.6f, 0.04f},
+                        {7.3f, 0.04f},
+                        {8.8f, 0.62f}}};
+
+    auto update = [&](float t)
+    {
+        for (size_t j = 0; j < y.size(); ++j)
+            for (size_t i = 0; i < x.size(); ++i)
+                z[j * x.size() + i] = height(x[i], y[j], t);
+        surface.set_data(x, y, z);
+        const float shown = smooth(2.5f, 3.9f, t) * (1.0f - smooth(7.3f, 8.4f, t));
+        const float lit   = smooth(2.4f, 3.6f, t) * (1.0f - smooth(5.5f, 6.5f, t));
+        surface.colormap(surface_colors(shown));
+        surface.ambient(1.0f - 0.60f * lit).specular(0.002f + 0.60f * lit);
+
+        // A flat box flattens the surface into the heatmap.
+        const float flat = 1.0f / relief(t);
+        ax.zlim(-3.0f * flat, 3.0f * flat);
+        ax.light_dir(-0.6f, -0.25f, 0.63f * flat);
+        const float down = smooth(1.2f, 3.4f, t) * (1.0f - smooth(5.0f, 6.5f, t));
+        ax.camera().set_target({0.0f, -0.10f * down, -0.42f * down});
+        ax.camera().set_azimuth(azimuth(t)).set_elevation(elevation(t)).set_distance(distance(t));
+
+        auto place = [&](spectra::LineSeries3D& line, float at, float opacity)
+        {
+            for (size_t i = 0; i < x.size(); ++i)
+            {
+                row_y[i] = at;
+                row_z[i] = height(x[i], at, t) + 0.012f * flat;   // just above the surface
+            }
+            line.set_x(x).set_y(row_y).set_z(row_z).opacity(opacity);
+            line.visible(opacity > 0.004f);
+        };
+        for (int r = 0; r < ROWS; ++r)
+        {
+            const float back = static_cast<float>(r) / (ROWS - 1);
+            place(*rows[static_cast<size_t>(r)],
+                  DEPTH * (2.0f * back - 1.0f),
+                  smooth(0.8f + 1.1f * back, 1.5f + 1.1f * back, t) * (1.0f - smooth(2.9f, 4.2f, t))
+                      * (0.95f - 0.35f * back));
+        }
+        const float alone = std::max(1.0f - smooth(2.4f, 3.6f, t), smooth(7.6f, 8.6f, t));
+        for (const Glow& g : front)
+            place(*g.line, -DEPTH, g.opacity * alone);
+    };
+    return clip.save(dir, update);
+}
+
+// ─── The zoom ────────────────────────────────────────────────────────────────
+
+constexpr size_t POINTS  = 10'000'000;
+constexpr double TARGET  = 6'180'000.0;   // the sample zoomed in on
+constexpr double CLOSEST = 70.0;          // points in view at the end
+
+// Bursts inside bursts, so there is something to see at every zoom level.
+std::vector<float> recording()
+{
+    auto swell = [](double at, double centre, double width)
+    { return std::exp(-std::pow((at - centre) / width, 2.0)); };
+    auto pulse = [](double at, double period, double low, double sharp)
+    { return low + (1.0 - low) * std::pow(0.5 + 0.5 * std::cos(2.0 * PI * at / period), sharp); };
+
+    std::vector<float> y(POINTS);
+    uint32_t           random = 12345;
+    for (size_t i = 0; i < POINTS; ++i)
+    {
+        const double at = static_cast<double>(i) - TARGET;
+        const double u  = static_cast<double>(i) / POINTS;
+        const double loudness =
+            std::min(1.0,
+                     0.10 + 0.90 * swell(u, 0.618, 0.085) + 0.62 * swell(u, 0.27, 0.10)
+                         + 0.36 * swell(u, 0.86, 0.05));
+        random             = random * 1664525u + 1013904223u;
+        const double noise = 0.03 * (static_cast<double>(random >> 8) / 16777216.0 - 0.5);
+        y[i] =
+            static_cast<float>(loudness
+                               * (pulse(at, 310'000.0, 0.22, 2.0) * pulse(at, 21'000.0, 0.18, 3.0)
+                                      * pulse(at, 900.0, 0.30, 2.0) * std::cos(2.0 * PI * at / 26.0)
+                                  + noise));
+    }
+    return y;
+}
+
+std::string with_commas(long long value)
+{
+    std::string s = std::to_string(value);
+    for (int i = static_cast<int>(s.size()) - 3; i > 0; i -= 3)
+        s.insert(static_cast<size_t>(i), ",");
+    return s;
+}
+
+int zoom(const std::string& dir)
+{
+    Clip  clip;
+    auto& ax = clip.figure.subplot(1, 1, 1);
+    ax.show_axes(false);
+    ax.ylim(-1.28, 1.78);
+
+    const std::vector<float> y = recording();
+    std::vector<float>       x(POINTS);
+    for (size_t i = 0; i < POINTS; ++i)
+        x[i] = static_cast<float>(i);
+    // Sums of squares up to each sample, for the loudness of any range.
+    std::vector<double> energy(POINTS + 1, 0.0);
+    for (size_t i = 0; i < POINTS; ++i)
+        energy[i + 1] = energy[i] + static_cast<double>(y[i]) * y[i];
+
+    // Glow and dots are for the close-up: only the samples around the target.
+    auto near_target = [](const std::vector<float>& v, size_t count)
+    { return std::span(v).subspan(static_cast<size_t>(TARGET) - count / 2, count); };
+    auto& halo = ax.line(near_target(x, 6000), near_target(y, 6000)).width(16.0f).color(GLOW);
+    auto& glow = ax.line(near_target(x, 6000), near_target(y, 6000)).width(8.0f).color(GLOW);
+    auto& line = ax.line(x, y);
+    constexpr size_t   COLUMNS = 360;
+    std::vector<float> band_x(COLUMNS), low(COLUMNS), high(COLUMNS);
+    auto&              loudness = ax.band(band_x, low, high);
+    loudness.show_edges(false).fill_opacity(1.0f).color(Color{0.30f, 0.84f, 1.0f, 1.0f});
+    auto& dots = ax.scatter(near_target(x, 400), near_target(y, 400)).size(15.0f).color(WHITE);
+
+    auto& count = ax.text(0.0f, 0.0f, "").font_size(76.0f).color(WHITE);
+    auto& caption =
+        ax.text(0.0f, 0.0f, "in view").font_size(52.0f).color(Color{0.52f, 0.66f, 0.82f, 1.0f});
+
+    auto update = [&](float t)
+    {
+        const double in   = smooth(0.8f, 4.3f, t) * (1.0f - smooth(5.3f, 8.8f, t));
+        const double span = POINTS * std::pow(CLOSEST / POINTS, in);
+        // The target drifts to the middle of the view on the way in.
+        const double left  = TARGET - (0.618 + (0.5 - 0.618) * in) * span;
+        const double right = left + span;
+        ax.xlim(left, right);
+
+        const auto  close = static_cast<float>(in);
+        const float near  = smooth(0.62f, 0.90f, close);
+        line.width(1.6f + 2.4f * near).color(mix(BLUE, Color{0.50f, 0.93f, 1.0f, 1.0f}, near));
+        halo.opacity(0.10f * near);
+        glow.opacity(0.20f * near);
+        const float dotted = smooth(0.90f, 1.0f, close);
+        dots.opacity(dotted).visible(dotted > 0.004f);
+
+        // The loud core of the signal (RMS), as audio editors draw it.
+        for (size_t k = 0; k < COLUMNS; ++k)
+        {
+            const double middle = left + span * static_cast<double>(k) / (COLUMNS - 1);
+            const double half   = 2.0 * span / COLUMNS;
+            const double last   = static_cast<double>(POINTS) - 1.0;
+            const auto   from   = static_cast<size_t>(std::clamp(middle - half, 0.0, last));
+            const auto   to     = static_cast<size_t>(
+                std::clamp(middle + half, static_cast<double>(from) + 1.0, last + 1.0));
+            const double rms =
+                std::sqrt((energy[to] - energy[from]) / static_cast<double>(to - from));
+            band_x[k] = static_cast<float>(middle);
+            high[k]   = static_cast<float>(rms);
+            low[k]    = -high[k];
+        }
+        const float wide = 1.0f - smooth(0.50f, 0.70f, close);
+        loudness.set_data(band_x, low, high);
+        loudness.opacity(0.85f * wide).visible(wide > 0.004f);
+
+        const double shown  = std::min(right, static_cast<double>(POINTS)) - std::max(left, 0.0);
+        const auto   text_x = static_cast<float>(left + 0.035 * span);
+        count.text(with_commas(std::llround(shown)) + " points");
+        count.position(text_x, 1.38f);
+        caption.position(text_x, 1.13f);
+    };
+    return clip.save(dir, update);
 }
 
 }   // namespace
-#endif
 
-int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
+int main(int argc, char** argv)
 {
-#ifndef SPECTRA_USE_FFMPEG
-    std::cerr << "This example requires SPECTRA_USE_FFMPEG=ON\n";
-    return 1;
-#else
-    const std::string scene = argc > 1 ? argv[1] : "stream";
-    const std::string out   = argc > 2 ? argv[2] : scene + ".mp4";
-    if (scene == "stream")
-        return record_stream(out);
-    if (scene == "surface")
-        return record_surface(out);
-    std::cerr << "usage: readme_hero [stream|surface] [out.mp4]\n";
+    const std::string scene = argc == 3 ? argv[1] : "";
+    if (scene == "wave")
+        return wave(argv[2]);
+    if (scene == "zoom")
+        return zoom(argv[2]);
+    std::cerr << "usage: readme_hero wave|zoom out_dir\n";
     return 2;
-#endif
 }

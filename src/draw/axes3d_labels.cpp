@@ -286,15 +286,15 @@ Color axis_text_color(const AxisArrow& arrow, const Color& own)
 // For each axis whose edge is out of sight, its numbers on the grid.
 using GridNumbers = std::array<std::vector<PlacedText3D>, 3>;
 
-GridNumbers place_ticks(const Axes3D&                   axes,
-                        const Axes3DView&               view,
-                        const Axes3DTicks&              ticks,
-                        const std::array<AxisArrow, 3>& arrows,
-                        float                           pad,
-                        float                           spacing,
-                        const Axes3DFonts&              fonts,
-                        Placer&                         placer,
-                        Axes3DLabels&                   out)
+GridNumbers place_ticks(const Axes3D&                 axes,
+                        const Axes3DView&             view,
+                        const Axes3DTicks&            ticks,
+                        const std::vector<AxisArrow>& arrows,
+                        float                         pad,
+                        float                         spacing,
+                        const Axes3DFonts&            fonts,
+                        Placer&                       placer,
+                        Axes3DLabels&                 out)
 {
     const int up     = view.faces.up_axis;
     const int second = up == 2 ? 1 : 2;   // horizontal axis (the first is x)
@@ -523,15 +523,15 @@ bool place_name_on_grid(const std::vector<PlacedText3D>& numbers,
 // The names of the axes: beside their own tick labels.  The vertical axis has
 // its arrow there; the arrows of the others get the letter if that is not
 // already the name.
-void place_names(const Axes3D&                   axes,
-                 const Axes3DView&               view,
-                 const Axes3DTicks&              ticks,
-                 const std::array<AxisArrow, 3>& arrows,
-                 const GridNumbers&              on_grid,
-                 float                           pad,
-                 const Axes3DFonts&              fonts,
-                 Placer&                         placer,
-                 Axes3DLabels&                   out)
+void place_names(const Axes3D&                 axes,
+                 const Axes3DView&             view,
+                 const Axes3DTicks&            ticks,
+                 const std::vector<AxisArrow>& arrows,
+                 const GridNumbers&            on_grid,
+                 float                         pad,
+                 const Axes3DFonts&            fonts,
+                 Placer&                       placer,
+                 Axes3DLabels&                 out)
 {
     constexpr float    OFFSET     = 8.0f;
     const std::string* names[3]   = {&axes.get_xlabel(), &axes.get_ylabel(), &axes.get_zlabel()};
@@ -603,6 +603,8 @@ Axes3DLabels axes3d_labels(const Axes3D&      axes,
     const float  pad     = metrics.px(5.0f);
     place_title(axes, view.viewport, pad, fonts, placer, out);
     const auto arrows = axis_arrows(axes, view, cell);
+    if (arrows.empty())
+        return out;   // hidden axes: only the title
     for (const AxisArrow& arrow : arrows)
     {
         const auto from = anchor(view, arrow.line.from);

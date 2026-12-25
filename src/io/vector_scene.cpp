@@ -2310,11 +2310,11 @@ void append_lines(std::string& d, const std::vector<FrameLine>& lines)
 
 void emit_grid_2d(SceneContext& c, const Axes& axes, const DataToSvg& m, const AxesTicks& ticks)
 {
-    if (!axes.grid_enabled())
+    const auto&     as   = axes.axis_style();
+    const GridLines grid = grid_lines(axes, m, ticks);
+    if (grid.major.empty() && grid.minor.empty())
         return;
-    const auto&     as         = axes.axis_style();
-    const GridLines grid       = grid_lines(axes, m, ticks);
-    auto            emit_lines = [&](const std::vector<FrameLine>& lines, const Color& col, float w)
+    auto emit_lines = [&](const std::vector<FrameLine>& lines, const Color& col, float w)
     {
         if (lines.empty())
             return;
@@ -2571,7 +2571,7 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     // (core/label_layout): the X label and title keep clear of the offsets on their rows,
     // the rotated Y label fits the axes height, and long labels are shortened instead of
     // running into neighbouring subplots or past the image edge.
-    if (!axes.get_xlabel().empty())
+    if (axes_shown(axes) && !axes.get_xlabel().empty())
     {
         const FittedLabel fit =
             fit_axes_xlabel(axes.get_xlabel(), vp.w, tick_text.x_offset_reserve, axes_label_width);
@@ -2588,7 +2588,7 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
                           "middle",
                           VAlign::Top);
     }
-    if (!axes.get_ylabel().empty())
+    if (axes_shown(axes) && !axes.get_ylabel().empty())
     {
         const FittedLabel fit = fit_axes_ylabel(axes.get_ylabel(), vp.h, axes_label_width);
         const float       out = tl + tick_padding + tick_text.y_labels_width + tm.px(6.0f)

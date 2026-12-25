@@ -69,6 +69,7 @@ OBJECTS = {
         ("tick_size", 32, 68, "Float", None, None),
         ("default_line_width", 33, 70, "Float", None, None),
         ("default_marker_size", 34, 72, "Float", None, None),
+        ("axes_visible", 35, 74, "Bool", None, None),
     )),
     "AxesEntry": (False, 1, 0, (
         ("axes_type", 0, 4, "UType", None, 'AxesKind'),
@@ -120,6 +121,7 @@ OBJECTS = {
         ("readout_slope", 36, 76, "Bool", None, None),
         ("live_window", 37, 78, "Float", None, None),
         ("live_window_edge", 38, 80, "Obj", None, 'Coordinate'),
+        ("axes_visible", 39, 82, "Bool", None, None),
     )),
     "BandData": (False, 1, 0, (
         ("x", 0, 4, "Vector", 'Float', None),
@@ -665,6 +667,7 @@ PROPERTIES = {
         "tick_size": ('number', 0.0, None, "0 = the theme's."),
         "default_line_width": ('number', 2.0, None, 'Of series added later.'),
         "default_marker_size": ('number', 6.0, None, 'Of series added later.'),
+        "axes_visible": ('bool', True, None, 'The grid, border or box, ticks, labels and arrows; not the title or the data.'),
     },
     "AxesState": {
         "title": ('string', '', None, ''),
@@ -706,6 +709,7 @@ PROPERTIES = {
         "readout_slope": ('bool', True, None, ''),
         "live_window": ('number', 0.0, (0.0, 1e+30), 'Show the latest seconds of x data and follow new data; 0 = none.'),
         "live_window_edge": ('number or None', None, None, "The live window's pinned right edge. Absent = the latest sample."),
+        "axes_visible": ('bool', True, None, 'The grid, border or box, ticks, labels and arrows; not the title or the data.'),
     },
     "BandState": {
         "fill_opacity": ('number', 0.25, (0.0, 1.0), ''),

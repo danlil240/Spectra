@@ -668,6 +668,9 @@ TEST_F(Regression3DTest, AxisArrowPickAndAlignView)
             top = p;
     const Projected3DPoint pz = project_axes3d_data_point(ax, {top.x, top.y, 1.09});
     EXPECT_EQ(pick_axes3d_axis_arrow(ax, pz.screen_x, pz.screen_y, 8.0f), Axis3DArrowPick::Z);
+    ax.show_axes(false);
+    EXPECT_EQ(pick_axes3d_axis_arrow(ax, mid_x, mid_y, 32.0f), Axis3DArrowPick::None)
+        << "an arrow that is not drawn cannot be clicked";
 
     // Z-up default: +Z is the near-top-down view, +Y a side view.
     ax.camera().align_view_to_axis(Camera::AxisView::PositiveZ);

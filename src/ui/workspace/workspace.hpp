@@ -45,6 +45,7 @@ struct WorkspaceData
         bool minor_grid  = true;
         bool minor_ticks = false;
         bool despine     = false;
+        bool axes_shown  = true;
         bool ticks_in    = false;
         int  bar_mode    = 0;   // BarMode (0 grouped)
     };

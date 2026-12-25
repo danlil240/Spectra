@@ -608,6 +608,7 @@ TEST(StylePresetsPersistence, WorkspaceRoundTrip)
     fig.apply_style("minimal");
     fig.axes()[0]->minor_ticks(true);
     fig.axes()[0]->tick_direction(TickDirection::In);
+    fig.axes()[0]->show_axes(false);
     std::vector<Figure*> figs{&fig};
     WorkspaceData        data = Workspace::capture(figs, 0, "dark", true, 300.0f, false);
     const std::string    path = temp_file("style.spectra-workspace");
@@ -627,6 +628,7 @@ TEST(StylePresetsPersistence, WorkspaceRoundTrip)
     EXPECT_TRUE(ax.despined());
     EXPECT_FALSE(ax.grid_enabled());
     EXPECT_TRUE(ax.minor_ticks_enabled());
+    EXPECT_FALSE(ax.axes_visible());
     EXPECT_EQ(ax.tick_direction(), TickDirection::In);
 }
 

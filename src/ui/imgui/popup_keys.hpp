@@ -20,12 +20,68 @@ inline bool list_or_menu_open()
     return top && (top->Flags & ImGuiWindowFlags_Modal) == 0;
 }
 
-// Call before ImGui::NewFrame(): the arrow keys, Enter and Escape work in an open list or
-// menu.  Elsewhere they are the plot's, and a click into a panel must not take them from it.
+// Whether a list or menu had the keys when this frame began.  ImGui closes it on Esc before
+// the frame is drawn, and the dialog behind it would take the same Esc for itself.
+inline bool& list_had_keys()
+{
+    static bool had = false;
+    return had;
+}
+
+// Esc for the dialog being drawn: not when a list or a question opened from it is on top.
+inline bool dialog_escape_pressed()
+{
+    return ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !list_had_keys()
+           && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)
+           && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+}
+
+// Call after the ImGui::Begin() of a dialog: its controls can be used with the keyboard while
+// it has the focus.
+inline void use_keyboard_in_dialog()
+{
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    window->StateStorage.SetBool(ImHashStr("##keyboard_dialog"), true);
+    // No frame around a control before the first Tab: until then Enter is the dialog's.
+    if (window->Appearing)
+        ImGui::SetNavCursorVisible(false);
+}
+
+// A dialog has the keys: a modal popup on top, or a focused window that called
+// use_keyboard_in_dialog().
+inline bool dialog_has_keys()
+{
+    const ImGuiContext* ctx = ImGui::GetCurrentContext();
+    if (!ctx)
+        return false;
+    if (!ctx->OpenPopupStack.empty())
+    {
+        const ImGuiWindow* top = ctx->OpenPopupStack.back().Window;
+        return top && (top->Flags & ImGuiWindowFlags_Modal) != 0;
+    }
+    const ImGuiWindow* window = ctx->NavWindow ? ctx->NavWindow->RootWindow : nullptr;
+    return window && window->WasActive
+           && window->StateStorage.GetBool(ImHashStr("##keyboard_dialog"));
+}
+
+// Enter for the default button of a dialog.  When a control has the keyboard's frame, Enter
+// presses that control instead.
+inline bool default_button_key_pressed()
+{
+    const ImGuiContext* ctx = ImGui::GetCurrentContext();
+    return !(ctx->NavCursorVisible && ctx->NavId != 0)
+           && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+               || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+}
+
+// Call before ImGui::NewFrame(): Tab, the arrow keys, Enter and Escape work in an open list or
+// menu and in a dialog.  Elsewhere they are the plot's, and a click into a panel must not take
+// them from it.
 inline void update_popup_navigation()
 {
-    ImGuiIO& io = ImGui::GetIO();
-    if (list_or_menu_open())
+    ImGuiIO& io     = ImGui::GetIO();
+    list_had_keys() = list_or_menu_open();
+    if (list_had_keys() || dialog_has_keys())
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     else
         io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;

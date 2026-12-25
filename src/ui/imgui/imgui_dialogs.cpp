@@ -9,6 +9,7 @@
 
     #include "imgui_integration_internal.hpp"
     #include "core/bidi.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/theme/theme_imgui.hpp"
 
     #include "../../../third_party/tinyfiledialogs.h"
@@ -164,6 +165,7 @@ void ImGuiIntegration::draw_csv_dialog()
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar
                          | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings))
     {
+        ui::use_keyboard_in_dialog();
         const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         const bool popup_open =
             ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
@@ -200,7 +202,8 @@ void ImGuiIntegration::draw_csv_dialog()
                               ImVec2(0.0f,
                                      std::max(frame_h,
                                               ImGui::GetContentRegionAvail().y - footer_h
-                                                  - spacing_y * 2.0f - 1.0f)));
+                                                  - spacing_y * 2.0f - 1.0f)),
+                              ImGuiChildFlags_NavFlattened);
 
             // ── File line ──────────────────────────────────────────────
             {
@@ -354,7 +357,9 @@ void ImGuiIntegration::draw_csv_dialog()
             ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(colors.border_default, 1.0f));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 4.0f));
             const bool list_visible =
-                ImGui::BeginChild("##csv_y_cols", ImVec2(0, list_h), ImGuiChildFlags_Borders);
+                ImGui::BeginChild("##csv_y_cols",
+                                  ImVec2(0, list_h),
+                                  ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
             ImGui::PopStyleVar();
             ImGui::PopStyleColor(2);
             if (list_visible)
@@ -588,13 +593,11 @@ void ImGuiIntegration::draw_csv_dialog()
                 ImGui::SetTooltip("%s", reason.c_str());
 
             // Enter plots, Esc cancels (unless a combo popup has the keys).
-            if (focused && !popup_open)
+            if (focused && !popup_open && !ui::list_had_keys())
             {
-                if (can_plot
-                    && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
-                        || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)))
+                if (can_plot && ui::default_button_key_pressed())
                     plot = true;
-                if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+                if (ui::dialog_escape_pressed())
                     open = false;
             }
         }
@@ -738,8 +741,8 @@ void ImGuiIntegration::draw_transform_params_dialog()
         return;
     }
 
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
-        && ImGui::IsKeyPressed(ImGuiKey_Escape))
+    ui::use_keyboard_in_dialog();
+    if (ui::dialog_escape_pressed())
     {
         xform_param_open_ = false;
         ImGui::End();
@@ -901,8 +904,8 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
         ImGui::End();
         return;
     }
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
-        && ImGui::IsKeyPressed(ImGuiKey_Escape))
+    ui::use_keyboard_in_dialog();
+    if (ui::dialog_escape_pressed())
     {
         spectrum_options_open_ = false;
         ImGui::End();
@@ -1083,6 +1086,7 @@ void ImGuiIntegration::draw_about_window()
     {
         if (ImGui::IsWindowAppearing())
             ImGui::SetWindowFocus();
+        ui::use_keyboard_in_dialog();
     #ifdef SPECTRA_VERSION_STRING
         ImGui::Text("%s %s", about_app_name_.c_str(), SPECTRA_VERSION_STRING);
     #else

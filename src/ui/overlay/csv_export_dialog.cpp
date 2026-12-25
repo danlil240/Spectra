@@ -8,6 +8,7 @@
     #include <filesystem>
 
     #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/toast_queue.hpp"
@@ -209,6 +210,7 @@ void CsvExportDialog::draw(Figure* figure)
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize
                          | ImGuiWindowFlags_NoSavedSettings))
     {
+        ui::use_keyboard_in_dialog();
         const size_t n_selected = host_.selected_series ? host_.selected_series().size() : 0;
         if (n_selected == 0)
             selected_only_ = false;
@@ -263,10 +265,11 @@ void CsvExportDialog::draw(Figure* figure)
         ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(c.accent));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(c.accent_hover));
         ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_inverse));
-        if (ImGui::Button("Export...", ImVec2(button_w, 0.0f)))
+        if (ImGui::Button("Export...", ImVec2(button_w, 0.0f))
+            || (ImGui::IsWindowFocused() && ui::default_button_key_pressed()))
             do_export = true;
         ImGui::PopStyleColor(3);
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape) && ImGui::IsWindowFocused())
+        if (ui::dialog_escape_pressed())
             keep_open = false;
     }
     ImGui::End();

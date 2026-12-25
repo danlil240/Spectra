@@ -15,6 +15,7 @@
     #include <utility>
 
     #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -390,6 +391,7 @@ void ExportOptionsDialog::draw(Figure* figure)
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize
                          | ImGuiWindowFlags_NoSavedSettings))
     {
+        ui::use_keyboard_in_dialog();
         const ExportDialogSettings before = settings_;
 
         const ImVec2 size = ImGui::GetWindowSize();
@@ -407,14 +409,14 @@ void ExportOptionsDialog::draw(Figure* figure)
         const float scrollbar_w = scrolls ? ImGui::GetStyle().ScrollbarSize : 0.0f;
         ImGui::BeginChild("##export_body",
                           ImVec2(options_w + gap + preview_w + scrollbar_w, body_h),
-                          ImGuiChildFlags_None,
+                          ImGuiChildFlags_NavFlattened,
                           ImGuiWindowFlags_NoBackground
                               | (scrolls ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoScrollbar));
         ImGui::BeginGroup();
         // Fixed width, height follows the rows (pixel and inch modes differ).
         ImGui::BeginChild("##export_opts",
                           ImVec2(options_w, 0.0f),
-                          ImGuiChildFlags_AutoResizeY,
+                          ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened,
                           ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
         draw_options(*figure);
         ImGui::EndChild();
@@ -453,11 +455,14 @@ void ExportOptionsDialog::draw(Figure* figure)
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(c.accent_hover));
         ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_inverse));
         ImGui::BeginDisabled(!exporting_path_.empty());
-        const bool do_it = ImGui::Button("Export...", ImVec2(button_w, 0.0f));
+        const bool do_it =
+            ImGui::Button("Export...", ImVec2(button_w, 0.0f))
+            || (exporting_path_.empty() && !ui::list_had_keys() && !ImGui::GetIO().WantTextInput
+                && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)
+                && ui::default_button_key_pressed());
         ImGui::EndDisabled();
         ImGui::PopStyleColor(3);
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape)
-            && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
+        if (ui::dialog_escape_pressed())
             keep_open = false;
         if (do_it)
             do_export(*figure);

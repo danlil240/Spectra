@@ -14,6 +14,7 @@
     #include "core/bidi.hpp"
     #include "render/vulkan/vk_backend.hpp"
     #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/theme/design_tokens.hpp"
@@ -445,6 +446,7 @@ ImGuiIntegration::DocumentAnswer ImGuiIntegration::draw_document_modal(const cha
         return DocumentAnswer::None;
     }
 
+    ui::use_keyboard_in_dialog();
     if (font_icon_)
     {
         ImGui::PushFont(font_icon_);
@@ -483,6 +485,7 @@ ImGuiIntegration::DocumentAnswer ImGuiIntegration::draw_document_modal(const cha
     ImGui::SameLine();
     if (modal_button(c, q.keep, ButtonRole::Primary, keep_w))
         answer = DocumentAnswer::Keep;
+    ImGui::SetItemDefaultFocus();   // Tab starts at the button that loses nothing
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_tertiary, 1.0f));
     ImGui::TextUnformatted("Enter: save    Esc: cancel");
     ImGui::PopStyleColor();
@@ -492,8 +495,7 @@ ImGuiIntegration::DocumentAnswer ImGuiIntegration::draw_document_modal(const cha
     {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             answer = DocumentAnswer::Cancel;
-        else if (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
-                 || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
+        else if (ui::default_button_key_pressed())
             answer = DocumentAnswer::Keep;
     }
     if (answer != DocumentAnswer::None)
@@ -664,6 +666,7 @@ void ImGuiIntegration::draw_recovery_prompt()
         return;
     }
 
+    ui::use_keyboard_in_dialog();
     const float s = ui::overlay_scale();
     ImGui::PushFont(font_title_ ? font_title_ : ImGui::GetFont());
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f * s);
@@ -688,11 +691,11 @@ void ImGuiIntegration::draw_recovery_prompt()
     ImGui::SameLine();
     if (modal_button(c, "Restore", ButtonRole::Primary, modal_button_width("Restore")))
         restore = true;
+    ImGui::SetItemDefaultFocus();
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_tertiary, 1.0f));
     ImGui::TextUnformatted("Enter: restore    Esc: decide later");
     ImGui::PopStyleColor();
-    if (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
-        || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
+    if (ui::default_button_key_pressed())
         restore = true;
     // Esc never throws the autosave away: the question moves to a
     // notification with a Restore button, and the copy is kept.

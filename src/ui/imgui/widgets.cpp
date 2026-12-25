@@ -94,7 +94,7 @@ bool any_section_animations_active()
 
 // ─── Section Header ─────────────────────────────────────────────────────────
 
-bool section_header(const char* label, bool* open, ImFont* font)
+bool section_header(const char* label, bool* open, ImFont* font, bool as_written)
 {
     const auto& c = theme();
 
@@ -205,7 +205,9 @@ bool section_header(const char* label, bool* open, ImFont* font)
             // Strip ImGui "##" ID suffix before rendering visible header text.
             if (label[i] == '#' && label[i + 1] == '#')
                 break;
-            upper_buf[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[i])));
+            upper_buf[i] =
+                as_written ? label[i]
+                           : static_cast<char>(std::toupper(static_cast<unsigned char>(label[i])));
         }
         upper_buf[i] = '\0';
     }

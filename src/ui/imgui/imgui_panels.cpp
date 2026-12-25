@@ -687,6 +687,12 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
             {
                 // Data editor mode: draw tabular data view instead of inspector
                 data_editor_.set_undo_manager(undo_manager_);
+                data_editor_.set_on_history(
+                    [this](bool redo)
+                    {
+                        if (command_registry_)
+                            command_registry_->execute(redo ? "edit.redo" : "edit.undo");
+                    });
                 if (data_interaction_)
                 {
                     // Sync pinned/selected or hovered point -> DataEditor highlight
@@ -701,6 +707,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                             break;
                         }
                     }
+                    const bool from_tip = hl_series != nullptr;
                     if (!hl_series)
                     {
                         const auto& np = data_interaction_->nearest_point();
@@ -711,7 +718,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                         }
                     }
                     if (hl_series)
-                        data_editor_.set_highlighted_point(hl_series, hl_index);
+                        data_editor_.set_highlighted_point(hl_series, hl_index, from_tip);
                     data_editor_.set_on_point_selected(
                         [di = data_interaction_](const Series* s, size_t idx)
                         {

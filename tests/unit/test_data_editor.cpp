@@ -5,7 +5,10 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_stats.hpp>
 
+#include "ui/commands/ops_undo.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/overlay/data_editor.hpp"
 #include "ui/overlay/readout_format.hpp"
 #include "ui/shell/floating_panel.hpp"
@@ -407,18 +410,76 @@ class DataEditorEdit : public ::testing::Test
         ui::ThemeManager::set_current(nullptr);
     }
 
-    void frame(int n = 1)
+    // @p text, if given, gets the text of all of the last frame's rows.
+    void frame(int n = 1, std::string* text = nullptr)
     {
         for (int i = 0; i < n; ++i)
         {
             ImGui::NewFrame();
+            if (text && i + 1 == n)
+                ImGui::LogToBuffer();
             ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
             ImGui::SetNextWindowSize(ImVec2(600.0f, 500.0f));
             ImGui::Begin("Data Editor", nullptr, ImGuiWindowFlags_NoMove);
             editor_.draw(fig_);
             ImGui::End();
+            if (text && i + 1 == n)
+            {
+                *text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                ImGui::LogFinish();
+            }
             ImGui::Render();
         }
+    }
+    bool shows(const char* text)
+    {
+        frame(1, &text_);
+        return text_.find(text) != std::string::npos;
+    }
+    // The table drawn in the last frame.
+    const ImGuiTable& table()
+    {
+        auto& tables = ImGui::GetCurrentContext()->Tables;
+        int   last   = 0;
+        for (int i = 0; i < tables.GetMapSize(); ++i)
+            if (const ImGuiTable* t = tables.TryGetMapData(i);
+                t && t->LastFrameActive == ImGui::GetFrameCount())
+                last = i;
+        return *tables.TryGetMapData(last);
+    }
+    bool in_view(int row)
+    {
+        const float y = cell(row, 1).y;
+        const auto& r = table().InnerWindow->InnerRect;
+        return y > r.Min.y + table().InnerWindow->DecoInnerSizeY1 && y < r.Max.y;
+    }
+    // The middle of the cell of @p column (0 is the index), beside its digits.
+    ImVec2 cell(int row, int column)
+    {
+        frame(4);
+        const ImGuiTable& t   = table();
+        const auto&       c   = t.Columns[column];
+        const float       top = t.InnerWindow->InnerRect.Min.y + t.InnerWindow->DecoInnerSizeY1
+                          - t.InnerWindow->Scroll.y;
+        return {(c.WorkMinX + c.WorkMaxX) * 0.5f,
+                top
+                    + (static_cast<float>(row) + 0.5f)
+                          * (ImGui::GetFontSize() + 2.0f * t.RowCellPaddingY)};
+    }
+    void key(ImGuiKey k, bool shift = false)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiMod_Shift, shift);
+        io.AddKeyEvent(k, true);
+        frame();
+        io.AddKeyEvent(k, false);
+        io.AddKeyEvent(ImGuiMod_Shift, false);
+        frame();
+    }
+    void type(const char* text)
+    {
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        frame(2);
     }
     // Left end of the text in the last row's cell of @p column (0 is the index).
     ImVec2 last_row_cell(int column)
@@ -461,6 +522,7 @@ class DataEditorEdit : public ::testing::Test
     ui::ThemeManager theme_;
     Figure           fig_;
     ui::DataEditor   editor_;
+    std::string      text_;   // what shows() looked at last
 };
 
 // The second click of the double click landed in the field that the first one
@@ -545,6 +607,237 @@ TEST_F(DataEditorEdit, ALaterClickPlacesTheCursor)
     click({cell.x + 1.0f, cell.y});   // a double click selects a word, "0."
     type_and_enter("5");
     EXPECT_EQ(line.y_data()[1], 50699.0f);
+}
+
+// Only the digits took the click, and what was typed next went to the plot.
+TEST_F(DataEditorEdit, AllOfACellOpensItsField)
+{
+    const std::vector<float> v    = {1.0f, 2.0f, 3.0f};
+    LineSeries&              line = fig_.subplot(1, 1, 1).line(v, v);
+    click(cell(1, 1));
+    EXPECT_TRUE(ImGui::GetIO().WantTextInput);
+    type_and_enter("-4");
+    EXPECT_EQ(line.x_data()[1], -4.0f);
+    EXPECT_EQ(line.y_data()[1], 2.0f);
+}
+
+TEST_F(DataEditorEdit, KeysGoFromCellToCell)
+{
+    const std::vector<float> v    = {1.0f, 2.0f, 3.0f};
+    LineSeries&              line = fig_.subplot(1, 1, 1).line(v, v);
+    click(cell(0, 1));
+    type("10");
+    key(ImGuiKey_Tab);   // to the Y of the row
+    type("11");
+    key(ImGuiKey_Tab);   // to the X of the next one
+    type("20");
+    key(ImGuiKey_Enter);   // below
+    type("30");
+    key(ImGuiKey_Tab, true);   // back to the Y above
+    type("21");
+    key(ImGuiKey_UpArrow);
+    type("12");
+    key(ImGuiKey_DownArrow);
+    key(ImGuiKey_DownArrow);
+    type("31");
+    key(ImGuiKey_Tab);   // the last cell
+    frame();
+    EXPECT_FALSE(ImGui::GetIO().WantTextInput);
+    EXPECT_EQ(std::vector<float>(line.x_data().begin(), line.x_data().end()),
+              (std::vector<float>{10.0f, 20.0f, 30.0f}));
+    EXPECT_EQ(std::vector<float>(line.y_data().begin(), line.y_data().end()),
+              (std::vector<float>{12.0f, 21.0f, 31.0f}));
+}
+
+TEST_F(DataEditorEdit, KeysGoThroughA3DTable)
+{
+    const std::vector<float> v    = {1.0f, 2.0f};
+    LineSeries3D&            line = fig_.subplot3d(1, 1, 1).line3d(v, v, v);
+    click(cell(0, 2));
+    type("5");
+    key(ImGuiKey_Tab);
+    type("6,5");
+    key(ImGuiKey_Tab);
+    type("7");
+    key(ImGuiKey_Enter);
+    EXPECT_EQ(line.y_data()[0], 5.0f);
+    EXPECT_EQ(line.z_data()[0], 6.5f);
+    EXPECT_EQ(line.x_data()[1], 7.0f);
+}
+
+// The cell above is drawn first and took the field before it had stored "9".
+TEST_F(DataEditorEdit, AClickInARowAboveKeepsWhatWasTyped)
+{
+    const std::vector<float> v    = {1.0f, 2.0f, 3.0f};
+    LineSeries&              line = fig_.subplot(1, 1, 1).line(v, v);
+    click(cell(2, 2));
+    type("9");
+    click(cell(0, 2));
+    EXPECT_EQ(line.y_data()[2], 9.0f);
+    type_and_enter("8");
+    EXPECT_EQ(line.y_data()[0], 8.0f);
+}
+
+// 7,5 became 7, and 12abc became 12, without a word.
+TEST_F(DataEditorEdit, ADecimalCommaIsAPointAndTextIsRefused)
+{
+    const std::vector<float> v    = {1.0f, 2.0f, 3.0f};
+    LineSeries&              line = fig_.subplot(1, 1, 1).line(v, v);
+    click(cell(1, 2));
+    type_and_enter("7,5");
+    EXPECT_EQ(line.y_data()[1], 7.5f);
+    key(ImGuiKey_Escape);
+
+    click(cell(1, 2));
+    for (const auto& [text, why] : {std::pair{"12abc", "\"12abc\" is not a number"},
+                                    std::pair{"1.234,5", "\"1.234,5\" is not a number"},
+                                    std::pair{"0x10", "\"0x10\" is not a number"},
+                                    std::pair{"inf", "\"inf\" is not a number"},
+                                    std::pair{"1e39", "1e39 is too large"},
+                                    std::pair{"1e400", "1e400 is too large"}})
+    {
+        type_and_enter(text);
+        EXPECT_TRUE(shows(why)) << text_;
+        EXPECT_EQ(line.y_data()[1], 7.5f) << text;
+        EXPECT_TRUE(ImGui::GetIO().WantTextInput) << "the field stays open";
+    }
+    // Another cell is not opened over it, until the text was seen refused.
+    type("abc");
+    click(cell(0, 2));
+    EXPECT_TRUE(shows("\"abc\" is not a number")) << text_;
+    click(cell(0, 2));
+    EXPECT_FALSE(shows("is not a number")) << text_;
+    type_and_enter("4");
+    EXPECT_EQ(line.y_data()[0], 4.0f);
+    EXPECT_EQ(line.y_data()[1], 7.5f);
+}
+
+TEST_F(DataEditorEdit, AnEmptyCellIsAGap)
+{
+    const std::vector<float> v    = {1.0f, 2.0f, 3.0f};
+    LineSeries&              line = fig_.subplot(1, 1, 1).line(v, v);
+    UndoManager              undo;
+    OpsUndo::install(undo,
+                     {[] { return std::vector<FigureId>{1}; }, [&](FigureId) { return &fig_; }});
+    editor_.set_undo_manager(&undo);
+    int undone = 0;
+    editor_.set_on_history(
+        [&](bool redo)
+        {
+            ++undone;
+            redo ? undo.redo() : undo.undo();
+        });
+    click(cell(1, 2));
+    key(ImGuiKey_Delete);
+    key(ImGuiKey_Enter);
+    EXPECT_TRUE(std::isnan(line.y_data()[1]));
+    EXPECT_EQ(undo.undo_count(), 1u);
+
+    // The field is on the next row now, but Ctrl+Z is still for the value.
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    key(ImGuiKey_Z);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    frame(2);
+    EXPECT_EQ(undone, 1);
+    EXPECT_EQ(line.y_data()[1], 2.0f);
+    EXPECT_FALSE(ImGui::GetIO().WantTextInput);
+    EXPECT_TRUE(undo.redo());
+    EXPECT_TRUE(std::isnan(line.y_data()[1]));
+
+    click(cell(0, 2));
+    type_and_enter("nan");
+    EXPECT_TRUE(std::isnan(line.y_data()[0]));
+    key(ImGuiKey_Escape);
+
+    // X has no gaps.
+    click(cell(0, 1));
+    key(ImGuiKey_Delete);
+    key(ImGuiKey_Enter);
+    EXPECT_EQ(line.x_data()[0], 1.0f);
+    EXPECT_TRUE(shows("can be left empty")) << text_;
+}
+
+TEST_F(DataEditorEdit, SeriesOnTheRightAxisAreListed)
+{
+    const std::vector<float> v  = {1.0f, 2.0f};
+    Axes&                    ax = fig_.subplot(1, 1, 1);
+    ax.line(v, v).label("big");
+    LineSeries& small = ax.twinx().line(v, v);
+    small.label("small");
+    editor_.select_series(-1);
+    frame(20);
+    EXPECT_TRUE(shows("All Series (2)")) << text_;
+    editor_.select_series(1);
+    click(cell(0, 2));
+    type_and_enter("6");
+    EXPECT_EQ(small.y_data()[0], 6.0f);
+}
+
+// A data tip selected in the plot brings the table to its subplot and row.
+TEST_F(DataEditorEdit, TheTableFollowsTheSelectedPoint)
+{
+    std::vector<float> v(500);
+    for (size_t i = 0; i < v.size(); ++i)
+        v[i] = static_cast<float>(i);
+    fig_.subplot(2, 1, 1).line(v, v).label("first");
+    Axes& second = fig_.subplot(2, 1, 2);
+    second.ylabel("Speed");
+    second.line(v, v).label("a");
+    LineSeries& b = second.line(v, v);
+    b.label("b");
+    editor_.select_series(-1);
+    frame(4);
+    EXPECT_TRUE(shows("Axes 1: first")) << text_;
+
+    editor_.set_highlighted_point(&b, 160, true);
+    frame(4);
+    EXPECT_EQ(editor_.selected_axes(), 1);
+    EXPECT_EQ(editor_.selected_series(), 1);
+    EXPECT_TRUE(shows("Axes 2: Speed")) << text_;
+    EXPECT_TRUE(in_view(160));
+
+    // Once: it can be scrolled away from there, and a hovered point is only marked.
+    ImGui::SetScrollY(table().InnerWindow, 0.0f);
+    editor_.set_highlighted_point(&b, 160, true);
+    EXPECT_TRUE(in_view(0));
+    editor_.set_highlighted_point(&b, 300);
+    EXPECT_FALSE(in_view(300));
+}
+
+TEST_F(DataEditorEdit, NamesAreShownAsWritten)
+{
+    const std::vector<float> v(1500, 1.0f);
+    Axes&                    ax = fig_.subplot(1, 1, 1);
+    ax.xlabel("time_s");
+    ax.line(v, v).label("temp_c");
+    editor_.select_series(-1);
+    frame(20);   // the section opens
+    EXPECT_TRUE(shows("temp_c   1,500 points")) << text_;
+    EXPECT_TRUE(shows("time_s")) << text_;
+    EXPECT_FALSE(shows("TEMP_C")) << text_;
+    ax.xlabel("");
+    ax.series_mut()[0]->set_data_binding("csv://sensors.csv?x=clock#temp_c");
+    EXPECT_TRUE(shows("clock")) << text_;
+}
+
+TEST_F(DataEditorEdit, BarsHaveATableOfTheirValues)
+{
+    const std::vector<float> x = {1.0f, 2.0f};
+    const std::vector<float> y = {10.0f, 20.5f};
+    fig_.subplot(1, 1, 1).bar(x, y).label("ramp");
+    editor_.select_series(-1);
+    frame(20);
+    EXPECT_TRUE(shows("ramp (Bar)   2 bars")) << text_;
+    EXPECT_TRUE(shows("20.5")) << text_;
+    click(cell(0, 2));
+    EXPECT_FALSE(ImGui::GetIO().WantTextInput) << "only shown";
+
+    Figure other;
+    other.subplot(1, 1, 1).histogram(y).label("spread");
+    fig_ = std::move(other);
+    frame(20);
+    EXPECT_TRUE(shows("spread (Histogram)   2 values")) << text_;
+    EXPECT_TRUE(shows("cannot be shown as a table")) << text_;
 }
 #endif
 

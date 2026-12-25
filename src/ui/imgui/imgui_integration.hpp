@@ -1226,8 +1226,12 @@ class ImGuiIntegration
     // Timeline & animation (not owned)
     TimelineEditor* timeline_editor_   = nullptr;
     bool            show_timeline_     = false;
-    float           timeline_height_   = 175.0f;
+    float           timeline_height_   = 175.0f;   // at 100 % UI scale
+    float           timeline_rows_h_   = 0.0f;     // pixels its controls need for more rows
     bool            timeline_resizing_ = false;
+
+    // Height the timeline slides to, in pixels; 0 while it is hidden.
+    float timeline_target_height() const;
 
     // Series clipboard (not owned)
     SeriesClipboard* series_clipboard_ = nullptr;
@@ -1558,6 +1562,7 @@ class ImGuiIntegration
     // Window size the picker was last placed for: a resize centres it again.
     float csv_dialog_display_w_ = 0.0f;
     float csv_dialog_display_h_ = 0.0f;
+    float csv_dialog_scale_     = 0.0f;
     // "1 of 3": position in the batch of files queued together.
     size_t csv_batch_total_ = 0;
     size_t csv_batch_index_ = 0;

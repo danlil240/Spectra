@@ -167,6 +167,11 @@ void ToastQueue::set_paused(uint64_t id, bool paused)
     }
 }
 
+void ToastQueue::dismiss_replacing(const std::string& key)
+{
+    std::erase_if(toasts_, [&key](const Toast& t) { return t.replace_key == key; });
+}
+
 bool ToastQueue::dismiss(uint64_t id)
 {
     auto it =

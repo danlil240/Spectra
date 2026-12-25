@@ -167,9 +167,9 @@ class SpectraNavRail : public NavRail
     // "Markers" popover: lists the current figure's data tips (go to / remove)
     // with "Clear all"; removals are undoable.
     void draw_markers_popover();
-    // Chevron bands at the top / bottom edge of the scrolled part of the rail
-    // while items are out of view there (it scrolls with the wheel on short windows).
-    void draw_overflow_cues(const spectra::Rect& bounds, float scale);
+    // Arrow in a row of its own at the top (step < 0) or bottom of the scrolled part of the
+    // rail, while items are out of view there.  A click scrolls by `step`.
+    void scroll_arrow(const char* id, const spectra::Rect& row, float step);
 
     spectra::ImGuiIntegration* imgui_ = nullptr;
     // Toggled by the rail button (build_items() callbacks are const).

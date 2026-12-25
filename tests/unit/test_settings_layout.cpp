@@ -12,10 +12,12 @@
     #include <imgui_internal.h>
 
     #include <string>
+    #include <vector>
 
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_config.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/theme/theme.hpp"
@@ -174,10 +176,48 @@ class SettingsPanelImGui : public ::testing::Test
         ImGui::GetIO().DisplaySize = ImVec2(w, h);
         for (int i = 0; i < frames; ++i)
         {
+            spectra::ui::update_popup_navigation();
             ImGui::NewFrame();
             panel_.draw();
             ImGui::Render();
         }
+    }
+
+    // One press and release, in the size of the last pump().
+    void press(ImGuiKey key, bool shift = false)
+    {
+        ImGuiIO&     io   = ImGui::GetIO();
+        const ImVec2 size = io.DisplaySize;
+        if (shift)
+            io.AddKeyEvent(ImGuiMod_Shift, true);
+        io.AddKeyEvent(key, true);
+        pump(size.x, size.y, 2);
+        io.AddKeyEvent(key, false);
+        if (shift)
+            io.AddKeyEvent(ImGuiMod_Shift, false);
+        pump(size.x, size.y, 2);
+    }
+
+    // The text drawn in one frame.
+    std::string text()
+    {
+        ImGui::NewFrame();
+        ImGui::LogToBuffer();
+        panel_.draw();
+        std::string out = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::Render();
+        return out;
+    }
+
+    static ImGuiTable* shortcut_table()
+    {
+        ImGuiContext& g = *ImGui::GetCurrentContext();
+        for (int i = 0; i < g.Tables.GetMapSize(); ++i)
+            if (ImGuiTable* t = g.Tables.TryGetMapData(i))
+                if (t->LastFrameActive == g.FrameCount && t->ColumnsCount == 3)
+                    return t;
+        return nullptr;
     }
 
     static ImGuiWindow* settings_window() { return ImGui::FindWindowByName("Settings##spectra"); }
@@ -259,7 +299,7 @@ TEST_F(SettingsPanelImGui, PaletteSectionSaysSeriesFollowThePalette)
     const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
     ImGui::LogFinish();
     ImGui::Render();
-    EXPECT_NE(text.find("Series with automatic colours"), std::string::npos) << text;
+    EXPECT_NE(text.find("Series with automatic colors"), std::string::npos) << text;
 }
 
 TEST_F(SettingsPanelImGui, SearchListsMatchingSectionsAcrossTabs)
@@ -406,6 +446,114 @@ TEST_F(SettingsPanelImGui, ShortcutsAreGroupedAndListEveryKey)
     // No "Filter" label after the filter box (its hint says it).
     EXPECT_NE(text.find("{ Filter by"), std::string::npos) << text;
     EXPECT_EQ(text.find("} Filter"), std::string::npos) << text;
+}
+
+// Tab goes from control to control, also to the theme cards, and Space presses them.
+TEST_F(SettingsPanelImGui, TabAndSpaceChooseATheme)
+{
+    panel_.open();
+    pump(1280.0f, 900.0f);
+    int cards = 0;
+    for (int i = 0; i < 20 && cards < 2; ++i)
+    {
+        press(ImGuiKey_Tab);
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        ASSERT_NE(g.NavWindow, nullptr);
+        // Nothing else in Settings is as high as a theme card.
+        cards += g.NavCursorVisible && g.NavWindow->NavRectRel[0].GetHeight() > 60.0f ? 1 : 0;
+    }
+    ASSERT_EQ(cards, 2) << "the theme cards were not reached";
+    ASSERT_EQ(tm_.current_theme_name(), "night");
+    press(ImGuiKey_Space);
+    EXPECT_EQ(tm_.current_theme_name(), tm_.available_themes()[1]);
+}
+
+// One Esc closes one level: the question first, then Settings.
+TEST_F(SettingsPanelImGui, EscClosesTheQuestionAndNotSettings)
+{
+    for (const int tab : {0, 1})
+    {
+        SCOPED_TRACE(tab);
+        panel_.select_tab(tab);
+        panel_.open();
+        pump(1280.0f, 900.0f);
+        press(ImGuiKey_Tab, true);   // backwards from the first control: the last one, "Reset..."
+        press(ImGuiKey_Space);
+        ASSERT_EQ(ImGui::GetCurrentContext()->OpenPopupStack.Size, 2) << "no question";
+        press(ImGuiKey_Escape);
+        EXPECT_EQ(ImGui::GetCurrentContext()->OpenPopupStack.Size, 1);
+        EXPECT_TRUE(panel_.is_visible());
+        press(ImGuiKey_Escape);
+        EXPECT_FALSE(panel_.is_visible());
+        pump(1280.0f, 900.0f);
+    }
+}
+
+TEST_F(SettingsPanelImGui, ResetAllSettingsKeepsOnlyWhatTheUserCollected)
+{
+    auto& d            = store_.data_mut();
+    d.motion           = spectra::ui::settings::Motion::Reduced;
+    d.ui_scale         = 1.5f;
+    d.plot.line_width  = 5.0f;
+    d.timeline_visible = true;
+    d.recent_files     = {"/data/run.csv"};
+    d.plugin_scan_dirs = {"/plugins"};
+    tm_.set_theme("light");
+    tm_.set_cvd_preview(spectra::ui::CVDType::Protanopia);
+
+    panel_.reset_all_settings();
+    const spectra::ui::settings::SettingsData fresh;
+    EXPECT_EQ(d.motion, fresh.motion);
+    EXPECT_EQ(d.ui_scale, fresh.ui_scale);
+    EXPECT_EQ(d.plot.line_width, fresh.plot.line_width);
+    EXPECT_FALSE(d.timeline_visible);
+    EXPECT_EQ(tm_.current_theme_name(), "night");
+    EXPECT_EQ(tm_.cvd_preview(), spectra::ui::CVDType::None);
+    EXPECT_EQ(d.recent_files, std::vector<std::string>{"/data/run.csv"});
+    EXPECT_EQ(d.plugin_scan_dirs, std::vector<std::string>{"/plugins"});
+}
+
+// A changed shortcut has a third button, "Reset", and its column has room for it.
+TEST_F(SettingsPanelImGui, AChangedShortcutCanBeReset)
+{
+    spectra::CommandRegistry reg;
+    reg.register_command("view.home", "Home", []() {}, "H", "View");
+    shortcuts_.set_command_registry(&reg);
+    panel_.open();
+    panel_.select_tab(1);
+    pump(1280.0f, 900.0f);
+    EXPECT_EQ(text().find("[ Reset ]"), std::string::npos);
+
+    shortcut_cfg_.set_override("view.home", "Ctrl+Shift+J");
+    pump(1280.0f, 900.0f);
+    const ImGuiTable* table = shortcut_table();
+    ASSERT_NE(table, nullptr);
+    const ImGuiTableColumn& actions = table->Columns[2];
+    EXPECT_LE(actions.ContentMaxXUnfrozen, actions.WorkMaxX) << "a button is cut off";
+    EXPECT_NE(text().find("[ Reset ]"), std::string::npos);
+    shortcuts_.set_command_registry(nullptr);
+}
+
+// The options come before the shortcuts, whose table is as high as the rows found.
+TEST_F(SettingsPanelImGui, SearchShowsOptionsAboveShortcuts)
+{
+    spectra::CommandRegistry reg;
+    reg.register_command("view.toggle_legend", "Toggle Legend", []() {}, "L", "View");
+    shortcuts_.set_command_registry(&reg);
+    panel_.open();
+    panel_.set_search_query("legend");
+    pump(1280.0f, 900.0f);
+    const std::string found = text();
+    const size_t      plot  = found.find("Plot Defaults");
+    const size_t      keys  = found.find("Toggle Legend");
+    ASSERT_NE(plot, std::string::npos) << found;
+    ASSERT_NE(keys, std::string::npos) << found;
+    EXPECT_LT(plot, keys);
+    pump(1280.0f, 900.0f, 1);
+    const ImGuiTable* table = shortcut_table();
+    ASSERT_NE(table, nullptr);
+    EXPECT_LT(table->OuterRect.GetHeight(), 5.0f * ImGui::GetFrameHeightWithSpacing());
+    shortcuts_.set_command_registry(nullptr);
 }
 
 #endif   // SPECTRA_TEST_IMGUI_SETTINGS

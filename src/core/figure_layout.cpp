@@ -737,6 +737,7 @@ float layout_figure(Figure&                               fig,
         room.top[r + 1] = std::max(0.0f, sp.row_gaps[r] - bottom_need);
     }
     apply_subplot_layout(fig, rects, room, keep_legend_inside);
+    fig.set_layout_area(Rect{content.x, content.y, content.w, std::max(content.h, content_h)});
 
     if (band > 0.0f && !rects.empty())
     {

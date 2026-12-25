@@ -573,9 +573,19 @@ void ImGuiIntegration::draw_layout_session()
     layout_session_->draw();
 }
 
+float ImGuiIntegration::timeline_target_height() const
+{
+    return show_timeline_ && timeline_editor_ && layout_manager_
+               ? timeline_height_ * layout_manager_->ui_scale() + timeline_rows_h_
+               : 0.0f;
+}
+
 bool ImGuiIntegration::has_active_chrome_animations() const
 {
     if (layout_manager_ && layout_manager_->is_animating())
+        return true;
+    // The timeline sliding open or closed.
+    if (layout_manager_ && layout_manager_->bottom_panel_height() != timeline_target_height())
         return true;
     if (app_shell_ && app_shell_->panels_settling())
         return true;
@@ -1119,10 +1129,12 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     // Update bottom panel height so canvas shrinks when timeline is open
     if (layout_manager_)
     {
-        float target_h = (show_timeline_ && timeline_editor_) ? timeline_height_ : 0.0f;
-        float cur_h    = layout_manager_->bottom_panel_height();
+        float cur_h = layout_manager_->bottom_panel_height();
         layout_manager_->set_bottom_panel_height(
-            LayoutManager::smooth_toward(cur_h, target_h, 12.0f, reduced_motion_ ? 0.0f : dt));
+            LayoutManager::smooth_toward(cur_h,
+                                         timeline_target_height(),
+                                         12.0f,
+                                         reduced_motion_ ? 0.0f : dt));
     }
 
     // Opaque chrome backdrops cover the plot clear color in UI zones during

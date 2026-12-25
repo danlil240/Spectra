@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
+    #include "ui/imgui/widgets.hpp"
     #include "ui/workspace/document_session.hpp"
 
     #include <format>
@@ -1332,7 +1333,8 @@ void ImGuiIntegration::draw_pane_tab_headers()
 
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                                 ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_2));
-            if (enter || ImGui::Button("OK"))
+            const ui::widgets::DialogButton hit = ui::widgets::dialog_buttons("OK");
+            if (enter || hit == ui::widgets::DialogButton::Main)
             {
                 std::string new_title(pane_tab_rename_buf_);
                 if (!new_title.empty() && pane_tab_rename_fig_ != INVALID_FIGURE_ID)
@@ -1343,8 +1345,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 pane_tab_rename_fig_ = INVALID_FIGURE_ID;
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            if (hit == ui::widgets::DialogButton::Cancel || ImGui::IsKeyPressed(ImGuiKey_Escape))
             {
                 pane_tab_rename_fig_ = INVALID_FIGURE_ID;
                 ImGui::CloseCurrentPopup();

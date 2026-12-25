@@ -7,6 +7,7 @@
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
 
     #include <string>
+    #include <vector>
 
     #include <imgui.h>
     #include <imgui_internal.h>
@@ -172,6 +173,45 @@ TEST_F(SubmenuPlacementTest, AShortMenuKeepsImGuisUsualPlacement)
                 0.5f);
     // The scrollbar width read by the placement is restored.
     EXPECT_EQ(parent_->ScrollbarSizes.x, 0.0f);
+}
+
+// The series menu: rows with a submenu are as high as those without one, and no
+// gap or overlap is between them.
+TEST_F(SubmenuPlacementTest, SubmenuRowsAreAsHighAsTheOthers)
+{
+    std::vector<ImRect> rows;
+    for (int f = 0; f < 2; ++f)
+    {
+        float end[2] = {};   // of the content, after a plain row and after a submenu's
+        rows.clear();
+        ImGui::NewFrame();
+        ImGui::Begin("menu");
+        const float h    = ImGui::GetTextLineHeight() + 10.0f;
+        const auto  note = [&rows]()
+        { rows.emplace_back(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()); };
+        for (const bool submenu : {false, true, true, false, true, false, true})
+        {
+            ImGui::PushID(static_cast<int>(rows.size()));
+            if (!submenu)
+                ImGui::Selectable("Copy", false, 0, ImVec2(100.0f, h));
+            else if (spectra::ui::begin_row_menu("Color", h, rows.size() != 2))
+                spectra::ui::end_row_menu(h);
+            note();
+            end[submenu ? 1 : 0] = ImGui::GetCurrentWindow()->DC.CursorMaxPos.y;
+            ImGui::PopID();
+        }
+        EXPECT_NEAR(end[1] - end[0], rows[1].Min.y - rows[0].Min.y, 1.01f);
+        ImGui::End();
+        EXPECT_EQ(ImGui::GetCurrentContext()->ErrorCountCurrentFrame, 0);
+        ImGui::Render();
+    }
+    ASSERT_EQ(rows.size(), 7u);
+    for (size_t i = 1; i < rows.size(); ++i)
+    {
+        SCOPED_TRACE(i);
+        EXPECT_NEAR(rows[i].Min.y, rows[i - 1].Max.y, 1.01f);
+        EXPECT_NEAR(rows[i].GetHeight(), rows[0].GetHeight(), 1.01f);
+    }
 }
 
 TEST_F(SubmenuPlacementTest, RestoresTheScrollbarWidth)

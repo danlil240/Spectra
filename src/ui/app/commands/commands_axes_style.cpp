@@ -32,11 +32,13 @@ std::vector<CommandDescriptor> make_axes_style_commands(CommandContext& ctx)
         if (!active_figure)
             return nullptr;
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-        // The hovered / last clicked axes, when it belongs to this figure.
-        if (Axes* active = ui_ctx.input_handler.active_axes())
+        // The hovered axes, else the last clicked one (the pointer is on the menu),
+        // when it belongs to this figure.
+        for (Axes* active :
+             {ui_ctx.input_handler.active_axes(), ui_ctx.input_handler.last_pressed_axes()})
         {
             for (auto& ax : active_figure->axes_mut())
-                if (ax.get() == active)
+                if (ax && ax.get() == active)
                     return active;
         }
     #endif
@@ -69,13 +71,23 @@ std::vector<CommandDescriptor> make_axes_style_commands(CommandContext& ctx)
                     "",
                     "Axes",
                     static_cast<uint16_t>(ui::Icon::Axes),
-                    [toggle_log]() { toggle_log(true); }});
+                    [toggle_log]() { toggle_log(true); },
+                    [target_axes]()
+                    {
+                        const Axes* ax = target_axes();
+                        return ax && axis_scale_is_log(ax->xscale());
+                    }});
     cmds.push_back({"axes.toggle_y_log",
                     "Toggle Log Scale (Y Axis)",
                     "",
                     "Axes",
                     static_cast<uint16_t>(ui::Icon::Axes),
-                    [toggle_log]() { toggle_log(false); }});
+                    [toggle_log]() { toggle_log(false); },
+                    [target_axes]()
+                    {
+                        const Axes* ax = target_axes();
+                        return ax && axis_scale_is_log(ax->yscale());
+                    }});
 #else
     (void)ctx;
 #endif

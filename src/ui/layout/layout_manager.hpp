@@ -125,6 +125,8 @@ class LayoutManager
     static constexpr float STATUS_BAR_HEIGHT        = 34.0f;
     static constexpr float NAV_RAIL_COLLAPSED_WIDTH = 72.0f;
     static constexpr float NAV_RAIL_EXPANDED_WIDTH  = 200.0f;
+    // From the rail's edge to its glass frame.
+    static constexpr float NAV_RAIL_FRAME_INSET = 2.0f;
     static constexpr float NAV_TOOLBAR_INSET =
         72.0f;   // Nav rail width (full-height docked rail, no floating offset)
     static constexpr float INSPECTOR_DEFAULT_WIDTH = 320.0f;

@@ -616,6 +616,18 @@ Rect Renderer::figure_background_region(const Figure& figure)
     const auto  fh    = static_cast<float>(figure.height());
     const auto& style = figure.style();
 
+    // The page the layout used; its margins can be wider than the figure's own.
+    if (const Rect& page = figure.layout_area(); page.w > 0.0f && page.h > 0.0f)
+    {
+        const float x = std::clamp(page.x, 0.0f, fw);
+        const float y = std::clamp(page.y, 0.0f, fh);
+        return Rect{x,
+                    y,
+                    std::clamp(page.x + page.w, x, fw) - x,
+                    std::clamp(page.y + page.h, y, fh) - y};
+    }
+
+    // Placed without a layout: the axes and the margins around them.
     float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
     float scale = 1.0f;   // margins are scaled with the axes text (UI scale)
     bool  any   = false;

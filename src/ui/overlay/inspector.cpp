@@ -30,12 +30,14 @@
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/doc_edit.hpp"
+    #include "ui/commands/plot_kind.hpp"
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/style_undo.hpp"
     #include "ui/data/series_statistics.hpp"
     #include "ui/commands/undoable_property.hpp"
     #include "ui/input/axes_selection.hpp"
     #include "ui/overlay/legend_swatch.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/input/input.hpp"
     #include "ui/input/view_history.hpp"
@@ -369,7 +371,7 @@ void Inspector::draw_right_y_axis_section(Axes& host)
         return;
     const AxesPropsState before = capture_axes_props(tw);
     widgets::begin_group("yaxis2");
-    ImGui::PushID("y2");
+    ImGui::PushID(&tw);
     const AxisLimits ylim          = tw.y_limits();
     double           ymin_d        = ylim.min;
     double           ymax_d        = ylim.max;
@@ -483,7 +485,7 @@ void Inspector::draw_figure_properties(Figure& fig)
                     sty.background_override = false;
                 ImGui::PopStyleColor();
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Follow the theme's canvas colour again");
+                    ImGui::SetTooltip("Follow the theme's canvas color again");
             }
             else
             {
@@ -506,15 +508,15 @@ void Inspector::draw_figure_properties(Figure& fig)
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
                     "Constrained layout: margins and gaps grow so tick labels, axis labels\n"
-                    "and titles never overlap neighbouring subplots (values below are minimums)");
+                    "and titles never overlap neighboring subplots (values below are minimums)");
             widgets::drag_field("Top", sty.margin_top, 0.5f, 0.0f, 200.0f, "%.0f px");
             widgets::drag_field("Bottom", sty.margin_bottom, 0.5f, 0.0f, 200.0f, "%.0f px");
             widgets::drag_field("Left", sty.margin_left, 0.5f, 0.0f, 200.0f, "%.0f px");
             widgets::drag_field("Right", sty.margin_right, 0.5f, 0.0f, 200.0f, "%.0f px");
             widgets::section_spacing();
-            widgets::drag_field("H Gap", sty.subplot_hgap, 0.5f, 0.0f, 200.0f, "%.0f px");
-            widgets::drag_field("V Gap", sty.subplot_vgap, 0.5f, 0.0f, 200.0f, "%.0f px");
-            widgets::drag_field("Min Row H",
+            widgets::drag_field("Column Gap", sty.subplot_hgap, 0.5f, 0.0f, 200.0f, "%.0f px");
+            widgets::drag_field("Row Gap", sty.subplot_vgap, 0.5f, 0.0f, 200.0f, "%.0f px");
+            widgets::drag_field("Min Row Height",
                                 sty.min_subplot_height,
                                 1.0f,
                                 0.0f,
@@ -614,30 +616,6 @@ void Inspector::draw_figure_properties(Figure& fig)
         }
     }
 
-    // ── Quick Actions
-    if (widgets::section_header("QUICK ACTIONS", &sec_quick_, font_heading_))
-    {
-        if (widgets::begin_animated_section("QUICK ACTIONS"))
-        {
-            widgets::begin_group("quick");
-            if (widgets::button_field("Reset to Defaults"))
-            {
-                spectra::edit(undo_mgr_,
-                              fig,
-                              "Reset figure style to defaults",
-                              [&]
-                              {
-                                  sty = FigureStyle{};
-                                  leg = LegendConfig{};
-                              });
-                // Its own step: the panel's edit starts after it.
-                props_before = capture_figure_props(fig);
-            }
-            widgets::end_group();
-            widgets::end_animated_section();
-        }
-    }
-
     track_figure_edit(fig, props_before);
 }
 
@@ -703,13 +681,16 @@ bool Inspector::draw_style_picker(Figure& fig)
     const std::string current = fig.style_name();
     bool              first   = true;
     const float       right   = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const float       scale   = overlay_scale();
+    const float       gap     = 4.0f * scale;
     for (const std::string& name : style::available())
     {
         // Wrap the chips onto the next row when this one would not fit.
         const std::string label = style::display_name(name);
-        const float chip_w = ImGui::CalcTextSize(label.c_str()).x + tokens::CHIP_PADDING_H * 2.0f;
-        if (!first && ImGui::GetItemRectMax().x + 4.0f + chip_w <= right)
-            ImGui::SameLine(0.0f, 4.0f);
+        const float       chip_w =
+            ImGui::CalcTextSize(label.c_str()).x + tokens::CHIP_PADDING_H * 2.0f * scale;
+        if (!first && ImGui::GetItemRectMax().x + gap + chip_w <= right)
+            ImGui::SameLine(0.0f, gap);
         first             = false;
         const bool active = (current.empty() ? std::string("default") : current) == name;
         if (widgets::chip(label.c_str(), active))
@@ -733,6 +714,26 @@ bool Inspector::draw_style_picker(Figure& fig)
             widgets::item_tooltip_above(
                 std::format("Apply the {} plot style to this figure", label).c_str());
     }
+    if (widgets::button_field("Reset to Defaults"))
+    {
+        // As a new figure: the preset "Default" covers what the other presets
+        // set on the plots (grid, borders, ticks, text), then the user's own
+        // plot defaults.
+        spectra::edit(undo_mgr_,
+                      fig,
+                      "Reset figure style to defaults",
+                      [&]
+                      {
+                          fig.style()  = FigureStyle{};
+                          fig.legend() = LegendConfig{};
+                          fig.apply_style("default");
+                          if (new_figure_style_)
+                              new_figure_style_(fig);
+                      });
+        applied = true;   // its own step: the panel's edit starts after it
+    }
+    if (ImGui::IsItemHovered())
+        widgets::item_tooltip_above("Style, background, layout and legend of a new figure");
     widgets::end_group();
     widgets::small_spacing();
     widgets::end_animated_section();
@@ -741,13 +742,14 @@ bool Inspector::draw_style_picker(Figure& fig)
 
 void Inspector::draw_series_browser(Figure& fig)
 {
-    const auto& c = theme();
+    const auto& c     = theme();
+    const float scale = overlay_scale();
 
     // ── Header strip: Surface-2 background, uppercase tracking, hairline divider ──
     {
         ImVec2      header_min = ImGui::GetCursorScreenPos();
         float       avail_w    = ImGui::GetContentRegionAvail().x;
-        float       header_h   = tokens::INSPECTOR_HEADER_H;
+        float       header_h   = tokens::INSPECTOR_HEADER_H * scale;
         ImVec2      header_max = ImVec2(header_min.x + avail_w, header_min.y + header_h);
         ImDrawList* dl         = ImGui::GetWindowDrawList();
 
@@ -767,7 +769,7 @@ void Inspector::draw_series_browser(Figure& fig)
 
         // Uppercase label with letter-spacing feel
         ImGui::SetCursorScreenPos(
-            ImVec2(header_min.x + tokens::ROW_PADDING_H,
+            ImVec2(header_min.x + tokens::ROW_PADDING_H * scale,
                    header_min.y + (header_h - ImGui::GetTextLineHeight()) * 0.5f));
         if (font_heading_)
             ImGui::PushFont(font_heading_);
@@ -780,7 +782,8 @@ void Inspector::draw_series_browser(Figure& fig)
             ImGui::PopFont();
 
         // Advance cursor past header
-        ImGui::SetCursorScreenPos(ImVec2(header_min.x, header_max.y + tokens::ROW_PADDING_V));
+        ImGui::SetCursorScreenPos(
+            ImVec2(header_min.x, header_max.y + tokens::ROW_PADDING_V * scale));
         ImGui::Dummy(ImVec2(0, 0));
     }
 
@@ -801,7 +804,8 @@ void Inspector::draw_series_browser(Figure& fig)
         std::string paste_lbl =
             std::string(icon_str(Icon::Duplicate))
             + (clip_n > 1 ? "  Paste " + std::to_string(clip_n) + " Series" : "  Paste");
-        if (ImGui::Button(paste_lbl.c_str(), ImVec2(ImGui::GetContentRegionAvail().x, 24)))
+        if (ImGui::Button(paste_lbl.c_str(),
+                          ImVec2(ImGui::GetContentRegionAvail().x, 24.0f * scale)))
         {
             // Paste into selected axes if available, else first axes
             AxesBase* target = nullptr;
@@ -810,24 +814,8 @@ void Inspector::draw_series_browser(Figure& fig)
                                               : static_cast<AxesBase*>(ctx_.axes.get());
             if (!target)
             {
-                if (!fig.all_axes().empty())
-                {
-                    for (auto& ab : fig.all_axes_mut())
-                        if (ab)
-                        {
-                            target = ab.get();
-                            break;
-                        }
-                }
-                if (!target)
-                {
-                    for (auto& ax : fig.axes_mut())
-                        if (ax)
-                        {
-                            target = ax.get();
-                            break;
-                        }
-                }
+                if (const auto slots = figure_axes_slots(fig); !slots.empty())
+                    target = slots.front().base;
             }
             if (target)
             {
@@ -850,27 +838,28 @@ void Inspector::draw_series_browser(Figure& fig)
     bool multi_sel = ctx_.has_multi_selection();
     if (multi_sel && clipboard_)
     {
-        size_t          n       = ctx_.selected_count();
-        const auto&     c2      = c;
-        ImDrawList*     dl      = ImGui::GetWindowDrawList();
-        float           avail   = ImGui::GetContentRegionAvail().x;
-        constexpr float bar_h   = 28.0f;
-        constexpr float pad_h   = 6.0f;
-        constexpr float gap     = 4.0f;
-        float           btn_w   = (avail - pad_h * 2 - gap * 2) / 3.0f;
-        ImVec2          bar_min = ImGui::GetCursorScreenPos();
-        ImVec2          bar_max = ImVec2(bar_min.x + avail, bar_min.y + bar_h);
+        size_t      n       = ctx_.selected_count();
+        const auto& c2      = c;
+        ImDrawList* dl      = ImGui::GetWindowDrawList();
+        float       avail   = ImGui::GetContentRegionAvail().x;
+        const float bar_h   = 28.0f * scale;
+        const float pad_h   = 6.0f * scale;
+        const float gap     = 4.0f * scale;
+        const float gap_txt = 3.0f * scale;   // icon → label
+        float       btn_w   = (avail - pad_h * 2 - gap * 2) / 3.0f;
+        ImVec2      bar_min = ImGui::GetCursorScreenPos();
+        ImVec2      bar_max = ImVec2(bar_min.x + avail, bar_min.y + bar_h);
 
         // Subtle surface background
         dl->AddRectFilled(bar_min,
                           bar_max,
                           ImGui::ColorConvertFloat4ToU32(
                               ImVec4(c2.bg_tertiary.r, c2.bg_tertiary.g, c2.bg_tertiary.b, 0.6f)),
-                          tokens::RADIUS_MD);
+                          tokens::RADIUS_MD * scale);
 
         ImFont* icf     = icon_font(tokens::ICON_SM);
         ImFont* fnt     = icf ? icf : ImGui::GetFont();
-        float   gsz     = tokens::ICON_SM;
+        float   gsz     = tokens::ICON_SM * scale;
         ImU32   hov_col = ImGui::ColorConvertFloat4ToU32(
             ImVec4(c2.accent_subtle.r, c2.accent_subtle.g, c2.accent_subtle.b, 0.5f));
 
@@ -886,12 +875,12 @@ void Inspector::draw_series_browser(Figure& fig)
             bool clicked = ImGui::InvisibleButton(id, ImVec2(btn_w, bar_h));
             bool hovered = ImGui::IsItemHovered();
             if (hovered)
-                dl->AddRectFilled(pos, bmax, hov_col, tokens::RADIUS_SM);
+                dl->AddRectFilled(pos, bmax, hov_col, tokens::RADIUS_SM * scale);
 
             // Icon
             ImVec2 tsz     = fnt->CalcTextSizeA(gsz, FLT_MAX, 0.0f, glyph);
             float  cy2     = pos.y + bar_h * 0.5f;
-            float  total_w = tsz.x + 3.0f + ImGui::CalcTextSize(label_suffix).x;
+            float  total_w = tsz.x + gap_txt + ImGui::CalcTextSize(label_suffix).x;
             float  tx      = pos.x + (btn_w - total_w) * 0.5f;
             ImU32  col     = ImGui::ColorConvertFloat4ToU32(
                 hovered ? ImVec4(txt_col.x, txt_col.y, txt_col.z, 1.0f) : txt_col);
@@ -899,7 +888,7 @@ void Inspector::draw_series_browser(Figure& fig)
 
             // Text label
             ImGui::SetCursorScreenPos(
-                ImVec2(tx + tsz.x + 3.0f, cy2 - ImGui::GetTextLineHeight() * 0.5f));
+                ImVec2(tx + tsz.x + gap_txt, cy2 - ImGui::GetTextLineHeight() * 0.5f));
             ImGui::PushStyleColor(
                 ImGuiCol_Text,
                 ImVec4(txt_col.x, txt_col.y, txt_col.z, hovered ? 1.0f : txt_col.w));
@@ -1060,7 +1049,7 @@ void Inspector::draw_series_browser(Figure& fig)
 
             const char* name    = s->label().empty() ? "Unnamed" : s->label().c_str();
             bool        unnamed = s->label().empty();
-            float       row_h   = tokens::SERIES_ROW_HEIGHT;
+            float       row_h   = tokens::SERIES_ROW_HEIGHT * scale;
             ImVec2      row_min = ImGui::GetCursorScreenPos();
             float       avail_w = ImGui::GetContentRegionAvail().x;
             ImVec2      row_max = ImVec2(row_min.x + avail_w, row_min.y + row_h);
@@ -1074,29 +1063,29 @@ void Inspector::draw_series_browser(Figure& fig)
                     row_max,
                     ImGui::ColorConvertFloat4ToU32(
                         ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 0.4f)),
-                    tokens::RADIUS_MD);
+                    tokens::RADIUS_MD * scale);
             }
 
             // ── Absolute layout anchors ──
-            // All elements positioned from row_min using fixed X offsets.
+            // All elements positioned from row_min using fixed X offsets (at 100 % UI scale).
             // Row:  [8px pad | 12px dot | 8px | 24px eye | 10px | name .... | 24+2+24+2+24 btns |
             // 8px]
-            constexpr float pad_l     = 8.0f;
-            constexpr float dot_sz    = 12.0f;
-            constexpr float gap_1     = 8.0f;   // dot → eye
-            constexpr float eye_w     = 24.0f;
-            constexpr float gap_2     = 10.0f;   // eye → name
-            constexpr float btn_w     = 24.0f;
-            constexpr float btn_h     = 24.0f;
-            constexpr float btn_gap   = 4.0f;
-            constexpr float pad_r     = 8.0f;
-            constexpr float cluster_w = btn_w * 3 + btn_gap * 2;
+            const float pad_l     = 8.0f * scale;
+            const float dot_sz    = 12.0f * scale;
+            const float gap_1     = 8.0f * scale;   // dot → eye
+            const float eye_w     = 24.0f * scale;
+            const float gap_2     = 10.0f * scale;   // eye → name
+            const float btn_w     = 24.0f * scale;
+            const float btn_h     = 24.0f * scale;
+            const float btn_gap   = 4.0f * scale;
+            const float pad_r     = 8.0f * scale;
+            const float cluster_w = btn_w * 3 + btn_gap * 2;
 
             float x_dot  = row_min.x + pad_l;
             float x_eye  = x_dot + dot_sz + gap_1;
             float x_name = x_eye + eye_w + gap_2;
             float x_btns = row_max.x - cluster_w - pad_r;
-            float name_w = x_btns - x_name - 4.0f;
+            float name_w = x_btns - x_name - 4.0f * scale;
             float cy     = row_min.y + row_h * 0.5f;   // vertical center
 
             bool is_selected = (ctx_.type == SelectionType::Series && ctx_.is_selected(*s));
@@ -1109,9 +1098,9 @@ void Inspector::draw_series_browser(Figure& fig)
                             ImVec2(row_max.x - 2.0f, row_max.y - 2.0f),
                             ImGui::ColorConvertFloat4ToU32(
                                 ImVec4(c.accent.r, c.accent.g, c.accent.b, 0.7f)),
-                            tokens::RADIUS_MD,
+                            tokens::RADIUS_MD * scale,
                             0,
-                            1.5f);
+                            1.5f * scale);
             }
 
             // ── Color dot (drawn directly, no Dummy) ──
@@ -1122,7 +1111,7 @@ void Inspector::draw_series_browser(Figure& fig)
                 ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x_dot, dot_y),
                                                           ImVec2(x_dot + dot_sz, dot_y + dot_sz),
                                                           col,
-                                                          tokens::RADIUS_SM);
+                                                          tokens::RADIUS_SM * scale);
             }
 
             // ── Visibility toggle ──
@@ -1156,7 +1145,7 @@ void Inspector::draw_series_browser(Figure& fig)
                                                c.text_tertiary.b,
                                                eye_hovered ? 0.7f : 0.35f);
                 ImFont*     fnt      = icon_f ? icon_f : ImGui::GetFont();
-                float       glyph_sz = tokens::ICON_SM;
+                float       glyph_sz = tokens::ICON_SM * scale;
                 ImVec2      tsz      = fnt->CalcTextSizeA(glyph_sz, FLT_MAX, 0.0f, eye_icon);
                 ImVec2      tpos(x_eye + (eye_w - tsz.x) * 0.5f, cy - glyph_sz * 0.5f + 1.0f);
                 dl->AddText(fnt,
@@ -1169,7 +1158,7 @@ void Inspector::draw_series_browser(Figure& fig)
             // ── Series name (InvisibleButton + manual draw) ──
             float text_h = ImGui::GetTextLineHeight();
             ImGui::SetCursorScreenPos(ImVec2(x_name, cy - text_h * 0.5f));
-            ImGui::InvisibleButton("##name", ImVec2(name_w, text_h + 4.0f));
+            ImGui::InvisibleButton("##name", ImVec2(name_w, text_h + 4.0f * scale));
             bool name_clicked = ImGui::IsItemClicked(0);
 
             if (name_clicked)
@@ -1257,7 +1246,7 @@ void Inspector::draw_series_browser(Figure& fig)
                 float       btn_y   = cy - btn_h * 0.5f;
                 ImFont*     icf     = icon_font(tokens::ICON_SM);
                 ImFont*     fnt     = icf ? icf : ImGui::GetFont();
-                float       gsz     = tokens::ICON_SM;
+                float       gsz     = tokens::ICON_SM * scale;
                 ImDrawList* dl      = ImGui::GetWindowDrawList();
                 ImU32       hov_col = ImGui::ColorConvertFloat4ToU32(
                     ImVec4(c.accent_subtle.r, c.accent_subtle.g, c.accent_subtle.b, 0.45f));
@@ -1282,7 +1271,7 @@ void Inspector::draw_series_browser(Figure& fig)
                         dl->AddRectFilled(pos,
                                           ImVec2(pos.x + btn_w, pos.y + btn_h),
                                           hov_col,
-                                          tokens::RADIUS_SM);
+                                          tokens::RADIUS_SM * scale);
                     ImVec4 col = hovered ? ImVec4(normal_col.x, normal_col.y, normal_col.z, 1.0f)
                                          : normal_col;
                     ImVec2 tsz = fnt->CalcTextSizeA(gsz, FLT_MAX, 0.0f, glyph);
@@ -1403,8 +1392,7 @@ void Inspector::draw_series_browser(Figure& fig)
     };
 
     // Iterate all axes (2D + 3D + twinx() secondary Y axes) with subplot headers when > 1 axes.
-    int        ax_idx         = 0;
-    const bool multi_axes     = (fig.all_axes().size() > 1) || (fig.axes().size() > 1);
+    const bool multi_axes     = fig.all_axes().size() + fig.axes().size() > 1;
     auto       draw_with_twin = [&](AxesBase* ax_base, int idx)
     {
         if (!ax_base)
@@ -1423,22 +1411,8 @@ void Inspector::draw_series_browser(Figure& fig)
             draw_axes_series(ax2d->twin(), idx + 100);
         }
     };
-    if (!fig.all_axes().empty())
-    {
-        for (auto& ax_base : fig.all_axes_mut())
-        {
-            draw_with_twin(ax_base.get(), ax_idx);
-            ax_idx++;
-        }
-    }
-    else
-    {
-        for (auto& ax : fig.axes_mut())
-        {
-            draw_with_twin(ax.get(), ax_idx);
-            ax_idx++;
-        }
-    }
+    for (const AxesSlot& slot : figure_axes_slots(fig))
+        draw_with_twin(slot.base, slot.index);
 
     // Apply deferred series reorder (safe: iteration is complete).  Axes
     // destroyed meanwhile (the handle went null): drop the pending move.
@@ -1483,7 +1457,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
 
     // Subtitle on the title's line (bottom-aligned): the header took ~100 px
     // above the fields, too much in a 720 px window (QA S4-24).
-    ImGui::SameLine(0.0f, tokens::SPACE_3);
+    ImGui::SameLine(0.0f, tokens::SPACE_3 * overlay_scale());
     ImGui::SetCursorScreenPos(
         ImVec2(ImGui::GetCursorScreenPos().x, title_bottom - ImGui::GetTextLineHeight()));
     ImGui::PushStyleColor(
@@ -1519,7 +1493,11 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             double xmin_d        = xlim.min;
             double xmax_d        = xlim.max;
             bool   xrange_active = false;
-            if (widgets::range_field("Range", xmin_d, xmax_d, &xrange_active))
+            ImGui::PushID(&ax);   // a number half typed for another plot is not for this one
+            const bool xrange_edited =
+                widgets::range_field("Range", xmin_d, xmax_d, &xrange_active);
+            ImGui::PopID();
+            if (xrange_edited)
             {
                 const AxisLimits old_x = ax.x_limits();
                 const AxisLimits old_y = ax.y_limits();
@@ -1541,7 +1519,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             draw_scale_field(ax, true);
             {
                 bool dt = ax.xaxis_datetime();
-                if (widgets::checkbox_field("Datetime Ticks", dt))
+                if (widgets::checkbox_field("Date/Time Axis", dt))
                     ax.xaxis_datetime(dt);
             }
             std::string xlabel = ax.get_xlabel();
@@ -1566,7 +1544,11 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             double ymin_d        = ylim.min;
             double ymax_d        = ylim.max;
             bool   yrange_active = false;
-            if (widgets::range_field("Range", ymin_d, ymax_d, &yrange_active))
+            ImGui::PushID(&ax);   // a number half typed for another plot is not for this one
+            const bool yrange_edited =
+                widgets::range_field("Range", ymin_d, ymax_d, &yrange_active);
+            ImGui::PopID();
+            if (yrange_edited)
             {
                 const AxisLimits old_x = ax.x_limits();
                 const AxisLimits old_y = ax.y_limits();
@@ -1588,7 +1570,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             draw_scale_field(ax, false);
             {
                 bool dt = ax.yaxis_datetime();
-                if (widgets::checkbox_field("Datetime Ticks", dt))
+                if (widgets::checkbox_field("Date/Time Axis", dt))
                     ax.yaxis_datetime(dt);
             }
             std::string ylabel = ax.get_ylabel();
@@ -1629,7 +1611,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             if (widgets::checkbox_field("Minor Ticks", minor_ticks))
                 ax.minor_ticks(minor_ticks);
             bool despine = ax.despined();
-            if (widgets::checkbox_field("Hide Top/Right Spines", despine))
+            if (widgets::checkbox_field("Hide Top/Right Border", despine))
                 ax.despine(despine);
             {
                 const char* dirs[] = {"Out", "In"};
@@ -1657,7 +1639,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             {
                 ax.autoscale_mode(static_cast<AutoscaleMode>(mode));
             }
-            if (widgets::button_field("Auto-fit Now"))
+            if (widgets::button_field("Fit Now"))
             {
                 fit_view(ax);
             }
@@ -2037,19 +2019,19 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
             float az = cam.azimuth;
             if (widgets::drag_field("Azimuth", az, 0.5f, -360.0f, 360.0f, "%.1f deg"))
             {
-                cam.set_azimuth(az);
+                doc_write("Change 3D camera", [&] { cam.set_azimuth(az); });
             }
             float el = cam.elevation;
             if (widgets::drag_field("Elevation", el, 0.5f, -89.0f, 89.0f, "%.1f deg"))
             {
-                cam.set_elevation(el);
+                doc_write("Change 3D camera", [&] { cam.set_elevation(el); });
             }
             if (cam.projection_mode == Camera::ProjectionMode::Perspective)
             {
                 float fov = cam.fov;
                 if (widgets::drag_field("Field of View", fov, 0.5f, 5.0f, 120.0f, "%.0f deg"))
                 {
-                    cam.set_fov(fov);
+                    doc_write("Change 3D camera", [&] { cam.set_fov(fov); });
                 }
             }
             if (widgets::button_field("Reset Camera"))
@@ -2066,7 +2048,7 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
         if (widgets::begin_animated_section("AUTOSCALE"))
         {
             widgets::begin_group("axes3d_autoscale");
-            if (widgets::button_field("Auto-fit Now"))
+            if (widgets::button_field("Fit Now"))
                 edit_drawn("Auto-fit 3D", [&] { ax.auto_fit(); });
             widgets::end_group();
             widgets::end_animated_section();
@@ -2162,9 +2144,10 @@ void Inspector::draw_reference_lines(Axes& ax)
         return;
     }
 
-    ImFont* icf = icon_font(tokens::ICON_SM);
-    ImFont* fnt = icf ? icf : ImGui::GetFont();
-    float   gsz = tokens::ICON_SM;
+    const float scale = overlay_scale();
+    ImFont*     icf   = icon_font(tokens::ICON_SM);
+    ImFont*     fnt   = icf ? icf : ImGui::GetFont();
+    float       gsz   = tokens::ICON_SM * scale;
 
     // Deferred removals (avoid mutating during iteration)
     std::vector<size_t> to_remove;
@@ -2174,7 +2157,7 @@ void Inspector::draw_reference_lines(Axes& ax)
         ImGui::PushID(static_cast<int>(ri));
 
         auto&  ref     = refs[ri];
-        float  row_h   = tokens::SERIES_ROW_HEIGHT;
+        float  row_h   = tokens::SERIES_ROW_HEIGHT * scale;
         ImVec2 row_min = ImGui::GetCursorScreenPos();
         float  avail_w = ImGui::GetContentRegionAvail().x;
         ImVec2 row_max = ImVec2(row_min.x + avail_w, row_min.y + row_h);
@@ -2189,29 +2172,29 @@ void Inspector::draw_reference_lines(Axes& ax)
                 row_max,
                 ImGui::ColorConvertFloat4ToU32(
                     ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 0.4f)),
-                tokens::RADIUS_MD);
+                tokens::RADIUS_MD * scale);
         }
 
         // Color dot
-        constexpr float dot_sz  = 10.0f;
-        constexpr float pad_l   = 8.0f;
-        float           x_dot   = row_min.x + pad_l;
-        ImU32           dot_col = ImGui::ColorConvertFloat4ToU32(
+        const float dot_sz  = 10.0f * scale;
+        const float pad_l   = 8.0f * scale;
+        float       x_dot   = row_min.x + pad_l;
+        ImU32       dot_col = ImGui::ColorConvertFloat4ToU32(
             ImVec4(ref.color.r, ref.color.g, ref.color.b, ref.color.a));
         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x_dot, cy - dot_sz * 0.5f),
                                                   ImVec2(x_dot + dot_sz, cy + dot_sz * 0.5f),
                                                   dot_col,
-                                                  tokens::RADIUS_SM);
+                                                  tokens::RADIUS_SM * scale);
 
         // Label
-        float label_x = x_dot + dot_sz + 8.0f;
+        float label_x = x_dot + dot_sz + 8.0f * scale;
         ImGui::SetCursorScreenPos(ImVec2(label_x, cy - ImGui::GetTextLineHeight() * 0.5f));
         ImGui::TextUnformatted(ref.label.c_str());
 
         // Delete button (trash icon)
-        constexpr float btn_sz = 22.0f;
-        float           btn_x  = row_max.x - btn_sz - 8.0f;
-        float           btn_y  = cy - btn_sz * 0.5f;
+        const float btn_sz = 22.0f * scale;
+        float       btn_x  = row_max.x - btn_sz - 8.0f * scale;
+        float       btn_y  = cy - btn_sz * 0.5f;
 
         ImGui::SetCursorScreenPos(ImVec2(btn_x, btn_y));
         std::string del_id = std::format("##refdel_{}", ri);
@@ -2223,7 +2206,7 @@ void Inspector::draw_reference_lines(Axes& ax)
             ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(btn_x, btn_y),
                                                       ImVec2(btn_x + btn_sz, btn_y + btn_sz),
                                                       to_imu32(theme().error, 0.2f),
-                                                      tokens::RADIUS_SM);
+                                                      tokens::RADIUS_SM * scale);
             ImGui::SetTooltip("Remove reference line");
         }
 
@@ -2418,7 +2401,7 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
     else if (mesh)
         type_name = "Mesh";
     const bool has_line_style = (line2d || band_s || stem_s || contour_s);
-    const bool has_markers    = (line2d || scatter2d || stem_s || scatter3d);
+    const bool has_markers    = (line2d || scatter2d || scatter3d);
 
     // The series' name; its type is on the swatch row below, so the header
     // does not say it twice (QA S4-30).
@@ -2434,9 +2417,9 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
     {
         const auto&    sc = s.color();
         spectra::Color swatch_col{sc.r, sc.g, sc.b, sc.a};
-        widgets::color_swatch(swatch_col, 16.0f);
+        widgets::color_swatch(swatch_col, 16.0f * overlay_scale());
     }
-    ImGui::SameLine(0.0f, tokens::SPACE_2);
+    ImGui::SameLine(0.0f, tokens::SPACE_2 * overlay_scale());
     ImGui::PushStyleColor(
         ImGuiCol_Text,
         ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, c.text_secondary.a));
@@ -2473,7 +2456,14 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
             }
             draw_series_y_axis_field(s);
 
+            // Coloured by value: the series' own colour is drawn nowhere.  (A
+            // contour takes a picked colour in place of its colormap.)
+            const bool by_value = image_s || (scatter2d && scatter2d->has_colormap())
+                                  || (scatter3d && scatter3d->has_colormap())
+                                  || (surface && !surface->cmap().is_none());
             spectra::Color col = s.color();
+            ImGui::BeginGroup();
+            ImGui::BeginDisabled(by_value);
             if (widgets::color_field("Color", col))
             {
                 if (figure_vm_)
@@ -2481,6 +2471,13 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 else
                     s.set_color(col);
             }
+            ImGui::EndDisabled();
+            ImGui::EndGroup();
+            if (by_value && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s",
+                                  image_s && image_s->is_rgba()
+                                      ? "The image has its own colors"
+                                      : "The colors come from the colormap");
 
             bool vis = s.visible();
             if (widgets::toggle_field("Visible", vis))
@@ -2521,9 +2518,16 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
             }
             if (bar_s)
             {
-                float bw = bar_s->bar_width();
-                if (widgets::slider_field("Bar Width", bw, 0.05f, 1.0f, "%.2f"))
-                    bar_s->bar_width(bw);
+                // A share of the distance between two bars: positions can be 0.01
+                // or 86400 apart.
+                if (bar_spacing_.series_id != s.instance_id()
+                    || bar_spacing_.generation != s.change_generation())
+                    bar_spacing_ = {s.instance_id(),
+                                    s.change_generation(),
+                                    bar_width_for(bar_s->bar_positions()) / BAR_FILL_FRACTION};
+                float share = bar_s->bar_width() / bar_spacing_.spacing * 100.0f;
+                if (widgets::slider_field("Bar Width", share, 5.0f, 100.0f, "%.0f %%"))
+                    bar_s->bar_width(share * 0.01f * bar_spacing_.spacing);
             }
             else if (hist_s)
             {
@@ -2584,13 +2588,22 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 }
             }
 
+            // The end of a stem is a dot, whatever the marker style is.
+            if (stem_s)
+            {
+                bool dots = stem_s->show_heads();
+                if (widgets::toggle_field("Dots", dots))
+                    doc_write("Change stem plot", [&] { stem_s->show_heads(dots); });
+            }
+
             // Marker size: always there (greyed out without a marker), so
             // picking a marker does not push the rows below down under the
             // pointer (QA S4-13).  A scatter's markers are drawn at its
             // Point Size, so it has no Marker Size.
-            if (has_markers && !scatter2d && !scatter3d)
+            if (line2d || stem_s)
             {
-                ImGui::BeginDisabled(s.marker_style() == spectra::MarkerStyle::None);
+                ImGui::BeginDisabled(stem_s ? !stem_s->show_heads()
+                                            : s.marker_style() == spectra::MarkerStyle::None);
                 float msz = s.marker_size();
                 if (widgets::slider_field("Marker Size", msz, 1.0f, 30.0f, "%.1f px"))
                 {
@@ -2807,13 +2820,22 @@ const SeriesDescription& Inspector::description_of(const Series& s)
     return description_;
 }
 
+// 150000 -> "150,000"
+static std::string stat_count(size_t n)
+{
+    std::string text = std::to_string(n);
+    for (int i = static_cast<int>(text.size()) - 3; i > 0; i -= 3)
+        text.insert(static_cast<size_t>(i), ",");
+    return text;
+}
+
 void Inspector::draw_series_statistics(const Series& s)
 {
     const SeriesDescription& d    = description_of(s);
     const Axes*              axes = axes_of(ctx_.figure, s);   // for its dates
-    widgets::stat_row("Points", std::format("{}", d.points).c_str());
+    widgets::stat_row("Points", stat_count(d.points).c_str());
     if (d.nonfinite > 0)
-        widgets::stat_row("NaN / Inf", std::format("{}", d.nonfinite).c_str());
+        widgets::stat_row("NaN / Inf", stat_count(d.nonfinite).c_str());
 
     for (const StatSection& section : d.sections)
     {
@@ -2861,7 +2883,7 @@ void Inspector::draw_series_sparkline(const Series& s)
     }
     const auto&    sc = s.color();
     spectra::Color line_col{sc.r, sc.g, sc.b, sc.a};
-    widgets::sparkline("##series_spark", preview, -1.0f, 40.0f, line_col);
+    widgets::sparkline("##series_spark", preview, -1.0f, 40.0f * overlay_scale(), line_col);
 }
 
 // ─── Axes Statistics ────────────────────────────────────────────────────────
@@ -2875,7 +2897,7 @@ void Inspector::draw_axes_statistics(const Axes& ax)
     const AxesExtent& extent = axes_extent_.get(ax);
 
     widgets::stat_row("Visible", std::format("{} / {}", visible, ax.series().size()).c_str());
-    widgets::stat_row("Total Points", std::format("{}", extent.points).c_str());
+    widgets::stat_row("Total Points", stat_count(extent.points).c_str());
 
     if (extent.points > 0)
     {

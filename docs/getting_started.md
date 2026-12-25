@@ -154,6 +154,28 @@ Windowed apps keep using the user's saved theme unless `AppConfig::theme` /
 `$SPECTRA_CONFIG_DIR` if set, else `$XDG_CONFIG_HOME/spectra`, else `~/.config/spectra`.
 Set `SPECTRA_CONFIG_DIR` to an empty directory to run a windowed app without saved settings.
 
+### Own Themes
+
+A theme is a JSON file in the `themes` folder of the config directory.  It is listed in
+Settings > Appearance after a restart, or after **Reload** there:
+
+```json
+{
+  "name": "sepia",
+  "display_name": "Sepia",
+  "colors": {
+    "bg_canvas": "#f4efe6",
+    "accent": [0.63, 0.19, 0.38, 1.0]
+  }
+}
+```
+
+A color is `"#rrggbb"`, `"#rrggbbaa"` or `[r, g, b, a]` with numbers from 0 to 1.  Colors that
+the file leaves out are those of Light if `bg_canvas` is light, else those of Night.
+**Export Theme...** in Settings writes a file with every color to start from; `name` must not be
+that of a built-in theme.  Data palettes are files in the `palettes` folder, with an array:
+`{"name": "warm", "colors": ["#ff8800", "#cc4400"]}`.
+
 ### Scatter Plot
 
 ```cpp

@@ -378,6 +378,11 @@ class Figure
     const Rect& suptitle_rect() const { return suptitle_rect_; }
     void        set_suptitle_rect(const Rect& r) { suptitle_rect_ = r; }
 
+    /// The page: the whole area the figure was last laid out in, with its margins (window /
+    /// image pixels).  Zero-sized before the first layout.
+    const Rect& layout_area() const { return layout_area_; }
+    void        set_layout_area(const Rect& r) { layout_area_ = r; }
+
     /// @brief Mutable figure style (background, margins, gaps).
     FigureStyle&       style() { return style_; }
     const FigureStyle& style() const { return style_; }
@@ -481,6 +486,7 @@ class Figure
     std::string tab_title_;
     std::string suptitle_;
     Rect        suptitle_rect_{0.0f, 0.0f, 0.0f, 0.0f};
+    Rect        layout_area_{0.0f, 0.0f, 0.0f, 0.0f};
     ShareAxes   share_x_ = ShareAxes::None;
     ShareAxes   share_y_ = ShareAxes::None;
 

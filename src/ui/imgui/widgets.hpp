@@ -72,8 +72,9 @@ bool drag_field(const char* label,
 // Two-component float drag (e.g. axis limits)
 // Two number boxes (min, max) for an axis range: editable with a single
 // click, full double precision, shortest "%g" style display.  A change is
-// reported only while v0 < v1.  @p active (optional) receives whether either
-// box is being edited.
+// reported once, on Enter or when the focus leaves the pair; a minimum that is
+// not below the maximum is marked and not reported.  @p active (optional)
+// receives whether either box is being edited.
 bool range_field(const char* label, double& v0, double& v1, bool* active = nullptr);
 
 // Two-component double drag (preserves epoch-scale timestamp precision)
@@ -122,6 +123,16 @@ bool text_field(const char* label, std::string& value, const char* hint = nullpt
 
 // Button spanning full width
 bool button_field(const char* label);
+
+// The buttons that end a dialog, at its right edge: Cancel, then @p main_label
+// in the accent color.  @p main_enabled greys the main one out.
+enum class DialogButton
+{
+    None,
+    Cancel,
+    Main,
+};
+DialogButton dialog_buttons(const char* main_label, bool main_enabled = true);
 
 // Small inline icon button
 bool icon_button_small(const char* icon, const char* tooltip = nullptr, bool active = false);

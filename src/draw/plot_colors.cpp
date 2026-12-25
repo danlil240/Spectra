@@ -120,7 +120,7 @@ const char* cvd_type_label(CVDType type)
         case CVDType::Tritanopia:
             return "Tritanopia (blue-blind)";
         case CVDType::Achromatopsia:
-            return "Achromatopsia (no colour)";
+            return "Achromatopsia (no color)";
     }
     return "Normal Vision";
 }

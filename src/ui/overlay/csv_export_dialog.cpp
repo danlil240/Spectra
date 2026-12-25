@@ -12,6 +12,7 @@
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -228,7 +229,8 @@ void CsvExportDialog::draw(Figure* figure)
     }
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(c.bg_elevated));
     ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_default));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
+    const float ui_s = ui::overlay_scale();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * ui_s, 14.0f * ui_s));
     bool keep_open = true;
     bool do_copy   = false;
     bool do_export = false;
@@ -237,7 +239,7 @@ void CsvExportDialog::draw(Figure* figure)
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize
                          | ImGuiWindowFlags_NoSavedSettings))
     {
-        ui::take_dialog_keys();
+        ui::use_keyboard_in_dialog();
         const size_t n_selected = host_.selected_series ? host_.selected_series().size() : 0;
         if (n_selected == 0)
             selected_only_ = false;
@@ -257,20 +259,21 @@ void CsvExportDialog::draw(Figure* figure)
         ImGui::PopStyleColor();
         ImGui::Spacing();
 
-        const float button_w = 96.0f;
+        const float button_w = 96.0f * ui_s;
         if (ImGui::Button("Cancel", ImVec2(button_w, 0.0f)))
             keep_open = false;
-        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::SameLine(0.0f, 8.0f * ui_s);
         if (ImGui::Button("Copy", ImVec2(button_w, 0.0f)))
             do_copy = true;
-        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::SameLine(0.0f, 8.0f * ui_s);
         ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(c.accent));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(c.accent_hover));
         ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_inverse));
-        if (ImGui::Button("Export...", ImVec2(button_w, 0.0f)))
+        if (ImGui::Button("Export...", ImVec2(button_w, 0.0f))
+            || (ImGui::IsWindowFocused() && ui::default_button_key_pressed()))
             do_export = true;
         ImGui::PopStyleColor(3);
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape) && ImGui::IsWindowFocused())
+        if (ui::dialog_escape_pressed())
             keep_open = false;
     }
     ImGui::End();

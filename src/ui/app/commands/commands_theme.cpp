@@ -52,7 +52,10 @@ void switch_theme(ui::ThemeManager&            tm,
     if (store)
         ui::settings::select_theme(tm, *store, theme);
     else
+    {
         tm.set_theme(theme);
+        tm.reset_glass_defaults();
+    }
     tm.apply_to_imgui();
 }
 

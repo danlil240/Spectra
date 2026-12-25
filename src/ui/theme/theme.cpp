@@ -764,8 +764,11 @@ void ThemeManager::apply_to_imgui()
     imgui_colors[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0.15f);   // Subtle depth shadow
 
     // Text
-    imgui_colors[ImGuiCol_Text]         = lin(colors.text_primary, 1.0f);
-    imgui_colors[ImGuiCol_TextDisabled] = lin(colors.text_tertiary, 1.0f);
+    imgui_colors[ImGuiCol_Text]            = lin(colors.text_primary, 1.0f);
+    imgui_colors[ImGuiCol_TextDisabled]    = lin(colors.text_tertiary, 1.0f);
+    imgui_colors[ImGuiCol_TextLink]        = lin(colors.accent, 1.0f);
+    imgui_colors[ImGuiCol_TextSelectedBg]  = lin(colors.accent, 0.35f);
+    imgui_colors[ImGuiCol_InputTextCursor] = lin(colors.text_primary, 1.0f);
 
     // Frame backgrounds — use input_bg token with visible hover lift
     imgui_colors[ImGuiCol_FrameBg]        = lin(colors.input_bg, 1.0f);
@@ -787,10 +790,8 @@ void ThemeManager::apply_to_imgui()
     imgui_colors[ImGuiCol_ScrollbarGrabHovered] = lin(colors.text_secondary, 1.0f);
     imgui_colors[ImGuiCol_ScrollbarGrabActive]  = lin(colors.accent, 1.0f);
 
-    // Check mark
-    imgui_colors[ImGuiCol_CheckMark] = lin(colors.accent, 1.0f);
-
-    // Sliders
+    // Check mark and slider handles
+    imgui_colors[ImGuiCol_CheckMark]        = lin(colors.accent, 1.0f);
     imgui_colors[ImGuiCol_SliderGrab]       = lin(colors.accent, 1.0f);
     imgui_colors[ImGuiCol_SliderGrabActive] = lin(colors.accent_hover, 1.0f);
 
@@ -815,11 +816,14 @@ void ThemeManager::apply_to_imgui()
     imgui_colors[ImGuiCol_ResizeGripActive]  = lin(colors.accent, 1.0f);
 
     // Tabs — clear active tab with strong contrast, visible hover lift
-    imgui_colors[ImGuiCol_Tab]               = lin(tab_idle, 0.90f);
-    imgui_colors[ImGuiCol_TabHovered]        = lin(tab_hover, 0.95f);
-    imgui_colors[ImGuiCol_TabSelected]       = lin(tab_selected, 1.0f);
-    imgui_colors[ImGuiCol_TabDimmed]         = lin(colors.bg_secondary, 0.55f);
-    imgui_colors[ImGuiCol_TabDimmedSelected] = lin(tab_selected, 0.82f);
+    imgui_colors[ImGuiCol_Tab]                       = lin(tab_idle, 0.90f);
+    imgui_colors[ImGuiCol_TabHovered]                = lin(tab_hover, 0.95f);
+    imgui_colors[ImGuiCol_TabSelected]               = lin(tab_selected, 1.0f);
+    imgui_colors[ImGuiCol_TabDimmed]                 = lin(colors.bg_secondary, 0.55f);
+    imgui_colors[ImGuiCol_TabDimmedSelected]         = lin(tab_selected, 0.82f);
+    imgui_colors[ImGuiCol_TabSelectedOverline]       = lin(colors.accent, 1.0f);
+    imgui_colors[ImGuiCol_TabDimmedSelectedOverline] = lin(colors.accent, 0.0f);
+    imgui_colors[ImGuiCol_UnsavedMarker]             = lin(colors.text_primary, 1.0f);
 
     // Plot lines (for ImGui plot widgets)
     imgui_colors[ImGuiCol_PlotLines]            = lin(colors.accent, 1.0f);
@@ -833,10 +837,13 @@ void ThemeManager::apply_to_imgui()
     imgui_colors[ImGuiCol_TableBorderLight]  = lin(colors.border_subtle, 1.0f);
     imgui_colors[ImGuiCol_TableRowBg]        = ImVec4(0, 0, 0, 0);
     imgui_colors[ImGuiCol_TableRowBgAlt]     = lin(colors.bg_tertiary, 0.5f);
+    imgui_colors[ImGuiCol_TreeLines]         = lin(colors.border_default);
 
     // Drag and drop — muted accent, not shouty
-    imgui_colors[ImGuiCol_DragDropTarget] = lin(colors.accent, 0.7f);
-    imgui_colors[ImGuiCol_DockingPreview] = lin(colors.accent, 0.45f);
+    imgui_colors[ImGuiCol_DragDropTarget]   = lin(colors.accent, 0.7f);
+    imgui_colors[ImGuiCol_DragDropTargetBg] = ImVec4(0, 0, 0, 0);
+    imgui_colors[ImGuiCol_DockingPreview]   = lin(colors.accent, 0.45f);
+    imgui_colors[ImGuiCol_DockingEmptyBg]   = lin(colors.bg_primary, 1.0f);
 
     // Navigation — strong focus indicators for keyboard navigation
     imgui_colors[ImGuiCol_NavHighlight]          = lin(colors.focus_ring, 0.80f);
@@ -1107,35 +1114,6 @@ std::string theme_colors_to_json(const ThemeColors& c, int indent = 4)
     return os.str();
 }
 
-bool parse_float_array(const std::string& s, size_t& pos, float* out, int count)
-{
-    while (pos < s.size() && s[pos] != '[')
-        ++pos;
-    if (pos >= s.size())
-        return false;
-    ++pos;
-    for (int i = 0; i < count; ++i)
-    {
-        while (pos < s.size() && (s[pos] == ' ' || s[pos] == ','))
-            ++pos;
-        char* end = nullptr;
-        out[i]    = std::strtof(s.c_str() + pos, &end);
-        pos       = static_cast<size_t>(end - s.c_str());
-    }
-    while (pos < s.size() && s[pos] != ']')
-        ++pos;
-    if (pos < s.size())
-        ++pos;
-    return true;
-}
-
-Color parse_color_array(const std::string& s, size_t& pos)
-{
-    float v[4] = {0, 0, 0, 1};
-    parse_float_array(s, pos, v, 4);
-    return {v[0], v[1], v[2], v[3]};
-}
-
 std::string extract_string_value(const std::string& s, size_t pos)
 {
     size_t q1 = s.find('"', pos);
@@ -1145,79 +1123,6 @@ std::string extract_string_value(const std::string& s, size_t pos)
     if (q2 == std::string::npos)
         return "";
     return s.substr(q1 + 1, q2 - q1 - 1);
-}
-
-bool parse_theme_colors_from_json(const std::string& json, ThemeColors& out)
-{
-#define PARSE_TC(name)                             \
-    {                                              \
-        size_t p = json_find_key(json, #name);     \
-        if (p != std::string::npos)                \
-        {                                          \
-            p += strlen("\"" #name "\"");          \
-            out.name = parse_color_array(json, p); \
-        }                                          \
-    }
-    PARSE_TC(bg_canvas);
-    PARSE_TC(bg_primary);
-    PARSE_TC(bg_secondary);
-    PARSE_TC(bg_tertiary);
-    PARSE_TC(bg_elevated);
-    PARSE_TC(bg_overlay);
-    PARSE_TC(text_primary);
-    PARSE_TC(text_secondary);
-    PARSE_TC(text_tertiary);
-    PARSE_TC(text_inverse);
-    PARSE_TC(border_default);
-    PARSE_TC(border_subtle);
-    PARSE_TC(border_strong);
-    PARSE_TC(accent);
-    PARSE_TC(accent_hover);
-    PARSE_TC(accent_muted);
-    PARSE_TC(accent_subtle);
-    PARSE_TC(success);
-    PARSE_TC(warning);
-    PARSE_TC(error);
-    PARSE_TC(info);
-    out.critical = out.error;   // Themes exported before `critical` existed
-    PARSE_TC(critical);
-    PARSE_TC(grid_major);
-    PARSE_TC(grid_minor);
-    PARSE_TC(grid_line);
-    PARSE_TC(axis_line);
-    PARSE_TC(tick_label);
-    PARSE_TC(crosshair);
-    PARSE_TC(selection_fill);
-    PARSE_TC(selection_border);
-    PARSE_TC(tooltip_bg);
-    PARSE_TC(tooltip_border);
-    PARSE_TC(accent_glow);
-    PARSE_TC(focus_ring);
-    PARSE_TC(scrollbar_thumb);
-    PARSE_TC(scrollbar_track);
-    PARSE_TC(section_header_bg);
-    PARSE_TC(input_bg);
-    PARSE_TC(hover_highlight);
-    PARSE_TC(annotation_bg);
-    PARSE_TC(roi_fill);
-    PARSE_TC(roi_border);
-#undef PARSE_TC
-    // Parse glow_intensity float
-    {
-        size_t p = json_find_key(json, "glow_intensity");
-        if (p != std::string::npos)
-        {
-            p = json.find(':', p);
-            if (p != std::string::npos)
-            {
-                char* end_ptr = nullptr;
-                float v       = std::strtof(json.c_str() + p + 1, &end_ptr);
-                if (end_ptr != json.c_str() + p + 1)
-                    out.glow_intensity = v;
-            }
-        }
-    }
-    return true;
 }
 
 // Index one past the bracket that closes the '{' or '[' at `open`, skipping
@@ -1374,7 +1279,7 @@ bool parse_color_list(const std::string& arr, std::vector<Color>& out, std::stri
             if (n < 3)
             {
                 if (error)
-                    *error = "colour " + std::to_string(out.size() + 1) + " needs 3 or 4 numbers";
+                    *error = "color " + std::to_string(out.size() + 1) + " needs 3 or 4 numbers";
                 return false;
             }
             for (float& ch : v)
@@ -1392,7 +1297,7 @@ bool parse_color_list(const std::string& arr, std::vector<Color>& out, std::stri
             if (!parse_hex_color(std::string_view(arr).substr(p + 1, q - p - 1), col))
             {
                 if (error)
-                    *error = "colour " + std::to_string(out.size() + 1) + " is not #rrggbb";
+                    *error = "color " + std::to_string(out.size() + 1) + " is not #rrggbb";
                 return false;
             }
             out.push_back(col);
@@ -1402,6 +1307,125 @@ bool parse_color_list(const std::string& arr, std::vector<Color>& out, std::stri
         ++p;
     }
     return true;
+}
+
+// The colours of a theme file by key.
+struct ColorField
+{
+    std::string_view key;
+    Color ThemeColors::*field;
+};
+constexpr ColorField k_color_fields[] = {
+    {"bg_canvas", &ThemeColors::bg_canvas},
+    {"bg_primary", &ThemeColors::bg_primary},
+    {"bg_secondary", &ThemeColors::bg_secondary},
+    {"bg_tertiary", &ThemeColors::bg_tertiary},
+    {"bg_elevated", &ThemeColors::bg_elevated},
+    {"bg_overlay", &ThemeColors::bg_overlay},
+    {"text_primary", &ThemeColors::text_primary},
+    {"text_secondary", &ThemeColors::text_secondary},
+    {"text_tertiary", &ThemeColors::text_tertiary},
+    {"text_inverse", &ThemeColors::text_inverse},
+    {"border_default", &ThemeColors::border_default},
+    {"border_subtle", &ThemeColors::border_subtle},
+    {"border_strong", &ThemeColors::border_strong},
+    {"accent", &ThemeColors::accent},
+    {"accent_hover", &ThemeColors::accent_hover},
+    {"accent_muted", &ThemeColors::accent_muted},
+    {"accent_subtle", &ThemeColors::accent_subtle},
+    {"success", &ThemeColors::success},
+    {"warning", &ThemeColors::warning},
+    {"error", &ThemeColors::error},
+    {"info", &ThemeColors::info},
+    {"critical", &ThemeColors::critical},
+    {"grid_major", &ThemeColors::grid_major},
+    {"grid_minor", &ThemeColors::grid_minor},
+    {"grid_line", &ThemeColors::grid_line},
+    {"axis_line", &ThemeColors::axis_line},
+    {"tick_label", &ThemeColors::tick_label},
+    {"crosshair", &ThemeColors::crosshair},
+    {"selection_fill", &ThemeColors::selection_fill},
+    {"selection_border", &ThemeColors::selection_border},
+    {"tooltip_bg", &ThemeColors::tooltip_bg},
+    {"tooltip_border", &ThemeColors::tooltip_border},
+    {"accent_glow", &ThemeColors::accent_glow},
+    {"focus_ring", &ThemeColors::focus_ring},
+    {"scrollbar_thumb", &ThemeColors::scrollbar_thumb},
+    {"scrollbar_track", &ThemeColors::scrollbar_track},
+    {"section_header_bg", &ThemeColors::section_header_bg},
+    {"input_bg", &ThemeColors::input_bg},
+    {"hover_highlight", &ThemeColors::hover_highlight},
+    {"annotation_bg", &ThemeColors::annotation_bg},
+    {"roi_fill", &ThemeColors::roi_fill},
+    {"roi_border", &ThemeColors::roi_border},
+};
+
+// Overwrites the colours that the "colors" object of a theme file has, each [r, g, b(, a)] or
+// "#rrggbb".  Keys that are unknown or no colour are named in `problems`.
+void parse_theme_colors_from_json(const std::string& json, ThemeColors& out, std::string& problems)
+{
+    const auto problem = [&problems](const std::string& key, const char* what)
+    { problems += (problems.empty() ? "" : ", ") + ("\"" + key + "\" ") + what; };
+
+    bool   has_error = false, has_critical = false;
+    size_t p = 1;   // past '{'
+    while ((p = json.find('"', p)) != std::string::npos)
+    {
+        const size_t key_end = json.find('"', p + 1);
+        if (key_end == std::string::npos)
+            break;
+        const std::string key   = json.substr(p + 1, key_end - p - 1);
+        size_t            value = json.find(':', key_end);
+        if (value == std::string::npos)
+            break;
+        value = json.find_first_not_of(" \t\r\n", value + 1);
+        if (value == std::string::npos)
+            break;
+        size_t end = std::string::npos;
+        if (json[value] == '[' || json[value] == '{')
+            end = json_block_end(json, value);
+        else if (json[value] == '"')
+            end = json.find('"', value + 1) + 1;   // npos + 1 is 0: caught below
+        else
+            end = json.find_first_of(",}", value);
+        if (end == std::string::npos || end <= value)
+        {
+            problem(key, "has no end");
+            break;
+        }
+        const std::string text = json.substr(value, end - value);
+        p                      = end;
+
+        if (key == "glow_intensity")
+        {
+            char*       num_end = nullptr;
+            const float v       = std::strtof(text.c_str(), &num_end);
+            if (num_end == text.c_str() || !std::isfinite(v))
+                problem(key, "is not a number");
+            else
+                out.glow_intensity = v;
+            continue;
+        }
+        const auto* const field = std::find_if(std::begin(k_color_fields),
+                                               std::end(k_color_fields),
+                                               [&](const ColorField& f) { return f.key == key; });
+        if (field == std::end(k_color_fields))
+        {
+            problem(key, "is unknown");
+            continue;
+        }
+        std::vector<Color> colors;
+        if (!parse_color_list("[" + text + "]", colors, nullptr) || colors.size() != 1)
+        {
+            problem(key, "is not a color");
+            continue;
+        }
+        out.*(field->field) = colors.front();
+        has_error           = has_error || key == "error";
+        has_critical        = has_critical || key == "critical";
+    }
+    if (has_error && !has_critical)
+        out.critical = out.error;   // Themes exported before `critical` existed
 }
 
 // A palette object ({"name", "description", "colorblind_safe", "sequential",
@@ -1495,13 +1519,18 @@ bool read_text_file(const std::string& path, std::string& out)
     return true;
 }
 
-// Parse a theme file's text.  `has_glass` reports whether a "glass" block was
-// present (its values are read into `glass`, starting from its prior value).
+// Parse a theme file's text.  Colours it lacks come from `night`, or from `light` when its
+// canvas is light.  `has_glass` reports whether a "glass" block was present (its values are
+// read into `glass`, starting from its prior value).  `warning` names colours that were not
+// read; the theme is usable without them.
 bool parse_theme_json(const std::string&  json,
+                      const ThemeColors&  night,
+                      const ThemeColors&  light,
                       Theme&              theme,
                       ThemeGlassSettings& glass,
                       bool&               has_glass,
-                      std::string*        error)
+                      std::string*        error,
+                      std::string*        warning = nullptr)
 {
     has_glass              = false;
     const std::string name = json_string_value(json, "name");
@@ -1522,7 +1551,17 @@ bool parse_theme_json(const std::string&  json,
     Theme t;
     t.name         = name;
     t.display_name = json_string_value(json, "display_name");
-    parse_theme_colors_from_json(colors_json, t.colors);
+    std::string problems;
+    t.colors = night;
+    parse_theme_colors_from_json(colors_json, t.colors, problems);
+    if (is_light_plot_background(t.colors))
+    {
+        problems.clear();
+        t.colors = light;
+        parse_theme_colors_from_json(colors_json, t.colors, problems);
+    }
+    if (warning)
+        *warning = problems;
 
     auto parse_float = [&](const std::string& src, const char* key, float& out)
     {
@@ -1614,7 +1653,13 @@ bool ThemeManager::export_theme_file(const std::string& theme_id, const std::str
     // The active theme carries the user's current glass; others their defaults.
     const ThemeGlassSettings& g =
         (&it->second == current_theme_) ? glass_settings_ : it->second.glass_defaults;
-    return write_theme_json(it->second, g, path);
+    if (!is_builtin_theme(theme_id))
+        return write_theme_json(it->second, g, path);
+    // The file is a start for an own theme: it could not be loaded under a built-in id.
+    Theme copy        = it->second;
+    copy.name         = theme_id + "_custom";
+    copy.display_name = display_name(theme_id) + " (Custom)";
+    return write_theme_json(copy, g, path);
 }
 
 bool ThemeManager::export_data_palette_file(const std::string& palette_id,
@@ -1626,11 +1671,14 @@ bool ThemeManager::export_data_palette_file(const std::string& palette_id,
         return false;
     DataPalette pal = src;
     pal.name        = palette_id;
+    if (is_builtin_data_palette(palette_id))
+        pal.name += "_custom";   // as for themes
     return io::write_file(path, data_palette_to_json(pal, 0) + "\n");
 }
 
 bool ThemeManager::import_theme(const std::string& path)
 {
+    ensure_initialized();
     std::string json;
     if (!read_text_file(path, json) || json.empty())
         return false;
@@ -1638,7 +1686,13 @@ bool ThemeManager::import_theme(const std::string& path)
     Theme              theme;
     ThemeGlassSettings g         = glass_settings_;
     bool               has_glass = false;
-    if (!parse_theme_json(json, theme, g, has_glass, nullptr))
+    if (!parse_theme_json(json,
+                          themes_.at("night").colors,
+                          themes_.at("light").colors,
+                          theme,
+                          g,
+                          has_glass,
+                          nullptr))
         return false;
     if (theme.data_palette.colors.empty())
         theme.data_palette = resolve_data_palette("default");
@@ -1651,7 +1705,8 @@ bool ThemeManager::import_theme(const std::string& path)
 
 std::string ThemeManager::load_theme_file(const std::string& path,
                                           std::string*       error,
-                                          bool               allow_builtin_override)
+                                          bool               allow_builtin_override,
+                                          std::string*       warning)
 {
     ensure_initialized();
     std::string json;
@@ -1664,13 +1719,20 @@ std::string ThemeManager::load_theme_file(const std::string& path,
     Theme              theme;
     ThemeGlassSettings g;
     bool               has_glass = false;
-    if (!parse_theme_json(json, theme, g, has_glass, error))
+    if (!parse_theme_json(json,
+                          themes_.at("night").colors,
+                          themes_.at("light").colors,
+                          theme,
+                          g,
+                          has_glass,
+                          error,
+                          warning))
         return {};
     const std::string id = sanitize_id(theme.name);
     if (!allow_builtin_override && is_builtin_theme(id))
     {
         if (error)
-            *error = "'" + id + "' is a built-in theme id";
+            *error = "'" + id + "' is a built-in theme id, use another \"name\"";
         return {};
     }
     theme.name = id;
@@ -1885,13 +1947,15 @@ ThemeManager::UserFilesResult ThemeManager::load_user_files(const std::filesyste
 
     for (const fs::path& file : json_files(user_themes_dir(config_dir)))
     {
-        std::string       error;
-        const std::string id = load_theme_file(file.string(), &error);
+        std::string       error, warning;
+        const std::string id = load_theme_file(file.string(), &error, false, &warning);
         if (id.empty())
         {
             result.errors.push_back(file.filename().string() + ": " + error);
             continue;
         }
+        if (!warning.empty())
+            result.warnings.push_back(file.filename().string() + ": " + warning);
         user_themes_.insert(id);
         result.themes.push_back(id);
     }
@@ -1918,6 +1982,8 @@ ThemeManager::UserFilesResult ThemeManager::load_user_files(const std::filesyste
     std::sort(result.removed_palettes.begin(), result.removed_palettes.end());
     for (const std::string& e : result.errors)
         SPECTRA_LOG_WARN("theme", "Skipping user theme/palette file {}", e);
+    for (const std::string& w : result.warnings)
+        SPECTRA_LOG_WARN("theme", "User theme file {}", w);
     return result;
 }
 
@@ -1972,7 +2038,15 @@ ThemeManager::ImportResult ThemeManager::import_user_file(const std::string&    
     Theme              theme;
     ThemeGlassSettings g;
     bool               has_glass = false;
-    if (!parse_theme_json(json, theme, g, has_glass, &res.error))
+    ensure_initialized();
+    if (!parse_theme_json(json,
+                          themes_.at("night").colors,
+                          themes_.at("light").colors,
+                          theme,
+                          g,
+                          has_glass,
+                          &res.error,
+                          &res.warning))
         return res;
     std::string id = sanitize_id(theme.name);
     if (is_builtin_theme(id))
@@ -2096,7 +2170,7 @@ bool ThemeManager::read_default_glass(std::string& theme_name, ThemeGlassSetting
     Theme              theme;
     ThemeGlassSettings g;
     bool               has_glass = false;
-    if (!parse_theme_json(json, theme, g, has_glass, nullptr) || !has_glass)
+    if (!parse_theme_json(json, {}, {}, theme, g, has_glass, nullptr) || !has_glass)
         return false;
     g.clamp();
     theme_name = theme.name;

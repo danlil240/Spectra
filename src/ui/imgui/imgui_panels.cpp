@@ -333,7 +333,8 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
                                              16.0f,
                                              theme_colors(),
                                              glow,
-                                             master);
+                                             master,
+                                             figure.style().background_override);
 
     // Draw interactive page scrollbar when subplots overflow the visible canvas area
     if (figure.needs_scroll(bounds.h))
@@ -432,7 +433,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
 
     // Draw resize handle as a separate invisible window so it extends outside the inspector
     {
-        float handle_w = LayoutManager::RESIZE_HANDLE_WIDTH;
+        float handle_w = LayoutManager::RESIZE_HANDLE_WIDTH * layout_manager_->ui_scale();
         float handle_x = bounds.x - handle_w * 0.5f;
         ImGui::SetNextWindowPos(ImVec2(handle_x, bounds.y));
         ImGui::SetNextWindowSize(ImVec2(handle_w, bounds.h));
@@ -494,6 +495,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
     }
 
     // Inspector panel itself
+    const float scale = layout_manager_->ui_scale();
     ImGui::SetNextWindowPos(ImVec2(bounds.x, bounds.y));
     ImGui::SetNextWindowSize(ImVec2(bounds.w, bounds.h));
 
@@ -502,8 +504,9 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                              | ImGuiWindowFlags_NoBringToFrontOnFocus
                              | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBackground;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::PANEL_PADDING + 4.0f, ui::tokens::PANEL_PADDING));
+    ImGui::PushStyleVar(
+        ImGuiStyleVar_WindowPadding,
+        ImVec2((ui::tokens::PANEL_PADDING + 4.0f) * scale, ui::tokens::PANEL_PADDING * scale));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
@@ -549,7 +552,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
             ImGui::TextUnformatted("INSPECTOR");
             ImGui::PopStyleColor();
             ImGui::PopFont();
-            ImGui::Dummy(ImVec2(0, 6.0f));
+            ImGui::Dummy(ImVec2(0, 6.0f * scale));
         }
 
         // ── Inspector tab bar (segmented control) ──
@@ -571,8 +574,8 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
             };
             constexpr int tab_count = 4;
 
-            const float track_pad = ui::tokens::SEGMENT_TRACK_PAD;
-            const float track_h   = ui::tokens::SEGMENT_TAB_H;
+            const float track_pad = ui::tokens::SEGMENT_TRACK_PAD * scale;
+            const float track_h   = ui::tokens::SEGMENT_TAB_H * scale;
             const float tab_w     = std::floor((avail_w - track_pad * 2.0f) / tab_count);
 
             ImVec2      track_min = ImGui::GetCursorScreenPos();
@@ -585,14 +588,14 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                 track_max,
                 ImGui::ColorConvertFloat4ToU32(
                     ImVec4(colors.bg_primary.r, colors.bg_primary.g, colors.bg_primary.b, 0.55f)),
-                ui::tokens::RADIUS_MD);
+                ui::tokens::RADIUS_MD * scale);
             dl->AddRect(track_min,
                         track_max,
                         ImGui::ColorConvertFloat4ToU32(ImVec4(colors.border_subtle.r,
                                                               colors.border_subtle.g,
                                                               colors.border_subtle.b,
                                                               0.45f)),
-                        ui::tokens::RADIUS_MD);
+                        ui::tokens::RADIUS_MD * scale);
 
             ImGui::PushFont(font_heading_);
             for (int i = 0; i < tab_count; ++i)
@@ -622,13 +625,13 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                                                                             colors.accent.g,
                                                                             colors.accent.b,
                                                                             is_hc ? 1.0f : 0.22f)),
-                                      ui::tokens::RADIUS_SM);
+                                      ui::tokens::RADIUS_SM * scale);
                     dl->AddRect(
                         seg_min,
                         seg_max,
                         ImGui::ColorConvertFloat4ToU32(
                             ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.75f)),
-                        ui::tokens::RADIUS_SM,
+                        ui::tokens::RADIUS_SM * scale,
                         0,
                         is_hc ? 2.0f : 1.0f);
                 }
@@ -640,7 +643,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                                                                             colors.text_secondary.g,
                                                                             colors.text_secondary.b,
                                                                             0.10f)),
-                                      ui::tokens::RADIUS_SM);
+                                      ui::tokens::RADIUS_SM * scale);
                 }
 
                 // Centered label.
@@ -665,7 +668,7 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
             ImGui::PopFont();
 
             ImGui::SetCursorScreenPos(ImVec2(track_min.x, track_max.y));
-            ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_3));
+            ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_3 * scale));
         }
 
         // Scrollable content area
@@ -973,6 +976,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
 
              float y_offset = (bar_h - pill_h) * 0.5f;
              ImGui::SetCursorPosY(y_offset + (pill_h - text_h) * 0.5f);
+             // The first pill reaches this far to the left of its text.
+             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + pill_pad_h);
 
              ImDrawList* dl = ImGui::GetWindowDrawList();
 

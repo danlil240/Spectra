@@ -7,6 +7,7 @@
 #ifdef SPECTRA_USE_IMGUI
     #include "imgui.h"
 
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
 #endif
@@ -521,7 +522,8 @@ void TimelineEditor::draw(float width, float height)
                       ImGuiChildFlags_Borders,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-    const float ruler_height = tk::TIMELINE_RULER_HEIGHT;
+    const float scale        = spectra::ui::overlay_scale();
+    const float ruler_height = tk::TIMELINE_RULER_HEIGHT * scale;
 
     ImDrawList*  draw_list = ImGui::GetWindowDrawList();
     const ImVec2 origin    = ImGui::GetCursorScreenPos();
@@ -545,7 +547,7 @@ void TimelineEditor::draw(float width, float height)
                        col(colors.border_subtle, 0.6f),
                        1.0f);
 
-    const float spacing = tick_spacing(px_per_sec);
+    const float spacing = tick_spacing(px_per_sec / scale);
     for (auto i = static_cast<int64_t>(std::floor(view_start_ / spacing));; ++i)
     {
         const float t = static_cast<float>(i) * spacing;
@@ -561,7 +563,7 @@ void TimelineEditor::draw(float width, float height)
         if (major)
         {
             const std::string buf = time_text_ ? time_text_(t) : std::format("{:.1f}s", t);
-            draw_list->AddText(ImVec2(px + 3.0f, ruler_y + 3.0f),
+            draw_list->AddText(ImVec2(px + 3.0f * scale, ruler_y + 3.0f * scale),
                                col(colors.text_secondary, 0.85f),
                                buf.c_str());
         }
@@ -642,14 +644,14 @@ void TimelineEditor::draw(float width, float height)
         draw_list->AddLine(ImVec2(ph_px, ruler_y),
                            ImVec2(ph_px, bottom_y),
                            col(colors.accent, 0.20f),
-                           4.0f);
+                           4.0f * scale);
         draw_list->AddLine(ImVec2(ph_px, ruler_y),
                            ImVec2(ph_px, bottom_y),
                            col(colors.accent, 0.95f),
-                           1.5f);
-        draw_list->AddTriangleFilled(ImVec2(ph_px - 6.0f, ruler_y),
-                                     ImVec2(ph_px + 6.0f, ruler_y),
-                                     ImVec2(ph_px, ruler_y + 9.0f),
+                           1.5f * scale);
+        draw_list->AddTriangleFilled(ImVec2(ph_px - 6.0f * scale, ruler_y),
+                                     ImVec2(ph_px + 6.0f * scale, ruler_y),
+                                     ImVec2(ph_px, ruler_y + 9.0f * scale),
                                      col(colors.accent, 1.0f));
     }
 

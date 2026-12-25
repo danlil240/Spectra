@@ -1015,6 +1015,12 @@ TEST(DataSidebarLayout, LeftPanelDocksBetweenRailAndCanvas)
     EXPECT_FLOAT_EQ(lm.left_panel_width(), LayoutManager::LEFT_PANEL_MAX_WIDTH);
     lm.set_left_panel_width(LayoutManager::LEFT_PANEL_DEFAULT_WIDTH);
 
+    // At a UI scale of 200 % it is twice as wide, as the inspector is.
+    lm.set_ui_scale(2.0f);
+    lm.update(3000.0f, 1600.0f);
+    EXPECT_FLOAT_EQ(lm.left_panel_rect().w, 2.0f * LayoutManager::LEFT_PANEL_DEFAULT_WIDTH);
+    lm.set_ui_scale(1.0f);
+
     // Too narrow: the panel hides instead of squeezing the canvas.
     lm.update(
         LayoutManager::NAV_RAIL_COLLAPSED_WIDTH + LayoutManager::WINDOW_MIN_CANVAS_WIDTH + 40.0f,

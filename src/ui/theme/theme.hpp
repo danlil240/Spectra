@@ -265,9 +265,13 @@ class ThemeManager : public PlotTheme
     // on failure.  Palette files hold one palette object
     // ({"name", "description", "colorblind_safe", "sequential", "colors"}),
     // colours as [r, g, b, a] floats or "#rrggbb[aa]" strings.
+    // Colours a theme file lacks are those of Night, or of Light when its canvas is light;
+    // *warning names keys that are unknown or no colour.  Exports of a built-in get the id
+    // "<id>_custom", which can be loaded.
     std::string load_theme_file(const std::string& path,
                                 std::string*       error                  = nullptr,
-                                bool               allow_builtin_override = false);
+                                bool               allow_builtin_override = false,
+                                std::string*       warning                = nullptr);
     std::string load_data_palette_file(const std::string& path, std::string* error = nullptr);
     bool        export_theme_file(const std::string& theme_id, const std::string& path) const;
     bool export_data_palette_file(const std::string& palette_id, const std::string& path) const;
@@ -280,6 +284,7 @@ class ThemeManager : public PlotTheme
         std::vector<std::string> themes;     // registered theme ids
         std::vector<std::string> palettes;   // registered palette ids
         std::vector<std::string> errors;     // "<file>: <reason>"
+        std::vector<std::string> warnings;   // of themes that were loaded
         // Entries of an earlier load whose file is gone (or now invalid),
         // unregistered; an active one falls back to a built-in.
         std::vector<std::string> removed_themes;
@@ -301,6 +306,7 @@ class ThemeManager : public PlotTheme
         bool        is_palette = false;
         std::string id;
         std::string error;
+        std::string warning;   // colours that were not read
     };
     ImportResult import_user_file(const std::string& path, const std::filesystem::path& config_dir);
 

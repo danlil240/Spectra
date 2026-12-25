@@ -159,6 +159,8 @@ std::vector<CommandDescriptor> make_figure_commands(CommandContext& ctx)
                     {
                         if (fig_mgr.reopen_closed() == INVALID_FIGURE_ID)
                             toasts.info("No closed figure to reopen");
+                        else
+                            toasts.dismiss_replacing("closed_figure");
                     }});
 
     // Tab switching (1-9)

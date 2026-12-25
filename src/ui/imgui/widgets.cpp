@@ -6,10 +6,12 @@
     #include <cctype>
     #include <cmath>
     #include <cstdio>
+    #include <cstdlib>
     #include <cstring>
     #include <format>
     #include <imgui.h>
     #include <imgui_internal.h>
+    #include <iterator>
     #include <span>
     #include <unordered_map>
     #include <vector>
@@ -102,7 +104,8 @@ bool section_header(const char* label, bool* open, ImFont* font)
 
     const float  avail  = ImGui::GetContentRegionAvail().x;
     const ImVec2 cursor = ImGui::GetCursorScreenPos();
-    const float  hdr_h  = tokens::INSPECTOR_HEADER_H;
+    const float  s      = overlay_scale();
+    const float  hdr_h  = tokens::INSPECTOR_HEADER_H * s;
 
     // Invisible hit target — avoids ImGui Header colors that render an opaque accent bar.
     ImGui::InvisibleButton("##hdr", ImVec2(avail, hdr_h));
@@ -140,7 +143,7 @@ bool section_header(const char* label, bool* open, ImFont* font)
                                    static_cast<uint8_t>(c.section_header_bg.g * 255),
                                    static_cast<uint8_t>(c.section_header_bg.b * 255),
                                    static_cast<uint8_t>(bg_alpha * 255)),
-                          tokens::RADIUS_SM);
+                          tokens::RADIUS_SM * s);
         if (hovered || ImGui::IsItemActive())
         {
             dl->AddRect(hdr_min,
@@ -149,7 +152,7 @@ bool section_header(const char* label, bool* open, ImFont* font)
                                  static_cast<uint8_t>(c.border_subtle.g * 255),
                                  static_cast<uint8_t>(c.border_subtle.b * 255),
                                  hovered ? 90 : 60),
-                        tokens::RADIUS_SM);
+                        tokens::RADIUS_SM * s);
         }
     }
 
@@ -174,7 +177,7 @@ bool section_header(const char* label, bool* open, ImFont* font)
     // Chevron + label vertically centered in the header band.
     const float text_h = ImGui::GetTextLineHeight();
     const float row_y  = cursor.y + std::max(0.0f, (hdr_h - text_h) * 0.5f);
-    const float row_x  = cursor.x + tokens::SPACE_2;
+    const float row_x  = cursor.x + tokens::SPACE_2 * s;
     ImGui::SetCursorScreenPos(ImVec2(row_x, row_y));
 
     float chevron_t = 1.0f;
@@ -195,7 +198,7 @@ bool section_header(const char* label, bool* open, ImFont* font)
     if (icon_f)
         ImGui::PopFont();
 
-    ImGui::SameLine(0.0f, tokens::SPACE_2);
+    ImGui::SameLine(0.0f, tokens::SPACE_2 * s);
 
     char upper_buf[128];
     {
@@ -221,7 +224,7 @@ bool section_header(const char* label, bool* open, ImFont* font)
 
     // Advance past the header band, then leave a gap before section content.
     ImGui::SetCursorScreenPos(ImVec2(cursor.x, cursor.y + hdr_h));
-    ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_1));
+    ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_1 * s));
 
     ImGui::PopID();
 
@@ -352,7 +355,7 @@ static void text_row(const char* label, const char* value, float fraction)
 
     const RowLayout row = text_row_layout(avail, label_w, value_w, fraction);
     if (row.stacked)
-        ImGui::SetCursorPosX(row_x + tokens::INSPECTOR_STACK_INDENT);
+        ImGui::SetCursorPosX(row_x + tokens::INSPECTOR_STACK_INDENT * overlay_scale());
     else
         ImGui::SameLine(row_x + row.value_x);
 
@@ -391,7 +394,7 @@ static void field_label(const char* label)
     const float avail   = ImGui::GetContentRegionAvail().x;
     const float label_w =
         ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().ItemSpacing.x;
-    const RowLayout row = field_row_layout(avail, label_w);
+    const RowLayout row = field_row_layout(avail, label_w, overlay_scale());
 
     if (!row.stacked)
         ImGui::AlignTextToFramePadding();
@@ -409,6 +412,23 @@ static void field_label(const char* label)
     ImGui::SetCursorScreenPos(ImVec2(start_x + row.value_x, ImGui::GetCursorScreenPos().y));
 }
 
+// ─── Outline of an input ────────────────────────────────────────────────────
+
+// The fill of a field, list or button is ~1.1:1 on the panel: without an edge
+// a number reads as plain text.  The same 3:1 outline as a checkbox's, also
+// inside panels that clear ImGuiCol_Border for their window (the Inspector).
+static void push_input_outline()
+{
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(checkbox_border_color(theme())));
+}
+
+static void pop_input_outline()
+{
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+}
+
 // ─── Color Field ────────────────────────────────────────────────────────────
 
 bool color_field(const char* label, spectra::Color& color)
@@ -418,21 +438,24 @@ bool color_field(const char* label, spectra::Color& color)
 
     bool changed = false;
 
-    // 28×28 color swatch button
-    constexpr float swatch_sz = 28.0f;
-    ImVec2          cursor    = ImGui::GetCursorScreenPos();
+    // 28×28 color swatch button, centred on the row like the label beside it
+    const float s         = overlay_scale();
+    const float swatch_sz = 28.0f * s;
+    const float row_h     = std::max(ImGui::GetFrameHeight(), swatch_sz);
+    ImVec2      cursor    = ImGui::GetCursorScreenPos();
     ImU32 col_u32  = ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, color.a));
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     // Invisible button for interaction
-    if (ImGui::InvisibleButton("##swatch", ImVec2(swatch_sz, swatch_sz)))
+    if (ImGui::InvisibleButton("##swatch", ImVec2(swatch_sz, row_h)))
     {
         log_ui_action("widget", label, "ok", "color_swatch");
         ImGui::OpenPopup("##color_popover");
     }
 
     // Draw swatch (checkerboard alpha hint + filled rounded rect)
-    float radius = tokens::RADIUS_MD;
+    cursor.y     = std::floor(cursor.y + (row_h - swatch_sz) * 0.5f);
+    float radius = tokens::RADIUS_MD * s;
     if (color.a < 1.0f)
     {
         // Checkerboard behind translucent colors
@@ -442,10 +465,14 @@ bool color_field(const char* label, spectra::Color& color)
         float half = swatch_sz * 0.5f;
         dl->AddRectFilled(ImVec2(cursor.x + half, cursor.y),
                           ImVec2(cursor.x + swatch_sz, cursor.y + half),
-                          ch_b);
+                          ch_b,
+                          radius,
+                          ImDrawFlags_RoundCornersTopRight);
         dl->AddRectFilled(ImVec2(cursor.x, cursor.y + half),
                           ImVec2(cursor.x + half, cursor.y + swatch_sz),
-                          ch_b);
+                          ch_b,
+                          radius,
+                          ImDrawFlags_RoundCornersBottomLeft);
     }
     dl->AddRectFilled(cursor, ImVec2(cursor.x + swatch_sz, cursor.y + swatch_sz), col_u32, radius);
     // Border
@@ -472,8 +499,9 @@ bool color_field(const char* label, spectra::Color& color)
     ImGui::TextUnformatted(label);
 
     // Popover
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, tokens::RADIUS_LG);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(tokens::SPACE_3, tokens::SPACE_3));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, tokens::RADIUS_LG * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        ImVec2(tokens::SPACE_3 * s, tokens::SPACE_3 * s));
     ImGui::PushStyleColor(ImGuiCol_PopupBg,
                           ImVec4(c.bg_elevated.r, c.bg_elevated.g, c.bg_elevated.b, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Border,
@@ -514,9 +542,9 @@ bool color_field(const char* label, spectra::Color& color)
             ImGui::TextUnformatted("Palette");
             ImGui::PopStyleColor();
 
-            constexpr float sw_sz  = 16.0f;
-            constexpr float sw_gap = 3.0f;
-            size_t          count  = std::min(palette.colors.size(), size_t(10));
+            const float sw_sz  = 16.0f * s;
+            const float sw_gap = 3.0f * s;
+            size_t      count  = std::min(palette.colors.size(), size_t(10));
             for (size_t i = 0; i < count; ++i)
             {
                 ImGui::PushID(static_cast<int>(i));
@@ -577,6 +605,8 @@ static std::string format_slider_value(const char* fmt, float value)
         return std::format("{:.2f}", value);
     if (std::strcmp(fmt, "%.1f px") == 0)
         return std::format("{:.1f} px", value);
+    if (std::strcmp(fmt, "%.0f %%") == 0)
+        return std::format("{:.0f} %", value);
     return std::format("{:.2f}", value);
 }
 
@@ -591,10 +621,12 @@ bool slider_field(const char* label, float& value, float min, float max, const c
     const float frame_padding_y = ImGui::GetStyle().FramePadding.y;
 
     // Slider visual: 4px track height via reduced frame padding, pill-shaped thumb
+    const float s         = overlay_scale();
+    const float track_pad = 2.0f * s;   // ~4px track height
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_PILL);
     ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, tokens::RADIUS_PILL);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 2.0f));   // ~4px track height
-    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, 14.0f);                 // 14px thumb diameter
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, track_pad));
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, 14.0f * s);   // 14px thumb diameter
 
     // Smooth hover transition: lerp track background over 80ms
     ImGuiID wid = ImGui::GetID("##slider");
@@ -624,7 +656,7 @@ bool slider_field(const char* label, float& value, float min, float max, const c
     const float track_w   = with_box ? avail_w - box_w - gap : avail_w;
     const float row_y     = ImGui::GetCursorPosY();
     const float row_x_end = ImGui::GetCursorPosX() + track_w + gap;
-    const float slider_h  = ImGui::GetFontSize() + 2.0f * 2.0f;
+    const float slider_h  = ImGui::GetFontSize() + 2.0f * track_pad;
     const float full_h    = ImGui::GetFontSize() + 2.0f * frame_padding_y;
     ImGui::SetCursorPosY(row_y + std::max(0.0f, (full_h - slider_h) * 0.5f));
     ImGui::PushItemWidth(track_w);
@@ -649,7 +681,7 @@ bool slider_field(const char* label, float& value, float min, float max, const c
         ImVec2      frame_max = ImGui::GetItemRectMax();
         float       t         = std::clamp((value - min) / (max - min), 0.0f, 1.0f);
         float       fill_w    = (frame_max.x - frame_min.x) * t;
-        float       track_h   = 4.0f;
+        float       track_h   = 4.0f * s;
         float       center_y  = (frame_min.y + frame_max.y) * 0.5f;
         ImDrawList* dl        = ImGui::GetWindowDrawList();
         dl->AddRectFilled(
@@ -665,10 +697,10 @@ bool slider_field(const char* label, float& value, float min, float max, const c
             const std::string val_buf = format_slider_value(fmt, value);
 
             ImVec2 val_sz = ImGui::CalcTextSize(val_buf.c_str());
-            float  lbl_w  = val_sz.x + tokens::SPACE_2 * 2.0f;
-            float  lbl_h  = val_sz.y + tokens::SPACE_1 * 2.0f;
+            float  lbl_w  = val_sz.x + tokens::SPACE_2 * 2.0f * s;
+            float  lbl_h  = val_sz.y + tokens::SPACE_1 * 2.0f * s;
             float  lbl_x  = thumb_x - lbl_w * 0.5f;
-            float  lbl_y  = frame_min.y - lbl_h - 4.0f;
+            float  lbl_y  = frame_min.y - lbl_h - 4.0f * s;
 
             // Clamp horizontally to frame bounds
             lbl_x = std::clamp(lbl_x, frame_min.x, frame_max.x - lbl_w);
@@ -688,7 +720,7 @@ bool slider_field(const char* label, float& value, float min, float max, const c
                         ImVec2(lbl_x + lbl_w, lbl_y + lbl_h),
                         lbl_border,
                         tokens::RADIUS_SM);
-            dl->AddText(ImVec2(lbl_x + tokens::SPACE_2, lbl_y + tokens::SPACE_1),
+            dl->AddText(ImVec2(lbl_x + tokens::SPACE_2 * s, lbl_y + tokens::SPACE_1 * s),
                         lbl_fg,
                         val_buf.c_str());
         }
@@ -705,8 +737,10 @@ bool slider_field(const char* label, float& value, float min, float max, const c
         ImGui::SetCursorPos(ImVec2(row_x_end, row_y));
         ImGui::SetNextItemWidth(box_w);
         float typed = value;
-        if (ImGui::InputFloat("##value", &typed, 0.0f, 0.0f, fmt)
-            && ImGui::IsItemDeactivatedAfterEdit() == false)
+        push_input_outline();
+        const bool typing = ImGui::InputFloat("##value", &typed, 0.0f, 0.0f, fmt);
+        pop_input_outline();
+        if (typing && ImGui::IsItemDeactivatedAfterEdit() == false)
         {
             // Applied while typing only when in range; the final value is
             // clamped when the box loses focus (below).
@@ -741,7 +775,7 @@ bool drag_field(const char* label, float& value, float speed, float min, float m
     // Side-by-side label-value layout
     field_label(label);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
 
     ImGuiID wid = ImGui::GetID("##drag");
     float   ht  = widget_hover_t(wid);
@@ -755,8 +789,10 @@ bool drag_field(const char* label, float& value, float speed, float min, float m
     // A typed value (double-click or Ctrl+click) is clamped to [min, max]
     // like a dragged one; ImGui leaves typed values unclamped by default.
     filter_typed_number_input();
+    push_input_outline();
     bool changed =
         ImGui::DragFloat("##drag", &value, speed, min, max, fmt, ImGuiSliderFlags_ClampOnInput);
+    pop_input_outline();
 
     update_widget_hover(wid, ImGui::IsItemHovered());
     draw_focus_ring_if_needed();
@@ -768,9 +804,43 @@ bool drag_field(const char* label, float& value, float speed, float min, float m
     return changed;
 }
 
-// ─── Drag Field 2 ───────────────────────────────────────────────────────────
-
 // ─── Range Field ────────────────────────────────────────────────────────────
+
+// "%g" with as many digits as fit @p width, at most @p digits: a number that
+// is too long for its box lost its exponent at the right edge.
+static const char* number_format_fitting(double value, int digits, float width)
+{
+    static constexpr const char* formats[] =
+        {"%.1g", "%.2g", "%.3g", "%.4g", "%.5g", "%.6g", "%.7g", "%.8g"};
+    int  i = std::clamp(digits - 1, 0, static_cast<int>(std::size(formats)) - 1);
+    char buf[64];
+    for (; i > 0; --i)
+    {
+        std::snprintf(buf, sizeof(buf), formats[i], value);
+        if (ImGui::CalcTextSize(buf).x <= width)
+            break;
+    }
+    return formats[i];
+}
+
+// The pair being typed in.  Both numbers are kept until the focus leaves the
+// pair: applied one by one, "200" and "300" could not replace 0..100 (200 is
+// above the old maximum), and the plot jumped with every digit.
+struct RangeEdit
+{
+    ImGuiID owner     = 0;
+    double  value[2]  = {0.0, 0.0};
+    bool    edited[2] = {false, false};
+    bool    refused   = false;        // left with a minimum that is not below the maximum
+    double  shown[2]  = {0.0, 0.0};   // the range it was refused for
+    int     frame     = 0;            // last frame the pair was drawn in
+};
+
+static RangeEdit& range_edit()
+{
+    static RangeEdit edit;
+    return edit;
+}
 
 bool range_field(const char* label, double& v0, double& v1, bool* active)
 {
@@ -778,40 +848,107 @@ bool range_field(const char* label, double& v0, double& v1, bool* active)
     ImGui::PushID(label);
     field_label(label);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
     ImGui::PushStyleColor(
         ImGuiCol_FrameBg,
         ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, c.bg_tertiary.a));
 
+    RangeEdit&    edit = range_edit();
+    const ImGuiID id   = ImGui::GetID("##range");
+    // The axis was moved by other means (pan, zoom): the refused numbers are
+    // not about this range.  Nor are numbers left behind when the page closed.
+    if (edit.owner == id
+        && ((edit.refused && (edit.shown[0] != v0 || edit.shown[1] != v1))
+            || edit.frame < ImGui::GetFrameCount() - 1))
+        edit = {};
+    if (edit.owner == id)
+        edit.frame = ImGui::GetFrameCount();
+    const bool refused = edit.owner == id && edit.refused;
+
     const float gap        = ImGui::GetStyle().ItemInnerSpacing.x;
     const float box_w      = std::max(1.0f, (ImGui::GetContentRegionAvail().x - gap) * 0.5f);
+    const float text_w     = box_w - ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float row_x      = ImGui::GetCursorPosX();
     double      v[2]       = {v0, v1};
-    bool        edited[2]  = {false, false};
     bool        any_active = false;
+    push_input_outline();
+    if (refused)
+        ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(c.error, 1.0f));
     for (int i = 0; i < 2; ++i)
     {
         if (i == 1)
             ImGui::SameLine(0.0f, gap);
+        if (edit.owner == id && edit.edited[i])
+            v[i] = edit.value[i];
+        const char* fmt = number_format_fitting(v[i], 6, text_w);
         ImGui::SetNextItemWidth(box_w);
-        edited[i] = ImGui::InputDouble(i == 0 ? "##min" : "##max", &v[i], 0.0, 0.0, "%.6g");
+        // (ImGui also reports the text of a field that vanished while active,
+        // when it is drawn again.)
+        if (ImGui::InputDouble(i == 0 ? "##min" : "##max", &v[i], 0.0, 0.0, fmt)
+            && (ImGui::IsItemActive() || edit.owner == id))
+        {
+            if (edit.owner != id)
+                edit = {};
+            // Esc, or the same digits typed again: the axis keeps its exact limit.
+            const double limit = i == 0 ? v0 : v1;
+            char         same[64];
+            std::snprintf(same, sizeof(same), number_format_fitting(limit, 6, text_w), limit);
+            edit.owner     = id;
+            edit.frame     = ImGui::GetFrameCount();
+            edit.value[i]  = v[i];
+            edit.edited[i] = v[i] != std::strtod(same, nullptr);
+            if (!edit.edited[i])
+                v[i] = limit;
+        }
+        if (std::strcmp(fmt, "%.6g") != 0 && !ImGui::IsItemActive()
+            && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            ImGui::SetTooltip("%.10g", v[i]);
         any_active |= ImGui::IsItemActive();
         draw_focus_ring_if_needed();
     }
+    if (refused)
+        ImGui::PopStyleColor();
+    pop_input_outline();
 
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     ImGui::PopID();
     if (active)
         *active = any_active;
-    // Half-typed numbers pass through invalid ranges ("1" on the way to
-    // "100"): only a proper range is reported.
-    if ((edited[0] || edited[1]) && std::isfinite(v[0]) && std::isfinite(v[1]) && v[0] < v[1])
+    bool changed = false;
+    if (!any_active && edit.owner == id && !refused)
     {
-        v0 = v[0];
-        v1 = v[1];
-        return true;
+        // Enter, or a click or Tab out of the pair.  A reversed axis (minimum
+        // above maximum) keeps its direction.
+        const bool reversed = v0 > v1;
+        if (std::isfinite(v[0]) && std::isfinite(v[1]) && (reversed ? v[0] != v[1] : v[0] < v[1]))
+        {
+            changed = v[0] != v0 || v[1] != v1;
+            v0      = v[0];
+            v1      = v[1];
+            edit    = {};
+        }
+        else
+        {
+            edit.refused  = true;
+            edit.shown[0] = v0;
+            edit.shown[1] = v1;
+        }
     }
-    return false;
+    else if (any_active && refused)
+    {
+        edit.refused = false;   // being corrected
+    }
+    if (refused)
+    {
+        ImGui::SetCursorPosX(row_x);
+        ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(c.error, 1.0f));
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted("The minimum must be below the maximum");
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+    }
+    return changed;
 }
 
 bool drag_field2(const char* label, double& v0, double& v1, float speed, const char* fmt)
@@ -821,7 +958,7 @@ bool drag_field2(const char* label, double& v0, double& v1, float speed, const c
 
     field_label(label);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
 
     ImGuiID wid = ImGui::GetID("##drag2d");
     float   ht  = widget_hover_t(wid);
@@ -841,16 +978,34 @@ bool drag_field2(const char* label, double& v0, double& v1, float speed, const c
                                 : 0.01f;
     }
 
+    // Fewer digits when a number does not fit its half of the row.  Dragging
+    // must not round to them.
+    const float text_w =
+        (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemInnerSpacing.x) * 0.5f
+        - ImGui::GetStyle().FramePadding.x * 2.0f;
+    const char* shown_fmt = fmt;
+    char        buf[64];
+    for (const double value : {v0, v1})
+    {
+        std::snprintf(buf, sizeof(buf), shown_fmt, value);
+        if (ImGui::CalcTextSize(buf).x > text_w)
+            shown_fmt = number_format_fitting(value, 7, text_w);
+    }
+
     filter_typed_number_input();
-    double v[2]    = {v0, v1};
-    bool   changed = ImGui::DragScalarN("##drag2d",
-                                      ImGuiDataType_Double,
-                                      v,
-                                      2,
-                                      eff_speed,
-                                      nullptr,
-                                      nullptr,
-                                      fmt);
+    double v[2] = {v0, v1};
+    push_input_outline();
+    bool changed = ImGui::DragScalarN(
+        "##drag2d",
+        ImGuiDataType_Double,
+        v,
+        2,
+        eff_speed,
+        nullptr,
+        nullptr,
+        shown_fmt,
+        shown_fmt == fmt ? ImGuiSliderFlags_None : ImGuiSliderFlags_NoRoundToFormat);
+    pop_input_outline();
     if (changed)
     {
         v0 = v[0];
@@ -877,9 +1032,10 @@ bool drag_field2(const char* label, double& v0, double& v1, float speed, const c
 static void push_check_style()
 {
     const auto& c = theme();
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                        ImVec2(ImGui::GetStyle().FramePadding.x, tokens::SPACE_1));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
+    ImGui::PushStyleVar(
+        ImGuiStyleVar_FramePadding,
+        ImVec2(ImGui::GetStyle().FramePadding.x, tokens::SPACE_1 * overlay_scale()));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
     ImGui::PushStyleColor(
         ImGuiCol_FrameBg,
@@ -929,7 +1085,7 @@ bool radio_field(const char* label, bool active)
 
 float check_box_size()
 {
-    return ImGui::GetFontSize() + 2.0f * tokens::SPACE_1;
+    return ImGui::GetFontSize() + 2.0f * tokens::SPACE_1 * overlay_scale();
 }
 
 void draw_check_box(ImDrawList* dl, const ImVec2& min, bool checked, bool enabled)
@@ -960,8 +1116,9 @@ bool toggle_field(const char* label, bool& value)
     const auto& c = theme();
     ImGui::PushID(label);
 
-    float height = 18.0f;
-    float width  = 34.0f;
+    const float s      = overlay_scale();
+    float       height = 18.0f * s;
+    float       width  = 34.0f * s;
 
     // Side-by-side label-value layout; a label too long for a narrow row
     // puts the switch on the next line (right-aligned) instead of under it.
@@ -969,7 +1126,7 @@ bool toggle_field(const char* label, bool& value)
     const float avail = ImGui::GetContentRegionAvail().x;
     const float label_w =
         ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().ItemSpacing.x;
-    const RowLayout row = toggle_row_layout(avail, label_w, width + 2.0f);
+    const RowLayout row = toggle_row_layout(avail, label_w, width + 2.0f * s);
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(
         ImGuiCol_Text,
@@ -1020,7 +1177,7 @@ bool toggle_field(const char* label, bool& value)
     float knob_on  = pos.x + width - radius;
     float knob_x   = knob_off + (knob_on - knob_off) * t;
     draw->AddCircleFilled(ImVec2(knob_x, pos.y + radius),
-                          radius - 2.0f,
+                          radius - 2.0f * s,
                           ImGui::ColorConvertFloat4ToU32(ImVec4(1, 1, 1, 1)));
 
     ImGui::PopID();
@@ -1037,8 +1194,8 @@ bool combo_field(const char* label, int& current, const char* const* items, int 
     // Side-by-side label-value layout
     field_label(label);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, tokens::RADIUS_LG);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, tokens::RADIUS_LG * overlay_scale());
 
     ImGuiID wid = ImGui::GetID("##combo");
     float   ht  = widget_hover_t(wid);
@@ -1049,7 +1206,9 @@ bool combo_field(const char* label, int& current, const char* const* items, int 
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
     ImGui::PushItemWidth(-1);
 
+    push_input_outline();
     bool changed = ImGui::Combo("##combo", &current, items, count);
+    pop_input_outline();
 
     update_widget_hover(wid, ImGui::IsItemHovered());
     draw_focus_ring_if_needed();
@@ -1072,8 +1231,8 @@ bool combo_field_with_samples(const char*          label,
 
     field_label(label);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, tokens::RADIUS_LG);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, tokens::RADIUS_LG * overlay_scale());
 
     ImGuiID wid = ImGui::GetID("##combo");
     float   ht  = widget_hover_t(wid);
@@ -1118,7 +1277,9 @@ bool combo_field_with_samples(const char*          label,
     const ImVec2 box_max  = ImVec2(box_min.x + ImGui::CalcItemWidth() - ImGui::GetFrameHeight(),
                                   box_min.y + ImGui::GetFrameHeight());
     const ImVec2 box_text = ImVec2(box_min.x + st.FramePadding.x, box_min.y + st.FramePadding.y);
-    const bool   open     = ImGui::BeginCombo("##combo", "");
+    push_input_outline();
+    const bool open = ImGui::BeginCombo("##combo", "");
+    pop_input_outline();
     if (!open)
     {
         update_widget_hover(wid, ImGui::IsItemHovered());
@@ -1167,7 +1328,7 @@ bool text_field(const char* label, std::string& value, const char* hint)
     // Side-by-side label-value layout
     field_label(label);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
 
     ImGuiID wid = ImGui::GetID("##text");
     float   ht  = widget_hover_t(wid);
@@ -1176,10 +1337,8 @@ bool text_field(const char* label, std::string& value, const char* hint)
     float   hb  = c.bg_tertiary.b + 0.03f * ht;
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(hr, hg, hb, c.bg_tertiary.a));
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
-    // The fill is ~1.1:1 on the panel: an empty field showed as nothing but a
-    // faint rectangle (QA S4-29).  Outline it like a checkbox (3:1).
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-    ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(checkbox_border_color(c)));
+    // An empty field showed as nothing but a faint rectangle (QA S4-29).
+    push_input_outline();
     ImGui::PushItemWidth(-1);
 
     char buf[256];
@@ -1197,8 +1356,9 @@ bool text_field(const char* label, std::string& value, const char* hint)
     draw_focus_ring_if_needed();
 
     ImGui::PopItemWidth();
-    ImGui::PopStyleColor(3);
-    ImGui::PopStyleVar(2);
+    pop_input_outline();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar();
     ImGui::PopID();
     return changed;
 }
@@ -1209,7 +1369,7 @@ bool button_field(const char* label)
 {
     const auto& c = theme();
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
     ImGui::PushStyleColor(ImGuiCol_Button,
                           ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 0.6f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
@@ -1220,13 +1380,43 @@ bool button_field(const char* label)
         ImGuiCol_Text,
         ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, c.text_primary.a));
 
+    push_input_outline();
     bool clicked = ImGui::Button(label, ImVec2(-1, 0));
+    pop_input_outline();
     if (clicked)
         log_ui_action("widget", label, "ok", "button");
 
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar();
     return clicked;
+}
+
+DialogButton dialog_buttons(const char* main_label, bool main_enabled)
+{
+    const auto&  c     = theme();
+    const float  s     = overlay_scale();
+    const float  gap   = tokens::SPACE_2 * s;
+    const float  pad   = 2.0f * ImGui::GetStyle().FramePadding.x;
+    const float  width = std::max({96.0f * s,
+                                   ImGui::CalcTextSize("Cancel").x + pad,
+                                   ImGui::CalcTextSize(main_label, nullptr, true).x + pad});
+    DialogButton hit   = DialogButton::None;
+
+    const float left = ImGui::GetContentRegionAvail().x - 2.0f * width - gap;
+    if (left > 0.0f)
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + left);
+    if (ImGui::Button("Cancel", ImVec2(width, 0.0f)))
+        hit = DialogButton::Cancel;
+    ImGui::SameLine(0.0f, gap);
+    ImGui::PushStyleColor(ImGuiCol_Button, to_imvec4(c.accent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, to_imvec4(c.accent_hover));
+    ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(c.text_inverse));
+    ImGui::BeginDisabled(!main_enabled);
+    if (ImGui::Button(main_label, ImVec2(width, 0.0f)))
+        hit = DialogButton::Main;
+    ImGui::EndDisabled();
+    ImGui::PopStyleColor(3);
+    return hit;
 }
 
 // ─── Icon Button Small ──────────────────────────────────────────────────────
@@ -1248,15 +1438,16 @@ bool icon_button_small(const char* icon, const char* tooltip, bool active)
     }
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
                           ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 0.7f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
+    const float s = overlay_scale();
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                        ImVec2(ui::tokens::SPACE_1, ui::tokens::SPACE_1));
+                        ImVec2(ui::tokens::SPACE_1 * s, ui::tokens::SPACE_1 * s));
 
     ImFont* f = icon_font(tokens::ICON_SM);
     if (f)
         ImGui::PushFont(f);
 
-    bool clicked = ImGui::Button(icon, ImVec2(24, 24));
+    bool clicked = ImGui::Button(icon, ImVec2(24.0f * s, 24.0f * s));
     if (clicked)
         log_ui_action("widget", tooltip ? tooltip : icon, "ok", "icon_button_small");
 
@@ -1268,8 +1459,8 @@ bool icon_button_small(const char* icon, const char* tooltip, bool active)
     if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
     {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                            ImVec2(ui::tokens::SPACE_3, ui::tokens::SPACE_2));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, tokens::RADIUS_MD);
+                            ImVec2(ui::tokens::SPACE_3 * s, ui::tokens::SPACE_2 * s));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, tokens::RADIUS_MD * s);
         ImGui::PushStyleColor(ImGuiCol_PopupBg,
                               ImVec4(c.bg_elevated.r, c.bg_elevated.g, c.bg_elevated.b, 1.0f));
         ImGui::PushStyleColor(
@@ -1291,7 +1482,8 @@ bool icon_button(const char* cmdId, ui::Icon icon, const char* tooltip, bool act
 
     ImGui::PushID(cmdId);
 
-    constexpr float hitbox = tokens::ICON_BUTTON_HITBOX;   // 32px
+    const float s      = overlay_scale();
+    const float hitbox = tokens::ICON_BUTTON_HITBOX * s;   // 32px
 
     // Style: accent pill when active, transparent otherwise
     if (active)
@@ -1308,7 +1500,7 @@ bool icon_button(const char* cmdId, ui::Icon icon, const char* tooltip, bool act
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
                           ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 0.7f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(c.accent.r, c.accent.g, c.accent.b, 0.25f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
 
@@ -1334,17 +1526,18 @@ bool icon_button(const char* cmdId, ui::Icon icon, const char* tooltip, bool act
         ImVec2 rmin = ImGui::GetItemRectMin();
         ImVec2 rmax = ImGui::GetItemRectMax();
         float  cx   = (rmin.x + rmax.x) * 0.5f;
-        float  by   = rmax.y + 1.0f;
+        float  by   = rmax.y + 1.0f * s;
         ImU32  dot_col =
             ImGui::ColorConvertFloat4ToU32(ImVec4(c.accent.r, c.accent.g, c.accent.b, 0.9f));
-        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(cx, by + 2.0f), 2.0f, dot_col);
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(cx, by + 2.0f * s), 2.0f * s, dot_col);
     }
 
     // Tooltip
     if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
     {
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(tokens::SPACE_3, tokens::SPACE_2));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, tokens::RADIUS_MD);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                            ImVec2(tokens::SPACE_3 * s, tokens::SPACE_2 * s));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, tokens::RADIUS_MD * s);
         ImGui::PushStyleColor(ImGuiCol_PopupBg,
                               ImVec4(c.bg_elevated.r, c.bg_elevated.g, c.bg_elevated.b, 1.0f));
         ImGui::PushStyleColor(
@@ -1395,9 +1588,10 @@ bool begin_card(const char* id, float rounding, float padding)
                           ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 0.45f));
     ImGui::PushStyleColor(ImGuiCol_Border,
                           ImVec4(c.border_subtle.r, c.border_subtle.g, c.border_subtle.b, 0.55f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, rounding);
+    const float s = overlay_scale();
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, rounding * s);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, tokens::BORDER_WIDTH_NORMAL);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(padding, padding));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(padding * s, padding * s));
 
     bool visible =
         ImGui::BeginChild(id,
@@ -1421,10 +1615,11 @@ bool chip(const char* label, bool active)
     const auto& c = theme();
     ImGui::PushID(label);
 
-    ImVec2 text_sz = ImGui::CalcTextSize(label);
-    float  w       = text_sz.x + tokens::CHIP_PADDING_H * 2.0f;
-    float  h       = tokens::CHIP_HEIGHT;
-    ImVec2 pos     = ImGui::GetCursorScreenPos();
+    ImVec2      text_sz = ImGui::CalcTextSize(label);
+    const float s       = overlay_scale();
+    float       w       = text_sz.x + tokens::CHIP_PADDING_H * 2.0f * s;
+    float       h       = tokens::CHIP_HEIGHT * s;
+    ImVec2      pos     = ImGui::GetCursorScreenPos();
 
     bool clicked = ImGui::InvisibleButton("##chip", ImVec2(w, h));
     if (clicked)
@@ -1454,7 +1649,7 @@ bool chip(const char* label, bool active)
                 h * 0.5f,
                 0,
                 1.0f);
-    dl->AddText(ImVec2(pos.x + tokens::CHIP_PADDING_H, pos.y + (h - text_sz.y) * 0.5f),
+    dl->AddText(ImVec2(pos.x + tokens::CHIP_PADDING_H * s, pos.y + (h - text_sz.y) * 0.5f),
                 ImGui::ColorConvertFloat4ToU32(ImVec4(text.r, text.g, text.b, text.a)),
                 label);
 
@@ -1609,14 +1804,13 @@ bool toolbar_button(ui::Icon icon, const char* tooltip, bool active)
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
                           ImVec4(c.bg_elevated.r, c.bg_elevated.g, c.bg_elevated.b, 0.85f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(c.accent.r, c.accent.g, c.accent.b, 0.28f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
 
     if (ImFont* f = icon_font(tokens::ICON_SM))
         ImGui::PushFont(f);
-    const bool clicked =
-        ImGui::Button(icon_str(icon),
-                      ImVec2(tokens::TOOLBAR_BUTTON_SIZE, tokens::TOOLBAR_BUTTON_SIZE));
+    const float size    = tokens::TOOLBAR_BUTTON_SIZE * overlay_scale();
+    const bool  clicked = ImGui::Button(icon_str(icon), ImVec2(size, size));
     if (ImFont* f = icon_font(tokens::ICON_SM); f)
         ImGui::PopFont();
 
@@ -1635,29 +1829,31 @@ bool toolbar_button(ui::Icon icon, const char* tooltip, bool active)
 void stat_card(const char* label, const char* value, const char* unit, const char* trend)
 {
     const auto&  c   = theme();
-    const float  w   = std::max(tokens::STAT_CARD_MIN_WIDTH, ImGui::GetContentRegionAvail().x);
+    const float  s   = overlay_scale();
+    const float  h   = tokens::STAT_CARD_HEIGHT * s;
+    const float  w   = std::max(tokens::STAT_CARD_MIN_WIDTH * s, ImGui::GetContentRegionAvail().x);
     const ImVec2 pos = ImGui::GetCursorScreenPos();
     ImDrawList*  dl  = ImGui::GetWindowDrawList();
     dl->AddRectFilled(pos,
-                      ImVec2(pos.x + w, pos.y + tokens::STAT_CARD_HEIGHT),
+                      ImVec2(pos.x + w, pos.y + h),
                       ImGui::ColorConvertFloat4ToU32(
                           ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 0.58f)),
                       tokens::RADIUS_MD);
     dl->AddRect(pos,
-                ImVec2(pos.x + w, pos.y + tokens::STAT_CARD_HEIGHT),
+                ImVec2(pos.x + w, pos.y + h),
                 ImGui::ColorConvertFloat4ToU32(
                     ImVec4(c.border_subtle.r, c.border_subtle.g, c.border_subtle.b, 0.45f)),
                 tokens::RADIUS_MD);
 
     ImGui::BeginGroup();
-    ImGui::SetCursorScreenPos(ImVec2(pos.x + tokens::SPACE_3, pos.y + tokens::SPACE_2));
+    ImGui::SetCursorScreenPos(ImVec2(pos.x + tokens::SPACE_3 * s, pos.y + tokens::SPACE_2 * s));
     ImGui::PushStyleColor(
         ImGuiCol_Text,
         ImVec4(c.text_tertiary.r, c.text_tertiary.g, c.text_tertiary.b, c.text_tertiary.a));
     ImGui::TextUnformatted(label ? label : "");
     ImGui::PopStyleColor();
 
-    ImGui::SetCursorScreenPos(ImVec2(pos.x + tokens::SPACE_3, pos.y + 29.0f));
+    ImGui::SetCursorScreenPos(ImVec2(pos.x + tokens::SPACE_3 * s, pos.y + 29.0f * s));
     ImGui::PushStyleColor(ImGuiCol_Text,
                           ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, 1.0f));
     ImGui::TextUnformatted(value ? value : "-");
@@ -1673,15 +1869,15 @@ void stat_card(const char* label, const char* value, const char* unit, const cha
     }
     if (trend && trend[0] != '\0')
     {
-        ImGui::SetCursorScreenPos(ImVec2(pos.x + w - ImGui::CalcTextSize(trend).x - tokens::SPACE_3,
-                                         pos.y + tokens::SPACE_2));
+        ImGui::SetCursorScreenPos(
+            ImVec2(pos.x + w - ImGui::CalcTextSize(trend).x - tokens::SPACE_3 * s,
+                   pos.y + tokens::SPACE_2 * s));
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(c.accent.r, c.accent.g, c.accent.b, 0.9f));
         ImGui::TextUnformatted(trend);
         ImGui::PopStyleColor();
     }
     ImGui::EndGroup();
-    ImGui::SetCursorScreenPos(
-        ImVec2(pos.x, pos.y + tokens::STAT_CARD_HEIGHT + tokens::STAT_CARD_GAP));
+    ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + h + tokens::STAT_CARD_GAP * s));
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
 }
 
@@ -1690,8 +1886,9 @@ bool search_box(char* buf, size_t buf_size, const char* placeholder, bool* chang
     const auto& c             = theme();
     bool        local_changed = false;
     ImGui::PushID(placeholder ? placeholder : "search_box");
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(28.0f, 5.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
+    const float s = overlay_scale();
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(28.0f * s, 5.0f * s));
     ImGui::PushStyleColor(ImGuiCol_FrameBg,
                           ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 0.72f));
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,
@@ -1706,7 +1903,7 @@ bool search_box(char* buf, size_t buf_size, const char* placeholder, bool* chang
     ImGui::PopStyleVar(2);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddText(ImVec2(min.x + tokens::SPACE_2,
+    dl->AddText(ImVec2(min.x + tokens::SPACE_2 * s,
                        min.y + (max.y - min.y - ImGui::GetTextLineHeight()) * 0.5f),
                 ImGui::ColorConvertFloat4ToU32(
                     ImVec4(c.text_tertiary.r, c.text_tertiary.g, c.text_tertiary.b, 0.85f)),
@@ -1715,8 +1912,9 @@ bool search_box(char* buf, size_t buf_size, const char* placeholder, bool* chang
     if (buf && buf[0] != '\0')
     {
         // Not an item of its own: the text field under it keeps the mouse while it is edited.
-        const float  btn = tokens::SEARCH_CLEAR_BTN_SIZE;
-        const ImVec2 btn_min(max.x - btn - tokens::SPACE_1, min.y + (max.y - min.y - btn) * 0.5f);
+        const float  btn = tokens::SEARCH_CLEAR_BTN_SIZE * s;
+        const ImVec2 btn_min(max.x - btn - tokens::SPACE_1 * s,
+                             min.y + (max.y - min.y - btn) * 0.5f);
         const ImVec2 btn_max(btn_min.x + btn, btn_min.y + btn);
         const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)
                              && ImGui::IsMouseHoveringRect(btn_min, btn_max);
@@ -1755,28 +1953,29 @@ void status_pill(const char* label, const Color& color, bool dot)
     const auto&  c      = theme();
     const Color  accent = (color.r > 0.0f || color.g > 0.0f || color.b > 0.0f) ? color : c.accent;
     const ImVec2 text   = ImGui::CalcTextSize(label ? label : "");
-    const float  dot_w  = dot ? 8.0f + tokens::SPACE_1 : 0.0f;
-    const float  w      = text.x + dot_w + tokens::STATUS_BAR_PILL_PAD_H * 2.0f;
-    const float  h      = tokens::STATUS_BAR_PILL_HEIGHT;
+    const float  s      = overlay_scale();
+    const float  dot_w  = dot ? (8.0f + tokens::SPACE_1) * s : 0.0f;
+    const float  w      = text.x + dot_w + tokens::STATUS_BAR_PILL_PAD_H * 2.0f * s;
+    const float  h      = tokens::STATUS_BAR_PILL_HEIGHT * s;
     const ImVec2 pos    = ImGui::GetCursorScreenPos();
     ImDrawList*  dl     = ImGui::GetWindowDrawList();
     dl->AddRectFilled(pos,
                       ImVec2(pos.x + w, pos.y + h),
                       ImGui::ColorConvertFloat4ToU32(
                           ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 0.62f)),
-                      tokens::STATUS_BAR_PILL_RADIUS);
+                      tokens::STATUS_BAR_PILL_RADIUS * s);
     dl->AddRect(pos,
                 ImVec2(pos.x + w, pos.y + h),
                 ImGui::ColorConvertFloat4ToU32(ImVec4(accent.r, accent.g, accent.b, 0.38f)),
-                tokens::STATUS_BAR_PILL_RADIUS);
-    float x = pos.x + tokens::STATUS_BAR_PILL_PAD_H;
+                tokens::STATUS_BAR_PILL_RADIUS * s);
+    float x = pos.x + tokens::STATUS_BAR_PILL_PAD_H * s;
     if (dot)
     {
         dl->AddCircleFilled(
-            ImVec2(x + 3.0f, pos.y + h * 0.5f),
-            3.0f,
+            ImVec2(x + 3.0f * s, pos.y + h * 0.5f),
+            3.0f * s,
             ImGui::ColorConvertFloat4ToU32(ImVec4(accent.r, accent.g, accent.b, 1.0f)));
-        x += 8.0f + tokens::SPACE_1;
+        x += dot_w;
     }
     dl->AddText(ImVec2(x, pos.y + (h - text.y) * 0.5f),
                 ImGui::ColorConvertFloat4ToU32(
@@ -1810,12 +2009,12 @@ void skeleton_rows(int count, float row_height)
 void begin_group(const char* id)
 {
     ImGui::PushID(id);
-    ImGui::Indent(tokens::SPACE_3);
+    ImGui::Indent(tokens::SPACE_3 * overlay_scale());
 }
 
 void end_group()
 {
-    ImGui::Unindent(tokens::SPACE_3);
+    ImGui::Unindent(tokens::SPACE_3 * overlay_scale());
     ImGui::PopID();
 }
 
@@ -1826,7 +2025,10 @@ void color_swatch(const spectra::Color& color, float size)
     ImVec2      pos  = ImGui::GetCursorScreenPos();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     ImU32       col  = ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, color.a));
-    draw->AddRectFilled(pos, ImVec2(pos.x + size, pos.y + size), col, tokens::RADIUS_SM);
+    draw->AddRectFilled(pos,
+                        ImVec2(pos.x + size, pos.y + size),
+                        col,
+                        tokens::RADIUS_SM * overlay_scale());
     ImGui::Dummy(ImVec2(size, size));
 }
 
@@ -1948,7 +2150,7 @@ void separator_label(const char* label, ImFont* font)
         ImGui::PopFont();
 
     float line_y = std::floor(pos.y + text_size.y * 0.5f);
-    float gap    = tokens::SPACE_2;
+    float gap    = tokens::SPACE_2 * overlay_scale();
     float text_x = (avail - text_size.x) * 0.5f;
 
     ImDrawList* draw     = ImGui::GetWindowDrawList();
@@ -1990,7 +2192,7 @@ bool int_drag_field(const char* label, int& value, int speed, int min, int max, 
     // Side-by-side label-value layout
     field_label(label);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_SM);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_SM * overlay_scale());
 
     ImGuiID wid = ImGui::GetID("##idrag");
     float   ht  = widget_hover_t(wid);
@@ -2004,8 +2206,10 @@ bool int_drag_field(const char* label, int& value, int speed, int min, int max, 
     auto fspeed = static_cast<float>(speed);
     // Typed values are clamped like dragged ones (see drag_field).
     filter_typed_number_input();
+    push_input_outline();
     bool changed =
         ImGui::DragInt("##idrag", &value, fspeed, min, max, fmt, ImGuiSliderFlags_ClampOnInput);
+    pop_input_outline();
 
     update_widget_hover(wid, ImGui::IsItemHovered());
     draw_focus_ring_if_needed();
@@ -2071,8 +2275,9 @@ void draw_focus_ring_if_needed(float pad_right)
     const auto& c      = theme();
     ImVec2      r_min  = ImGui::GetItemRectMin();
     ImVec2      r_max  = ImGui::GetItemRectMax();
-    float       offset = tokens::FOCUS_RING_OFFSET;
-    float       radius = tokens::RADIUS_MD + offset;
+    const float s      = overlay_scale();
+    float       offset = tokens::FOCUS_RING_OFFSET * s;
+    float       radius = tokens::RADIUS_MD * s + offset;
 
     ImU32 ring_col = ImGui::ColorConvertFloat4ToU32(
         ImVec4(c.focus_ring.r, c.focus_ring.g, c.focus_ring.b, c.focus_ring.a));
@@ -2082,7 +2287,7 @@ void draw_focus_ring_if_needed(float pad_right)
                                         ring_col,
                                         radius,
                                         0,
-                                        tokens::FOCUS_RING_WIDTH);
+                                        tokens::FOCUS_RING_WIDTH * s);
 }
 
 }   // namespace spectra::ui::widgets

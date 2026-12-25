@@ -35,6 +35,7 @@
     #include "io/logs/log_reader_registry.hpp"
     #include "render/backend.hpp"
     #include "render/renderer.hpp"
+    #include "ui/app/commands/command_groups.hpp"
     #include "ui/data/axis_link_state.hpp"
     #include "ui/app/session_runtime.hpp"
     #include "ui/app/window_runtime.hpp"
@@ -3135,6 +3136,33 @@ TEST_F(FileModelFixture, ACommandThatCannotWorkSaysWhy)
     EXPECT_FALSE(ui.layout_session.is_visible());
     EXPECT_EQ(ui.cmd_registry.find("view.toggle_grid")->unavailable_reason(), "No figure is open");
 
+    // So does every other one, except those that work without a figure.
+    const auto works = [](const std::string& id)
+    {
+        for (const char* group :
+             {"app.", "file.", "help.", "palette.", "panel.", "theme.", "tool.", "view.cvd."})
+            if (id.starts_with(group))
+                return true;
+        for (const char* other : {"data.spectrum_options",
+                                  "data.statistics",
+                                  "figure.new",
+                                  "plot.function",
+                                  "series.deselect",
+                                  "view.ui_scale_decrease",
+                                  "view.ui_scale_increase",
+                                  "view.ui_scale_reset"})
+            if (id == other)
+                return true;
+        return false;
+    };
+    std::vector<std::string> ids;
+    for (const Command* c : ui.cmd_registry.all_commands())
+        if (!works(c->id))
+            ids.push_back(c->id);
+    for (const std::string& id : ids)
+        EXPECT_NE(reason(id.c_str()), "") << id;
+    EXPECT_EQ(ui.undo_mgr.undo_count(), 0u);
+
     const FigureId id = registry_.register_figure(figure_with_line());
     ui.fig_mgr->add_figure(id, FigureState{});
     ui.fig_mgr->process_pending();
@@ -3168,6 +3196,37 @@ TEST_F(FileModelFixture, ACommandThatCannotWorkSaysWhy)
     active_figure_->subplot3d(1, 1, 1);
     EXPECT_EQ(reason("tool.box_zoom"), "This tool works on 2D plots only");
     EXPECT_EQ(reason("tool.pan"), "");
+}
+
+// Undo after undo is one message, and a message goes when what it says is over.
+TEST_F(FileModelFixture, ToastsOfAStateGoWithIt)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id, true);
+    active_figure_    = registry_.get(id);
+    for (int i = 0; i < 3; ++i)
+        ui.cmd_registry.execute("view.toggle_grid");
+    ui.toasts.clear();
+    for (int i = 0; i < 3; ++i)
+        ui.cmd_registry.execute("edit.undo");
+    ui.cmd_registry.execute("edit.redo");
+    ASSERT_EQ(ui.toasts.size(), 1u);
+    EXPECT_TRUE(ui.toasts.toasts().back().title.starts_with("Redid: "));
+
+    ui.toasts.clear();
+    ui.cmd_registry.execute("view.fullscreen");
+    EXPECT_EQ(ui.toasts.size(), 1u);
+    ui.cmd_registry.execute("view.fullscreen");
+    EXPECT_TRUE(ui.toasts.empty());
+
+    ui.toasts.clear();
+    ui.document.absorb_external_changes();
+    close_figure_reopenable(*ui.fig_mgr, ui.toasts, id);
+    ui.fig_mgr->process_pending();
+    ASSERT_EQ(ui.toasts.size(), 1u);
+    ui.cmd_registry.execute("figure.reopen_closed");
+    EXPECT_EQ(ui.fig_mgr->count(), 1u);
+    EXPECT_TRUE(ui.toasts.empty());
 }
 
 TEST_F(FileModelFixture, CloseLastFigureLeavesStartPageNotQuit)

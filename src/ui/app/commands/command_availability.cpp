@@ -2,6 +2,7 @@
 
 #include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/style.hpp>
 
 #include <initializer_list>
 #include <string>
@@ -42,6 +43,8 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
             registry.set_unavailable(id, check);
     };
 
+    const auto needs_figure = [figure]()
+    { return figure() ? Reason() : Reason("No figure is open"); };
     set({"view.reset",
          "view.autofit",
          "view.home",
@@ -87,9 +90,37 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
          "series.cycle_selection_back",
          "data.copy_to_clipboard",
          "data.export_html_table",
+         "figure.add_subplot_below",
+         "figure.add_subplot_right",
+         "figure.next_tab",
+         "figure.prev_tab",
+         "figure.tab_1",
+         "figure.tab_2",
+         "figure.tab_3",
+         "figure.tab_4",
+         "figure.tab_5",
+         "figure.tab_6",
+         "figure.tab_7",
+         "figure.tab_8",
+         "figure.tab_9",
+         "plot.as_bar",
+         "plot.as_histogram",
+         "plot.as_line",
+         "plot.as_scatter",
+         "view.clear_data_tips",
+         "view.compare_toggle_nearest",
+         "view.compare_toggle_sort",
+         "view.pan_down",
+         "view.pan_left",
+         "view.pan_right",
+         "view.pan_up",
+         "view.toggle_compare_at_x",
+         "view.toggle_crosshair",
          "accessibility.copy_summary",
          "accessibility.sonify_series"},
-        [figure]() { return figure() ? Reason() : Reason("No figure is open"); });
+        needs_figure);
+    for (const std::string& name : style::available())
+        registry.set_unavailable("style." + name, needs_figure);
 
     set({"file.data_bindings"},
         [ui]()

@@ -10,6 +10,7 @@
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
     #include "ui/overlay/live_status.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/shell/floating_panel.hpp"
     #include "ui/theme/theme_imgui.hpp"
 #endif
@@ -265,7 +266,8 @@ bool TopicsPanel::draw(Figure* figure)
     bool committed_subscribe = false;
 
     ImGui::SetNextWindowPos(shell::floating_panel_pos(1), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(360.0f, 320.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(360.0f * overlay_scale(), 320.0f * overlay_scale()),
+                             ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Topics", &visible_))
     {
         ImGui::End();
@@ -299,14 +301,19 @@ bool TopicsPanel::draw(Figure* figure)
     size_t matched_count = 0;
     if (snapshot.empty())
     {
-        ImGui::TextDisabled("(no topics published)");
+        // As in the Data sidebar.
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("No topics published yet. Start a UDP bridge, a plugin source or a "
+                           "Python publisher.");
+        ImGui::PopStyleColor();
     }
     else if (ImGui::BeginTable(
                  "##topics_tbl",
                  4,
                  ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY))
     {
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 14.0f);
+        const float s = overlay_scale();
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 14.0f * s);
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Hz",
                                 ImGuiTableColumnFlags_WidthFixed,

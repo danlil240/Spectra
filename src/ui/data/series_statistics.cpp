@@ -315,20 +315,45 @@ const SampleColumn* x_column(const std::vector<SampleColumn>& columns)
 // of a band.  Nothing for boxes and violins.
 std::vector<float> preview_of(const Series& s, const std::vector<SampleColumn>& columns)
 {
-    constexpr size_t MAX_VALUES = 200;
+    constexpr size_t SLICES = 100;
     if (columns.empty() || dynamic_cast<const ViolinSeries*>(&s))
         return {};
     const SampleColumn& last  = columns.back();
     const SampleColumn* other = dynamic_cast<const BandSeries*>(&s) ? &columns[1] : nullptr;
     const size_t        n     = last.samples.size();
-    const size_t        shown = std::min(n, MAX_VALUES);
-    std::vector<float>  values;
-    values.reserve(shown);
-    for (size_t i = 0; i < shown; ++i)
+    const auto          value = [&](size_t i)
     {
-        const size_t at = i * n / shown;
-        const double v  = last.samples[at];
-        values.push_back(static_cast<float>(other ? (other->samples[at] + v) / 2.0 : v));
+        const double v = last.samples[i];
+        return static_cast<float>(other ? (other->samples[i] + v) / 2.0 : v);
+    };
+    std::vector<float> values;
+    values.reserve(std::min(n, SLICES * 2));
+    if (n <= SLICES * 2)
+    {
+        for (size_t i = 0; i < n; ++i)
+            values.push_back(value(i));
+        return values;
+    }
+    // The smallest and the largest of each slice in their order: a single spike shows.
+    for (size_t slice = 0; slice < SLICES; ++slice)
+    {
+        const size_t end = (slice + 1) * n / SLICES;
+        size_t       lo  = end;
+        size_t       hi  = end;
+        for (size_t i = slice * n / SLICES; i < end; ++i)
+        {
+            const float v = value(i);
+            if (!std::isfinite(v))
+                continue;
+            if (lo == end || v < value(lo))
+                lo = i;
+            if (hi == end || v > value(hi))
+                hi = i;
+        }
+        if (lo == end)
+            continue;
+        values.push_back(value(std::min(lo, hi)));
+        values.push_back(value(std::max(lo, hi)));
     }
     return values;
 }

@@ -26,6 +26,8 @@ struct CommandDescriptor
     std::string           category;   // e.g. "View"
     uint16_t              icon = 0;   // ui::Icon enum value, 0 = none
     std::function<void()> action;     // Command callback
+    // Set when the command switches something on and off: whether it is on.
+    std::function<bool()> checked{};
 };
 
 // Batch-register a list of descriptors into the given CommandRegistry and

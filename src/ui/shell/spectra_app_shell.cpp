@@ -239,8 +239,10 @@ void SpectraNavRail::draw()
         | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground;
 
     const float rail_w = bounds.w;
+    const float ui_s   = layout_manager_->ui_scale();
+    const float pad_y  = ui::tokens::SPACE_3 * ui_s;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, ui::tokens::SPACE_3));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, pad_y));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(0, 0));
@@ -326,18 +328,24 @@ void SpectraNavRail::draw()
                                        LayoutManager::NAV_RAIL_CELL_HEIGHT_MIN
                                            / LayoutManager::NAV_RAIL_CELL_HEIGHT);
         const float pinned_h = static_cast<float>(pinned_count) * btn_h;
-        const float pin_y    = bounds.y + bounds.h - ui::tokens::SPACE_3 - pinned_h;
-        const float room_h   = pin_y - bounds.y - ui::tokens::SPACE_3;
+        const float pin_y    = bounds.y + bounds.h - pad_y - pinned_h;
+        const float room_h   = pin_y - bounds.y - pad_y;
         const float needed_h = static_cast<float>(button_count - pinned_count) * btn_h
                                + static_cast<float>(sep_count) * 2.0f * ui::tokens::SPACE_2 * scale;
+        const bool scrolls = needed_h > room_h + 1.0f;
         // On a rail so short that hardly anything fits above them they scroll too.
-        const bool fixed_pins =
-            pinned_count > 0 && needed_h > room_h + 1.0f && room_h >= 2.0f * btn_h;
-        spectra::Rect room = bounds;   // the part that scrolls
-        if (fixed_pins)
-            room.h = pin_y - bounds.y;
+        const bool fixed_pins = pinned_count > 0 && scrolls && room_h >= 2.0f * btn_h;
+        // The scroll arrows have rows of their own: the upper one in the padding of the
+        // rail, the lower one above the pinned buttons or in the padding.
+        const float   arrow_h = fixed_pins ? ui::tokens::SPACE_4 * ui_s : 0.0f;
+        spectra::Rect room    = bounds;   // the part that scrolls
+        if (scrolls)
+        {
+            room.y += pad_y - ui::tokens::SPACE_1 * scale;
+            room.h = (fixed_pins ? pin_y - arrow_h : bounds.y + bounds.h - pad_y) - room.y;
+        }
         const float room_bottom = room.y + room.h;
-        if (fixed_pins)
+        if (scrolls)
             ImGui::PushClipRect(ImVec2(room.x, room.y), ImVec2(room.x + room.w, room_bottom), true);
         ImVec2 content_end(0.0f, 0.0f);
 
@@ -350,20 +358,23 @@ void SpectraNavRail::draw()
                 return;
             const auto& c     = ui::theme();
             const float inset = ui::tokens::SPACE_1 * scale;
+            // Half way between the rail's frame and the highlight of a button.
+            const float inset_x =
+                0.5f * (LayoutManager::NAV_RAIL_FRAME_INSET * ui_s + ui::tokens::SPACE_2 * scale);
             dl->ChannelsSetCurrent(0);
-            const ImVec2 t0(bounds.x + inset, tray_top - inset);
-            const ImVec2 t1(bounds.x + rail_w - inset - 1.0f, tray_bottom + inset);
+            const ImVec2 t0(bounds.x + inset_x, tray_top - inset);
+            const ImVec2 t1(bounds.x + rail_w - inset_x, tray_bottom + inset);
             dl->AddRectFilled(t0,
                               t1,
                               ImGui::ColorConvertFloat4ToU32(
                                   ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 0.75f)),
-                              ui::tokens::RADIUS_MD);
+                              ui::tokens::RADIUS_MD * ui_s);
             dl->AddRect(
                 t0,
                 t1,
                 ImGui::ColorConvertFloat4ToU32(
                     ImVec4(c.border_default.r, c.border_default.g, c.border_default.b, 0.45f)),
-                ui::tokens::RADIUS_MD);
+                ui::tokens::RADIUS_MD * ui_s);
             dl->ChannelsSetCurrent(1);
             tray_top = tray_bottom = -1.0f;
         };
@@ -384,7 +395,7 @@ void SpectraNavRail::draw()
                 {
                     // Room below the others, so that the last one scrolls into view.
                     flush_tray();
-                    ImGui::Dummy(ImVec2(0.0f, pinned_h));
+                    ImGui::Dummy(ImVec2(0.0f, arrow_h + pinned_h));
                     content_end = ImGui::GetCurrentWindow()->DC.CursorMaxPos;
                     ImGui::PopClipRect();
                 }
@@ -446,8 +457,25 @@ void SpectraNavRail::draw()
         // Where the fixed buttons are must not count for the length of the scrolled part.
         if (fixed_pins)
             ImGui::GetCurrentWindow()->DC.CursorMaxPos = content_end;
+        else if (scrolls)
+            ImGui::PopClipRect();
         dl->ChannelsMerge();
-        draw_overflow_cues(room, scale);
+        if (scrolls)
+        {
+            const float frame = LayoutManager::NAV_RAIL_FRAME_INSET * ui_s;
+            const float below = fixed_pins ? pin_y : bounds.y + bounds.h - frame;
+            const float step  = std::max(room.h - btn_h, btn_h);
+            scroll_arrow("##rail_up",
+                         {bounds.x + frame,
+                          bounds.y + frame,
+                          bounds.w - 2.0f * frame,
+                          room.y - bounds.y - frame},
+                         -step);
+            scroll_arrow(
+                "##rail_down",
+                {bounds.x + frame, room_bottom, bounds.w - 2.0f * frame, below - room_bottom},
+                step);
+        }
     }
     ImGui::End();
     ImGui::PopStyleColor();
@@ -456,62 +484,41 @@ void SpectraNavRail::draw()
     draw_markers_popover();
 }
 
-void SpectraNavRail::draw_overflow_cues(const spectra::Rect& bounds, float scale)
+void SpectraNavRail::scroll_arrow(const char* id, const spectra::Rect& row, float step)
 {
     // QA S3-34: on a window too short for every item, even at the smallest
-    // cells, the rail scrolls with the wheel.  A fading band with a chevron at
-    // the edge of the scrolled part where items are hidden says so.
-    const float scroll_y   = ImGui::GetScrollY();
-    const float scroll_max = ImGui::GetScrollMaxY();
-    if (scroll_max < 1.0f)
+    // cells, the rail scrolls with the wheel.  An arrow says where more is; a
+    // click on it scrolls there.
+    const float scroll_y = ImGui::GetScrollY();
+    if (step < 0.0f ? scroll_y <= 0.5f : scroll_y >= ImGui::GetScrollMaxY() - 0.5f)
         return;
 
-    const auto& c      = ui::theme();
-    const float band_h = std::max(ui::tokens::SPACE_6 * scale, ui::tokens::SPACE_5);
-    const float half_w = std::max(ui::tokens::SPACE_1 * 1.5f * scale, ui::tokens::SPACE_1 + 1.0f);
-    ImDrawList* dl     = ImGui::GetWindowDrawList();
-    const ImU32 solid  = ImGui::ColorConvertFloat4ToU32(
-        ImVec4(c.bg_secondary.r, c.bg_secondary.g, c.bg_secondary.b, 0.96f));
-    const ImU32 clear = ImGui::ColorConvertFloat4ToU32(
-        ImVec4(c.bg_secondary.r, c.bg_secondary.g, c.bg_secondary.b, 0.0f));
-    const ImU32 arrow = ImGui::ColorConvertFloat4ToU32(
-        ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, 0.85f));
-
-    dl->PushClipRect(ImVec2(bounds.x, bounds.y),
-                     ImVec2(bounds.x + bounds.w, bounds.y + bounds.h),
-                     false);
-    auto cue = [&](bool top)
+    const ImRect  bb(ImVec2(row.x, row.y), ImVec2(row.x + row.w, row.y + row.h));
+    const ImGuiID item = ImGui::GetID(id);
+    ImGui::PushClipRect(bb.Min, bb.Max, false);
+    bool hovered = false;
+    if (ImGui::ItemAdd(bb, item))
     {
-        const float  y0 = top ? bounds.y : bounds.y + bounds.h - band_h;
-        const ImVec2 p0(bounds.x, y0);
-        const ImVec2 p1(bounds.x + bounds.w, y0 + band_h);
-        const ImU32  edge  = solid;
-        const ImU32  inner = clear;
-        dl->AddRectFilledMultiColor(p0,
-                                    p1,
-                                    top ? edge : inner,
-                                    top ? edge : inner,
-                                    top ? inner : edge,
-                                    top ? inner : edge);
-        const float cx = bounds.x + bounds.w * 0.5f;
-        const float cy = top ? y0 + band_h * 0.35f : y0 + band_h * 0.65f;
-        const float dy = half_w * 0.6f;
-        if (top)
-            dl->AddTriangleFilled(ImVec2(cx - half_w, cy + dy),
-                                  ImVec2(cx + half_w, cy + dy),
-                                  ImVec2(cx, cy - dy),
-                                  arrow);
-        else
-            dl->AddTriangleFilled(ImVec2(cx - half_w, cy - dy),
-                                  ImVec2(cx, cy + dy),
-                                  ImVec2(cx + half_w, cy - dy),
-                                  arrow);
-    };
-    if (scroll_y > 0.5f)
-        cue(true);
-    if (scroll_y < scroll_max - 0.5f)
-        cue(false);
-    dl->PopClipRect();
+        if (ImGui::ButtonBehavior(bb, item, &hovered, nullptr))
+            ImGui::SetScrollY(std::clamp(scroll_y + step, 0.0f, ImGui::GetScrollMaxY()));
+
+        const auto& c     = ui::theme();
+        const auto& color = hovered ? c.accent : c.text_primary;
+        const float dy = std::min(row.h * 0.25f, ui::tokens::SPACE_1 * layout_manager_->ui_scale());
+        const float half_w = dy * 1.6f;
+        const float dir    = step < 0.0f ? 1.0f : -1.0f;
+        const ImVec2 mid   = bb.GetCenter();
+        ImVec2       base0(mid.x - half_w, mid.y + dir * dy);
+        ImVec2       base1(mid.x + half_w, mid.y + dir * dy);
+        if (step > 0.0f)
+            std::swap(base0, base1);
+        ImGui::GetWindowDrawList()->AddTriangleFilled(
+            base0,
+            base1,
+            ImVec2(mid.x, mid.y - dir * dy),
+            ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, 0.85f)));
+    }
+    ImGui::PopClipRect();
 }
 
 void SpectraNavRail::draw_markers_popover()
@@ -1215,9 +1222,12 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     add_menu_skeleton(bar, {"Axes", "Transforms"});
     const RegistrySource registry = [imgui]() { return imgui->command_registry_; };
 
-    // Menu item that runs a registry command and shows that command's shortcut.
+    // Menu item that runs a registry command and shows that command's shortcut,
+    // a check mark while what it switches is on, and why it is greyed out.
     auto command = [imgui](const char* label, const char* command_id)
     {
+        auto find = [imgui, id = std::string(command_id)]() -> const Command*
+        { return imgui->command_registry_ ? imgui->command_registry_->find(id) : nullptr; };
         MenuAction action;
         action.label      = label;
         action.command_id = command_id;
@@ -1226,6 +1236,18 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
             if (imgui->command_registry_)
                 imgui->command_registry_->execute(id);
         };
+        action.tooltip = [find]()
+        {
+            const Command* cmd = find();
+            return cmd ? cmd->unavailable_reason() : std::string();
+        };
+        action.enabled = [tooltip = action.tooltip]() { return tooltip().empty(); };
+        if (const Command* cmd = find(); cmd && cmd->checked)
+            action.checked = [find]()
+            {
+                const Command* now = find();
+                return now && now->checked && now->checked();
+            };
         return action;
     };
 
@@ -1333,10 +1355,10 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     view.add(command("Zoom Out", "view.zoom_out"));
     view.add(command("Previous View", "view.back"));
     view.add(command("Next View", "view.forward"));
-    view.add(command("Toggle Grid", "view.toggle_grid"));
-    view.add(command("Toggle Legend", "view.toggle_legend"));
+    view.add(command("Grid", "view.toggle_grid"));
+    view.add(command("Legend", "view.toggle_legend"));
     if (window_command("view.fullscreen"))
-        view.add(command("Toggle Fullscreen Canvas", "view.fullscreen"));
+        view.add(command("Fullscreen Canvas", "view.fullscreen"));
     if (window_command("view.ui_scale_increase"))
     {
         MenuAction scale;
@@ -1361,7 +1383,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         view3d.submenu.push_back({.separator = true});
         view3d.submenu.push_back(
             command("Toggle Perspective / Orthographic", "view.3d_toggle_projection"));
-        view3d.submenu.push_back(command("Toggle Equal Aspect", "view.3d_equal_aspect"));
+        view3d.submenu.push_back(command("Equal Aspect", "view.3d_equal_aspect"));
         view.add(std::move(view3d));
     }
     // Crosshair readouts: the compare-at-X tooltip and how it reads the series.
@@ -1580,6 +1602,11 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         MenuAction appearance = command("Appearance...", "panel.open_appearance");
         appearance.icon       = static_cast<uint16_t>(Icon::Palette);
         tools.add(std::move(appearance));
+    }
+    {
+        MenuAction settings = command("Settings...", "panel.open_settings");
+        settings.icon       = static_cast<uint16_t>(Icon::Settings);
+        tools.add(std::move(settings));
     }
     tools.add(command("Command Palette", "app.command_palette"));
 

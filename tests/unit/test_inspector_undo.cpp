@@ -90,7 +90,7 @@ TEST(InspectorUndo, ColourUndoRestoresThePaletteSlot)
     line.set_color(Color{1.0f, 0.0f, 0.0f, 1.0f});
     EXPECT_FALSE(line.has_auto_color());
     EXPECT_EQ(push_series_style_undo(&undo, fig, line, before, capture_series_style(line)),
-              "Line colour");
+              "Line color");
     undo.undo();
     EXPECT_TRUE(line.has_auto_color());
     EXPECT_EQ(line.auto_color_index(), slot);

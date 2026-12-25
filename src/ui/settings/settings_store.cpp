@@ -677,6 +677,18 @@ void apply_plot_defaults(spectra::Figure& fig, const PlotDefaults& raw)
     fig.legend().position = static_cast<spectra::LegendPosition>(p.legend_position);
 }
 
+namespace
+{
+// Glass belongs to the theme it was set for: any other theme gets its own defaults.
+void apply_glass_of_theme(ui::ThemeManager& tm, const SettingsData& d)
+{
+    if (d.glass && d.glass_theme == tm.current_theme_name())
+        tm.set_glass_settings(*d.glass, true);
+    else
+        tm.reset_glass_defaults();
+}
+}   // namespace
+
 void apply_startup_appearance(ui::ThemeManager&   tm,
                               const SettingsData* user,
                               const std::string&  theme,
@@ -695,13 +707,7 @@ void apply_startup_appearance(ui::ThemeManager&   tm,
     if (!user)
         return;
     tm.set_ui_scale(user->ui_scale);
-    // Glass belongs to the theme it was set for: another startup theme (an
-    // explicit override, or a theme made default later) gets its own defaults,
-    // exactly as picking that theme in Settings does.
-    if (user->glass && user->glass_theme == tm.current_theme_name())
-        tm.set_glass_settings(*user->glass, true);
-    else
-        tm.reset_glass_defaults();
+    apply_glass_of_theme(tm, *user);
 }
 
 AppearanceState appearance_state(const ui::ThemeManager& tm, const SettingsData& d)
@@ -717,6 +723,7 @@ bool select_theme(ui::ThemeManager& tm, SettingsStore& store, const std::string&
     tm.set_theme(theme);
     if (tm.current_theme_name() != theme)
         return false;
+    apply_glass_of_theme(tm, store.data());
     store.data_mut().default_theme    = theme;
     store.data_mut().last_dark_theme  = tm.last_dark_theme();
     store.data_mut().last_light_theme = tm.last_light_theme();
@@ -753,6 +760,8 @@ bool remember_glass(const ui::ThemeManager& tm, SettingsStore& store)
         glass       = tm.glass();
         glass_theme = tm.current_theme_name();
     }
+    else if (d.glass_theme != tm.current_theme_name())
+        return false;   // nothing to keep, and what is kept is another theme's
     if (d.glass == glass && d.glass_theme == glass_theme)
         return false;
     d.glass       = glass;

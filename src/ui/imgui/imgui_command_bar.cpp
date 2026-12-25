@@ -945,6 +945,10 @@ void ImGuiIntegration::draw_command_bar()
             const float glow          = theme_mgr_ ? theme_mgr_->effective_glow_intensity() : 0.0f;
 
             const float home_btn = 28.0f * ui_s;
+            // As high as the menu buttons next to it (see draw_menubar_menu()).
+            ImGui::PushFont(font_menubar_);
+            const float home_h = ImGui::GetFontSize() + 2.0f * (ui::tokens::SPACE_2 + 1.0f) * ui_s;
+            ImGui::PopFont();
             ImGui::PushFont(font_icon_);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD * ui_s);
@@ -952,7 +956,7 @@ void ImGuiIntegration::draw_command_bar()
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
 
-            if (ImGui::Button("##home_btn", ImVec2(home_btn, home_btn)))
+            if (ImGui::Button("##home_btn", ImVec2(home_btn, home_h)))
             {
                 SPECTRA_LOG_DEBUG("ui_button", "Home button clicked - setting reset_view flag");
                 reset_view_ = true;
@@ -1045,21 +1049,32 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
     std::vector<MenuItem> axes_items;
 
     // Commands that act on the current plot (the last one clicked).
-    auto run = [this](const char* id)
+    auto command = [this, &axes_items](const char* label, const char* id)
     {
-        return [this, id]()
-        {
-            if (command_registry_)
-                command_registry_->execute(id);
-        };
+        const Command* cmd = command_registry_->find(id);
+        if (!cmd)
+            return;
+        const std::string reason = cmd->unavailable_reason();
+        MenuItem          item(label, nullptr);
+        if (reason.empty())
+            item.callback = [this, id]()
+            {
+                if (command_registry_)
+                    command_registry_->execute(id);
+            };
+        else
+            item.tooltip = [reason]() { return reason; };
+        if (cmd->checked)
+            item.checked = [on = cmd->checked()]() { return on; };
+        axes_items.push_back(std::move(item));
     };
     if (command_registry_ && command_registry_->find("axes.toggle_x_datetime"))
     {
-        axes_items.emplace_back("X Axis as Date/Time", run("axes.toggle_x_datetime"));
-        axes_items.emplace_back("Toggle Log Scale (X Axis)", run("axes.toggle_x_log"));
-        axes_items.emplace_back("Toggle Log Scale (Y Axis)", run("axes.toggle_y_log"));
-        axes_items.emplace_back("Add Subplot Below", run("figure.add_subplot_below"));
-        axes_items.emplace_back("Add Subplot Right", run("figure.add_subplot_right"));
+        command("X Axis as Date/Time", "axes.toggle_x_datetime");
+        command("Log Scale (X Axis)", "axes.toggle_x_log");
+        command("Log Scale (Y Axis)", "axes.toggle_y_log");
+        command("Add Subplot Below", "figure.add_subplot_below");
+        command("Add Subplot Right", "figure.add_subplot_right");
         axes_items.emplace_back("", nullptr);
     }
 
@@ -1312,6 +1327,8 @@ void ImGuiIntegration::set_settings_store(ui::settings::SettingsStore* store)
     // Saved Custom Formula presets are back in the Transforms menu (S5-33).
     for (const auto& p : settings_store_->data().formula_presets)
         ui::register_formula_preset(p.name, p.formula, p.to_x);
+    inspector_.set_new_figure_style(
+        [store](Figure& fig) { ui::settings::apply_plot_defaults(fig, store->data().plot); });
 }
 
 void ImGuiIntegration::save_plugin_scan_dirs()
@@ -1474,7 +1491,8 @@ void ImGuiIntegration::draw_plugins_panel()
         return;
 
     ImGui::SetNextWindowPos(ui::shell::floating_panel_pos(2), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(760.0f, 520.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(760.0f * ui::overlay_scale(), 520.0f * ui::overlay_scale()),
+                             ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Plugins", &show_plugins_panel_))
     {
         ImGui::End();
@@ -1546,61 +1564,6 @@ void ImGuiIntegration::draw_plugins_panel()
     same_line_if_fits("Rescan Default");
     if (ImGui::Button("Rescan Default"))
         scan("Default scan", {PluginManager::default_plugin_dir()});
-
-    // Where "Rescan Default" looks (S5-30): plugins are found only there and
-    // in the folders added below, at start too.
-    ImGui::TextWrapped("Default folder: %s", PluginManager::default_plugin_dir().c_str());
-
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Custom scan directories:");
-    // A side panel is narrow: the folder keeps a readable width, its buttons go
-    // under it.
-    const float room = ImGui::GetContentRegionAvail().x;
-    ImGui::SetNextItemWidth(room > 420.0f ? room - 200.0f : room);
-    ImGui::InputText("##plugin_scan_dir", plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_));
-    same_line_if_fits("Browse...");
-    const bool add_dir = std::exchange(plugin_scan_dir_chosen_, false);
-    if (ImGui::Button("Browse...") && native_dialogs_enabled())
-        ask_open_folder_async("Plugin folder to scan",
-                              PluginManager::default_plugin_dir(),
-                              [this](const std::string& path)
-                              {
-                                  std::snprintf(plugin_scan_dir_buf_,
-                                                sizeof(plugin_scan_dir_buf_),
-                                                "%s",
-                                                path.c_str());
-                                  plugin_scan_dir_chosen_ = true;
-                              });
-    same_line_if_fits("Add Dir");
-    if (ImGui::Button("Add Dir") || add_dir)
-    {
-        std::string dir = plugin_scan_dir_buf_;
-        if (!dir.empty())
-        {
-            if (std::find(plugin_scan_dirs_.begin(), plugin_scan_dirs_.end(), dir)
-                == plugin_scan_dirs_.end())
-            {
-                plugin_scan_dirs_.push_back(dir);
-                save_plugin_scan_dirs();
-            }
-            plugin_scan_dir_buf_[0] = '\0';
-        }
-    }
-
-    for (size_t i = 0; i < plugin_scan_dirs_.size(); ++i)
-    {
-        ImGui::PushID(static_cast<int>(i));
-        ImGui::TextWrapped("%s", plugin_scan_dirs_[i].c_str());
-        same_line_if_fits("Remove");
-        if (ImGui::SmallButton("Remove"))
-        {
-            plugin_scan_dirs_.erase(plugin_scan_dirs_.begin() + static_cast<long>(i));
-            save_plugin_scan_dirs();
-            ImGui::PopID();
-            break;
-        }
-        ImGui::PopID();
-    }
 
     if (!plugin_panel_status_.empty())
     {
@@ -1688,9 +1651,9 @@ void ImGuiIntegration::draw_plugins_panel()
 
     if (plugins.empty())
     {
-        ImGui::TextUnformatted("No plugins loaded.");
-        ImGui::End();
-        return;
+        ImGui::SeparatorText("Your plugins");
+        ImGui::TextWrapped("None yet. Press Load Plugin..., or put a plugin into the default "
+                           "folder and press Rescan Default.");
     }
 
     std::string unload_name;
@@ -1750,6 +1713,66 @@ void ImGuiIntegration::draw_plugins_panel()
             plugin_panel_status_ = "Failed to unload: " + unload_name;
     }
 
+    ImGui::Spacing();
+    if (ImGui::CollapsingHeader("Plugin folders"))
+    {
+        // Where "Rescan Default" looks (S5-30): plugins are found only there and
+        // in the folders added below, at start too.
+        ImGui::TextWrapped("Default folder: %s", PluginManager::default_plugin_dir().c_str());
+
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Custom scan directories:");
+        // A side panel is narrow: the folder keeps a readable width, its buttons go
+        // under it.
+        const float room = ImGui::GetContentRegionAvail().x;
+        ImGui::SetNextItemWidth(
+            room > 420.0f * ui::overlay_scale() ? room - 200.0f * ui::overlay_scale() : room);
+        ImGui::InputText("##plugin_scan_dir", plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_));
+        same_line_if_fits("Browse...");
+        const bool add_dir = std::exchange(plugin_scan_dir_chosen_, false);
+        if (ImGui::Button("Browse...") && native_dialogs_enabled())
+            ask_open_folder_async("Plugin folder to scan",
+                                  PluginManager::default_plugin_dir(),
+                                  [this](const std::string& path)
+                                  {
+                                      std::snprintf(plugin_scan_dir_buf_,
+                                                    sizeof(plugin_scan_dir_buf_),
+                                                    "%s",
+                                                    path.c_str());
+                                      plugin_scan_dir_chosen_ = true;
+                                  });
+        same_line_if_fits("Add Dir");
+        if (ImGui::Button("Add Dir") || add_dir)
+        {
+            std::string dir = plugin_scan_dir_buf_;
+            if (!dir.empty())
+            {
+                if (std::find(plugin_scan_dirs_.begin(), plugin_scan_dirs_.end(), dir)
+                    == plugin_scan_dirs_.end())
+                {
+                    plugin_scan_dirs_.push_back(dir);
+                    save_plugin_scan_dirs();
+                }
+                plugin_scan_dir_buf_[0] = '\0';
+            }
+        }
+
+        for (size_t i = 0; i < plugin_scan_dirs_.size(); ++i)
+        {
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TextWrapped("%s", plugin_scan_dirs_[i].c_str());
+            same_line_if_fits("Remove");
+            if (ImGui::SmallButton("Remove"))
+            {
+                plugin_scan_dirs_.erase(plugin_scan_dirs_.begin() + static_cast<long>(i));
+                save_plugin_scan_dirs();
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+    }
+
     ImGui::End();
 }
 
@@ -1802,13 +1825,13 @@ void ImGuiIntegration::draw_chrome_backdrops()
         }
         else
         {
-            const float inset = ui::tokens::PANEL_GAP + 2.0f;
+            const float inset = LayoutManager::NAV_RAIL_FRAME_INSET * ui::overlay_scale();
             if (nr.w > inset * 2.0f + 8.0f && nr.h > inset * 2.0f + 8.0f)
             {
                 draw_zone(
                     Rect{nr.x + inset, nr.y + inset, nr.w - inset * 2.0f, nr.h - inset * 2.0f},
                     ui::GlassSurface::Toolbar,
-                    ui::tokens::RADIUS_LG);
+                    ui::tokens::RADIUS_LG * ui::overlay_scale());
             }
             else
             {

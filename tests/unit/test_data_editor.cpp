@@ -734,9 +734,11 @@ TEST_F(DataEditorEdit, AnEmptyCellIsAGap)
     EXPECT_EQ(undo.undo_count(), 1u);
 
     // The field is on the next row now, but Ctrl+Z is still for the value.
-    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    // On macOS that is Cmd+Z: ImGui swaps the two keys there.
+    const ImGuiKey ctrl = ImGui::GetIO().ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+    ImGui::GetIO().AddKeyEvent(ctrl, true);
     key(ImGuiKey_Z);
-    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    ImGui::GetIO().AddKeyEvent(ctrl, false);
     frame(2);
     EXPECT_EQ(undone, 1);
     EXPECT_EQ(line.y_data()[1], 2.0f);

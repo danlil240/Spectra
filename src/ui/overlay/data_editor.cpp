@@ -319,9 +319,9 @@ std::string DataEditor::store_text(const Grid& grid, int row, int col)
         char* end = nullptr;
         value     = std::strtod(text.c_str(), &end);
         if (*end != '\0' || text.find_first_not_of("0123456789.+-eE") != std::string::npos)
-            return std::format("\"{}\" is not a number", edit_buf_);
+            return std::format("\"{}\" is not a number", typed());
         if (!std::isfinite(value))
-            return std::format("{} is too large", edit_buf_);
+            return std::format("{} is too large", typed());
     }
     return grid.store(row, col, value);
 }
@@ -926,7 +926,7 @@ void DataEditor::draw_data_table_2d(Series&         series,
         const double stored =
             column.has_doubles() ? exact : static_cast<double>(static_cast<float>(exact));
         if (std::isinf(stored))
-            return std::format("{} is too large", edit_buf_);
+            return std::format("{} is too large", typed());
         const size_t idx = static_cast<size_t>(row);
         if (same_value(stored, column[idx]))
             return {};
@@ -1064,7 +1064,7 @@ void DataEditor::draw_data_table_3d(Series&         series,
     const auto store = [&](int row, int col, double value) -> std::string
     {
         if (column(col).doubles().empty() && std::isinf(static_cast<float>(value)))
-            return std::format("{} is too large", edit_buf_);
+            return std::format("{} is too large", typed());
         const size_t idx = static_cast<size_t>(row);
         if (same_value(value, column(col)[idx]))
             return {};

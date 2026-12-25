@@ -130,6 +130,9 @@ class DataEditor
     int  edit_row_          = -1;
     int  edit_col_          = -1;
     char edit_buf_[64]      = {};
+    // What was typed, for std::format(): of the array itself libc++ writes every
+    // byte, also those behind the end of the text.
+    const char* typed() const { return edit_buf_; }
 
     LivePtr<const Series> edit_series_ = nullptr;
     std::string           edit_text_;      // what the field was opened with

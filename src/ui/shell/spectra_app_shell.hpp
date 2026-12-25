@@ -134,6 +134,10 @@ class SpectraAppShell : public AppShell
     // Gives a panel that ImGui does not know yet its place at the side of its slot.
     // False while it has none: draw it from the next frame on.
     bool prepare_dock(const Panel& panel);
+    // Closes the side panels that were opened first when a new one leaves the
+    // canvas no room.
+    void make_room_for_new_panels();
+    int  columns_beside_canvas() const;
     void draw_panel(Panel& panel);
 
     spectra::ImGuiIntegration*      imgui_          = nullptr;
@@ -150,6 +154,7 @@ class SpectraAppShell : public AppShell
     CanvasRoom   canvas_room_;
     // Panels with a dock_share() that were put in their place.
     std::unordered_set<std::string> placed_panels_;
+    std::vector<std::string>        side_panels_;   // ids of the open ones, oldest first
 };
 
 /// Nav rail with core tool-mode buttons + registry panel toggles (Vision icon+label style).

@@ -309,23 +309,39 @@ void PanelDocking::after_dock_space()
                 1.5f * scale);
 }
 
+const ImGuiDockNode* PanelDocking::part_of(const ImGuiWindow& window) const
+{
+    ImGuiDockNode*       central = canvas_node(dockspace_id_);
+    const ImGuiDockNode* node    = window.DockNode;
+    while (node && node->ParentNode && central
+           && !ImGui::DockNodeIsInHierarchyOf(central, node->ParentNode))
+        node = node->ParentNode;
+    return central && node && node->ParentNode ? node : nullptr;
+}
+
+static DockSlot slot_of(const ImGuiDockNode& part)
+{
+    if (part.ParentNode->SplitAxis == ImGuiAxis_Y)
+        return DockSlot::Bottom;
+    return part.ParentNode->ChildNodes[0] == &part ? DockSlot::Left : DockSlot::Right;
+}
+
+std::optional<DockSlot> PanelDocking::side_of(const std::string& title) const
+{
+    const ImGuiDockNode* part =
+        is_docked(title) ? part_of(*ImGui::FindWindowByName(title.c_str())) : nullptr;
+    return part ? std::optional(slot_of(*part)) : std::nullopt;
+}
+
 void PanelDocking::remember_press(const ImGuiWindow& window)
 {
-    const ImGuiDockNode* central = canvas_node(dockspace_id_);
-    const ImGuiDockNode* node    = window.DockNode;
-    // Up to the part that lies beside the canvas.
-    while (
-        node->ParentNode && central
-        && !ImGui::DockNodeIsInHierarchyOf(const_cast<ImGuiDockNode*>(central), node->ParentNode))
-        node = node->ParentNode;
-    if (!node->ParentNode || !central)
+    const ImGuiDockNode* part = part_of(window);
+    if (!part)
         return;
-    const bool below = node->ParentNode->SplitAxis == ImGuiAxis_Y;
-    pressed_.slot    = below                                     ? DockSlot::Bottom
-                       : node->ParentNode->ChildNodes[0] == node ? DockSlot::Left
-                                                                 : DockSlot::Right;
-    pressed_.share   = below ? node->SizeRef.y / std::max(workspace_.h, 1.0f)
-                             : node->SizeRef.x / std::max(workspace_.w, 1.0f);
+    pressed_.slot  = slot_of(*part);
+    pressed_.share = pressed_.slot == DockSlot::Bottom
+                         ? part->SizeRef.y / std::max(workspace_.h, 1.0f)
+                         : part->SizeRef.x / std::max(workspace_.w, 1.0f);
     pressed_.titles.clear();
     for (const ImGuiWindow* w : window.DockNode->Windows)
         pressed_.titles.emplace_back(w->Name);

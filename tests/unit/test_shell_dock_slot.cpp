@@ -220,6 +220,53 @@ TEST(ShellDockSlot, APanelComesBackDockedAfterNoneWasShown)
     ImGui::DestroyContext();
     ui::ThemeManager::set_current(nullptr);
 }
+
+// At 1024x768 Data, Inspector and Topics together left the plot less than 100 px.
+TEST(ShellDockSlot, ANewSidePanelTakesTheRoomOfTheOldestOneInASmallWindow)
+{
+    ui::ThemeManager themes;
+    ui::ThemeManager::set_current(&themes);
+    themes.ensure_initialized();
+    for (const float width : {921.0f, 1900.0f})
+    {
+        ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(width, 552.0f);
+        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        unsigned char* pixels = nullptr;
+        int            w = 0, h = 0;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+        ImGuiIntegration imgui;
+        SpectraAppShell  shell(&imgui);
+        shell.panels().add(panel("core.data", DockSlot::Left, false));
+        shell.panels().add(panel("core.inspector", DockSlot::Right, false));
+        shell.panels().add(panel("ext.topics", DockSlot::Left, false));
+        imgui.get_layout_manager().set_inspector_visible(false);
+        const auto open = [&](const char* id)
+        {
+            shell.set_panel_visible(id, true);
+            ImGui::NewFrame();
+            shell.follow_shown_panels();
+            ImGui::Render();
+        };
+        open("core.data");
+        open("core.inspector");
+        // These two make room for each other in LayoutManager.
+        EXPECT_TRUE(shell.panel_visible("core.data"));
+        open("ext.topics");
+        EXPECT_TRUE(shell.panel_visible("ext.topics"));
+        EXPECT_TRUE(shell.panel_visible("core.inspector"));
+        EXPECT_EQ(shell.panel_visible("core.data"), width > 1000.0f);
+        EXPECT_EQ(imgui.get_layout_manager().is_left_panel_visible(), width > 1000.0f);
+        open("core.data");
+        EXPECT_TRUE(shell.panel_visible("core.data"));
+        EXPECT_TRUE(shell.panel_visible("ext.topics"));
+        EXPECT_EQ(shell.panel_visible("core.inspector"), width > 1000.0f);
+        ImGui::DestroyContext();
+    }
+    ui::ThemeManager::set_current(nullptr);
+}
 #else
     #include <gtest/gtest.h>
 TEST(ShellDockSlot, SkippedWithoutImGui)

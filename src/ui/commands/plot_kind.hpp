@@ -72,8 +72,8 @@ std::optional<PlotKind> plot_kind_of(const Series& s);
 int histogram_auto_bins(std::span<const float> values);
 
 // Finite y values of a line, scatter or bar series with its y offset applied,
-// in sample order; a histogram's raw values.  Empty for other types.
-std::vector<float> finite_values(const Series& s);
+// in sample order; a histogram's values.  Empty for other types.
+std::vector<double> finite_values(const Series& s);
 // !finite_values(s).empty(), without copying: stops at the first one.
 bool has_finite_value(const Series& s);
 

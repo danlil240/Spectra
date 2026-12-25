@@ -209,6 +209,29 @@ TEST(PlotKindConvert, HistogramCountsFiniteValuesWithAutoBins)
     EXPECT_FLOAT_EQ(hist->bin_edges().front(), 100.0f);
 }
 
+// Values close together far from zero (a latitude): floats would round them to a
+// few steps and fill the bins unevenly.
+TEST(PlotKindConvert, HistogramOfValuesFarFromZeroHasEvenBins)
+{
+    Fixture             f;
+    std::vector<double> x(1000);
+    std::vector<double> y(1000);
+    for (size_t i = 0; i < y.size(); ++i)
+    {
+        x[i] = static_cast<double>(i);
+        y[i] = 47.3977419 + 1e-7 * static_cast<double>(i);
+    }
+    const auto snap = snapshot_as(f.ax().line(x, y), PlotKind::Histogram);
+    ASSERT_TRUE(snap.has_value());
+    auto* hist = dynamic_cast<HistogramSeries*>(SeriesClipboard::paste_to(f.ax(), *snap));
+    ASSERT_NE(hist, nullptr);
+    ASSERT_EQ(hist->bin_counts().size(), 11u);
+    for (float count : hist->bin_counts())
+        EXPECT_NEAR(count, 91.0f, 1.0f);
+    EXPECT_NEAR(hist->x_offset() + hist->bin_edges().front(), y.front(), 1e-10);
+    EXPECT_NEAR(hist->x_offset() + hist->bin_edges().back(), y.back(), 1e-10);
+}
+
 TEST(PlotKindConvert, BlockedCases)
 {
     Fixture f;

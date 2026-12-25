@@ -30,6 +30,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "ui/app/session_runtime.hpp"
+#include "ui/docking/dock_arrange.hpp"
 #include "ui/automation/automation_handler.hpp"
 #include "ui/automation/automation_server.hpp"
 #include "ui/imgui/imgui_integration.hpp"
@@ -452,6 +453,83 @@ struct TabStrip
 };
 
 }   // namespace
+
+// The figure that is active after a tab left for another window is one that can
+// be seen: it was a neighbour in the window's list, behind another tab.
+TEST(WindowedSplit, TheFocusStaysInThePaneATabLeaves)
+{
+    TabStrip t;
+    if (!t.open(4))
+        GTEST_SKIP() << "No window UI";
+    auto&      dock  = t.ui->dock_system;
+    auto&      figs  = *t.ui->fig_mgr;
+    auto*      wm    = t.app.window_manager();
+    const auto ids   = figs.figure_ids();
+    const auto panes = [&](std::vector<FigureId> left, std::vector<FigureId> right, FigureId active)
+    {
+        const auto leaf = [](std::vector<FigureId> figures)
+        {
+            auto n     = std::make_shared<dock_arrange::Node>();
+            n->figures = figures;
+            n->active  = figures.back();
+            return n;
+        };
+        auto root    = std::make_shared<dock_arrange::Node>();
+        root->leaf   = false;
+        root->first  = leaf(std::move(left));
+        root->second = leaf(std::move(right));
+        dock_arrange::restore(dock, {root, active}, figs.figure_ids());
+        figs.switch_to(active);
+        step(t.app, 3);
+        ASSERT_EQ(figs.active_index(), active);
+        ASSERT_EQ(dock.get_pane_infos().size(), 2u);
+    };
+    // The tab that takes the place of the torn-out one.
+    panes({ids[0], ids[1]}, {ids[2], ids[3]}, ids[1]);
+    t.app.session()->queue_detach({ids[1], 400, 300, "B", 60, 60});
+    step(t.app, 3);
+    ASSERT_EQ(wm->windows().size(), 2u);
+    EXPECT_EQ(figs.active_index(), ids[0]);
+    EXPECT_EQ(dock.active_figure_index(), ids[0]);
+
+    // The last tab of a pane: the pane that takes its room.
+    panes({ids[0]}, {ids[2], ids[3]}, ids[0]);
+    ASSERT_NE(wm->detach_figure(ids[0], 400, 300, "A", 60, 60), nullptr);
+    step(t.app, 3);
+    EXPECT_EQ(figs.active_index(), ids[3]);
+    EXPECT_EQ(dock.active_figure_index(), ids[3]);
+    EXPECT_FALSE(dock.is_split());
+}
+
+// Figures added to a split window, as the ones of an opened file, were in the
+// window without a tab, except the active one.
+TEST(WindowedSplit, EveryNewFigureGetsATabInTheActivePane)
+{
+    TabStrip t;
+    if (!t.open(2))
+        GTEST_SKIP() << "No window UI";
+    auto&      dock = t.ui->dock_system;
+    auto&      figs = *t.ui->fig_mgr;
+    const auto ids  = figs.figure_ids();
+    dock_arrange::arrange(dock, ids, dock_arrange::Mode::SideBySide, ids[1]);
+    figs.switch_to(ids[1]);
+    step(t.app, 3);
+
+    std::vector<FigureId> added;
+    for (int i = 0; i < 3; ++i)
+    {
+        added.push_back(t.app.figure_registry().register_figure(std::make_unique<Figure>()));
+        figs.add_figure(added.back(), FigureState{});
+    }
+    figs.queue_switch(added[1]);
+    step(t.app, 3);
+    const SplitPane* pane = dock.split_view().pane_for_figure(ids[1]);
+    ASSERT_NE(pane, nullptr);
+    EXPECT_EQ(pane->figure_indices(),
+              (std::vector<FigureId>{ids[1], added[0], added[1], added[2]}));
+    EXPECT_EQ(pane->figure_index(), added[1]);
+    EXPECT_EQ(dock.active_figure_index(), added[1]);
+}
 
 // A click is a press and a release on the x: a press can be taken back.
 TEST(WindowedTabs, TheCloseButtonClosesOnRelease)

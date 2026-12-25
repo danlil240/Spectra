@@ -145,20 +145,11 @@ WindowContext* WindowManager::detach_figure(FigureId           figure_id,
 #ifdef SPECTRA_USE_IMGUI
         if (src_wctx->ui_ctx && src_wctx->ui_ctx->fig_mgr)
         {
-            moved          = begin_figure_move(*src_wctx->ui_ctx, figure_id, moved_figure);
-            auto& src_dock = src_wctx->ui_ctx->dock_system;
-            if (src_dock.is_split())
-            {
-                if (auto* pane = src_dock.split_view().pane_for_figure(figure_id))
-                {
-                    if (pane->figure_count() <= 1)
-                        src_dock.close_split(figure_id);
-                    else
-                        pane->remove_figure(figure_id);
-                }
-            }
+            moved            = begin_figure_move(*src_wctx->ui_ctx, figure_id, moved_figure);
             moved_state      = src_wctx->ui_ctx->fig_mgr->remove_figure(figure_id);
             have_moved_state = true;
+            if (src_wctx->active_figure_id == figure_id)
+                src_wctx->active_figure_id = src_wctx->ui_ctx->fig_mgr->active_index();
         }
 #endif
         auto& af = src_wctx->assigned_figures;
@@ -260,15 +251,10 @@ bool WindowManager::move_figure(FigureId figure_id, uint32_t from_window_id, uin
         MovedFigure moved        = begin_figure_move(*from_wctx->ui_ctx, figure_id, moved_figure);
         FigureState transferred_state = from_wctx->ui_ctx->fig_mgr->remove_figure(figure_id);
 
-        // Remove from source DockSystem split panes if active (preserve sibling tabs!)
-        auto& src_dock = from_wctx->ui_ctx->dock_system;
-        if (src_dock.is_split())
+        if (!src_figs.empty())
         {
-            auto* src_pane = src_dock.split_view().pane_for_figure(figure_id);
-            if (src_pane && src_pane->figure_count() > 1)
-                src_pane->remove_figure(figure_id);
-            else
-                src_dock.split_view().close_pane(figure_id);
+            from_wctx->active_figure_id      = from_wctx->ui_ctx->fig_mgr->active_index();
+            from_wctx->assigned_figure_index = from_wctx->active_figure_id;
         }
 
         // Add to target FigureManager with the transferred state.

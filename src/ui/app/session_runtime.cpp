@@ -922,26 +922,12 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             MovedFigure moved = begin_figure_move(*src_wctx->ui_ctx, pd.figure_id, moved_figure);
             FigureState detached_state = src_fm->remove_figure(pd.figure_id);
 
-            // Remove figure from dock system split panes
-            auto& src_dock_d = src_wctx->ui_ctx->dock_system;
-            if (src_dock_d.is_split())
-            {
-                auto* pane = src_dock_d.split_view().pane_for_figure(pd.figure_id);
-                if (pane)
-                {
-                    if (pane->figure_count() <= 1)
-                        src_dock_d.close_split(pd.figure_id);
-                    else
-                        pane->remove_figure(pd.figure_id);
-                }
-            }
-
             const auto [width, height] = window_mgr->new_window_size(moved_figure, src_wctx);
 
             auto& pf = src_wctx->assigned_figures;
             pf.erase(std::remove(pf.begin(), pf.end(), pd.figure_id), pf.end());
             if (src_wctx->active_figure_id == pd.figure_id)
-                src_wctx->active_figure_id = pf.empty() ? INVALID_FIGURE_ID : pf.front();
+                src_wctx->active_figure_id = src_fm->active_index();
 
             if (pf.empty())
                 window_mgr->retire_window(*src_wctx);
@@ -1036,23 +1022,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             Figure*     moved_figure = registry_.get(pm.figure_id);
             MovedFigure moved = begin_figure_move(*src_wctx->ui_ctx, pm.figure_id, moved_figure);
             FigureState moved_state = src_fm->remove_figure(pm.figure_id);
-            auto&       src_dock    = src_wctx->ui_ctx->dock_system;
-            if (src_dock.is_split())
-            {
-                auto* pane = src_dock.split_view().pane_for_figure(pm.figure_id);
-                if (pane)
-                {
-                    if (pane->figure_count() <= 1)
-                        src_dock.close_split(pm.figure_id);
-                    else
-                        pane->remove_figure(pm.figure_id);
-                }
-            }
 
             auto& spf = src_wctx->assigned_figures;
             spf.erase(std::remove(spf.begin(), spf.end(), pm.figure_id), spf.end());
             if (src_wctx->active_figure_id == pm.figure_id)
-                src_wctx->active_figure_id = spf.empty() ? INVALID_FIGURE_ID : spf.front();
+                src_wctx->active_figure_id = src_fm->active_index();
 
             if (spf.empty())
                 window_mgr->retire_window(*src_wctx);

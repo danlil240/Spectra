@@ -677,6 +677,18 @@ void LogBrowserPanel::draw_file(OpenFile& file, bool filtering)
             ImGui::TextWrapped("%s", w.c_str());
             ImGui::PopStyleColor();
         }
+        const auto&      left_out   = file.reader->left_out();
+        constexpr size_t MOST_LINES = 4;
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::theme().text_secondary));
+        for (size_t i = 0; i < left_out.size() && i < MOST_LINES; ++i)
+            ImGui::TextWrapped("%s %s: %s",
+                               left_out[i].topic.c_str(),
+                               left_out[i].path.c_str(),
+                               left_out[i].reason.c_str());
+        if (left_out.size() > MOST_LINES)
+            ImGui::TextWrapped("%zu more fields are not listed for the same reason",
+                               left_out.size() - MOST_LINES);
+        ImGui::PopStyleColor();
 
         if (file.view)
         {

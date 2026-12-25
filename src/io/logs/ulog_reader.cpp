@@ -308,7 +308,7 @@ bool ULogReader::open_impl(const std::string& file_path)
         std::ifstream ifs(file_path, std::ios::binary | std::ios::ate);
         if (!ifs.is_open())
         {
-            last_error_ = "ULogReader: cannot open file: " + file_path;
+            last_error_ = "cannot open the file";
             return false;
         }
 
@@ -321,7 +321,7 @@ bool ULogReader::open_impl(const std::string& file_path)
                      static_cast<std::streamsize>(file_size));
             if (!ifs.good())
             {
-                last_error_ = "ULogReader: failed to read file: " + file_path;
+                last_error_ = "cannot read the file";
                 return false;
             }
             file_data = buffer.data();
@@ -330,7 +330,7 @@ bool ULogReader::open_impl(const std::string& file_path)
 
     if (file_size < k_header_size || file_data == nullptr)
     {
-        last_error_ = "ULogReader: file too small to be a valid ULog: " + file_path;
+        last_error_ = "the file is too small to be a ULog";
         return false;
     }
 
@@ -568,7 +568,7 @@ bool ULogReader::parse_header(const uint8_t* data, size_t size)
 {
     if (size < k_header_size)
     {
-        last_error_ = "ULogReader: file too small for header";
+        last_error_ = "the file is too small to be a ULog";
         return false;
     }
 
@@ -610,7 +610,7 @@ bool ULogReader::parse_flag_bits(const uint8_t* payload, uint16_t len)
             hex += k_hex[b >> 4];
             hex += k_hex[b & 0x0F];
         }
-        last_error_ = "ULogReader: this log uses ULog features Spectra does not support "
+        last_error_ = "this log uses ULog features Spectra does not support "
                       "(incompatible flag bits "
                       + hex + ")";
         return false;
@@ -875,7 +875,7 @@ bool ULogReader::cancelled()
 {
     if (!cancel_ || !cancel_->load(std::memory_order_relaxed))
         return false;
-    last_error_ = "ULogReader: cancelled";
+    last_error_ = "cancelled";
     return true;
 }
 
@@ -937,7 +937,7 @@ bool ULogReader::parse_definitions(const uint8_t* data, size_t size, size_t& off
             offset                   = skip_damage(data, offset, size);
             if (metadata_.truncated_bytes != truncated)
             {
-                last_error_ = "ULogReader: the log ends inside its definitions section";
+                last_error_ = "the log ends inside its definitions section";
                 return false;
             }
             continue;
@@ -1107,7 +1107,7 @@ bool ULogReader::parse_format_message(const uint8_t* payload, uint16_t len)
     auto colon = content.find(':');
     if (colon == std::string::npos)
     {
-        last_error_ = "ULogReader: FORMAT message missing colon separator";
+        last_error_ = "a message format has no name";
         return false;
     }
 

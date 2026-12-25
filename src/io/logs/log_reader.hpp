@@ -39,6 +39,14 @@ struct LogField
     std::string full_name() const;
 };
 
+// A field that is in the file but not in fields(), and why.
+struct LeftOutField
+{
+    std::string topic;
+    std::string path;
+    std::string reason;
+};
+
 struct LogSeries
 {
     std::vector<double> time;     // seconds; non-decreasing per field
@@ -84,9 +92,13 @@ class LogReader
     // filters; readers with an index can do better.
     virtual bool read_range(size_t field_index, double t0, double t1, LogSeries& out) const;
 
-    // Non-fatal notes from open(), e.g. channels skipped because their message
+    // What open() could not read, e.g. channels skipped because their message
     // encoding is not supported.  Shown in the log browser.
     const std::vector<std::string>& warnings() const { return warnings_; }
+
+    // Fields that are not listed on purpose, e.g. long arrays.  Sorted by
+    // topic, and so are the fields() of a reader that leaves some out.
+    const std::vector<LeftOutField>& left_out() const { return left_out_; }
 
     const std::string& path() const { return path_; }
     const std::string& last_error() const { return error_; }
@@ -101,10 +113,11 @@ class LogReader
         return false;
     }
 
-    std::string              path_;
-    std::vector<std::string> warnings_;
-    mutable std::string      error_;
-    LoadHooks                hooks_;
+    std::string               path_;
+    std::vector<std::string>  warnings_;
+    std::vector<LeftOutField> left_out_;
+    mutable std::string       error_;
+    LoadHooks                 hooks_;
 };
 
 // ─── Field tree (for browsers) ──────────────────────────────────────────────

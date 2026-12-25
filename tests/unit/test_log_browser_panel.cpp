@@ -26,6 +26,7 @@
 #include "io/logs/log_reader_registry.hpp"
 #include "io/logs/mcap_log_reader.hpp"
 #include "io/logs/ulog_log_reader.hpp"
+#include "ui/data_sidebar/builtin_providers.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/theme/theme.hpp"
 #include "ulog_builder.hpp"
@@ -293,6 +294,27 @@ class SlowReader final : public spectra::logs::LogReader
     std::vector<spectra::logs::LogField> fields_;
 };
 
+// A recording of which a part is missing.
+class PartReader final : public spectra::logs::LogReader
+{
+   public:
+    std::string_view format_name() const override { return "Part"; }
+    bool             open(const std::string& path) override
+    {
+        path_     = path;
+        fields_   = {{"/imu", "x", "float", "", 3}, {"/scan", "angle", "float", "", 3}};
+        left_out_ = {{"/image", "data", "an array of 900 values"},
+                     {"/scan", "ranges", "an array of 360 values"}};
+        warnings_ = {"read up to 7 s", "/gps: skipped"};
+        return true;
+    }
+    const std::vector<spectra::logs::LogField>& fields() const override { return fields_; }
+    bool read(size_t, spectra::logs::LogSeries&) const override { return false; }
+
+   private:
+    std::vector<spectra::logs::LogField> fields_;
+};
+
 class LogBrowserLoading : public ::testing::Test
 {
    protected:
@@ -435,6 +457,40 @@ TEST_F(LogBrowserLoading, TheULogReaderStopsWhenCancelled)
     reader.set_load_hooks({nullptr, &cancel});
     EXPECT_FALSE(reader.open(fixture_ulog()));
     EXPECT_NE(reader.last_error().find("cancelled"), std::string::npos);
+}
+
+// The Data panel tells what is missing from a recording: the Log Browser, which
+// says it too, stays closed.
+TEST(LogFileProvider, SaysWhatIsMissing)
+{
+    spectra::logs::LogReaderRegistry reg;
+    reg.register_format({"Part", {"part"}}, [] { return std::make_unique<PartReader>(); });
+    const std::string path = temp_path("some.part");
+    std::ofstream(path) << "part";
+    LogBrowserPanel panel;
+    panel.set_registry(&reg);
+    ASSERT_TRUE(panel.open_file(path)) << panel.status();
+    std::filesystem::remove(path);
+
+    spectra::ui::data_sidebar::LogFileProvider         provider(&panel);
+    std::vector<spectra::ui::data_sidebar::DataSource> sources;
+    provider.list_sources(sources);
+    ASSERT_EQ(sources.size(), 1u);
+    EXPECT_EQ(sources[0].warning, "read up to 7 s\n/gps: skipped");
+
+    // Greyed out, beside the fields of their topic.
+    const auto& fields = sources[0].fields;
+    ASSERT_EQ(fields.size(), 4u);
+    const char* names[] = {"/image data", "/imu x", "/scan angle", "/scan ranges"};
+    for (size_t i = 0; i < 4; ++i)
+    {
+        EXPECT_EQ(fields[i].group + " " + fields[i].name, names[i]);
+        EXPECT_EQ(fields[i].disabled, i == 0 || i == 3) << i;
+    }
+    EXPECT_EQ(fields[3].reason, "an array of 360 values");
+    const auto plotted = provider.plot_field(sources[0].key, fields[3].key, {});
+    EXPECT_FALSE(plotted.ok);
+    EXPECT_EQ(plotted.message, "ranges is an array of 360 values");
 }
 
 #ifdef SPECTRA_HAS_MCAP

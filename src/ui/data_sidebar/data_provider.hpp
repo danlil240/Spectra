@@ -41,6 +41,7 @@ struct DataField
     std::string detail;             // secondary text (sample count, unit, rate, ...)
     uint64_t    key      = 0;       // provider-defined, stable while the source exists
     bool        disabled = false;   // listed but not plottable (e.g. a text column)
+    std::string reason{};           // why it is disabled ("" = it is not numeric)
 
     bool operator==(const DataField&) const = default;
 };

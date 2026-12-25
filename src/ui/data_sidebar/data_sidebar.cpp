@@ -502,7 +502,9 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
 
         if (r.kind == RowKind::Field && hovered && src)
         {
-            const DataField& f = src->fields[r.field];
+            const DataField&  f = src->fields[r.field];
+            const std::string why_not =
+                f.reason.empty() ? "Not numeric: cannot be plotted" : "Not listed: " + f.reason;
             ImGui::SetItemTooltip("%s / %s%s%s%s%s\n%s",
                                   src->name.c_str(),
                                   f.group.c_str(),
@@ -510,7 +512,7 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                                   f.name.c_str(),
                                   f.detail.empty() ? "" : "  ",
                                   f.detail.c_str(),
-                                  disabled  ? "Not numeric: cannot be plotted"
+                                  disabled  ? why_not.c_str()
                                   : plotted ? "Plotted. Double-click or Enter to remove it "
                                               "from the plot"
                                             : "Double-click or Enter to plot, or drag onto a "
@@ -707,6 +709,17 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                         visual_order(right).c_str());
             right_w += ui::tokens::SPACE_3;
         }
+        if (r.kind == RowKind::Source && src && !src->warning.empty())
+        {
+            right_w += ui::tokens::ICON_XS;
+            draw_icon(dl,
+                      Icon::Warning,
+                      ui::tokens::ICON_XS,
+                      ImVec2(p.x + avail - ui::tokens::SPACE_2 - right_w, p.y),
+                      row_h,
+                      ui::to_imu32(th.warning));
+            right_w += ui::tokens::SPACE_2;
+        }
         dl->PopClipRect();
 
         // The end of a long name often holds the difference: cut the middle.
@@ -723,8 +736,10 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
         // Fields have a tooltip of their own.
         if (r.kind != RowKind::Field && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
         {
-            const bool        file = r.kind == RowKind::Source && src;
-            const std::string more = file ? src->tooltip : std::string();
+            const bool  file = r.kind == RowKind::Source && src;
+            std::string more = file ? src->tooltip : std::string();
+            if (file && !src->warning.empty())
+                more += (more.empty() ? "" : "\n") + src->warning;
             if (label.truncated || !more.empty())
                 ImGui::SetTooltip(
                     "%s\n%s",

@@ -8,8 +8,11 @@
 #include <unordered_map>
 
 #ifdef SPECTRA_HAS_MCAP
+    #include <cstdio>
+    #include <cstring>
     #include <deque>
     #include <fstream>
+    #include <limits>
     #include <stdexcept>
 
     #include "core/utf8_path.hpp"
@@ -197,11 +200,12 @@ struct ChannelState
     ros2msg::Schema                         schema;
     std::vector<FieldColumn>                columns;   // first-seen order
     std::unordered_map<std::string, size_t> by_path;
-    size_t                                  next = 0;         // where the next value goes, probably
-    std::vector<double>                     times;            // one per message
-    std::vector<std::string>                skipped_arrays;   // paths of those too long to list
-    size_t                                  decode_failures = 0;
-    std::string                             first_failure;
+    size_t                                  next = 0;   // where the next value goes, probably
+    std::vector<double>                     times;      // one per message
+    // Those too long to list: path and most values.
+    std::vector<std::pair<std::string, size_t>> skipped_arrays;
+    size_t                                      decode_failures = 0;
+    std::string                                 first_failure;
 
     FieldColumn& column(std::string_view path, std::string_view type)
     {
@@ -228,12 +232,15 @@ struct ChannelState
         column(path, type).data.append(static_cast<uint32_t>(times.size() - 1), v);
     }
 
-    void skip_array(std::string_view path)
+    void skip_array(std::string_view path, size_t values)
     {
-        if (skipped_arrays.size() < 64
-            && std::find(skipped_arrays.begin(), skipped_arrays.end(), path)
-                   == skipped_arrays.end())
-            skipped_arrays.emplace_back(path);
+        const auto it = std::find_if(skipped_arrays.begin(),
+                                     skipped_arrays.end(),
+                                     [&](const auto& a) { return a.first == path; });
+        if (it != skipped_arrays.end())
+            it->second = std::max(it->second, values);
+        else if (skipped_arrays.size() < 64)
+            skipped_arrays.emplace_back(path, values);
     }
 };
 
@@ -272,7 +279,7 @@ bool flatten_json(const nlohmann::json& j,
             if (j.size() > max_array)
             {
                 if (j.front().is_number() || j.front().is_structured())
-                    state.skip_array(path);
+                    state.skip_array(path, j.size());
                 break;
             }
             for (size_t i = 0; i < j.size(); ++i)
@@ -331,6 +338,7 @@ bool McapLogReader::open(const std::string& path)
     columns_.clear();
     times_.clear();
     warnings_.clear();
+    left_out_.clear();
     error_.clear();
 
     auto warn = [this](std::string msg)
@@ -348,9 +356,18 @@ bool McapLogReader::open(const std::string& path)
     if (auto st = reader.open(file); !st.ok())
         return fail(st.message);
 
+    // A recording that was cut off or never closed lacks the bytes at its end.
+    std::byte* end   = nullptr;
+    const bool whole = file.read(&end, file.size() - sizeof(mcap::Magic), sizeof(mcap::Magic))
+                           == sizeof(mcap::Magic)
+                       && std::memcmp(end, mcap::Magic, sizeof(mcap::Magic)) == 0;
+
     std::vector<std::string> problems;
     auto                     on_problem = [&](const mcap::Status& st)
     {
+        // The record that goes past the end of such a file is no news.
+        if (!whole && st.message.find("bytes remaining") != std::string::npos)
+            return;
         if (problems.size() < 4 * MAX_WARNINGS)
             problems.push_back(explain_problem(st.message));
     };
@@ -430,6 +447,8 @@ bool McapLogReader::open(const std::string& path)
     const auto      file_size = static_cast<double>(std::filesystem::file_size(path, ec));
     const uint64_t  total     = reader.statistics() ? reader.statistics()->messageCount : 0;
     uint64_t        count     = 0;
+    uint64_t        first_ns  = std::numeric_limits<uint64_t>::max();
+    uint64_t        last_ns   = 0;
 
     std::string path_buf;
     auto        messages = reader.readMessages(on_problem);
@@ -448,6 +467,8 @@ bool McapLogReader::open(const std::string& path)
                           : mv.messageOffset.chunkOffset.value_or(mv.messageOffset.offset);
             hooks_.bytes_read->store(at, std::memory_order_relaxed);
         }
+        first_ns = std::min(first_ns, mv.message.logTime);
+        last_ns  = std::max(last_ns, mv.message.logTime);
         if (!mv.channel)
             continue;
         ChannelState& s = state_for(mv);
@@ -479,8 +500,9 @@ bool McapLogReader::open(const std::string& path)
         }
         else
         {
-            decode_opts.on_skipped_array = [&s](std::string_view p, size_t) { s.skip_array(p); };
-            ok                           = ros2msg::decode_cdr(
+            decode_opts.on_skipped_array = [&s](std::string_view p, size_t n)
+            { s.skip_array(p, n); };
+            ok = ros2msg::decode_cdr(
                 s.schema,
                 std::span<const std::byte>(bytes, size),
                 [&](std::string_view p, double v, const ros2msg::FieldDef& f)
@@ -493,6 +515,16 @@ bool McapLogReader::open(const std::string& path)
     }
     reader.close();
 
+    if (!whole && count == 0)
+        return fail("The file was cut off before its first message");
+    if (!whole)
+    {
+        char at[32];
+        std::snprintf(at, sizeof(at), "%.1f s", static_cast<double>(last_ns - first_ns) * 1e-9);
+        warnings_.insert(warnings_.begin(),
+                         "The recording is incomplete: it was read up to " + std::string(at)
+                             + ". The file was cut off or never closed");
+    }
     for (auto& p : problems)
         warn(p);
 
@@ -504,23 +536,17 @@ bool McapLogReader::open(const std::string& path)
               ordered.end(),
               [](const ChannelState* a, const ChannelState* b) { return a->topic < b->topic; });
 
-    std::vector<std::string> left_out;
     for (ChannelState* s : ordered)
     {
         if (s->decode_failures > 0)
             warn(s->topic + ": " + std::to_string(s->decode_failures)
                  + " message(s) could not be fully decoded (" + s->first_failure + ")");
-        if (!s->skipped_arrays.empty())
-        {
-            std::string names;
-            for (size_t i = 0; i < s->skipped_arrays.size() && i < 4; ++i)
-                names += (i ? ", " : "") + s->skipped_arrays[i];
-            if (s->skipped_arrays.size() > 4)
-                names += ", ...";
-            left_out.push_back(s->topic + ": arrays with more than "
-                               + std::to_string(options_.max_array_elements)
-                               + " values are not listed (" + names + ")");
-        }
+        for (const auto& [array, values] : s->skipped_arrays)
+            left_out_.push_back(
+                {s->topic,
+                 array,
+                 "an array of " + std::to_string(values) + " values; those with more than "
+                     + std::to_string(options_.max_array_elements) + " are not listed"});
         times_.push_back(std::move(s->times));
         for (auto& c : s->columns)
         {
@@ -533,8 +559,6 @@ bool McapLogReader::open(const std::string& path)
             columns_.push_back({times_.size() - 1, std::move(c.data)});
         }
     }
-    for (auto& w : left_out)   // after the faults
-        warn(w);
 
     if (fields_.empty() && !problems.empty())
         return fail(problems.front());

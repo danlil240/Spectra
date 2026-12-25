@@ -2118,9 +2118,8 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
     // One browser: the Log Browser window when it is on screen, else the
     // docked Data sidebar, which lists the file's fields too ("Log Files").
     // Without a sidebar the window is raised.
-    const bool in_sidebar = data_sidebar_ && !log_browser_panel_->is_visible();
-    if (app_shell_)
-        app_shell_->set_panel_visible(in_sidebar ? "core.data" : "core.logs", true);
+    const bool shown      = log_browser_panel_->is_visible();
+    const bool in_sidebar = data_sidebar_ && !shown;
     using OpenState       = ui::logs::LogBrowserPanel::OpenState;
     const OpenState state = log_browser_panel_->open(
         path,
@@ -2132,13 +2131,8 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
                 toasts_->error("Could not open " + std::filesystem::path(path).filename().string(),
                                log_browser_panel_->status());
         });
-    if (in_sidebar)
-    {
-        // open() raises the window; keep it closed.
-        log_browser_panel_->set_visible(false);
-        if (app_shell_)
-            app_shell_->set_panel_visible("core.logs", false);
-    }
+    // open() raises the window; panels only change once the file is read.
+    log_browser_panel_->set_visible(shown);
     if (state == OpenState::Opened)
         finish_log_open(path, in_sidebar);
     return state != OpenState::Failed;
@@ -2146,10 +2140,24 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
 
 void ImGuiIntegration::finish_log_open(const std::string& path, bool in_sidebar)
 {
+    if (app_shell_)
+        app_shell_->set_panel_visible(in_sidebar ? "core.data" : "core.logs", true);
     pending_log_reveal_          = in_sidebar;
     log_reveal_figure_requested_ = false;
     if (settings_store_)
         settings_store_->add_recent_file(path);
+    if (!toasts_ || log_browser_panel_->files().empty())
+        return;
+    const auto&      file      = log_browser_panel_->files().back();
+    const auto&      missing   = file.reader->warnings();
+    constexpr size_t MOST_SAID = 3;
+    std::string      text;
+    for (size_t i = 0; i < missing.size() && i < MOST_SAID; ++i)
+        text += (i ? "\n" : "") + missing[i];
+    if (missing.size() > MOST_SAID)
+        text += "\n" + std::to_string(missing.size() - MOST_SAID) + " more in the Log Browser";
+    if (!text.empty())
+        toasts_->warning("Not all of " + file.name + " could be read", text);
 }
 
 void ImGuiIntegration::open_file_with_dialog()

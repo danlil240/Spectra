@@ -70,16 +70,38 @@ void LogFileProvider::list_sources(std::vector<DataSource>& out)
     {
         if (!file.reader)
             continue;
-        const auto& fields = file.reader->fields();
+        const auto& fields   = file.reader->fields();
+        const auto& left_out = file.reader->left_out();
         DataSource  src;
-        src.name   = file.name;
-        src.key    = file.id;
-        src.detail = std::string(file.reader->format_name());
-        src.fields.reserve(fields.size());
+        src.name    = file.name;
+        src.key     = file.id;
+        src.detail  = std::string(file.reader->format_name());
+        src.tooltip = file.path + "\n" + count_text(fields.size(), "field", "fields");
+        for (const std::string& warning : file.reader->warnings())
+            src.warning += (src.warning.empty() ? "" : "\n") + warning;
+        src.fields.reserve(fields.size() + left_out.size());
+
+        // Fields the reader leaves out follow those of their topic, greyed out.
+        size_t     next         = 0;
+        const auto add_left_out = [&](const std::string* before)
+        {
+            for (; next < left_out.size() && (!before || left_out[next].topic < *before); ++next)
+            {
+                DataField f;
+                f.group    = left_out[next].topic;
+                f.name     = left_out[next].path;
+                f.detail   = "not listed";
+                f.key      = fields.size() + next;
+                f.disabled = true;
+                f.reason   = left_out[next].reason;
+                src.fields.push_back(std::move(f));
+            }
+        };
         for (size_t i = 0; i < fields.size(); ++i)
         {
             const auto& lf = fields[i];
-            DataField   f;
+            add_left_out(&lf.topic);
+            DataField f;
             if (lf.path.empty())
             {
                 f.name = lf.topic;
@@ -95,6 +117,7 @@ void LogFileProvider::list_sources(std::vector<DataSource>& out)
             f.key = i;
             src.fields.push_back(std::move(f));
         }
+        add_left_out(nullptr);
         out.push_back(std::move(src));
     }
 }
@@ -103,6 +126,13 @@ PlotResult LogFileProvider::plot_field(uint64_t source_key, uint64_t field_key, 
 {
     if (!panel_)
         return {false, "Log files are not available"};
+    const auto* file = panel_->find_file(static_cast<uint32_t>(source_key));
+    if (file && file->reader && field_key >= file->reader->fields().size())
+    {
+        const size_t i = static_cast<size_t>(field_key) - file->reader->fields().size();
+        if (const auto& left_out = file->reader->left_out(); i < left_out.size())
+            return {false, left_out[i].path + " is " + left_out[i].reason};
+    }
     LineSeries* s = panel_->plot_field(static_cast<uint32_t>(source_key),
                                        static_cast<size_t>(field_key),
                                        t.axes);

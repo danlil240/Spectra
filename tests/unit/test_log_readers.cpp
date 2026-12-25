@@ -947,13 +947,45 @@ TEST(McapLogReader, NamesTheArraysItLeavesOut)
     options.max_array_elements = 1;
     McapLogReader reader(options);
     ASSERT_TRUE(reader.open(path)) << reader.last_error();
-    std::string all;
-    for (const auto& w : reader.warnings())
-        all += w + "\n";
-    EXPECT_NE(all.find("/telemetry: arrays with more than 1 values are not listed (cells)"),
-              std::string::npos)
-        << all;
-    EXPECT_NE(all.find("fixed"), std::string::npos) << all;
+    std::vector<std::string> names;
+    for (const auto& f : reader.left_out())
+        names.push_back(f.topic + " " + f.path + ": " + f.reason);
+    EXPECT_EQ(std::count(names.begin(),
+                         names.end(),
+                         "/telemetry cells: an array of 2 values; those with more than 1 are not "
+                         "listed"),
+              1);
+    EXPECT_EQ(std::count_if(names.begin(),
+                            names.end(),
+                            [](const std::string& n) { return n.rfind("/pose fixed: ", 0) == 0; }),
+              1);
+    EXPECT_EQ(reader.warnings().size(), 1u) << "only the topic that cannot be read";
+    std::filesystem::remove(path);
+}
+
+// What a power loss leaves: the file ends inside a record.
+TEST(McapLogReader, ACutRecordingSaysHowFarItWasRead)
+{
+    const std::string path =
+        write_mcap_fixture("cut.mcap", false, mcap::Compression::None, true, 2000);
+    const auto size = std::filesystem::file_size(path);
+    std::filesystem::resize_file(path, size * 4 / 5);
+    McapLogReader reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    LogSeries s;
+    ASSERT_TRUE(reader.read(field_index(reader, "/telemetry", "speed"), s));
+    ASSERT_LT(s.time.size(), 2000u);
+    const double read = s.time.back() - s.time.front();
+    ASSERT_GT(read, 100.0);
+    ASSERT_EQ(reader.warnings().size(), 2u);   // and the topic that cannot be read
+    const std::string& cut   = reader.warnings()[0];
+    const std::string  until = "The recording is incomplete: it was read up to ";
+    ASSERT_EQ(cut.rfind(until, 0), 0u) << cut;
+    EXPECT_NEAR(std::stod(cut.substr(until.size())), read, 0.2) << cut;
+
+    std::filesystem::resize_file(path, 200);
+    EXPECT_FALSE(reader.open(path));
+    EXPECT_EQ(reader.last_error(), "The file was cut off before its first message");
     std::filesystem::remove(path);
 }
 

@@ -381,6 +381,44 @@ TEST_F(UiShellFixture, OpeningALogShowsOneBrowser)
     EXPECT_TRUE(lm.is_left_panel_visible());
 }
 
+// A log that cannot be read changes no panel; one that is read in part says so
+// although the Log Browser is closed.
+TEST_F(UiShellFixture, ABadLogIsReportedWithoutOpeningAPanel)
+{
+    auto& ui = build(true);
+    ui.app_shell->ensure_initialized();
+    LayoutManager& lm = ui.imgui_ui->get_layout_manager();
+
+    std::ifstream in(std::string(SPECTRA_SOURCE_DIR) + "/tests/data/ulog/px4_fixture.ulg",
+                     std::ios::binary);
+    std::string   bytes((std::istreambuf_iterator<char>(in)), {});
+    ASSERT_GT(bytes.size(), 1000u);
+    const auto write = [](const char* name, const std::string& text)
+    {
+        const std::string path = (std::filesystem::temp_directory_path() / name).string();
+        std::ofstream(path, std::ios::binary) << text;
+        return path;
+    };
+    const std::string shorter = write("spectra_shell_short.ulg", bytes.substr(0, 10));
+    EXPECT_FALSE(ui.imgui_ui->open_log_file(shorter));
+    EXPECT_FALSE(lm.is_left_panel_visible());
+    EXPECT_FALSE(ui.log_browser_panel.is_visible());
+    EXPECT_EQ(ui.log_browser_panel.status(), "ULog: the file is too small to be a ULog");
+    EXPECT_TRUE(ui.toasts.toasts().empty()) << "the caller reports it";
+
+    bytes.replace(bytes.size() - 300, 60, 60, '\xff');
+    const std::string damaged = write("spectra_shell_damaged.ulg", bytes);
+    ASSERT_TRUE(ui.imgui_ui->open_log_file(damaged));
+    EXPECT_TRUE(lm.is_left_panel_visible());
+    ASSERT_EQ(ui.toasts.toasts().size(), 1u);
+    const auto& toast = ui.toasts.toasts().front();
+    EXPECT_EQ(toast.kind, ui::ToastKind::Warning);
+    EXPECT_EQ(toast.title, "Not all of spectra_shell_damaged.ulg could be read");
+    EXPECT_NE(toast.detail.find("This log is damaged: "), std::string::npos) << toast.detail;
+    std::filesystem::remove(shorter);
+    std::filesystem::remove(damaged);
+}
+
 // QA S1-33 / S1-32: on the start page (no figure) Ctrl+K suggested Fit Axes,
 // Toggle Grid and the like, which do nothing there, and recent files could
 // not be reached from the palette.

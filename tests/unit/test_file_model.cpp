@@ -3134,6 +3134,33 @@ TEST_F(FileModelFixture, ACommandThatCannotWorkSaysWhy)
     EXPECT_EQ(reason("view.toggle_grid"), "No figure is open");
     EXPECT_EQ(ui.cmd_registry.find("view.toggle_grid")->unavailable_reason(), "No figure is open");
 
+    // So does every other one, except those that work without a figure.
+    const auto works = [](const std::string& id)
+    {
+        for (const char* group :
+             {"app.", "file.", "help.", "palette.", "panel.", "theme.", "tool.", "view.cvd."})
+            if (id.starts_with(group))
+                return true;
+        for (const char* other : {"data.spectrum_options",
+                                  "data.statistics",
+                                  "figure.new",
+                                  "plot.function",
+                                  "series.deselect",
+                                  "view.ui_scale_decrease",
+                                  "view.ui_scale_increase",
+                                  "view.ui_scale_reset"})
+            if (id == other)
+                return true;
+        return false;
+    };
+    std::vector<std::string> ids;
+    for (const Command* c : ui.cmd_registry.all_commands())
+        if (!works(c->id))
+            ids.push_back(c->id);
+    for (const std::string& id : ids)
+        EXPECT_NE(reason(id.c_str()), "") << id;
+    EXPECT_EQ(ui.undo_mgr.undo_count(), 0u);
+
     const FigureId id = registry_.register_figure(figure_with_line());
     ui.fig_mgr->add_figure(id, FigureState{});
     ui.fig_mgr->process_pending();

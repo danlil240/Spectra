@@ -27,9 +27,37 @@ uint64_t now_ms()
 }
 
 #ifdef SPECTRA_USE_IMGUI
-const char* kind_label(ipc::TopicKind k)
+// The end of @p name that fits in @p width, after "...": topics of one device
+// start alike, so the end tells them apart.
+std::string fit_name(const std::string& name, float width)
 {
-    return (k == ipc::TopicKind::Scalar3D) ? "3D" : "2D";
+    float excess = ImGui::CalcTextSize(name.c_str()).x - width;
+    if (excess <= 0.0f)
+        return name;
+    excess += ImGui::CalcTextSize("...").x;
+    size_t cut = 0;
+    while (excess > 0.0f && cut < name.size())
+    {
+        size_t next = cut + 1;
+        while (next < name.size() && (static_cast<unsigned char>(name[next]) & 0xC0) == 0x80)
+            ++next;   // the whole UTF-8 character
+        excess -= ImGui::CalcTextSize(name.c_str() + cut, name.c_str() + next).x;
+        cut = next;
+    }
+    return "..." + name.substr(cut);
+}
+
+// Everything the list knows about a topic; the row may show a shortened name.
+void topic_tooltip(const ipc::TopicInfoEntry& t)
+{
+    ImGui::SetTooltip("%s\n%s%s%s, %.1f Hz, %llu samples%s",
+                      t.name.c_str(),
+                      t.kind == ipc::TopicKind::Scalar3D ? "3D" : "2D",
+                      t.unit.empty() ? "" : ", ",
+                      t.unit.c_str(),
+                      t.estimated_hz,
+                      static_cast<unsigned long long>(t.total_samples),
+                      t.publisher_online ? "" : "\nPublisher is offline");
 }
 #endif
 
@@ -47,6 +75,9 @@ TopicsPanel::~TopicsPanel()
 
 void TopicsPanel::set_topics(std::vector<ipc::TopicInfoEntry> topics)
 {
+    std::sort(topics.begin(),
+              topics.end(),
+              [](const auto& a, const auto& b) { return a.name < b.name; });
     std::lock_guard<std::mutex> g(mutex_);
     topics_ = std::move(topics);
 }
@@ -251,14 +282,18 @@ bool TopicsPanel::draw(Figure* figure)
     }
     else if (ImGui::BeginTable(
                  "##topics_tbl",
-                 5,
+                 4,
                  ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY))
     {
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 14.0f);
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 32.0f);
-        ImGui::TableSetupColumn("Hz", ImGuiTableColumnFlags_WidthFixed, 56.0f);
-        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 80.0f);
+        ImGui::TableSetupColumn("Hz",
+                                ImGuiTableColumnFlags_WidthFixed,
+                                ImGui::CalcTextSize("1000.0").x);
+        ImGui::TableSetupColumn(
+            "##plot",
+            ImGuiTableColumnFlags_WidthFixed,
+            ImGui::CalcTextSize("Plot").x + 2.0f * ImGui::GetStyle().FramePadding.x);
         ImGui::TableHeadersRow();
 
         for (const auto& t : snapshot)
@@ -292,7 +327,15 @@ bool TopicsPanel::draw(Figure* figure)
             // Name (drag source + double-click to plot)
             const bool can_sub = t.publisher_online && target_figure_id_ != 0 && subscribe_cb_;
             ImGui::TableSetColumnIndex(1);
-            if (ImGui::Selectable(t.name.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick)
+            const bool  is_3d = t.kind == ipc::TopicKind::Scalar3D;
+            const float tag_w =
+                is_3d ? ImGui::CalcTextSize("3D").x + ImGui::GetStyle().ItemSpacing.x : 0.0f;
+            const float       name_w = std::max(ImGui::GetContentRegionAvail().x - tag_w, 1.0f);
+            const std::string shown  = fit_name(t.name, name_w);
+            if (ImGui::Selectable((shown + "###name").c_str(),
+                                  false,
+                                  ImGuiSelectableFlags_AllowDoubleClick,
+                                  ImVec2(name_w, 0.0f))
                 && ImGui::IsMouseDoubleClicked(0) && can_sub)
             {
                 if (submit_subscribe(t.name, target_figure_id_, 0))
@@ -305,17 +348,22 @@ bool TopicsPanel::draw(Figure* figure)
                 ImGui::TextUnformatted(t.name.c_str());
                 ImGui::EndDragDropSource();
             }
-
-            // Kind
-            ImGui::TableSetColumnIndex(2);
-            ImGui::TextUnformatted(kind_label(t.kind));
+            else if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            {
+                topic_tooltip(t);
+            }
+            if (is_3d)
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("3D");
+            }
 
             // Hz
-            ImGui::TableSetColumnIndex(3);
+            ImGui::TableSetColumnIndex(2);
             ImGui::Text("%.1f", t.estimated_hz);
 
             // Subscribe button (targets active figure, axes 0)
-            ImGui::TableSetColumnIndex(4);
+            ImGui::TableSetColumnIndex(3);
             if (!can_sub)
                 ImGui::BeginDisabled();
             if (ImGui::SmallButton("Plot"))

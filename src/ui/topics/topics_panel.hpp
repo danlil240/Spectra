@@ -99,8 +99,8 @@ class TopicsPanel
     // topic server) unwire itself before the panel's memory is released.
     void set_destroy_callback(DestroyFn cb) { destroy_cb_ = std::move(cb); }
 
-    // Called by the transport layer with the freshest topic list.
-    // Safe to call from any thread.
+    // Called by the transport layer with the freshest topic list; the panel
+    // keeps it sorted by name.  Safe to call from any thread.
     void set_topics(std::vector<ipc::TopicInfoEntry> topics);
 
     // Names of the topics in the latest list.  Safe to call from any thread.

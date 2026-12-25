@@ -470,6 +470,19 @@ TEST_F(InprocTopicServerTest, PanelIsUpdatedAndUnwiredOnDestruction)
     server_.stop();
 }
 
+// The rows had the order of a hash table, and another one after each new topic.
+TEST(TopicsPanel, TopicsAreSortedByName)
+{
+    ui::topics::TopicsPanel          panel;
+    std::vector<ipc::TopicInfoEntry> topics(3);
+    topics[0].name = "motor/speed";
+    topics[1].name = "imu/accel_y";
+    topics[2].name = "imu/accel_x";
+    panel.set_topics(topics);
+    EXPECT_EQ(panel.topic_names(),
+              (std::vector<std::string>{"imu/accel_x", "imu/accel_y", "motor/speed"}));
+}
+
 TEST_F(InprocTopicServerTest, StopUnwiresLivePanel)
 {
     server_.stop();

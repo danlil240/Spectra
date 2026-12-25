@@ -230,8 +230,9 @@ Toggle with **Ctrl+Shift+T** or *View → Topics*. The panel lists every topic
 the daemon currently knows about, showing:
 
 - Status dot (publisher online / offline)
-- Topic name (drag source)
-- Kind (`2D` / `3D`)
+- Topic name (drag source), sorted; a long one keeps its end (`…/accel_x`), and
+  3D topics have a `3D` tag. The tooltip has the full name, unit, rate and
+  number of samples
 - Estimated rate (Hz, EWMA over inter-arrival times)
 - **Plot** button — subscribes to the currently active figure, axes 0
 

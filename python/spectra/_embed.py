@@ -739,6 +739,23 @@ def _to_cvalues(data, ctype) -> Tuple[object, int]:
     return ctypes.cast(arr, ctypes.POINTER(ctype)), n
 
 
+def _png_bytes(data: bytes, width: int, height: int) -> bytes:
+    """RGBA pixels as a PNG file."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return (struct.pack(">I", len(body)) + kind + body
+                + struct.pack(">I", zlib.crc32(kind + body)))
+
+    row = width * 4
+    # Each row starts with its filter type (0: none).
+    rows = b"".join(b"\0" + data[i:i + row] for i in range(0, row * height, row))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
+
+
 def _to_float_ptr(data) -> Tuple[ctypes.POINTER(ctypes.c_float), int]:
     """Convert a sequence of floats to (ctypes float pointer, count)."""
     return _to_cvalues(data, ctypes.c_float)
@@ -1768,12 +1785,7 @@ class EmbedSurface:
     def _repr_png_(self) -> Optional[bytes]:
         """Return PNG bytes for inline display in Jupyter notebooks."""
         try:
-            import io
-
-            img = self.render_pil()
-            buf = io.BytesIO()
-            img.save(buf, format="PNG")
-            return buf.getvalue()
+            return _png_bytes(self.render(), self.width, self.height)
         except Exception:
             return None
 

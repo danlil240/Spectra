@@ -1531,7 +1531,8 @@ measure::SnapPoint DataInteraction::snap_to_data(const Axes& axes,
     snap.found            = snap.distance_px <= radius_px;
     snap.x                = hit.data_x;
     snap.y                = hit.data_y;
-    snap.series           = axes.series()[static_cast<size_t>(hit.series_index)].get();
+    snap.axes             = hit.axes == 0 ? &axes : axes.twin();
+    snap.series           = snap.axes->series()[static_cast<size_t>(hit.series_index)].get();
     snap.index            = hit.point_index;
     return snap;
 }

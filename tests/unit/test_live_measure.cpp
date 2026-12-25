@@ -16,6 +16,7 @@
 #include "ui/overlay/measure_math.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/data_marker.hpp"
 #endif
 
@@ -302,6 +303,81 @@ TEST(MeasureMath, MeasureToolLinesShowEndpoints)
     EXPECT_EQ(tl[0], "start  2024-03-05 14:30:12, 0");
     EXPECT_EQ(tl[2], "\xCE\x94x  60 s");
     EXPECT_EQ(tl[3].find("1/"), std::string::npos) << tl[3];
+}
+
+// In a plot with two Y axes the label says which one the values belong to, and
+// takes no difference between values of different axes.
+TEST(MeasureMath, MeasureToolLinesNameTheAxis)
+{
+    Figure fig({800, 600});
+    Axes&  left = fig.subplot(1, 1, 1);
+    left.xlabel("Time (s)");
+    left.ylabel("Speed (rpm)");
+    left.xlim(0.0, 50.0);
+    left.ylim(0.0, 1000.0);
+    const measure::MeasureEnd peak{&left, 10.0, 200.0, true};
+    const measure::MeasureEnd other{&left, 20.0, 700.0, true};
+    auto                      lines = measure::measure_tool_lines(peak, other);
+    ASSERT_EQ(lines.size(), 6u);
+    EXPECT_EQ(lines[4], "\xCE\x94y  500 rpm");
+
+    Axes& right = left.twinx();
+    right.ylabel("Load (V)");
+    right.ylim(0.0, 1.0);
+    fig.compute_layout();
+    EXPECT_EQ(measure::measure_tool_lines(peak, other)[4], "\xCE\x94y  500 rpm  (left axis)");
+
+    const measure::MeasureEnd a{&right, 12.5, 0.9, true};
+    const measure::MeasureEnd b{&right, 37.5, 0.1, true};
+    lines = measure::measure_tool_lines(a, b);
+    ASSERT_EQ(lines.size(), 6u);
+    EXPECT_EQ(lines[0], "start  12.5, 0.9");
+    EXPECT_EQ(lines[1], "end  37.5, 0.1");
+    EXPECT_EQ(lines[2], "\xCE\x94x  25 s");
+    EXPECT_EQ(lines[3], "1/\xCE\x94x  0.04 Hz");
+    EXPECT_EQ(lines[4], "\xCE\x94y  -0.8 V  (right axis)");
+    EXPECT_EQ(lines[5], "slope  -0.032 V/s");
+
+    lines = measure::measure_tool_lines(peak, b);
+    ASSERT_EQ(lines.size(), 5u);
+    EXPECT_EQ(lines[0], "start  10, 200 rpm  (left axis)");
+    EXPECT_EQ(lines[1], "end  37.5, 0.1 V  (right axis)");
+    EXPECT_EQ(lines[2], "\xCE\x94x  27.5 s");
+    EXPECT_EQ(lines[4].find("500"), std::string::npos) << lines[4];
+}
+
+// Both ways of snapping find the samples of the right Y axis.
+TEST(MeasureSnap, FindsSamplesOnTheRightAxis)
+{
+    Figure fig({800, 600});
+    Axes&  left = fig.subplot(1, 1, 1);
+    left.xlim(0.0, 10.0);
+    left.ylim(0.0, 1000.0);
+    left.line(std::vector<float>{0.0f, 10.0f}, std::vector<float>{0.0f, 0.0f});
+    Axes& right = left.twinx();
+    right.ylim(0.0, 1.0);
+    auto& small =
+        right.line(std::vector<float>{0.0f, 5.0f, 10.0f}, std::vector<float>{0.5f, 0.75f, 0.5f});
+    fig.compute_layout();
+    const Rect&  vp = left.viewport();
+    const double x  = vp.x + vp.w * 0.5 + 3.0;
+    const double y  = vp.y + vp.h * 0.25 + 3.0;
+
+    std::vector<measure::SnapPoint> found{
+        measure::snap_to_data(left, AxisMapping(left), x, y, 12.0)};
+#ifdef SPECTRA_USE_IMGUI
+    DataInteraction interaction;
+    found.push_back(interaction.snap_to_data(left, x, y, 12.0, true));
+#endif
+    for (const measure::SnapPoint& p : found)
+    {
+        ASSERT_TRUE(p.found);
+        EXPECT_EQ(p.series, &small);
+        EXPECT_EQ(p.axes, &right);
+        EXPECT_DOUBLE_EQ(p.x, 5.0);
+        EXPECT_NEAR(p.y, 0.75, 1e-6);
+        EXPECT_EQ(p.index, 1u);
+    }
 }
 
 TEST(MeasureMath, FormatValueFollowsResolution)

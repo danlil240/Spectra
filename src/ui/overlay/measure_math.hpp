@@ -80,12 +80,13 @@ struct SnapPoint
     double        x           = 0.0;   // absolute data coordinates
     double        y           = 0.0;
     const Series* series      = nullptr;
+    const Axes*   axes        = nullptr;   // that hold the series: @p axes or its twinx() twin
     size_t        index       = 0;
     double        distance_px = 0.0;
 };
 
-// Nearest sample of a visible line / scatter series of @p axes within
-// @p radius_px screen pixels of (sx, sy).  Distances are measured on screen
+// Nearest sample of a visible line / scatter series of @p axes (or of its right
+// Y axis, twinx) within @p radius_px screen pixels of (sx, sy).  Distances are measured on screen
 // through @p map, so a log axis snaps to the point drawn under the cursor.
 SnapPoint snap_to_data(const Axes&        axes,
                        const AxisMapping& map,
@@ -155,6 +156,8 @@ struct MeasureFormat
     // Lead with the start / end values and, on a time axis, add 1/Δx in Hz
     // (the Measure tool; tip-to-tip labels sit next to tips showing them).
     bool endpoints = false;
+    // "right axis": written after the values, in a plot with two Y axes.
+    std::string y_axis{};
 };
 
 // Units (from the axis labels; seconds on a date-time axis), scales and the
@@ -167,6 +170,20 @@ MeasureFormat measure_format(const Axes& axes, double x_at, double y_at);
 // "start  1, 10" and "end  4.37, -193", and "1/Δx  0.297 Hz" after Δx when X
 // is in seconds.
 std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFormat& fmt);
+
+// One end of the Measure tool's line: a data point on @p axes, which is the
+// plot or its right Y axis (twinx).
+struct MeasureEnd
+{
+    const Axes* axes    = nullptr;
+    double      x       = 0.0;
+    double      y       = 0.0;
+    bool        snapped = false;   // an exact sample: shown in full precision
+};
+
+// Label lines of the Measure tool.  In a plot with two Y axes they name the
+// axis; between ends on different axes there is no Δy, nor a slope.
+std::vector<std::string> measure_tool_lines(const MeasureEnd& a, const MeasureEnd& b);
 
 // ─── Screen geometry ────────────────────────────────────────────────────────
 

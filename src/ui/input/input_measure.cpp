@@ -23,9 +23,12 @@ bool InputHandler::measure_point_at(double  x,
                                     double  y,
                                     double& data_x,
                                     double& data_y,
-                                    bool    now) const
+                                    bool    now,
+                                    Axes**  side) const
 {
     Axes* ax = measure_axes_ ? measure_axes_ : active_axes_;
+    if (side)
+        *side = ax;
     if (!ax)
         return false;
     const AxisMapping map(*ax);
@@ -40,6 +43,8 @@ bool InputHandler::measure_point_at(double  x,
         {
             data_x = snap.x;
             data_y = snap.y;
+            if (side && ax->twin() && snap.axes == ax->twin())
+                *side = ax->twin();
             return true;
         }
     }
@@ -59,9 +64,7 @@ void InputHandler::handle_mouse_button_measure(int action, double x, double y)
         {
             // Second click: finalize measurement at this point
             SPECTRA_LOG_DEBUG("input", "Measure: second click placed");
-            if (measure_axes_)
-                measure_end_snapped_ =
-                    measure_point_at(x, y, measure_end_data_x_, measure_end_data_y_, true);
+            set_measure_end(x, y, true);
             measure_click_state_ = 2;
             return;
         }
@@ -73,18 +76,20 @@ void InputHandler::handle_mouse_button_measure(int action, double x, double y)
         measure_axes_           = active_axes_;
         measure_start_screen_x_ = x;
         measure_start_screen_y_ = y;
+        Axes* side              = nullptr;
         measure_start_snapped_ =
-            measure_point_at(x, y, measure_start_data_x_, measure_start_data_y_, true);
-        measure_end_data_x_  = measure_start_data_x_;
-        measure_end_data_y_  = measure_start_data_y_;
-        measure_end_snapped_ = measure_start_snapped_;
-        mode_                = InteractionMode::Dragging;
+            measure_point_at(x, y, measure_start_data_x_, measure_start_data_y_, true, &side);
+        measure_start_host_y_ = measure_start_data_y_;
+        measure_start_axes_   = side;
+        measure_end_axes_     = side;
+        measure_end_data_x_   = measure_start_data_x_;
+        measure_end_data_y_   = measure_start_data_y_;
+        measure_end_snapped_  = measure_start_snapped_;
+        mode_                 = InteractionMode::Dragging;
     }
     else if (action == ACTION_RELEASE && measure_dragging_)
     {
-        if (measure_axes_)
-            measure_end_snapped_ =
-                measure_point_at(x, y, measure_end_data_x_, measure_end_data_y_, true);
+        set_measure_end(x, y, true);
         measure_dragging_ = false;
         mode_             = InteractionMode::Idle;
 
@@ -107,15 +112,47 @@ void InputHandler::handle_mouse_button_measure(int action, double x, double y)
     }
 }
 
+void InputHandler::set_measure_end(double x, double y, bool now)
+{
+    if (!measure_axes_)
+        return;
+    Axes* side = nullptr;
+    measure_end_snapped_ =
+        measure_point_at(x, y, measure_end_data_x_, measure_end_data_y_, now, &side);
+    // A free point is read on the Y axis of the other end.
+    if (!measure_end_snapped_ && measure_start_snapped_ && measure_start_axes_)
+    {
+        side                = measure_start_axes_;
+        measure_end_data_y_ = AxisMapping(*side).to_data_y(y);
+    }
+    measure_end_axes_ = side;
+    if (!measure_start_snapped_)
+    {
+        Axes* host            = measure_axes_;
+        measure_start_axes_   = side;
+        measure_start_data_y_ = side == host
+                                    ? measure_start_host_y_
+                                    : AxisMapping(*side).to_data_y(
+                                          AxisMapping(*host).to_screen_y(measure_start_host_y_));
+    }
+}
+
+void InputHandler::clear_measure_axes()
+{
+    measure_axes_       = nullptr;
+    measure_start_axes_ = nullptr;
+    measure_end_axes_   = nullptr;
+}
+
 // ─── Measure drag/tracking on mouse move ────────────────────────────────────
 
 void InputHandler::handle_mouse_move_measure(double x, double y)
 {
     if (!measure_axes_)
         return;
-    measure_screen_x_    = x;
-    measure_screen_y_    = y;
-    measure_end_snapped_ = measure_point_at(x, y, measure_end_data_x_, measure_end_data_y_);
+    measure_screen_x_ = x;
+    measure_screen_y_ = y;
+    set_measure_end(x, y, false);
 }
 
 }   // namespace spectra

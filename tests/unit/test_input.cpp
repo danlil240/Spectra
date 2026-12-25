@@ -570,6 +570,51 @@ TEST_F(InputHandlerTest, ToolChangeDuringADragEndsIt)
 
 // ─── Multi-axes hit-testing ─────────────────────────────────────────────────
 
+// The Measure tool snaps to a series on the right Y axis and reads it there; a
+// free end is read on the axis of the other one.
+TEST_F(InputHandlerTest, MeasureReadsARightAxisSeriesInItsUnits)
+{
+    Axes& left  = axes();
+    Axes& right = left.twinx();
+    left.xlim(0.0, 50.0);
+    left.ylim(0.0, 1000.0);
+    right.ylim(0.0, 1.0);
+    right.line(std::vector<float>{0.0f, 12.5f, 37.5f, 50.0f},
+               std::vector<float>{0.5f, 0.9f, 0.1f, 0.5f});
+    const Rect& vp = left.viewport();
+    const auto  sx = [&](double x) { return vp.x + vp.w * x / 50.0; };
+    const auto  sy = [&](double y) { return vp.y + vp.h * (1.0 - y); };
+
+    handler_.set_tool_mode(ToolMode::Measure);
+    handler_.on_mouse_button(0, 1, 0, sx(12.5) + 3.0, sy(0.9) + 3.0);
+    handler_.on_mouse_move(sx(37.5) + 3.0, sy(0.1) - 3.0);
+    handler_.on_mouse_button(0, 0, 0, sx(37.5) + 3.0, sy(0.1) - 3.0);
+    EXPECT_TRUE(handler_.measure_start_snapped());
+    EXPECT_TRUE(handler_.measure_end_snapped());
+    EXPECT_NEAR(handler_.measure_start_data_x(), 12.5, 1e-9);
+    EXPECT_NEAR(handler_.measure_start_data_y(), 0.9, 1e-6);
+    EXPECT_NEAR(handler_.measure_end_data_x(), 37.5, 1e-9);
+    EXPECT_NEAR(handler_.measure_end_data_y(), 0.1, 1e-6);
+
+    // From a free point to the trough, and from the peak to a free point.
+    handler_.on_mouse_button(0, 1, 0, sx(5.0), sy(0.25));
+    handler_.on_mouse_move(sx(37.5), sy(0.1));
+    handler_.on_mouse_button(0, 0, 0, sx(37.5), sy(0.1));
+    EXPECT_FALSE(handler_.measure_start_snapped());
+    EXPECT_NEAR(handler_.measure_start_data_y(), 0.25, 1e-3);
+    handler_.on_mouse_button(0, 1, 0, sx(12.5), sy(0.9));
+    handler_.on_mouse_move(sx(20.0), sy(0.95));
+    EXPECT_NEAR(handler_.measure_end_data_y(), 0.95, 1e-3);
+    handler_.on_mouse_button(0, 0, 0, sx(20.0), sy(0.95));
+
+    // Two free points: the left axis.
+    handler_.on_mouse_button(0, 1, 0, sx(5.0), sy(0.25));
+    handler_.on_mouse_move(sx(20.0), sy(0.95));
+    EXPECT_NEAR(handler_.measure_start_data_y(), 250.0, 1.0);
+    EXPECT_NEAR(handler_.measure_end_data_y(), 950.0, 1.0);
+    handler_.on_mouse_button(0, 0, 0, sx(20.0), sy(0.95));
+}
+
 class MultiAxesInputTest : public ::testing::Test
 {
    protected:

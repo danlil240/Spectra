@@ -87,7 +87,7 @@ void InputHandler::set_tool_mode(ToolMode new_tool)
             data_interaction_->set_crosshair(crosshair_was_active_);
         measure_dragging_    = false;
         measure_click_state_ = 0;
-        measure_axes_        = nullptr;
+        clear_measure_axes();
     }
 
     // Leaving Annotate mode: cancel any active editing, reset state
@@ -248,8 +248,8 @@ bool InputHandler::cancel_active_gesture()
             mode_ = InteractionMode::Idle;
         measure_dragging_    = false;
         measure_click_state_ = 0;
-        measure_axes_        = nullptr;
-        cancelled            = true;
+        clear_measure_axes();
+        cancelled = true;
     }
 
     // Data tip drag: put the tip back on the sample it started on.
@@ -299,8 +299,8 @@ bool InputHandler::dismiss_tool_results()
     if (measure_click_state_ == 2)
     {
         measure_click_state_ = 0;
-        measure_axes_        = nullptr;
-        dismissed            = true;
+        clear_measure_axes();
+        dismissed = true;
     }
     if (data_interaction_ && data_interaction_->has_region_selection())
     {
@@ -500,12 +500,12 @@ void InputHandler::clear_figure_cache(Figure* fig)
 
     if (!fig || figure_ == fig)
     {
-        figure_               = nullptr;
-        active_axes_          = nullptr;
-        active_axes_base_     = nullptr;
-        last_pressed_axes_    = nullptr;
-        drag3d_axes_          = nullptr;
-        measure_axes_         = nullptr;
+        figure_            = nullptr;
+        active_axes_       = nullptr;
+        active_axes_base_  = nullptr;
+        last_pressed_axes_ = nullptr;
+        drag3d_axes_       = nullptr;
+        clear_measure_axes();
         tip_dragging_         = false;
         mode_                 = InteractionMode::Idle;
         is_3d_orbit_drag_     = false;
@@ -526,9 +526,11 @@ void InputHandler::drop_dead_targets()
     const bool active_died  = active_axes_.id() != 0 && !active_axes_.get();
     const bool base_died    = active_axes_base_.id() != 0 && !active_axes_base_.get();
     const bool pressed_died = last_pressed_axes_.id() != 0 && !last_pressed_axes_.get();
-    const bool measure_died = measure_axes_.id() != 0 && !measure_axes_.get();
-    const bool drag3d_died  = drag3d_axes_.id() != 0 && !drag3d_axes_.get();
-    const bool hover_died   = last_hover_axes_.id() != 0 && !last_hover_axes_.get();
+    const bool measure_died = (measure_axes_.id() != 0 && !measure_axes_.get())
+                              || (measure_start_axes_.id() != 0 && !measure_start_axes_.get())
+                              || (measure_end_axes_.id() != 0 && !measure_end_axes_.get());
+    const bool drag3d_died = drag3d_axes_.id() != 0 && !drag3d_axes_.get();
+    const bool hover_died  = last_hover_axes_.id() != 0 && !last_hover_axes_.get();
 
     if (active_died || base_died || pressed_died || measure_died || drag3d_died)
     {
@@ -558,7 +560,7 @@ void InputHandler::drop_dead_targets()
     if (pressed_died)
         last_pressed_axes_ = nullptr;
     if (measure_died)
-        measure_axes_ = nullptr;
+        clear_measure_axes();
     if (drag3d_died)
         drag3d_axes_ = nullptr;
     if (hover_died)

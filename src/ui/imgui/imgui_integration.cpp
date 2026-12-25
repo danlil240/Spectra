@@ -1555,35 +1555,44 @@ void ImGuiIntegration::draw_measure_overlay()
         const auto& cursor = input_handler_->cursor_readout();
         if (hover && cursor.valid)
         {
-            double     px = 0.0;
-            double     py = 0.0;
-            const bool snapped =
-                input_handler_->measure_point_at(cursor.screen_x, cursor.screen_y, px, py);
-            const AxisMapping map(*hover);
+            double            px      = 0.0;
+            double            py      = 0.0;
+            Axes*             side    = nullptr;
+            const bool        snapped = input_handler_->measure_point_at(cursor.screen_x,
+                                                                  cursor.screen_y,
+                                                                  px,
+                                                                  py,
+                                                                  false,
+                                                                  &side);
+            const AxisMapping map(side ? *side : *hover);
             if (snapped && map.x_drawable(px) && map.y_drawable(py))
                 snap_ring(static_cast<float>(map.to_screen_x(px)),
                           static_cast<float>(map.to_screen_y(py)));
         }
         return;
     }
-    if (!ax || !(dragging || has_result))
+    const Axes* start_axes = input_handler_->measure_start_axes();
+    const Axes* end_axes   = input_handler_->measure_end_axes();
+    if (!ax || !start_axes || !end_axes || !(dragging || has_result))
         return;
 
     // Measure in data space, draw in axis space (log axes stay straight).
-    const AxisMapping map(*ax);
+    const AxisMapping map(*start_axes);
+    const AxisMapping end_map(*end_axes);
     const double      sx = input_handler_->measure_start_data_x();
     const double      sy = input_handler_->measure_start_data_y();
     const double      ex = input_handler_->measure_end_data_x();
     const double      ey = input_handler_->measure_end_data_y();
-    if (!map.x_drawable(sx) || !map.y_drawable(sy) || !map.x_drawable(ex) || !map.y_drawable(ey))
+    if (!map.x_drawable(sx) || !map.y_drawable(sy) || !end_map.x_drawable(ex)
+        || !end_map.y_drawable(ey))
         return;
     // Screen positions in double, clipped to the plot before drawing: zoomed
     // far in, an endpoint can sit millions of pixels off screen.
     const Rect&  vp     = ax->viewport();
     const double ax0    = map.to_screen_x(sx);
     const double ay0    = map.to_screen_y(sy);
-    const double bx0    = map.to_screen_x(ex);
-    const double by0    = map.to_screen_y(ey);
+    const double bx0    = end_map.to_screen_x(ex);
+    const double by0    = end_map.to_screen_y(ey);
     auto         inside = [&](double x, double y)
     { return x >= vp.x && x <= vp.x + vp.w && y >= vp.y && y <= vp.y + vp.h; };
     // Draws the visible part of a segment; returns its midpoint when drawn.
@@ -1624,27 +1633,13 @@ void ImGuiIntegration::draw_measure_overlay()
             snap_ring(static_cast<float>(bx0), static_cast<float>(by0));
     }
 
-    measure::MeasureFormat fmt = measure::measure_format(*ax, ex, ey);
-    fmt.endpoints              = true;
-    if (input_handler_->measure_start_snapped() && input_handler_->measure_end_snapped())
-    {
-        // Both ends are exact samples: full precision, not pixel precision.
-        fmt.x_resolution = 0.0;
-        fmt.y_resolution = 0.0;
-    }
-    const measure::Measurement m = measure::compute_measurement(sx,
-                                                                sy,
-                                                                ex,
-                                                                ey,
-                                                                fmt.xscale,
-                                                                fmt.yscale,
-                                                                fmt.x_unit,
-                                                                fmt.y_unit);
-    DataInteraction::draw_measurement_label(dl,
-                                            mid.x,
-                                            mid.y,
-                                            measure::measurement_lines(m, fmt),
-                                            colors);
+    DataInteraction::draw_measurement_label(
+        dl,
+        mid.x,
+        mid.y,
+        measure::measure_tool_lines({start_axes, sx, sy, input_handler_->measure_start_snapped()},
+                                    {end_axes, ex, ey, input_handler_->measure_end_snapped()}),
+        colors);
 }
 
 // ─── Tool mode and plot cursor ──────────────────────────────────────────────

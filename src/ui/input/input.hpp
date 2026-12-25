@@ -269,15 +269,23 @@ class InputHandler
     // free position.  Returns true when it snapped.
     // @p now: also when finding the sample takes long (a click); without it the
     // point is free until DataInteraction::snap_pending() is over.
+    // @p side (optional): the axes data_y belongs to, the right Y axis (twinx)
+    // when it snapped to a series there.
     bool   measure_point_at(double  x,
                             double  y,
                             double& data_x,
                             double& data_y,
-                            bool    now = false) const;
+                            bool    now  = false,
+                            Axes**  side = nullptr) const;
     double measure_start_data_x() const { return measure_start_data_x_; }
     double measure_start_data_y() const { return measure_start_data_y_; }
     double measure_end_data_x() const { return measure_end_data_x_; }
     double measure_end_data_y() const { return measure_end_data_y_; }
+    // The axes measure_start_data_y() and measure_end_data_y() belong to: the
+    // measured ones or their right Y axis.  A free end is read on the axis of
+    // the other one.
+    Axes* measure_start_axes() const { return measure_start_axes_; }
+    Axes* measure_end_axes() const { return measure_end_axes_; }
 
     // Fit @p ax (a right Y axis: its plot, both y axes) to its data, or bring
     // it back to @p home: animated, and automatic once it gets there, so the
@@ -499,6 +507,8 @@ class InputHandler
     // ─── Measure helpers (input_measure.cpp) ─────────────────────────────
     void handle_mouse_button_measure(int action, double x, double y);
     void handle_mouse_move_measure(double x, double y);
+    void set_measure_end(double x, double y, bool now);
+    void clear_measure_axes();
 
     // ─── Annotate helpers (input_annotate.cpp) ───────────────────────────
     void handle_mouse_button_annotate(int button, int action, double x, double y);
@@ -654,10 +664,13 @@ class InputHandler
     bool          measure_dragging_    = false;
     int           measure_click_state_ = 0;   // 0=idle, 1=first point placed, 2=second point placed
     LivePtr<Axes> measure_axes_;              // axes where the measurement started
+    LivePtr<Axes> measure_start_axes_;        // these or their right Y axis (twinx)
+    LivePtr<Axes> measure_end_axes_;
     double        measure_start_screen_x_ = 0.0;
     double        measure_start_screen_y_ = 0.0;
     double        measure_start_data_x_   = 0.0;
     double        measure_start_data_y_   = 0.0;
+    double        measure_start_host_y_   = 0.0;   // a free start point on measure_axes_
     double        measure_end_data_x_     = 0.0;
     double        measure_end_data_y_     = 0.0;
     double        measure_screen_x_       = 0.0;   // the pointer at the end point

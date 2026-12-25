@@ -35,6 +35,18 @@ namespace
 // dropped until the queue is drained.
 constexpr size_t MAX_PENDING_POINTS = size_t{1} << 22;
 
+// A client with this much unread that took nothing for so long is closed.
+constexpr ipc::Connection::UnsentLimit UNSENT_LIMIT{size_t{16} << 20,
+                                                    std::chrono::milliseconds{10000}};
+
+// Deleted live lines that an undo can still bring back to life.
+constexpr size_t MAX_GONE = 256;
+
+bool same(double a, double b)
+{
+    return a == b || (std::isnan(a) && std::isnan(b));
+}
+
 }   // namespace
 
 InprocTopicServer::InprocTopicServer() = default;
@@ -149,6 +161,8 @@ void InprocTopicServer::run_loop()
 
     while (running_.load())
     {
+        for (size_t i = 0; i < clients.size(); ++i)
+            fds[i + 1].want_write = clients[i].conn->unsent() > 0;
         const int rc = ipc::poll_sockets(fds, 100 /*ms*/);
         if (rc < 0)
             break;
@@ -166,6 +180,8 @@ void InprocTopicServer::run_loop()
                 ClientState cs;
                 cs.client_id = next_client_id_++;
                 cs.conn      = std::move(conn);
+                // A client that does not read its answers holds nobody up.
+                cs.conn->set_buffered_send(UNSENT_LIMIT);
                 clients.push_back(std::move(cs));
                 dirty = true;
             }
@@ -178,22 +194,18 @@ void InprocTopicServer::run_loop()
             if (cfd_idx >= static_cast<int>(fds.size()))
                 break;
 
-            bool dead = false;
+            if (fds[cfd_idx].writable)
+                clients[i].conn->flush();
             if (fds[cfd_idx].readable)
             {
-                auto msg = clients[i].conn->recv();
-                if (!msg)
-                {
-                    dead = true;
-                }
-                else
-                {
+                // Nothing while the rest of a message is still to come.
+                if (auto msg = clients[i].conn->recv_arrived())
                     handle_message(clients[i].conn->fd(),
                                    *clients[i].conn,
                                    clients[i].client_id,
                                    *msg);
-                }
             }
+            const bool dead = !clients[i].conn->is_open();
 
             if (dead)
             {

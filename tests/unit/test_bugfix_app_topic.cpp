@@ -331,6 +331,42 @@ TEST_F(InprocTopicServerTest, UndoOfADeletedSeriesGetsItsSamplesBackAndNoOthers)
     EXPECT_FLOAT_EQ(b->y_data()[0], 50.0f);
 }
 
+// A client that does not read its answers, or stops in the middle of a message,
+// holds up neither the other publishers nor stop().
+TEST_F(InprocTopicServerTest, ASilentClientHoldsNobodyUp)
+{
+    RawPublisher deaf;
+    ASSERT_TRUE(deaf.connect(path_));
+    ASSERT_TRUE(deaf.declare("deaf"));
+    std::atomic<bool> sent{false};
+    std::thread       flood(
+        [&]
+        {
+            // Many times what a socket holds of the answers.
+            for (int i = 0; i < 20000; ++i)
+                if (!deaf.publish_unread("deaf", {double(i), 1.0}))
+                    break;
+            sent = true;
+        });
+    RawPublisher half;
+    ASSERT_TRUE(half.connect(path_));
+    ASSERT_TRUE(half.send_part_of_a_message());
+
+    ASSERT_TRUE(pub_.declare("a"));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!sent && std::chrono::steady_clock::now() < deadline)
+    {
+        const auto t0 = std::chrono::steady_clock::now();
+        ASSERT_TRUE(pub_.publish("a", {1.0, 1.0}));
+        EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(1));
+    }
+    EXPECT_TRUE(sent);
+    const auto t0 = std::chrono::steady_clock::now();
+    server_.stop();
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(2));
+    flood.join();
+}
+
 TEST_F(InprocTopicServerTest, AnUnknownRequestIsAnswered)
 {
     EXPECT_FALSE(pub_.request(static_cast<ipc::MessageType>(0x7777), {}));

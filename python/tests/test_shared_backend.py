@@ -129,6 +129,19 @@ def test_a_window_that_does_not_read_stops_nobody(backend):
     # It gets all of it when it reads again.
     assert P.STATE_SAMPLES in [t for t, _ in window.read()]
 
+
+def test_a_client_that_stops_inside_a_message_holds_nobody_up(backend):
+    stopped = Peer(backend.path, "python")
+    backend.peers.append(stopped)
+    # The header of a message of 1000 bytes, and 10 of them.
+    header = codec.encode_header(P.REQ_LIST_FIGURES, 1000, 0, 1, 0, 0)
+    stopped.transport._sock.sendall(header + b"x" * 10)
+    time.sleep(0.2)   # the backend has read it
+    start = time.monotonic()
+    backend.session().figure("f")
+    assert time.monotonic() - start < 2.0
+
+
 def test_an_unknown_request_is_answered(backend):
     s = backend.session()
     with pytest.raises(BackendError, match="0x7777") as e:

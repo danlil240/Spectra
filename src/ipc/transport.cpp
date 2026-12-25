@@ -148,6 +148,16 @@ int fd_write_now(int fd, const void* buf, size_t len)
     return full ? 0 : n;
 }
 
+// As fd_read(), but never waits: @p empty is set when nothing has arrived.
+int fd_read_now(int fd, void* buf, size_t len, bool& empty)
+{
+    set_nonblocking(fd, true);
+    const int n = fd_read(fd, buf, len);
+    empty       = n < 0 && ::WSAGetLastError() == WSAEWOULDBLOCK;
+    set_nonblocking(fd, false);
+    return n;
+}
+
 // Opens the file itself, also when it is a socket or a link.
 HANDLE open_file(const std::string& path, DWORD access)
 {
@@ -386,6 +396,14 @@ ssize_t fd_write_now(int fd, const void* buf, size_t len)
     return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : n;
 }
 
+// As fd_read(), but never waits: @p empty is set when nothing has arrived.
+ssize_t fd_read_now(int fd, void* buf, size_t len, bool& empty)
+{
+    const ssize_t n = ::recv(fd, buf, len, MSG_DONTWAIT);
+    empty           = n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+    return n;
+}
+
 // std::nullopt: could not tell.
 std::optional<FileId> file_at(const std::string& path)
 {
@@ -504,6 +522,9 @@ Connection& Connection::operator=(Connection&& other) noexcept
         out_              = std::exchange(other.out_, {});
         out_at_           = std::exchange(other.out_at_, 0);
         unsent_           = std::exchange(other.unsent_, 0);
+        in_header_        = other.in_header_;
+        in_               = std::exchange(other.in_, std::nullopt);
+        in_at_            = std::exchange(other.in_at_, 0);
     }
     return *this;
 }
@@ -625,6 +646,55 @@ bool Connection::flush()
     return is_open();
 }
 
+// Payload buffers grow as bytes actually arrive instead of committing up to
+// MAX_PAYLOAD_SIZE on the strength of an untrusted header.
+static constexpr size_t RECV_CHUNK = 1u << 20;   // 1 MiB
+
+std::optional<Message> Connection::recv_arrived()
+{
+    while (fd_ >= 0)
+    {
+        if (in_ && in_at_ == in_->header.payload_len)
+        {
+            in_at_ = 0;
+            return std::exchange(in_, std::nullopt);
+        }
+        uint8_t* to   = in_header_.data() + in_at_;
+        size_t   want = HEADER_SIZE - in_at_;
+        if (in_)
+        {
+            want = std::min<size_t>(RECV_CHUNK, in_->header.payload_len - in_at_);
+            if (in_->payload.size() < in_at_ + want)
+                in_->payload.resize(in_at_ + want);
+            to = in_->payload.data() + in_at_;
+        }
+        bool       empty = false;
+        const auto n     = fd_read_now(fd_, to, want, empty);
+        if (empty)
+            return std::nullopt;   // the rest is still to come
+        if (n < 0 && interrupted())
+            continue;
+        if (n <= 0)
+        {
+            close();
+            break;
+        }
+        in_at_ += static_cast<size_t>(n);
+        if (in_ || in_at_ < HEADER_SIZE)
+            continue;
+        const auto header = decode_header(in_header_);
+        if (!header || header->payload_len > MAX_PAYLOAD_SIZE)
+        {
+            close();
+            break;
+        }
+        in_.emplace();
+        in_->header = *header;
+        in_at_      = 0;
+    }
+    return std::nullopt;
+}
+
 std::optional<Message> Connection::recv()
 {
     if (fd_ < 0)
@@ -656,11 +726,8 @@ std::optional<Message> Connection::recv()
     Message msg;
     msg.header = hdr;
 
-    // Grow the payload buffer as bytes actually arrive instead of committing
-    // up to MAX_PAYLOAD_SIZE on the strength of an untrusted header.
-    static constexpr size_t RECV_CHUNK = 1u << 20;   // 1 MiB
-    const size_t            total_len  = hdr.payload_len;
-    size_t                  received   = 0;
+    const size_t total_len = hdr.payload_len;
+    size_t       received  = 0;
     while (received < total_len)
     {
         const size_t chunk = std::min(RECV_CHUNK, total_len - received);
@@ -684,6 +751,8 @@ void Connection::close()
     out_.clear();
     out_at_ = 0;
     unsent_ = 0;
+    in_.reset();
+    in_at_ = 0;
 }
 
 // ─── Server ──────────────────────────────────────────────────────────────────

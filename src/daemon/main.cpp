@@ -365,7 +365,12 @@ int main(int argc, char* argv[])
                 continue;
             }
 
-            auto msg_opt = it->conn->recv();
+            auto msg_opt = it->conn->recv_arrived();
+            if (!msg_opt && it->conn->is_open())
+            {
+                ++it;   // the rest of its message is still to come
+                continue;
+            }
             if (!msg_opt)
             {
                 // Connection closed or error

@@ -9,19 +9,24 @@
     #include "bag_recorder.hpp"
 
     #include <algorithm>
+    #include <array>
     #include <cassert>
+    #include <cmath>
     #include <cstring>
     #include <format>
     #include <filesystem>
+    #include <fstream>
     #include <sstream>
     #include <stdexcept>
     #include <utility>
 
     #include <rcutils/allocator.h>
     #include <rcutils/types/uint8_array.h>
+    #include <rosbag2_cpp/bag_events.hpp>
     #include <rosbag2_cpp/writer.hpp>
     #include <rosbag2_storage/storage_options.hpp>
 
+    #include "bag_disk_size.hpp"
     #include "bag_message_compat.hpp"
     #include "publisher_qos.hpp"
 
@@ -32,6 +37,13 @@ namespace spectra::adapters::ros2
 static constexpr size_t kQueueDepth = 1000;
 // How often the publishers are looked at while recording.
 static constexpr std::chrono::seconds kPublisherLook{2};
+// How often the disk is looked at while recording: after this time, or this much data.
+static constexpr std::chrono::seconds kDiskLook{1};
+static constexpr uint64_t             kDiskLookBytes = 16ull * 1000 * 1000;
+// What the storage may keep in memory: a page of the database, chunks of an MCAP file (they
+// can be compressed, so only no growth at all tells that nothing is written).
+static constexpr uint64_t kSqlitePending = 64ull * 1024;
+static constexpr uint64_t kMcapPending   = 32ull * 1000 * 1000;
 
 // ---------------------------------------------------------------------------
 // Construction / destruction
@@ -116,6 +128,16 @@ uint64_t BagRecorder::max_queue_bytes() const noexcept
     return max_queue_bytes_.load();
 }
 
+void BagRecorder::set_min_free_bytes(uint64_t bytes) noexcept
+{
+    min_free_bytes_.store(bytes);
+}
+
+uint64_t BagRecorder::min_free_bytes() const noexcept
+{
+    return min_free_bytes_.load();
+}
+
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
@@ -155,8 +177,12 @@ bool BagRecorder::start(const std::string& bag_path, const std::vector<std::stri
     // Reset counters
     message_count_     = 0;
     bytes_total_       = 0;
-    bytes_since_split_ = 0;
+    messages_at_split_ = 0;
+    bytes_at_split_    = 0;
     split_index_       = 0;
+    size_on_disk_      = 0;
+    bytes_on_disk_     = 0;
+    bytes_at_look_     = 0;
     clear_error();
     dropped_.store(0);
     {
@@ -173,15 +199,19 @@ bool BagRecorder::start(const std::string& bag_path, const std::vector<std::stri
     const std::string sid =
         storage_id_override_.empty() ? detect_storage_id(bag_path) : storage_id_override_;
 
-    // Open writer at base path (split 0)
+    if (const std::string problem = disk_full(); !problem.empty())
+    {
+        set_error(problem);
+        return false;
+    }
+
     current_path_ = bag_path;
     if (!open_writer(current_path_, sid))
     {
         return false;
     }
 
-    start_time_       = std::chrono::steady_clock::now();
-    split_start_time_ = start_time_;
+    start_time_ = std::chrono::steady_clock::now();
 
     // Accept before subscribing: a latched message comes at once, and only once.
     accepting_.store(true);
@@ -640,6 +670,7 @@ bool BagRecorder::enqueue_message(const std::string& topic,
 void BagRecorder::writer_loop()
 {
     auto next_look = std::chrono::steady_clock::now() + kPublisherLook;
+    auto next_disk = std::chrono::steady_clock::now() + kDiskLook;
     for (;;)
     {
         QueuedMessage m;
@@ -647,7 +678,7 @@ void BagRecorder::writer_loop()
         {
             std::unique_lock<std::mutex> lk(queue_mutex_);
             queue_cv_.wait_until(lk,
-                                 next_look,
+                                 std::min(next_look, next_disk),
                                  [this]
                                  { return writer_stop_ || (!queue_.empty() && !writer_paused_); });
             if (queue_.empty() && writer_stop_)
@@ -662,6 +693,21 @@ void BagRecorder::writer_loop()
         }
         if (have)
             write_message(m);
+        if (std::chrono::steady_clock::now() >= next_disk
+            || bytes_total_ - bytes_at_look_ >= kDiskLookBytes)
+        {
+            std::lock_guard<std::mutex> lk(mutex_);
+            bytes_at_look_ = bytes_total_;
+            if (writer_)
+            {
+                std::string problem = disk_full();
+                if (problem.empty())
+                    problem = lost_writes();
+                if (!problem.empty())
+                    fail(problem);
+            }
+            next_disk = std::chrono::steady_clock::now() + kDiskLook;
+        }
         if (accepting_ && std::chrono::steady_clock::now() >= next_look)
             update_subscriptions();
         if (std::chrono::steady_clock::now() >= next_look)
@@ -670,7 +716,12 @@ void BagRecorder::writer_loop()
 
     // The bag is complete.
     std::lock_guard<std::mutex> lk(mutex_);
-    close_writer();
+    if (const std::string problem = close_writer(); !problem.empty())
+    {
+        set_error(problem);
+        if (error_cb_)
+            error_cb_(problem);
+    }
     state_ = RecordingState::Idle;
 }
 
@@ -751,113 +802,94 @@ void BagRecorder::write_message(const QueuedMessage& m)
         if (const auto it = topic_index_.find(m.topic); it != topic_index_.end())
             ++topics_[it->second].status.messages;
     }
-    bytes_since_split_ += msg_bytes;
-
-    // Check auto-split after updating counters
-    check_and_split();
 }
 
 // ---------------------------------------------------------------------------
-// Private — check_and_split (called with mutex_ held)
+// Private — on_split (called with mutex_ held, inside a write)
 // ---------------------------------------------------------------------------
 
-void BagRecorder::check_and_split()
+void BagRecorder::on_split(const std::string& closed_path, const std::string& new_path)
 {
-    bool need_split = false;
-
-    // Size-based split
-    if (max_size_bytes_ > 0 && bytes_since_split_ >= max_size_bytes_)
-    {
-        need_split = true;
-    }
-
-    // Duration-based split
-    if (!need_split && max_duration_seconds_ > 0.0)
-    {
-        const auto   now     = std::chrono::steady_clock::now();
-        const double elapsed = std::chrono::duration<double>(now - split_start_time_).count();
-        if (elapsed >= max_duration_seconds_)
-        {
-            need_split = true;
-        }
-    }
-
-    if (need_split)
-    {
-        do_split();
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Private — do_split (called with mutex_ held)
-// ---------------------------------------------------------------------------
-
-void BagRecorder::do_split()
-{
-    // Snapshot info for the callback
-    const std::string closed_path  = current_path_;
-    const uint64_t    msgs_closed  = message_count_;
-    const uint64_t    bytes_closed = bytes_since_split_;
-
-    // Determine new split path
-    const uint32_t    new_split_idx = split_index_ + 1;
-    const std::string new_path      = make_split_path(base_path_, new_split_idx);
-
-    // Determine storage ID from the existing or override setting
-    const std::string sid =
-        storage_id_override_.empty() ? detect_storage_id(base_path_) : storage_id_override_;
-
-    // Close current writer
-    close_writer();
-
-    // Open new writer
-    current_path_ = new_path;
-    if (!open_writer(current_path_, sid))
-    {
-        fail(last_error());
-        return;
-    }
-
-    // Register the topics with the new writer
-    for (const Topic& topic : topics_)
-    {
-        if (!topic.in_bag)
-            continue;
-        try
-        {
-            writer_->create_topic(topic.stored);
-        }
-        catch (const std::exception& e)
-        {
-            set_error(std::string("re-register topic on split: ") + e.what());
-            if (error_cb_)
-            {
-                error_cb_(last_error());
-            }
-        }
-    }
-
-    // Update state
-    split_index_       = new_split_idx;
-    bytes_since_split_ = 0;
-    split_start_time_  = std::chrono::steady_clock::now();
-
-    // Fire split callback
+    RecordingSplitInfo info;
+    info.closed_path        = closed_path;
+    info.new_path           = new_path;
+    info.split_index        = ++split_index_;
+    info.messages_in_closed = message_count_ - std::exchange(messages_at_split_, message_count_);
+    info.bytes_in_closed    = bytes_total_ - std::exchange(bytes_at_split_, bytes_total_);
+    current_path_           = new_path;
     if (split_cb_)
-    {
-        RecordingSplitInfo info;
-        info.closed_path        = closed_path;
-        info.new_path           = new_path;
-        info.split_index        = split_index_;
-        info.messages_in_closed = msgs_closed;
-        info.bytes_in_closed    = bytes_closed;
         split_cb_(info);
+}
+
+// ---------------------------------------------------------------------------
+// Private — the disk (called with mutex_ held)
+// ---------------------------------------------------------------------------
+
+std::string BagRecorder::disk_full() const
+{
+    namespace fs = std::filesystem;
+    // The bag's folder, or what there is of the way to it.
+    std::error_code ec;
+    fs::path        dir = fs::absolute(base_path_, ec);
+    while (!fs::is_directory(dir, ec) && dir.has_relative_path())
+        dir = dir.parent_path();
+    const fs::space_info space = fs::space(dir, ec);
+    if (const uint64_t keep = min_free_bytes_; !ec && space.available < keep)
+    {
+        return std::format("the disk is full: {} MB left at {}, and {} MB are kept free",
+                           space.available / 1000000,
+                           dir.string(),
+                           keep / 1000000);
     }
+    return {};
+}
+
+std::string BagRecorder::lost_writes()
+{
+    // rosbag2 does not tell of a write that failed, but the bag does not grow then.
+    const uint64_t size    = bag_size_on_disk(base_path_);
+    const uint64_t pending = bytes_total_ - bytes_on_disk_;
+    if (size < size_on_disk_)
+        return "the files of the bag are gone";
+    const uint64_t grown = size - size_on_disk_;
+    if (sqlite_ ? grown + kSqlitePending < pending : grown == 0 && pending > kMcapPending)
+        return "the disk does not take what is written";
+    if (sqlite_ ? pending > kSqlitePending : grown > 0)
+    {
+        size_on_disk_  = size;
+        bytes_on_disk_ = bytes_total_;
+    }
+    return {};
 }
 
 // ---------------------------------------------------------------------------
 // Private — open_writer (called with mutex_ held)
 // ---------------------------------------------------------------------------
+
+// What the end of the recording did not get onto the disk; empty when the bag is whole.
+static std::string unfinished_file(const std::string& bag_path)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path  metadata = fs::path(bag_path) / "metadata.yaml";
+    if (const auto size = fs::file_size(metadata, ec); ec || size == 0)
+        return metadata.string() + " could not be written";
+    for (fs::directory_iterator it(bag_path, ec), end; !ec && it != end; it.increment(ec))
+    {
+        if (it->path().extension() != ".mcap")
+            continue;
+        // An MCAP file ends as it begins.
+        std::ifstream       file(it->path(), std::ios::binary);
+        std::array<char, 8> head{};
+        std::array<char, 8> tail{};
+        file.read(head.data(), head.size());
+        file.seekg(-static_cast<std::streamoff>(tail.size()), std::ios::end);
+        file.read(tail.data(), tail.size());
+        if (!file || head != tail)
+            return it->path().string() + " is cut off";
+    }
+    return {};
+}
 
 bool BagRecorder::open_writer(const std::string& path, const std::string& sid)
 {
@@ -868,8 +900,16 @@ bool BagRecorder::open_writer(const std::string& path, const std::string& sid)
         rosbag2_storage::StorageOptions opts;
         opts.uri        = path;
         opts.storage_id = sid;
+        // rosbag2 goes on in a new file of the same bag.
+        opts.max_bagfile_size     = max_size_bytes_;
+        opts.max_bagfile_duration = static_cast<uint64_t>(std::ceil(max_duration_seconds_));
+        sqlite_                   = sid == "sqlite3";
 
         writer_->open(opts);
+        rosbag2_cpp::bag_events::WriterEventCallbacks events;
+        events.write_split_callback = [this](rosbag2_cpp::bag_events::BagSplitInfo& info)
+        { on_split(info.closed_file, info.opened_file); };
+        writer_->add_event_callbacks(events);
         return true;
     }
     catch (const std::exception& e)
@@ -884,41 +924,22 @@ bool BagRecorder::open_writer(const std::string& path, const std::string& sid)
 // Private — close_writer (called with mutex_ held)
 // ---------------------------------------------------------------------------
 
-void BagRecorder::close_writer()
+std::string BagRecorder::close_writer()
 {
-    if (writer_)
+    if (!writer_)
+        return {};
+    std::string problem = lost_writes();
+    try
     {
-        try
-        {
-            writer_.reset();   // rosbag2_cpp::Writer finalizes on destruction
-        }
-        catch (...)
-        {
-            // Suppress exceptions on close
-        }
+        writer_.reset();   // rosbag2_cpp::Writer finalizes on destruction
     }
-}
-
-// ---------------------------------------------------------------------------
-// Private — make_split_path
-// ---------------------------------------------------------------------------
-
-std::string BagRecorder::make_split_path(const std::string& base_path, uint32_t idx) const
-{
-    // Split the base path into stem + extension.
-    // /path/to/output.db3 → /path/to/output_split001.db3
-    // /path/to/output.mcap → /path/to/output_split001.mcap
-    namespace fs = std::filesystem;
-
-    const fs::path    p(base_path);
-    const std::string stem   = p.stem().string();
-    const std::string ext    = p.extension().string();
-    const fs::path    parent = p.parent_path();
-
-    const std::string suffix = std::format("_split{:03}", idx);
-
-    const fs::path new_name = fs::path(stem + suffix + ext);
-    return (parent / new_name).string();
+    catch (...)
+    {
+        // Suppress exceptions on close
+    }
+    if (problem.empty())
+        problem = unfinished_file(base_path_);
+    return problem.empty() ? problem : "the bag is not complete: " + problem;
 }
 
 // ---------------------------------------------------------------------------

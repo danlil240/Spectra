@@ -53,7 +53,8 @@ class RosRecording
     void stop();
     bool active() const;
     bool saving() const;
-    // True once after a stop(), when the bag is complete.
+    // True once after a stop(), when the bag is complete.  Ask before take_error(): an error
+    // of the last write says that it is not.
     bool take_finished();
 
     // The bag being recorded, or the last one; empty before the first.

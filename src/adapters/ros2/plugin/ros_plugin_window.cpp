@@ -746,9 +746,10 @@ bool RosPluginWindow::background_tick()
     RosRecording* recording = plugin_.recording();
     if (recording)
     {
+        const bool finished = recording->take_finished();
         if (const std::string error = recording->take_error(); !error.empty())
             host_.toasts().error("Bag recording", error);
-        if (recording->take_finished())
+        else if (finished)
             recording_finished(*recording);
     }
 

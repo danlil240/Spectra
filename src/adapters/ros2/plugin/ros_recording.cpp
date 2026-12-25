@@ -196,6 +196,8 @@ uint64_t RosRecording::dropped() const
 std::string RosRecording::take_error()
 {
     std::lock_guard<std::mutex> lock(error_mutex_);
+    if (!error_.empty())
+        finishing_ = false;   // the bag has been spoken of
     return std::exchange(error_, {});
 }
 

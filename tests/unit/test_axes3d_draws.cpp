@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string>
@@ -28,6 +29,7 @@
 #include <spectra/series_shapes3d.hpp>
 
 #include "core/axes3d.hpp"
+#include "draw/axes3d_labels.hpp"
 #include "draw/axes3d_view.hpp"
 #include "draw/series3d_module.hpp"
 #include "render/renderer.hpp"
@@ -985,6 +987,120 @@ TEST(Axes3DDraws, ArrowsAtTheFrontCornerKeepTheirNames)
         std::sort(names.begin(), names.end());
         EXPECT_EQ(names, "XYZ");
     }
+}
+
+namespace
+{
+// Labels with the text sizes of a 13 px font, about.
+Axes3DLabels labels_of(const Figure& fig, const Axes3D& ax, const Axes3DView& view)
+{
+    const auto size = [](const std::string& t)
+    { return TextSize{7.0f * static_cast<float>(t.size()), 13.0f}; };
+    const Rect cell = axes3d_cell_rect(ax.viewport(),
+                                       fig.style(),
+                                       static_cast<float>(fig.width()),
+                                       static_cast<float>(fig.height()));
+    return axes3d_labels(ax,
+                         view,
+                         axes3d_ticks(ax),
+                         cell,
+                         {size, size, [&](const std::string& t, LabelFont) { return size(t); }});
+}
+}   // namespace
+
+// The numbers of x run from 0 to 1, those of y from 100 to 300: a name beside
+// the wrong ones is read as the other axis.
+TEST(Axes3DDraws, NamesOfTheAxesAreBesideTheirOwnNumbers)
+{
+    for (const float azimuth : {45.0f, 130.0f, 200.0f, 300.0f})
+        for (const float elevation : {15.0f, 30.0f, 60.0f})
+        {
+            SCOPED_TRACE(std::to_string(azimuth) + "/" + std::to_string(elevation));
+            Figure fig({.width = 900, .height = 700});
+            auto&  ax = fig.subplot3d(1, 1, 1);
+            ax.xlim(0.0, 1.0);
+            ax.ylim(100.0, 300.0);
+            ax.zlim(1000.0, 2000.0);
+            ax.xlabel("lon");
+            ax.ylabel("lat");
+            ax.camera().set_azimuth(azimuth).set_elevation(elevation);
+            fig.compute_layout();
+            const Axes3DView   view = axes3d_view(ax);
+            const Axes3DLabels text = labels_of(fig, ax, view);
+            for (const char* name : {"lon", "lat"})
+            {
+                const auto label = std::ranges::find(text.arrows, name, &PlacedText::text);
+                ASSERT_NE(label, text.arrows.end()) << name;
+                std::map<int, float> nearest;   // by axis: 0 (lon), 1 (lat), 2
+                for (const PlacedText3D& t : text.ticks)
+                {
+                    const double value = std::stod(t.text);
+                    const int    axis  = value <= 1.0 ? 0 : value <= 300.0 ? 1 : 2;
+                    const float  d     = std::hypot(t.x - label->x, t.y - label->y);
+                    nearest.try_emplace(axis, d);
+                    nearest[axis] = std::min(nearest[axis], d);
+                }
+                const bool lon = label->text == "lon";
+                EXPECT_LT(nearest[lon ? 0 : 1], nearest[lon ? 1 : 0]) << name;
+            }
+        }
+}
+
+// No text under an arrow, and the vertical arrow goes on from an edge that is drawn.
+TEST(Axes3DDraws, ArrowsLeaveTheLabelsFree)
+{
+    for (const float azimuth : {20.0f, 45.0f, 135.0f, 215.0f, 300.0f})
+        for (const float elevation : {-25.0f, 10.0f, 30.0f, 70.0f})
+        {
+            SCOPED_TRACE(std::to_string(azimuth) + "/" + std::to_string(elevation));
+            Figure fig({.width = 900, .height = 700});
+            auto&  ax = fig.subplot3d(1, 1, 1);
+            ax.xlim(0.0, 1.0);
+            ax.ylim(100.0, 300.0);
+            ax.zlim(1000.0, 2000.0);
+            ax.xlabel("longitude");
+            ax.ylabel("latitude");
+            ax.camera().set_azimuth(azimuth).set_elevation(elevation);
+            fig.compute_layout();
+            const Axes3DView   view = axes3d_view(ax);
+            const Axes3DLabels text = labels_of(fig, ax, view);
+            const Rect         cell = axes3d_cell_rect(ax.viewport(), fig.style(), 900.0f, 700.0f);
+            const auto         arrows = axis_arrows(ax, view, cell);
+
+            std::vector<PlacedText3D> all = text.ticks;
+            all.insert(all.end(), text.arrows.begin(), text.arrows.end());
+            for (const AxisArrow& arrow : arrows)
+            {
+                const auto from = view.project(arrow.line.from);
+                const auto to   = view.project(arrow.line.to);
+                ASSERT_TRUE(from && to);
+                for (const PlacedText3D& t : all)
+                {
+                    const float w  = 7.0f * static_cast<float>(t.text.size());
+                    const float x0 = t.halign == HAlign::Right    ? t.x - w
+                                     : t.halign == HAlign::Center ? t.x - w * 0.5f
+                                                                  : t.x;
+                    const float y0 = t.valign == VAlign::Middle ? t.y - 6.5f : t.y;
+                    for (int i = 0; i <= 50; ++i)
+                    {
+                        const float k = static_cast<float>(i) / 50.0f;
+                        const float x = from->x + (to->x - from->x) * k;
+                        const float y = from->y + (to->y - from->y) * k;
+                        EXPECT_FALSE(x > x0 && x < x0 + w && y > y0 && y < y0 + 13.0f) << t.text;
+                    }
+                }
+            }
+
+            const auto edges = box_lines(ax, view);
+            const vec3 base  = arrows[2].line.from;
+            EXPECT_TRUE(std::ranges::any_of(edges,
+                                            [&](const Line3D& e)
+                                            {
+                                                return e.from.x == base.x && e.to.x == base.x
+                                                       && e.from.y == base.y && e.to.y == base.y
+                                                       && e.to.z == base.z;
+                                            }));
+        }
 }
 
 // Tick labels are placed first; an arrow label gives way to them, not they to it.

@@ -453,6 +453,10 @@ class DataInteraction
                               std::optional<Annotation> before,
                               std::optional<Annotation> after);
 
+    // The undo step of a legend the user dragged, and its place in the plot when
+    // it came from outside.
+    void legend_moved(Figure& figure, const LegendInteraction::Move& move);
+
     // Dispatch series/point callbacks from current nearest_ selection.
     // Returns true when dispatch succeeded.
     bool dispatch_series_selection_from_nearest();

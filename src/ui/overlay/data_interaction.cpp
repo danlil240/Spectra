@@ -28,6 +28,7 @@
     #include "series_probe.hpp"
     #include "marker_actions.hpp"
     #include "measure_math.hpp"
+    #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data/axis_link.hpp"
     #include "ui/theme/design_tokens.hpp"
@@ -393,6 +394,34 @@ void DataInteraction::draw_legend_for_figure(Figure& figure)
         }
         ++idx;
     }
+    if (const auto move = legend_.take_move(fig_id))
+        legend_moved(figure, *move);
+}
+
+void DataInteraction::legend_moved(Figure& figure, const LegendInteraction::Move& move)
+{
+    if (undo_mgr_)
+        undo_mgr_->begin_group("Move legend");
+    if (move.pulled_in)
+        edit(undo_mgr_,
+             figure,
+             "Move legend",
+             [&] { figure.legend().position = LegendPosition::TopLeft; });
+    if (!undo_mgr_)
+        return;
+    const auto put = [this, alive = alive_.watch(), on = step_figure(&figure), move](bool moved)
+    {
+        if (alive.expired())
+            return;
+        if (Figure* fig = resolve(on, last_figure_))
+            legend_.set_drag_offset(reinterpret_cast<uintptr_t>(fig),
+                                    move.axes_index,
+                                    moved ? move.to_dx : move.from_dx,
+                                    moved ? move.to_dy : move.from_dy);
+    };
+    undo_mgr_->push(
+        UndoAction{"Move legend", [put] { put(false); }, [put] { put(true); }, &UI_STATE_OWNER});
+    undo_mgr_->end_group();
 }
 
 void DataInteraction::draw_pinned_overlays(Figure& figure, ImDrawList* dl)

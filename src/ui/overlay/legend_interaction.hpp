@@ -174,6 +174,24 @@ class LegendInteraction
         take_back_edit_  = std::move(take_back);
     }
 
+    // A legend the user moved, once: the drag ended since the last call.  The
+    // offsets are what drag_offset() was and is.  `pulled_in`: it was dragged out
+    // of its strip beside the plot into it, and @p after counts from the plot's
+    // top left corner; the owner makes that the position of the legend.
+    struct Move
+    {
+        size_t axes_index = 0;
+        float  from_dx = 0.0f, from_dy = 0.0f;
+        float  to_dx = 0.0f, to_dy = 0.0f;
+        bool   pulled_in = false;
+    };
+    std::optional<Move> take_move(uintptr_t figure_id)
+    {
+        if (!move_ || move_figure_ != figure_id)
+            return std::nullopt;
+        return std::exchange(move_, std::nullopt);
+    }
+
     // ─── "+N more" cell (summarised legends) ────────────────────────────
 
     // State of the "+N more" cell drawn by the last draw() of a legend, for
@@ -310,9 +328,15 @@ class LegendInteraction
     bool   dragging_        = false;
     float  drag_start_mx_   = 0.0f;
     float  drag_start_my_   = 0.0f;
+    float  drag_start_x_    = 0.0f;   // corner of the card
+    float  drag_start_y_    = 0.0f;
     float  drag_start_ox_   = 0.0f;
     float  drag_start_oy_   = 0.0f;
     size_t drag_axes_index_ = 0;
+    // The dragged card left its strip: it is drawn in the plot, where it lands.
+    bool                pulled_in_ = false;
+    std::optional<Move> move_;
+    uintptr_t           move_figure_ = 0;
     // The legend a drag belongs to: armed by a press on that legend, for as
     // long as that press lasts (ImGuiIO::MouseClickedTime identifies it).
     // Without it any press anywhere dragged the last pressed (or first)

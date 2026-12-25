@@ -484,7 +484,10 @@ bool LegendInteraction::draw(AxesBase&           axes,
     if (config.position == LegendPosition::None)
         return false;   // hidden — should have been gated by the caller
     // A Best legend the figure layout moved outside (legend_layout::auto_outside).
-    const LegendPosition requested = legend_layout::effective_position(axes, config);
+    LegendPosition requested = legend_layout::effective_position(axes, config);
+    const bool     in_strip  = requested == LegendPosition::OutsideRight;
+    if (in_strip && pulled_in_ && drag_figure_ == figure_id && drag_axes_index_ == axes_index)
+        requested = LegendPosition::TopLeft;
 
     // Drawn over the plot surface, so follow its ink (see plot_surface_colors()).
     // The CVD preview (view only) simulates it like the renderer does.
@@ -790,8 +793,11 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     drag_axes_index_ = axes_index;
                     drag_start_mx_   = ImGui::GetIO().MousePos.x;
                     drag_start_my_   = ImGui::GetIO().MousePos.y;
+                    drag_start_x_    = box.x;
+                    drag_start_y_    = box.y;
                     drag_start_ox_   = offset.dx;
                     drag_start_oy_   = offset.dy;
+                    pulled_in_       = false;
                 }
                 if (!ImGui::IsAnyItemHovered() || dragging_)
                     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
@@ -813,12 +819,25 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     // where it was; inside its own plot the card follows.
                     const ImGuiPayload* payload = ImGui::GetDragDropPayload();
                     const ImVec2        mouse   = ImGui::GetIO().MousePos;
-                    const bool          entry_leaves =
-                        payload && payload->IsDataType(series_ops::SERIES_DRAG_TYPE)
-                        && (mouse.x < viewport.x || mouse.x > viewport.x + viewport.w
-                            || mouse.y < viewport.y || mouse.y > viewport.y + viewport.h);
-                    offset.dx = drag_start_ox_ + (entry_leaves ? 0.0f : dmx);
-                    offset.dy = drag_start_oy_ + (entry_leaves ? 0.0f : dmy);
+                    const bool in_plot = mouse.x >= viewport.x && mouse.x <= viewport.x + viewport.w
+                                         && mouse.y >= viewport.y
+                                         && mouse.y <= viewport.y + viewport.h;
+                    const bool entry_leaves =
+                        payload && payload->IsDataType(series_ops::SERIES_DRAG_TYPE) && !in_plot;
+                    // From where the card rests without an offset, in the plot
+                    // or in its strip.
+                    pulled_in_                = in_strip && in_plot;
+                    const LegendPosition at   = pulled_in_ ? LegendPosition::TopLeft
+                                                : in_strip ? LegendPosition::OutsideRight
+                                                           : position;
+                    const Rect           rest = legend_layout::place(
+                        at == LegendPosition::OutsideRight ? legend_layout::legend_area(axes, at)
+                                                           : viewport,
+                        at,
+                        legend_w,
+                        legend_h);
+                    offset.dx = drag_start_x_ + (entry_leaves ? 0.0f : dmx) - rest.x;
+                    offset.dy = drag_start_y_ + (entry_leaves ? 0.0f : dmy) - rest.y;
                     consumed  = true;
                 }
             }
@@ -831,9 +850,17 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     const Rect rest = legend_layout::place(region, position, legend_w, legend_h);
                     offset.dx       = box.x - rest.x;
                     offset.dy       = box.y - rest.y;
+                    move_           = Move{axes_index,
+                                 drag_start_ox_,
+                                 drag_start_oy_,
+                                 offset.dx,
+                                 offset.dy,
+                                 pulled_in_};
+                    move_figure_    = figure_id;
                 }
                 dragging_   = false;
                 drag_armed_ = false;
+                pulled_in_  = false;
             }
         }
 

@@ -2031,6 +2031,78 @@ TEST(DataInteractionHover, ATipStaysOnItsSampleOfALiveSeries)
     }
 }
 
+// A legend beside the plot can be dragged into it, and a drag is an undo step.
+TEST(DataInteractionHover, ALegendIsDraggedIntoThePlotAndBack)
+{
+    TwoFigures t;
+    ImGui::EndFrame();
+    t.di.set_theme_manager(&t.theme);
+    t.s_a.label("a series");
+    t.a.legend().position = LegendPosition::OutsideRight;
+    t.a.compute_layout();
+    ImGui::GetIO().ConfigInputTrickleEventQueue = false;
+
+    const auto frame = [&](ImVec2 mouse, bool down)
+    {
+        ImGui::GetIO().AddMousePosEvent(mouse.x, mouse.y);
+        ImGui::GetIO().AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        t.di.update(t.cur, t.a);
+        t.di.draw_legend_for_figure(t.a);
+        ImGui::Render();
+        t.a.compute_layout();
+    };
+    const auto card = [&]
+    {
+        const std::string name = t.di.legend().window_name(reinterpret_cast<uintptr_t>(&t.a), 0);
+        return ImGui::FindWindowByName(name.c_str());
+    };
+    // Grabs the card at its upper right, off the row, and lets it go at @p to.
+    const auto drag = [&](ImVec2 to)
+    {
+        frame({1.0f, 1.0f}, false);
+        const ImVec2 at(card()->Pos.x + card()->Size.x - 6.0f, card()->Pos.y + 4.0f);
+        frame(at, false);
+        frame(at, true);
+        frame({(at.x + to.x) * 0.5f, at.y}, true);
+        frame(to, true);
+        frame(to, true);
+        const ImVec2 held = card()->Pos;
+        frame(to, false);
+        frame({1.0f, 1.0f}, false);
+        EXPECT_NEAR(card()->Pos.x, held.x, 1.0f);
+        EXPECT_NEAR(card()->Pos.y, held.y, 1.0f);
+    };
+
+    frame({1.0f, 1.0f}, false);
+    const float  plot_w = t.ax_a.viewport().w;
+    const ImVec2 strip  = card()->Pos;
+    ASSERT_GT(strip.x, t.ax_a.viewport().x + plot_w);
+
+    drag({strip.x + card()->Size.x - 6.0f, strip.y + 104.0f});   // down in the strip
+    EXPECT_EQ(t.a.legend().position, LegendPosition::OutsideRight);
+    EXPECT_NEAR(card()->Pos.y, strip.y + 100.0f, 1.0f);
+    EXPECT_EQ(t.undo.undo_description(), "Move legend");
+
+    drag({400.0f, 300.0f});
+    EXPECT_LT(card()->Pos.x, 400.0f);
+    EXPECT_GT(card()->Pos.x + card()->Size.x, 400.0f);
+    EXPECT_NEAR(card()->Pos.y, 296.0f, 1.0f);
+    EXPECT_GT(t.ax_a.viewport().w, plot_w) << "the plot did not get the room back";
+
+    ASSERT_TRUE(t.undo.undo());
+    frame({1.0f, 1.0f}, false);
+    frame({1.0f, 1.0f}, false);
+    EXPECT_EQ(t.a.legend().position, LegendPosition::OutsideRight);
+    EXPECT_NEAR(card()->Pos.x, strip.x, 1.0f);
+    EXPECT_NEAR(card()->Pos.y, strip.y + 100.0f, 1.0f);
+    ASSERT_TRUE(t.undo.undo());
+    frame({1.0f, 1.0f}, false);
+    EXPECT_NEAR(card()->Pos.y, strip.y, 1.0f);
+    EXPECT_FALSE(t.undo.can_undo());
+    ImGui::NewFrame();
+}
+
 // A page of plots that scrolls: a data tip and the crosshair do not reach over the
 // panel below the pane.
 TEST(DataInteractionHover, TipsAndCrosshairStayInsideThePaneOfTheirFigure)

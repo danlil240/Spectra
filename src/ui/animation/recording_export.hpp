@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -195,16 +196,11 @@ class RecordingSession
     // PNG sequence state
     uint32_t png_frame_digits_ = 4;
 
-    // GIF accumulation state
-    struct GifState
-    {
-        std::vector<std::vector<uint8_t>> frames;                  // Indexed frames
-        std::vector<uint32_t>             repeats;                 // How often each one is shown
-        std::vector<uint8_t>              global_palette;          // RGB palette bytes
-        std::vector<Color>                global_palette_colors;   // Cached palette Colors
-        bool                              palette_computed = false;
-    };
-    std::unique_ptr<GifState> gif_state_;
+    // GIF: a picture goes to the file when the next one comes, which tells how
+    // long it is shown.  Until then it is in last_frame_.
+    std::ofstream gif_file_;
+    bool          gif_waiting_  = false;   // last_frame_ is not in the file yet
+    uint32_t      gif_shown_cs_ = 0;       // when it is shown first, in 10 ms
 
     // MP4 pipe state (only when SPECTRA_USE_FFMPEG is enabled)
 #ifdef SPECTRA_USE_FFMPEG
@@ -212,15 +208,19 @@ class RecordingSession
 #endif
 
     // Internal helpers
-    bool validate_config() const;
-    bool prepare_output();
-    bool write_png_frame();
-    bool accumulate_gif_frame();
-    bool write_gif();
-    bool write_mp4_frame();
-    bool finalize_mp4();
-    void update_progress();
-    void set_error(const std::string& msg);
+    bool     validate_config() const;
+    bool     prepare_output();
+    bool     write_png_frame();
+    uint32_t gif_time_cs(uint32_t frame) const;
+    bool     begin_gif();
+    bool     add_gif_frame();
+    bool     write_gif_picture(uint32_t delay_cs);
+    bool     finish_gif();
+    void     drop_gif();
+    bool     write_mp4_frame();
+    bool     finalize_mp4();
+    void     update_progress();
+    void     set_error(const std::string& msg);
 };
 
 }   // namespace spectra

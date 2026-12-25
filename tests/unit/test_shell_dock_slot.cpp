@@ -66,6 +66,7 @@ TEST(ShellDockSlot, ASmallWindowKeepsACanvas)
             space = ImGui::GetID("space");
             room.apply(space, ImGui::GetContentRegionAvail().x);
             ImGui::DockSpace(space);
+            room.after_dock_space();
             ImGui::End();
             ImGui::PopStyleVar();
             if (left == 0)
@@ -91,6 +92,28 @@ TEST(ShellDockSlot, ASmallWindowKeepsACanvas)
     EXPECT_GT(before, 500.0f);
     EXPECT_GE(canvas(820.0f), CanvasRoom::MIN_CANVAS - 10.0f);   // the splitters
     EXPECT_NEAR(canvas(1600.0f), before, 2.0f);
+
+    // The user drags the splitter of the left panel far to the right.
+    const ImGuiDockNode* side = ImGui::DockBuilderGetNode(left);
+    io.AddMousePosEvent(side->Pos.x + side->Size.x + 1.0f, 300.0f);
+    canvas(1600.0f);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    canvas(1600.0f);
+    io.AddMousePosEvent(1500.0f, 300.0f);
+    EXPECT_NEAR(canvas(1600.0f), CanvasRoom::MIN_CANVAS, 10.0f);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    EXPECT_NEAR(canvas(1600.0f), CanvasRoom::MIN_CANVAS, 10.0f);
+    const float wide = side->Size.x;
+    // A double-click on it gives the usual width.
+    io.AddMousePosEvent(side->Pos.x + side->Size.x + 1.0f, 300.0f);
+    canvas(1600.0f);
+    for (const bool down : {true, false, true, false})
+    {
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        canvas(1600.0f);
+    }
+    EXPECT_LT(side->Size.x, wide * 0.5f);
+    EXPECT_NEAR(side->Size.x, 1600.0f * dock_ratio_for(DockSlot::Left), 4.0f);
     ImGui::DestroyContext();
 }
 

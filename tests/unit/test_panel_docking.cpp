@@ -115,6 +115,7 @@ class PanelDockingTest : public ::testing::Test
             docking_.before_dock_space(space, WORKSPACE);
             room_.apply(space, WORKSPACE.w);
             ImGui::DockSpace(space, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_PassthruCentralNode, &c);
+            room_.after_dock_space();
             docking_.after_dock_space();
             ImGui::End();
             ImGui::PopStyleVar();

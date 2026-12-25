@@ -924,6 +924,7 @@ std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::R
         const ImGuiWindowClass panels = PanelDocking::window_class();
         ImGui::DockSpace(main_dockspace_id_, ImVec2(0.0f, 0.0f), DOCK_SPACE_FLAGS, &panels);
         ImGui::PopStyleColor();
+        canvas_room_.after_dock_space();
         docking_.after_dock_space();
         if (const ImGuiDockNode* central = canvas_node(main_dockspace_id_);
             central && central->Size.x > 0.0f && central->Size.y > 0.0f)

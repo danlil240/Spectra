@@ -1164,6 +1164,38 @@ std::span<const ExpressionEngine::FunctionRef> ExpressionEngine::function_refere
 //   number       → digit* ('.' digit*)? (('e'|'E') ['+'|'-'] digit+)?
 // ---------------------------------------------------------------------------
 
+bool ExpressionEngine::ParseState::room_for_depth()
+{
+    constexpr int kMaxDepth = 500;   // about 250 brackets in each other
+    if (depth <= kMaxDepth)
+        return true;
+    error     = "Expression is nested too deeply";
+    error_col = static_cast<int>(pos);
+    return false;
+}
+
+bool ExpressionEngine::ParseState::room_for_terms(size_t terms)
+{
+    constexpr size_t kMaxTerms = 1000;
+    if (terms <= kMaxTerms)
+        return true;
+    error     = "Expression has too many terms in a row";
+    error_col = static_cast<int>(pos);
+    return false;
+}
+
+namespace
+{
+struct DepthGuard
+{
+    explicit DepthGuard(int& d) : depth(d) { ++depth; }
+    ~DepthGuard() { --depth; }
+    DepthGuard(const DepthGuard&)            = delete;
+    DepthGuard& operator=(const DepthGuard&) = delete;
+    int&        depth;
+};
+}   // namespace
+
 ExpressionEngine::AstNodePtr ExpressionEngine::parse_expr(ParseState& ps)
 {
     return parse_ternary(ps);
@@ -1171,6 +1203,9 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_expr(ParseState& ps)
 
 ExpressionEngine::AstNodePtr ExpressionEngine::parse_ternary(ParseState& ps)
 {
+    const DepthGuard guard(ps.depth);
+    if (!ps.room_for_depth())
+        return nullptr;
     auto cond = parse_comparison(ps);
     if (!cond)
         return nullptr;
@@ -1243,7 +1278,7 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_comparison(ParseState& ps)
         if (found->second != '\0')
             ps.advance();
 
-        auto rhs = parse_additive(ps);
+        auto rhs = ps.room_for_terms(terms) ? parse_additive(ps) : nullptr;
         if (!rhs)
             return nullptr;
         auto node   = std::make_unique<AstNode>();
@@ -1263,12 +1298,12 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_additive(ParseState& ps)
         return nullptr;
 
     ps.skip_whitespace();
-    while (!ps.at_end() && (ps.peek() == '+' || ps.peek() == '-'))
+    for (size_t terms = 1; !ps.at_end() && (ps.peek() == '+' || ps.peek() == '-'); ++terms)
     {
         char op = ps.peek();
         ps.advance();
         ps.skip_whitespace();
-        auto rhs = parse_multiplicative(ps);
+        auto rhs = ps.room_for_terms(terms) ? parse_multiplicative(ps) : nullptr;
         if (!rhs)
             return nullptr;
 
@@ -1290,12 +1325,14 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_multiplicative(ParseState& 
         return nullptr;
 
     ps.skip_whitespace();
-    while (!ps.at_end() && (ps.peek() == '*' || ps.peek() == '/' || ps.peek() == '%'))
+    for (size_t terms = 1;
+         !ps.at_end() && (ps.peek() == '*' || ps.peek() == '/' || ps.peek() == '%');
+         ++terms)
     {
         char op = ps.peek();
         ps.advance();
         ps.skip_whitespace();
-        auto rhs = parse_unary(ps);
+        auto rhs = ps.room_for_terms(terms) ? parse_unary(ps) : nullptr;
         if (!rhs)
             return nullptr;
 
@@ -1338,6 +1375,9 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_power(ParseState& ps)
 
 ExpressionEngine::AstNodePtr ExpressionEngine::parse_unary(ParseState& ps)
 {
+    const DepthGuard guard(ps.depth);
+    if (!ps.room_for_depth())
+        return nullptr;
     ps.skip_whitespace();
     if (!ps.at_end() && ps.peek() == '-')
     {

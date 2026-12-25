@@ -250,12 +250,18 @@ class ExpressionEngine
         std::string error;
         int         error_col{-1};
         bool        plain_names{false};
+        int         depth{0};   // calls of the parser in each other
 
         char peek() const;
         char peek_at(size_t offset) const;
         void advance();
         void skip_whitespace();
         bool at_end() const;
+        // False, with the error set, when a formula would use up the stack:
+        // nested too deeply, or too many terms in a row (each is a step deeper
+        // to evaluate).
+        bool room_for_depth();
+        bool room_for_terms(size_t terms);
     };
 
     // Recursive-descent parsing methods (each returns nullptr on error).

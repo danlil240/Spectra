@@ -276,6 +276,12 @@ class ImGuiIntegration
     {
         return shared_tool_mode_ ? *shared_tool_mode_ : interaction_mode_;
     }
+    // The figure has no 2D plot: only Pan (it orbits) works.
+    bool only_3d_plots() const;
+    // The plot the pointer was on last is a 3D one, or the figure has no other.
+    bool plot_is_3d() const;
+    // The tool the rail and the menus mark.
+    ToolMode shown_tool() const { return only_3d_plots() ? ToolMode::Pan : get_interaction_mode(); }
     // The active tool.  ImGuiIntegration owns it (nav rail, tool commands and
     // shortcuts all set it here) and mirrors it to the input handler.
     void set_interaction_mode(ToolMode mode);
@@ -386,8 +392,20 @@ class ImGuiIntegration
         if (data_interaction_)
         {
             data_interaction_->legend().set_visibility_edit(
-                [this](AxesBase* axes, std::string label, const std::function<void()>& change) {
-                    series_ops::change_visibility(series_ops_host_, axes, std::move(label), change);
+                [this](AxesBase* axes, std::string label, const std::function<void()>& change)
+                {
+                    const UndoManager* undo = series_ops_host_.undo;
+                    const bool         step = series_ops::change_visibility(series_ops_host_,
+                                                                    axes,
+                                                                    std::move(label),
+                                                                    change);
+                    legend_edit_revision_ =
+                        step && undo ? std::optional(undo->revision()) : std::nullopt;
+                },
+                [this]()
+                {
+                    UndoManager* undo = series_ops_host_.undo;
+                    return undo && legend_edit_revision_ == undo->revision() && undo->undo();
                 });
         }
     }
@@ -859,6 +877,8 @@ class ImGuiIntegration
 
     // Deselect any currently selected series (canvas click on empty area)
     void deselect_series();
+    // Shift or Ctrl is held: a click or a box adds to the series selection.
+    bool multi_select_key_held() const;
 
     // Select multiple series from rectangle drag (replaces current selection)
     void select_series_in_rect(const std::vector<DataInteraction::RectSelectedEntry>& entries);
@@ -1013,7 +1033,8 @@ class ImGuiIntegration
 
     void draw_plot_overlays(Figure& figure);
     // Measure tool: line, Δx/Δy legs, snap rings and the readout label.
-    void draw_measure_overlay();
+    // Only while the measured plot is on screen: @p figure, or one in a split pane.
+    void draw_measure_overlay(const Figure& figure);
     // Live pill of one presented-buffer axes (live_index: its order among them).
     void draw_live_pill(Figure& figure, Axes& axes, size_t live_index);
     void draw_topic_drop_target(Figure& figure);
@@ -1207,6 +1228,8 @@ class ImGuiIntegration
     // Series clipboard (not owned)
     SeriesClipboard* series_clipboard_ = nullptr;
     series_ops::Host series_ops_host_;
+    // UndoManager::revision() after the last visibility change from the legend.
+    std::optional<std::uint64_t> legend_edit_revision_;
 
     // Mode transition (not owned)
     ModeTransition* mode_transition_ = nullptr;

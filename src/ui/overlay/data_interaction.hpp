@@ -98,7 +98,8 @@ class DataInteraction
                        ImDrawList* dl             = nullptr);
 
     // The overlays of @p figure that stay without the pointer: hints for data
-    // out of view, data tips with their deltas, and annotations.
+    // out of view, data tips with their deltas, annotations and the region
+    // selection.
     // draw_overlays() draws the active figure's; split panes draw theirs here.
     void draw_pinned_overlays(Figure& figure, ImDrawList* dl);
 
@@ -424,8 +425,8 @@ class DataInteraction
     void move_tip(const StepFigure& on,
                   size_t            hint,
                   SeriesKey         series,
-                  size_t            from_pt,
-                  size_t            to_pt);
+                  std::uint64_t     from,
+                  std::uint64_t     to);
     // The step for pinning (pin) or removing a tip: one of the two above each way.
     UndoAction         tip_step(std::string label, bool pin, size_t idx, const DataMarker& snap);
     void               remove_tip(size_t idx);   // with its undo step
@@ -451,6 +452,10 @@ class DataInteraction
                               size_t                    idx,
                               std::optional<Annotation> before,
                               std::optional<Annotation> after);
+
+    // The undo step of a legend the user dragged, and its place in the plot when
+    // it came from outside.
+    void legend_moved(Figure& figure, const LegendInteraction::Move& move);
 
     // Dispatch series/point callbacks from current nearest_ selection.
     // Returns true when dispatch succeeded.
@@ -496,13 +501,24 @@ class DataInteraction
     std::uint64_t click_revision_    = 0;
 
     // Tip being dragged (-1: none) and the sample it started on.
-    int    drag_marker_      = -1;
-    size_t drag_start_point_ = 0;
+    int           drag_marker_       = -1;
+    std::uint64_t drag_start_sample_ = 0;   // DataMarker::sample()
     // Where the tip is dragged to while the sample there is searched.
     std::optional<std::pair<double, double>> drag_pending_;
     void drag_marker_to(double screen_x, double screen_y, bool now);
 
     // Screen <-> data mapping of the hovered 2D axes (through its axis scales).
+    // The box at the hovered point would lie over the label of a data tip: one
+    // sits on that point, or a key just moved it and the pointer still rests.
+    bool hover_box_hidden_by_tip();
+
+    // The data tip at a screen position on the active axes or its right Y axis,
+    // or -1.
+    int marker_at(double screen_x, double screen_y) const;
+
+    // Where the pointer was when a key moved a tip.
+    std::optional<std::pair<double, double>> tip_shown_at_;
+
     AxisMapping active_mapping() const
     {
         if (active_axes_)

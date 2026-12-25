@@ -3,6 +3,7 @@
     #include <cstdio>
     #include <format>
     #include <ranges>
+    #include <span>
     #include <string>
     #include <unordered_map>
     #include <utility>
@@ -1054,15 +1055,20 @@ void ImGuiIntegration::draw_shortcut_sheet()
             }
         }
 
-        heading("Mouse");
-        if (ImGui::BeginTable("##gestures", 2, table_flags))
+        const auto gestures = [&](const char* title, std::span<const ui::GestureHint> hints)
         {
-            ImGui::TableSetupColumn("gesture", ImGuiTableColumnFlags_WidthStretch, 0.34f);
-            ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch, 0.66f);
-            for (const ui::GestureHint& g : ui::GESTURE_HINTS)
-                row(g.gesture, g.effect);
-            ImGui::EndTable();
-        }
+            heading(title);
+            if (ImGui::BeginTable(title, 2, table_flags))
+            {
+                ImGui::TableSetupColumn("gesture", ImGuiTableColumnFlags_WidthStretch, 0.34f);
+                ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch, 0.66f);
+                for (const ui::GestureHint& g : hints)
+                    row(g.gesture, g.effect);
+                ImGui::EndTable();
+            }
+        };
+        gestures("Mouse", ui::GESTURE_HINTS);
+        gestures("Mouse on 3D plots", ui::GESTURE_HINTS_3D);
     }
     ImGui::End();
     if (!open)
@@ -2269,7 +2275,9 @@ bool ImGuiIntegration::select_only_series(Figure& figure, Series* series)
     };
     bool found = false;
     for (size_t i = 0; !found && i < figure.axes().size(); ++i)
-        found = try_select(figure.axes()[i].get(), static_cast<int>(i));
+        if (const auto& ax = figure.axes()[i])
+            found = try_select(ax.get(), static_cast<int>(i))
+                    || try_select(ax->twin(), static_cast<int>(i));
     for (size_t i = 0; !found && i < figure.all_axes().size(); ++i)
         found = try_select(figure.all_axes()[i].get(), static_cast<int>(i));
     return found;

@@ -16,6 +16,7 @@
     #include "axis_readout.hpp"
     #include "core/bidi.hpp"
     #include "core/series_columns.hpp"
+    #include "measure_math.hpp"
     #include "overlay_text_fit.hpp"
     #include "readout_format.hpp"
     #include "ui/theme/design_tokens.hpp"
@@ -70,7 +71,8 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
                     {nearest.kind == HoverHitKind::Segment ? y_name + " (interp.)" : y_name,
                      y_str(nearest.data_y)});
                 if (nearest.dy_dx_valid && (!r || r->slope))
-                    rows.push_back({"dy/dx", std::format("{:.4g}", nearest.dy_dx)});
+                    rows.push_back(
+                        {"dy/dx", measure::slope_text(nearest.dy_dx, nearest.dy_dx_reach, ax)});
                 break;
             }
         case HoverHitKind::Gap:
@@ -149,6 +151,40 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
                 {"Cell", std::format("col {}, row {}", nearest.cell_col, nearest.cell_row)});
             break;
         }
+        case HoverHitKind::Box:
+            rows.push_back({"X", x_str(nearest.data_x)});
+            if (const auto* boxes = dynamic_cast<const BoxPlotSeries*>(nearest.series.get());
+                boxes && nearest.point_index < boxes->stats().size())
+            {
+                const BoxPlotStats& s    = boxes->stats()[nearest.point_index];
+                const double        yoff = boxes->y_offset();
+                float               lo   = s.whisker_low;
+                float               hi   = s.whisker_high;
+                for (float v : s.outliers)
+                {
+                    lo = std::min(lo, v);
+                    hi = std::max(hi, v);
+                }
+                rows.push_back({"Max", y_str(hi + yoff)});
+                rows.push_back({"Q3", y_str(s.q3 + yoff)});
+                rows.push_back({"Median", y_str(s.median + yoff)});
+                rows.push_back({"Q1", y_str(s.q1 + yoff)});
+                rows.push_back({"Min", y_str(lo + yoff)});
+            }
+            break;
+        case HoverHitKind::Violin:
+            rows.push_back({"X", x_str(nearest.data_x)});
+            rows.push_back({"Y", y_str(nearest.data_y)});
+            if (const auto* v = dynamic_cast<const ViolinSeries*>(nearest.series.get());
+                v && nearest.point_index < v->violins().size())
+                rows.push_back(
+                    {"Samples", std::to_string(v->violins()[nearest.point_index].values.size())});
+            break;
+        case HoverHitKind::Band:
+            rows.push_back({"X", x_str(nearest.data_x)});
+            rows.push_back({"Upper", y_str(nearest.range_hi)});
+            rows.push_back({"Lower", y_str(nearest.range_lo)});
+            break;
         case HoverHitKind::Contour:
             rows.push_back({"Level", ui::format_readout_value(nearest.value, 6)});
             rows.push_back({"X", x_str(nearest.data_x)});

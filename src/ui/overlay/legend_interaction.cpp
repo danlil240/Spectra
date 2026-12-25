@@ -268,7 +268,7 @@ LegendSeriesState& LegendInteraction::get_state(const Series* s)
         return it->second;
     LegendSeriesState state;
     state.user_visible   = s ? s->visible() : true;
-    state.opacity        = state.user_visible ? 1.0f : 0.0f;
+    state.opacity        = state.user_visible ? 1.0f : HIDDEN_OPACITY;
     state.target_opacity = state.opacity;
     return series_states_.emplace(id, state).first->second;
 }
@@ -415,6 +415,7 @@ void LegendInteraction::update(float dt, Figure& figure)
     // The row hovered during the last legend draw emphasises its series.
     hovered_series_id_     = hovered_this_frame_id_;
     hovered_this_frame_id_ = 0;
+    corner_due_.reset();
 
     // Animate opacity for all tracked series
     rows_fading_ = false;
@@ -489,7 +490,10 @@ bool LegendInteraction::draw(AxesBase&           axes,
     if (config.position == LegendPosition::None)
         return false;   // hidden — should have been gated by the caller
     // A Best legend the figure layout moved outside (legend_layout::auto_outside).
-    const LegendPosition requested = legend_layout::effective_position(axes, config);
+    LegendPosition requested = legend_layout::effective_position(axes, config);
+    const bool     in_strip  = requested == LegendPosition::OutsideRight;
+    if (in_strip && pulled_in_ && drag_figure_ == figure_id && drag_axes_index_ == axes_index)
+        requested = LegendPosition::TopLeft;
 
     // Drawn over the plot surface, so follow its ink (see plot_surface_colors()).
     // The CVD preview (view only) simulates it like the renderer does.
@@ -630,7 +634,9 @@ bool LegendInteraction::draw(AxesBase&           axes,
         const bool mouse_held = ImGui::IsMouseDown(ImGuiMouseButton_Left)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Right)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
-        position = legend_layout::hold_best_corner(
+        const bool frozen = following || streaming || mouse_held;
+        const auto inputs = legend_layout::best_corner_inputs(axes, viewport, legend_w, legend_h);
+        position          = legend_layout::hold_best_corner(
             prev,
             [&] {
                 return legend_layout::resolve_position(axes,
@@ -640,12 +646,22 @@ bool LegendInteraction::draw(AxesBase&           axes,
                                                        requested,
                                                        prev);
             },
-            following || streaming || mouse_held,
+            frozen,
             ImGui::GetTime(),
             best_corner_moved_at_[key],
-            legend_layout::best_corner_inputs(axes, viewport, legend_w, legend_h),
+            inputs,
             best_corner_inputs_[key]);
         best_corner_[key] = position;
+        if (!frozen && best_corner_inputs_[key] != inputs)
+        {
+            const std::chrono::duration<double> left(best_corner_moved_at_[key]
+                                                     + legend_layout::BEST_CORNER_MIN_INTERVAL_S
+                                                     - ImGui::GetTime());
+            const auto                          due =
+                std::chrono::steady_clock::now()
+                + std::chrono::duration_cast<std::chrono::steady_clock::duration>(left);
+            corner_due_ = corner_due_ ? std::min(*corner_due_, due) : due;
+        }
     }
 
     auto&      offset = get_offset(figure_id, axes_index);
@@ -783,8 +799,11 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     drag_axes_index_ = axes_index;
                     drag_start_mx_   = ImGui::GetIO().MousePos.x;
                     drag_start_my_   = ImGui::GetIO().MousePos.y;
+                    drag_start_x_    = box.x;
+                    drag_start_y_    = box.y;
                     drag_start_ox_   = offset.dx;
                     drag_start_oy_   = offset.dy;
+                    pulled_in_       = false;
                 }
                 if (!ImGui::IsAnyItemHovered() || dragging_)
                     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
@@ -806,12 +825,25 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     // where it was; inside its own plot the card follows.
                     const ImGuiPayload* payload = ImGui::GetDragDropPayload();
                     const ImVec2        mouse   = ImGui::GetIO().MousePos;
-                    const bool          entry_leaves =
-                        payload && payload->IsDataType(series_ops::SERIES_DRAG_TYPE)
-                        && (mouse.x < viewport.x || mouse.x > viewport.x + viewport.w
-                            || mouse.y < viewport.y || mouse.y > viewport.y + viewport.h);
-                    offset.dx = drag_start_ox_ + (entry_leaves ? 0.0f : dmx);
-                    offset.dy = drag_start_oy_ + (entry_leaves ? 0.0f : dmy);
+                    const bool in_plot = mouse.x >= viewport.x && mouse.x <= viewport.x + viewport.w
+                                         && mouse.y >= viewport.y
+                                         && mouse.y <= viewport.y + viewport.h;
+                    const bool entry_leaves =
+                        payload && payload->IsDataType(series_ops::SERIES_DRAG_TYPE) && !in_plot;
+                    // From where the card rests without an offset, in the plot
+                    // or in its strip.
+                    pulled_in_                = in_strip && in_plot;
+                    const LegendPosition at   = pulled_in_ ? LegendPosition::TopLeft
+                                                : in_strip ? LegendPosition::OutsideRight
+                                                           : position;
+                    const Rect           rest = legend_layout::place(
+                        at == LegendPosition::OutsideRight ? legend_layout::legend_area(axes, at)
+                                                           : viewport,
+                        at,
+                        legend_w,
+                        legend_h);
+                    offset.dx = drag_start_x_ + (entry_leaves ? 0.0f : dmx) - rest.x;
+                    offset.dy = drag_start_y_ + (entry_leaves ? 0.0f : dmy) - rest.y;
                     consumed  = true;
                 }
             }
@@ -824,9 +856,17 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     const Rect rest = legend_layout::place(region, position, legend_w, legend_h);
                     offset.dx       = box.x - rest.x;
                     offset.dy       = box.y - rest.y;
+                    move_           = Move{axes_index,
+                                 drag_start_ox_,
+                                 drag_start_oy_,
+                                 offset.dx,
+                                 offset.dy,
+                                 pulled_in_};
+                    move_figure_    = figure_id;
                 }
                 dragging_   = false;
                 drag_armed_ = false;
+                pulled_in_  = false;
             }
         }
 
@@ -1080,12 +1120,14 @@ bool LegendInteraction::draw_entry_row(Series&         s,
         if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && drawing_axes_)
         {
             // Double-click: solo this series (again: restore).  The first
-            // click of the pair toggled it; take that back in the same
-            // change, so the solo is one step after the click's.
-            const bool take_back = last_toggled_id_ == s.instance_id();
-            last_toggled_id_     = 0;
-            suppress_click_id_   = s.instance_id();
-            auto change          = [&]()
+            // click of the pair toggled it: undo that, so the solo is the one
+            // step of the double-click, or take it back in the same change.
+            bool take_back     = last_toggled_id_ == s.instance_id();
+            last_toggled_id_   = 0;
+            suppress_click_id_ = s.instance_id();
+            if (take_back && take_back_edit_ && take_back_edit_())
+                take_back = false;
+            auto change = [&]()
             {
                 if (take_back)
                 {

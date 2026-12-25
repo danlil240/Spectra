@@ -19,6 +19,7 @@
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/imgui/platform_windows.hpp"
     #include "ui/input/input.hpp"
+    #include "ui/input/tool_hints.hpp"
     #include "ui/layout/layout_manager.hpp"
     #include "ui/overlay/axis_readout.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
@@ -102,38 +103,13 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
         return key.empty() ? label : label + " (" + key + ")";
     };
 
-    // Detect whether the active context is a 3D plot so 2D-only nav-rail tools
-    // (Select, Zoom, Measure, Annotate, ROI) show dimmed with a clear tooltip.
-    // Validate active_axes_base() against current_figure_'s owned axes so we
-    // never dereference a stale pointer after a detached window closes.
-    bool active_is_3d = false;
-    if (imgui_->current_figure_)
-    {
-        const auto* active_base =
-            imgui_->input_handler_ ? imgui_->input_handler_->active_axes_base() : nullptr;
-        bool active_found = false;
-        if (active_base)
-        {
-            for (const auto& ax : imgui_->current_figure_->all_axes())
-            {
-                if (ax.get() == active_base)
-                {
-                    active_found = true;
-                    active_is_3d = dynamic_cast<const Axes3D*>(ax.get()) != nullptr;
-                    break;
-                }
-            }
-        }
-        if (!active_found && imgui_->current_figure_->axes().empty()
-            && !imgui_->current_figure_->all_axes().empty())
-        {
-            active_is_3d = true;
-        }
-    }
+    // The 2D-only tools (Select, Zoom, Measure, Annotate, ROI) are dimmed in a
+    // figure of 3D plots, with the reason in the tooltip.
+    const bool only_3d = imgui_->only_3d_plots();
 
     auto add_tool = [&](Icon icon, const char* label, ToolMode mode)
     {
-        const bool is_2d_only = active_is_3d && mode != ToolMode::Pan;
+        const bool is_2d_only = only_3d && !tool_works_in_3d(mode);
         NavItem    item;
         item.icon    = icon;
         item.label   = label;
@@ -141,11 +117,11 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
         item.tooltip = imgui_->tool_tooltip(label, mode);
         if (is_2d_only)
             item.tooltip += " (2D plots only — 3D uses drag to orbit, Shift+drag to pan)";
-        else if (active_is_3d && mode == ToolMode::Pan)
+        else if (only_3d && mode == ToolMode::Pan)
             item.tooltip = "3D Orbit / Pan (drag to orbit, Shift+drag or middle-drag to pan)";
         item.tool_mode = true;
         item.dimmed    = is_2d_only;
-        item.is_active = [imgui = imgui_, mode]() { return imgui->interaction_mode_ == mode; };
+        item.is_active = [imgui = imgui_, mode]() { return imgui->shown_tool() == mode; };
         item.on_click  = [imgui = imgui_, mode]() { imgui->set_interaction_mode(mode); };
         out.push_back(std::move(item));
     };
@@ -429,14 +405,19 @@ void SpectraNavRail::draw()
             if (!item.tool_mode)
                 flush_tray();
             const bool active = item.is_active && item.is_active();
-            if (imgui_->icon_label_button_rail(ui::icon_str(item.icon),
-                                               item.label.c_str(),
-                                               active,
-                                               imgui_->font_icon_,
-                                               label_font,
-                                               btn_w,
-                                               scale,
-                                               item.tooltip.c_str()))
+            if (item.dimmed)
+                ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.42f);
+            const bool clicked = imgui_->icon_label_button_rail(ui::icon_str(item.icon),
+                                                                item.label.c_str(),
+                                                                active,
+                                                                imgui_->font_icon_,
+                                                                label_font,
+                                                                btn_w,
+                                                                scale,
+                                                                item.tooltip.c_str());
+            if (item.dimmed)
+                ImGui::PopStyleVar();
+            if (clicked && !item.dimmed)
             {
                 if (item.on_click)
                     item.on_click();

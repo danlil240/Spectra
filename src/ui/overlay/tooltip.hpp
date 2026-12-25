@@ -33,6 +33,9 @@ enum class HoverHitKind : uint8_t
     Bin,       // inside a histogram bin: value = bin height, [range_lo, range_hi) = bin
     Pixel,     // inside an image cell: value = cell value (cell_col / cell_row)
     Contour,   // on a contour line: value = level
+    Box,       // on a box plot: data_y = median
+    Violin,    // inside a violin: data_x = its position
+    Band,      // inside a band: [range_lo, range_hi] = its edges at the cursor
     Gap,       // over a NaN / inf sample of a line (a gap): data_y is that value
 };
 
@@ -54,13 +57,14 @@ struct NearestPointResult
     float                 ndc_depth   = 1.0f;    // Clip-space depth for 3D tie-breaking
     float                 dy_dx       = 0.0f;    // Finite-difference derivative at the point
     bool                  dy_dx_valid = false;   // True when derivative could be computed
+    double                dy_dx_reach = 0.0;     // X distance it is fitted over to each side
     bool                  is_3d       = false;
     LivePtr<const Axes3D> axes3d      = nullptr;   // Owning 3D axes (for axis labels)
     LivePtr<const Axes>   axes        = nullptr;   // Owning 2D axes (date-time readouts)
     HoverHitKind          kind        = HoverHitKind::Vertex;
     double                value       = 0.0;     // Bar / Bin / Pixel / Contour value
-    double                range_lo    = 0.0;     // Bin: left edge
-    double                range_hi    = 0.0;     // Bin: right edge
+    double                range_lo    = 0.0;     // Bin: left edge, Band: lower edge
+    double                range_hi    = 0.0;     // Bin: right edge, Band: upper edge
     size_t                cell_col    = 0;       // Pixel: image column
     size_t                cell_row    = 0;       // Pixel: image row
     bool                  has_value   = false;   // value is meaningful (false for RGBA cells)

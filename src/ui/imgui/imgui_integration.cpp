@@ -35,6 +35,7 @@
     // Embedded Spectra logo icon
     #include "spectra_icon_embedded.hpp"
 
+    #include "ui/figures/subplot_ops.hpp"
     #include "ui/imgui/nav_request.hpp"
     #include "ui/imgui/platform_windows.hpp"
     #include "ui/imgui/popup_keys.hpp"
@@ -1387,7 +1388,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     // Crosshair is handled by data_interaction (auto-enabled when entering Measure mode)
     if (input_handler_ && input_handler_->tool_mode() == ToolMode::Measure)
     {
-        draw_measure_overlay();
+        draw_measure_overlay(figure);
     }
 
     process_pending_opens();
@@ -1573,7 +1574,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 
 // ─── Measure tool overlay ───────────────────────────────────────────────────
 
-void ImGuiIntegration::draw_measure_overlay()
+void ImGuiIntegration::draw_measure_overlay(const Figure& figure)
 {
     auto*       dl     = ui::canvas_overlay_draw_list();
     const auto& colors = theme_colors();
@@ -1597,35 +1598,65 @@ void ImGuiIntegration::draw_measure_overlay()
         const auto& cursor = input_handler_->cursor_readout();
         if (hover && cursor.valid)
         {
-            double     px = 0.0;
-            double     py = 0.0;
-            const bool snapped =
-                input_handler_->measure_point_at(cursor.screen_x, cursor.screen_y, px, py);
-            const AxisMapping map(*hover);
+            double            px      = 0.0;
+            double            py      = 0.0;
+            Axes*             side    = nullptr;
+            const bool        snapped = input_handler_->measure_point_at(cursor.screen_x,
+                                                                  cursor.screen_y,
+                                                                  px,
+                                                                  py,
+                                                                  false,
+                                                                  &side);
+            const AxisMapping map(side ? *side : *hover);
             if (snapped && map.x_drawable(px) && map.y_drawable(py))
                 snap_ring(static_cast<float>(map.to_screen_x(px)),
                           static_cast<float>(map.to_screen_y(py)));
         }
         return;
     }
-    if (!ax || !(dragging || has_result))
+    const Axes* start_axes = input_handler_->measure_start_axes();
+    const Axes* end_axes   = input_handler_->measure_end_axes();
+    if (!ax || !start_axes || !end_axes || !(dragging || has_result))
         return;
+    const auto shows = [ax](const Figure* f)
+    {
+        return f
+               && std::any_of(f->axes().begin(),
+                              f->axes().end(),
+                              [ax](const auto& a) { return a.get() == ax; });
+    };
+    const Figure* shown = shows(&figure) ? &figure : nullptr;
+    if (!shown && dock_system_ && dock_system_->is_split() && get_figure_ptr_)
+        for (const auto& pane : dock_system_->get_pane_infos())
+            if (const Figure* f = get_figure_ptr_(pane.figure_index); shows(f))
+                shown = f;
+    if (!shown)
+        return;   // its tab is not in front
+    const Rect pane = ui::figure_area(shown);
+    dl->PushClipRect(ImVec2(pane.x, pane.y), ImVec2(pane.x + pane.w, pane.y + pane.h), true);
+    struct PopClip
+    {
+        ImDrawList* dl;
+        ~PopClip() { dl->PopClipRect(); }
+    } const pop_clip{dl};
 
     // Measure in data space, draw in axis space (log axes stay straight).
-    const AxisMapping map(*ax);
+    const AxisMapping map(*start_axes);
+    const AxisMapping end_map(*end_axes);
     const double      sx = input_handler_->measure_start_data_x();
     const double      sy = input_handler_->measure_start_data_y();
     const double      ex = input_handler_->measure_end_data_x();
     const double      ey = input_handler_->measure_end_data_y();
-    if (!map.x_drawable(sx) || !map.y_drawable(sy) || !map.x_drawable(ex) || !map.y_drawable(ey))
+    if (!map.x_drawable(sx) || !map.y_drawable(sy) || !end_map.x_drawable(ex)
+        || !end_map.y_drawable(ey))
         return;
     // Screen positions in double, clipped to the plot before drawing: zoomed
     // far in, an endpoint can sit millions of pixels off screen.
     const Rect&  vp     = ax->viewport();
     const double ax0    = map.to_screen_x(sx);
     const double ay0    = map.to_screen_y(sy);
-    const double bx0    = map.to_screen_x(ex);
-    const double by0    = map.to_screen_y(ey);
+    const double bx0    = end_map.to_screen_x(ex);
+    const double by0    = end_map.to_screen_y(ey);
     auto         inside = [&](double x, double y)
     { return x >= vp.x && x <= vp.x + vp.w && y >= vp.y && y <= vp.y + vp.h; };
     // Draws the visible part of a segment; returns its midpoint when drawn.
@@ -1666,27 +1697,13 @@ void ImGuiIntegration::draw_measure_overlay()
             snap_ring(static_cast<float>(bx0), static_cast<float>(by0));
     }
 
-    measure::MeasureFormat fmt = measure::measure_format(*ax, ex, ey);
-    fmt.endpoints              = true;
-    if (input_handler_->measure_start_snapped() && input_handler_->measure_end_snapped())
-    {
-        // Both ends are exact samples: full precision, not pixel precision.
-        fmt.x_resolution = 0.0;
-        fmt.y_resolution = 0.0;
-    }
-    const measure::Measurement m = measure::compute_measurement(sx,
-                                                                sy,
-                                                                ex,
-                                                                ey,
-                                                                fmt.xscale,
-                                                                fmt.yscale,
-                                                                fmt.x_unit,
-                                                                fmt.y_unit);
-    DataInteraction::draw_measurement_label(dl,
-                                            mid.x,
-                                            mid.y,
-                                            measure::measurement_lines(m, fmt),
-                                            colors);
+    DataInteraction::draw_measurement_label(
+        dl,
+        mid.x,
+        mid.y,
+        measure::measure_tool_lines({start_axes, sx, sy, input_handler_->measure_start_snapped()},
+                                    {end_axes, ex, ey, input_handler_->measure_end_snapped()}),
+        colors);
 }
 
 // ─── Tool mode and plot cursor ──────────────────────────────────────────────
@@ -1717,6 +1734,24 @@ void ImGuiIntegration::set_settings_panel(ui::settings::SettingsPanel* p)
 bool ImGuiIntegration::is_theme_settings_visible() const
 {
     return settings_panel_ && settings_panel_->is_visible() && settings_panel_->active_tab() == 0;
+}
+
+bool ImGuiIntegration::only_3d_plots() const
+{
+    return current_figure_ && !first_plot(*current_figure_) && first_axes(*current_figure_);
+}
+
+bool ImGuiIntegration::plot_is_3d() const
+{
+    if (!current_figure_)
+        return false;
+    // Only compared until the figure is seen to own it: it can be stale after a
+    // window closed.
+    if (const AxesBase* active = input_handler_ ? input_handler_->active_axes_base() : nullptr)
+        for (const auto& ax : current_figure_->all_axes())
+            if (ax.get() == active)
+                return dynamic_cast<const Axes3D*>(ax.get()) != nullptr;
+    return only_3d_plots();
 }
 
 std::string ImGuiIntegration::tool_tooltip(const char* label, ToolMode mode) const
@@ -2799,6 +2834,18 @@ void ImGuiIntegration::after_present() const
     ui::release_platform_windows();
 }
 
+namespace
+{
+// An active item that uses the pointer (a slider being dragged, text being
+// selected).  A text field that only has the caret does not: the wheel and a
+// press over the plot are the plot's, and the press ends the text entry.
+bool active_item_holds_mouse()
+{
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    return g.ActiveId != 0 && (g.ActiveId != g.InputTextState.ID || ImGui::IsAnyMouseDown());
+}
+}   // namespace
+
 bool ImGuiIntegration::wants_capture_mouse() const
 {
     return capture_mouse(true);
@@ -2827,11 +2874,10 @@ bool ImGuiIntegration::capture_mouse(bool count_last_frame_item) const
     // IsAnyItemHovered() also counts the item hovered last frame.
     bool any_item_hovered = count_last_frame_item ? ImGui::IsAnyItemHovered()
                                                   : ImGui::GetCurrentContext()->HoveredId != 0;
-    bool any_item_active  = ImGui::IsAnyItemActive();
 
     // If an ImGui item is actively being interacted with (e.g. dragging a slider),
     // always capture — regardless of cursor position.
-    if (any_item_active)
+    if (active_item_holds_mouse())
         return true;
 
     if (layout_manager_)
@@ -2858,7 +2904,7 @@ bool ImGuiIntegration::wants_capture_mouse_at(float x, float y) const
 {
     if (!initialized_)
         return false;
-    if (ImGui::GetTopMostPopupModal() != nullptr || ImGui::IsAnyItemActive())
+    if (ImGui::GetTopMostPopupModal() != nullptr || active_item_holds_mouse())
         return true;
     if (layout_manager_)
     {

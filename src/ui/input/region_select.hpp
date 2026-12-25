@@ -3,6 +3,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <cstddef>
+    #include <cstdint>
     #include <functional>
     #include <spectra/axes.hpp>
     #include <spectra/color.hpp>
@@ -108,10 +109,15 @@ class RegionSelect
     // Finish the selection (mouse release). Computes statistics.
     void finish(const Axes* axes);
 
+    // Compute the statistics again when the data in the box changed (a series
+    // hidden, edited or removed, live samples), at most a few times a second.
+    // @p now: a clock in seconds.
+    void refresh(const Axes& axes, double now);
+
     // Dismiss / clear the current selection.
     void dismiss();
 
-    // Still fading after the last frame that drew it.
+    // Still fading after the last frame that drew it, or its statistics are old.
     bool animating() const;
 
     // ─── State queries ──────────────────────────────────────────────────
@@ -174,6 +180,10 @@ class RegionSelect
     // The statistics of the samples inside the selection rectangle, of both Y
     // axes, in one pass over the data around it.
     void compute_statistics(const Axes& axes);
+    // The box on the right Y axis (twinx), or nothing useful without one.
+    AxisLimits right_box(const Axes& axes) const;
+    // What the statistics were computed from is still so.
+    bool up_to_date(const Axes& axes) const;
 
     std::function<void(Action)> on_action_;
     ZoomCallback                on_zoom_;
@@ -185,13 +195,18 @@ class RegionSelect
     double data_x0_ = 0.0, data_y0_ = 0.0;
     double data_x1_ = 0.0, data_y1_ = 0.0;
 
-    // Cached screen coordinates of drag start (for drawing during drag)
+    // Screen coordinates of the drag
     double screen_start_x_ = 0.0;
     double screen_start_y_ = 0.0;
     double screen_end_x_   = 0.0;
     double screen_end_y_   = 0.0;
 
-    RegionStatistics stats_;
+    RegionStatistics           stats_;
+    std::vector<std::uint64_t> stats_of_;         // the series stats_ describes
+    std::vector<std::uint64_t> stats_of_right_;   // those on the right Y axis
+    AxisLimits                 stats_box_right_{};
+    double                     stats_time_ = -1e9;
+    bool                       stats_old_  = false;
 
     // Animation
     float opacity_ = 0.0f;

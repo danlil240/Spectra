@@ -197,6 +197,112 @@ TEST(SeriesOps, CopyKeepsTheSource)
     EXPECT_TRUE(f.ax(2).series().empty());
 }
 
+// Two plots start with the same palette colour: a series moved to the other gets
+// one that is free there, and keeps a colour the user gave it.
+TEST(SeriesOps, AMovedSeriesGetsAFreeColour)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+    auto&   r = f.add_line(1, 0.0f, 1.0f, "red").color(Color{1.0f, 0.0f, 0.0f});
+    f.add_line(2, 0.0f, 2.0f, "a");
+    f.ax(2).twinx().line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    const auto moved = [&](size_t i) { return f.ax(2).series()[i].get(); };
+
+    series_ops::transfer_series(f.host, {{f.ref(1), &a}, {f.ref(1), &r}}, f.ref(2), false, "Move");
+    ASSERT_EQ(f.ax(2).series().size(), 3u);
+    EXPECT_EQ(moved(1)->auto_color_index(), 2);   // 0 is the plot's, 1 its right axis'
+    EXPECT_EQ(moved(1)->label(), "a");
+    EXPECT_FALSE(moved(2)->has_auto_color());
+    EXPECT_FLOAT_EQ(moved(2)->color().r, 1.0f);
+
+    ASSERT_TRUE(f.undo.undo());
+    ASSERT_EQ(f.ax(1).series().size(), 2u);
+    EXPECT_EQ(f.ax(1).series()[0]->auto_color_index(), 0);
+    ASSERT_TRUE(f.undo.redo());
+    ASSERT_EQ(f.ax(2).series().size(), 3u);
+    EXPECT_EQ(moved(1)->auto_color_index(), 2);
+}
+
+// Pasted into its own plot, a series lies on the original: it gets another colour
+// and a number.
+TEST(SeriesOps, APastedSeriesDiffersFromItsOriginal)
+{
+    Fixture    f;
+    auto&      a     = f.add_line(1, 0.0f, 1.0f, "a");
+    const auto paste = [&](const Series& s) {
+        return series_ops::add_series(f.host, f.ref(1), {SeriesClipboard::snapshot(s)}, "Paste")
+            .at(0);
+    };
+    const Series* second = paste(a);
+    EXPECT_EQ(second->label(), "a (2)");
+    EXPECT_EQ(second->auto_color_index(), 1);
+    EXPECT_EQ(paste(*second)->label(), "a (3)");
+
+    auto&         red  = f.add_line(1, 0.0f, 1.0f, "x (m)").color(Color{1.0f, 0.0f, 0.0f});
+    const Series* copy = paste(red);
+    EXPECT_EQ(copy->label(), "x (m) (2)");
+    EXPECT_TRUE(copy->has_auto_color());
+
+    // Cut and pasted back, it is the same series.
+    const auto snap = SeriesClipboard::snapshot(red);
+    series_ops::remove_series(f.host, {{f.ref(1), &red}}, "Cut");
+    const auto back = series_ops::add_series(f.host, f.ref(1), {snap}, "Paste");
+    EXPECT_EQ(back.at(0)->label(), "x (m)");
+    EXPECT_FLOAT_EQ(back.at(0)->color().r, 1.0f);
+}
+
+// Ctrl+V without a selection goes to the plot pressed last, not to the first one.
+TEST(SeriesOps, PasteGoesToTheCurrentPlot)
+{
+    Fixture f;
+    Figure& fig    = *f.figures[1];
+    Axes&   first  = f.ax(1);
+    Axes&   second = fig.subplot(2, 1, 2);
+    Axes&   third  = f.ax(2);   // of the other figure
+
+    ui::SelectionContext sel;
+    EXPECT_EQ(series_ops::paste_target(fig, sel, {&second, &first}), &second);
+    EXPECT_EQ(series_ops::paste_target(fig, sel, {nullptr, &second}), &second);
+    EXPECT_EQ(series_ops::paste_target(fig, sel, {&third}), &first);
+
+    auto& a = f.add_line(1, 0.0f, 1.0f, "a");
+    sel.select_series(&fig, &first, 0, &a, 0);
+    EXPECT_EQ(series_ops::paste_target(fig, sel, {&second}), &first);
+    EXPECT_EQ(series_ops::paste_target(*f.figures[2], sel, {}), &third);
+}
+
+// Tab and Shift+Tab go through the visible series of all plots, those of the
+// right Y axis included.
+TEST(SeriesOps, TabReachesEverySeriesOfTheFigure)
+{
+    Fixture            f;
+    Figure&            fig  = *f.figures[1];
+    std::vector<float> x    = {0.0f, 1.0f};
+    auto&              big  = f.ax(1).line(x, x).label("big");
+    auto&              gone = f.ax(1).line(x, x).label("hidden");
+    auto&              left = f.ax(1).twinx().line(x, x).label("small");
+    Axes&              low  = fig.subplot(2, 1, 2);
+    auto&              last = low.line(x, x).label("other plot");
+    gone.visible(false);
+
+    const auto next = [&](const Series* s)
+    { return series_ops::next_series(fig, s, nullptr, false); };
+    const auto back = [&](const Series* s)
+    { return series_ops::next_series(fig, s, nullptr, true); };
+    EXPECT_EQ(next(&big), &left);
+    EXPECT_EQ(next(&left), &last);
+    EXPECT_EQ(next(&last), &big);
+    EXPECT_EQ(back(&big), &last);
+    EXPECT_EQ(back(&last), &left);
+    EXPECT_EQ(back(&left), &big);
+
+    // Nothing selected: from the current plot.
+    EXPECT_EQ(next(nullptr), &big);
+    EXPECT_EQ(series_ops::next_series(fig, nullptr, &low, false), &last);
+    EXPECT_EQ(series_ops::next_series(fig, nullptr, &f.ax(1), true), &left);
+    EXPECT_EQ(series_ops::next_series(*f.figures[2], nullptr, nullptr, false), nullptr);
+}
+
 // Series context menu "Move to > New Subplot Below" (QA S2-05).
 TEST(SeriesOps, MoveToNewSubplotAddsARowAndIsOneUndoStep)
 {

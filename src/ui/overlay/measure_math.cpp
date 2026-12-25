@@ -72,8 +72,14 @@ bool point_at(const Series& series, size_t index, double& x, double& y)
     return true;
 }
 
-bool point_derivative(const Series& series, size_t index, float& dy_dx, double half_window)
+bool point_derivative(const Series& series,
+                      size_t        index,
+                      float&        dy_dx,
+                      double        half_window,
+                      double*       reach)
 {
+    if (reach)
+        *reach = 0.0;
     // A slope only means something along a drawn curve: scatter points are
     // unordered samples, so their neighbours in memory are arbitrary.
     if (dynamic_cast<const LineSeries*>(&series) == nullptr)
@@ -125,6 +131,8 @@ bool point_derivative(const Series& series, size_t index, float& dy_dx, double h
         if (n < 2.0 || !(std::abs(den) > 0.0))
             return false;
         dy_dx = static_cast<float>((n * sxy - sx * sy) / den);
+        if (reach && (a < lo || b > hi))
+            *reach = std::max(std::abs(xi - s.x[a]), std::abs(s.x[b] - xi));
         return std::isfinite(dy_dx);
     }
     const double dx = s.x[hi] - s.x[lo];
@@ -151,10 +159,14 @@ bool is_local_extremum(const Series& series, size_t index)
         return false;
     const double a = s.y[index - 1];
     const double b = s.y[index];
-    const double c = s.y[index + 1];
-    if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(c))
+    if (!std::isfinite(a) || !std::isfinite(b) || a == b)
         return false;
-    return (b >= a && b >= c && (b > a || b > c)) || (b <= a && b <= c && (b < a || b < c));
+    size_t after = index + 1;
+    while (after < s.count && s.y[after] == b)
+        ++after;
+    if (after == s.count || !std::isfinite(s.y[after]))
+        return false;
+    return (b > a) == (b > s.y[after]);
 }
 
 std::optional<size_t> next_local_extremum(const Series& series, size_t index, int dir)
@@ -179,11 +191,9 @@ std::optional<size_t> next_local_extremum(const Series& series, size_t index, in
 
 // ─── Snapping ───────────────────────────────────────────────────────────────
 
-SnapPoint snap_to_data(const Axes&        axes,
-                       const AxisMapping& map,
-                       double             sx,
-                       double             sy,
-                       double             radius_px)
+namespace
+{
+SnapPoint snap_on(const Axes& axes, const AxisMapping& map, double sx, double sy, double radius_px)
 {
     SnapPoint   best;
     double      best_d2 = radius_px * radius_px;
@@ -232,12 +242,27 @@ SnapPoint snap_to_data(const Axes&        axes,
                 best.x           = x;
                 best.y           = y;
                 best.series      = series_ptr.get();
+                best.axes        = &axes;
                 best.index       = i;
                 best.distance_px = std::sqrt(d2);
             }
         }
     }
     return best;
+}
+}   // namespace
+
+SnapPoint snap_to_data(const Axes&        axes,
+                       const AxisMapping& map,
+                       double             sx,
+                       double             sy,
+                       double             radius_px)
+{
+    const SnapPoint left = snap_on(axes, map, sx, sy, radius_px);
+    if (!axes.twin())
+        return left;
+    const SnapPoint right = snap_on(*axes.twin(), AxisMapping(*axes.twin()), sx, sy, radius_px);
+    return right.found && (!left.found || right.distance_px < left.distance_px) ? right : left;
 }
 
 // ─── Measurement ────────────────────────────────────────────────────────────
@@ -361,13 +386,27 @@ std::string format_value(double v, double resolution)
     return std::format("{:.6g}", v);
 }
 
+namespace
+{
+// A right Y axis (twinx) has the X axis of its plot.
+const Axes& x_axis_of(const Axes& axes)
+{
+    return axes.is_twin() ? *axes.twin_host() : axes;
+}
+
+std::string x_unit_of(const Axes& on_x)
+{
+    const std::string unit = axis_unit(on_x.xlabel());
+    return unit.empty() && on_x.xaxis_datetime() ? "s" : unit;
+}
+}   // namespace
+
 MeasureFormat measure_format(const Axes& axes, double x_at, double y_at)
 {
     MeasureFormat f;
-    f.x_unit = axis_unit(axes.xlabel());
-    f.y_unit = axis_unit(axes.ylabel());
-    if (f.x_unit.empty() && axes.xaxis_datetime())
-        f.x_unit = "s";
+    const Axes&   on_x = x_axis_of(axes);
+    f.x_unit           = x_unit_of(on_x);
+    f.y_unit           = axis_unit(axes.ylabel());
     if (f.y_unit.empty() && axes.yaxis_datetime())
         f.y_unit = "s";
     f.xscale       = axes.xscale();
@@ -375,36 +414,40 @@ MeasureFormat measure_format(const Axes& axes, double x_at, double y_at)
     const Rect& vp = axes.viewport();
     f.x_resolution = pixel_resolution(f.xscale, axes.x_limits(), vp.w, x_at);
     f.y_resolution = pixel_resolution(f.yscale, axes.y_limits(), vp.h, y_at);
-    f.x_datetime   = axes.xaxis_datetime() && f.xscale == ScaleType::Linear;
+    f.x_datetime   = on_x.xaxis_datetime() && f.xscale == ScaleType::Linear;
     f.y_datetime   = axes.yaxis_datetime() && f.yscale == ScaleType::Linear;
     return f;
 }
 
-std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFormat& fmt)
+namespace
 {
-    auto with_unit = [](std::string s, const std::string& unit)
-    {
-        if (!unit.empty())
-            s += " " + unit;
-        return s;
-    };
-    auto ratio = [](double r)
-    { return std::format("  (\xC3\x97{:.3g}, {:.2f} dec)", r, std::log10(r)); };
+std::string with_unit(std::string s, const std::string& unit)
+{
+    if (!unit.empty())
+        s += " " + unit;
+    return s;
+}
 
-    std::vector<std::string> lines;
-    // Start / end values, so reading the peak needs no extra hover (S3-19).
-    if (fmt.endpoints)
-    {
-        auto coord = [](double v, double res, bool datetime)
-        { return datetime ? format_datetime_readout(v, res) : format_value(v, res); };
-        auto point = [&](double x, double y)
-        {
-            return coord(x, fmt.x_resolution, fmt.x_datetime) + ", "
-                   + coord(y, fmt.y_resolution, fmt.y_datetime);
-        };
-        lines.push_back("start  " + point(m.x0, m.y0));
-        lines.push_back("end  " + point(m.x1, m.y1));
-    }
+std::string on_axis(std::string s, const MeasureFormat& fmt)
+{
+    return fmt.y_axis.empty() ? s : s + "  (" + fmt.y_axis + ")";
+}
+
+std::string ratio(double r)
+{
+    return std::format("  (\xC3\x97{:.3g}, {:.2f} dec)", r, std::log10(r));
+}
+
+std::string point_text(double x, double y, const MeasureFormat& fmt)
+{
+    auto coord = [](double v, double res, bool datetime)
+    { return datetime ? format_datetime_readout(v, res) : format_value(v, res); };
+    return coord(x, fmt.x_resolution, fmt.x_datetime) + ", "
+           + coord(y, fmt.y_resolution, fmt.y_datetime);
+}
+
+void add_dx_lines(const Measurement& m, const MeasureFormat& fmt, std::vector<std::string>& lines)
+{
     const std::string dx_val = format_value(m.dx, fmt.x_resolution);
     std::string       dx     = "\xCE\x94x  " + with_unit(dx_val, fmt.x_unit);
     if (m.x_ratio_valid)
@@ -414,14 +457,38 @@ std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFo
     if (fmt.endpoints && !fmt.x_datetime && fmt.x_unit == "s" && dx_val != "0"
         && std::isfinite(m.dx) && m.dx != 0.0)
         lines.push_back("1/\xCE\x94x  " + std::format("{:.4g}", 1.0 / std::abs(m.dx)) + " Hz");
+}
+}   // namespace
+
+std::string slope_text(float dy_dx, double reach, const Axes* axes)
+{
+    std::string text = std::format("{:.4g}", dy_dx);
+    if (reach > 0.0)
+        text += " (\xC2\xB1"
+                + with_unit(std::format("{:.2g}", reach),
+                            axes ? x_unit_of(x_axis_of(*axes)) : std::string())
+                + ")";
+    return text;
+}
+
+std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFormat& fmt)
+{
+    std::vector<std::string> lines;
+    // Start / end values, so reading the peak needs no extra hover (S3-19).
+    if (fmt.endpoints)
+    {
+        lines.push_back("start  " + point_text(m.x0, m.y0, fmt));
+        lines.push_back("end  " + point_text(m.x1, m.y1, fmt));
+    }
+    add_dx_lines(m, fmt, lines);
 
     std::string dy = "\xCE\x94y  " + with_unit(format_value(m.dy, fmt.y_resolution), fmt.y_unit);
     if (m.y_ratio_valid)
         dy += ratio(m.y_ratio);
-    lines.push_back(std::move(dy));
+    lines.push_back(on_axis(std::move(dy), fmt));
 
     // Avoid showing a contradictory finite slope when Δx rounded to "0".
-    if (m.slope_valid && dx_val != "0" && std::isfinite(m.slope))
+    if (m.slope_valid && format_value(m.dx, fmt.x_resolution) != "0" && std::isfinite(m.slope))
     {
         std::string unit;
         if (!fmt.x_unit.empty() && !fmt.y_unit.empty())
@@ -433,6 +500,42 @@ std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFo
         const double res = std::max(fmt.x_resolution, fmt.y_resolution);
         lines.push_back(with_unit("dist  " + format_value(m.distance, res), fmt.x_unit));
     }
+    return lines;
+}
+
+std::vector<std::string> measure_tool_lines(const MeasureEnd& a, const MeasureEnd& b)
+{
+    if (!a.axes || !b.axes)
+        return {};
+    const bool exact  = a.snapped && b.snapped;
+    const auto format = [exact](const MeasureEnd& at, const MeasureEnd& end)
+    {
+        MeasureFormat f = measure_format(*end.axes, at.x, end.y);
+        f.endpoints     = true;
+        if (exact)
+        {
+            // Both ends are exact samples: full precision, not pixel precision.
+            f.x_resolution = 0.0;
+            f.y_resolution = 0.0;
+        }
+        if (end.axes->is_twin())
+            f.y_axis = "right axis";
+        else if (end.axes->twin())
+            f.y_axis = "left axis";
+        return f;
+    };
+    const MeasureFormat fb = format(b, b);
+    const Measurement   m =
+        compute_measurement(a.x, a.y, b.x, b.y, fb.xscale, fb.yscale, fb.x_unit, fb.y_unit);
+    if (a.axes == b.axes)
+        return measurement_lines(m, fb);
+
+    const MeasureFormat      fa = format(b, a);
+    std::vector<std::string> lines;
+    lines.push_back(on_axis("start  " + with_unit(point_text(a.x, a.y, fa), fa.y_unit), fa));
+    lines.push_back(on_axis("end  " + with_unit(point_text(b.x, b.y, fb), fb.y_unit), fb));
+    add_dx_lines(m, fb, lines);
+    lines.push_back("\xCE\x94y  -  (two different axes)");
     return lines;
 }
 

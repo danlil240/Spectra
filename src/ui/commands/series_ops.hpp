@@ -11,6 +11,7 @@
 #include <spectra/fwd.hpp>
 
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -116,9 +117,28 @@ bool can_snapshot(const Series& series);
 // with a selection that holds dangling pointers.
 std::vector<SeriesRef> live_selection(const Host& host, const ui::SelectionContext& sel);
 
+// The visible series after @p current (before it with @p back) in the figure's
+// plots, those of the right Y axis included, round and round.  Without a visible
+// @p current, the first (last) one of the plot of @p start, else of the figure.
+// nullptr when none is visible.
+Series* next_series(Figure& fig, const Series* current, const AxesBase* start, bool back);
+
+// Where a paste goes in `fig`: the axes of the selection, else the first of `then`
+// the figure has, else its first axes.
+AxesBase* paste_target(Figure&                          fig,
+                       const ui::SelectionContext&      sel,
+                       std::initializer_list<AxesBase*> then);
+
+// The series drawn in the plot of `axes`, on its left and its right Y axis.
+std::vector<const Series*> series_of_plot(const AxesBase& axes);
+
+// The first palette slot none of `series` uses.
+int unused_color_slot(const std::vector<const Series*>& series);
+
 // Paste `snaps` into `target` as one undo step.  An empty target, or one
-// whose view was auto-fitted, is fitted to the new data.  Returns the new
-// series (empty when the target is gone).
+// whose view was auto-fitted, is fitted to the new data.  A series whose
+// automatic colour or name the plot has already gets a free colour and a
+// number ("a (2)").  Returns the new series (empty when the target is gone).
 std::vector<Series*> add_series(const Host&                        host,
                                 const AxesRef&                     target,
                                 const std::vector<SeriesSnapshot>& snaps,
@@ -162,7 +182,9 @@ std::vector<Series*> replace_series(const Host&                     host,
                                     const std::vector<Replacement>& replacements,
                                     const std::string&              description);
 
-// Move (`copy` false) or copy series into `target` as one undo step.
+// Move (`copy` false) or copy series into `target` as one undo step.  An automatic
+// colour `target` has already is changed to a free one, and a copy is numbered as
+// in add_series().
 size_t transfer_series(const Host&                   host,
                        const std::vector<SeriesRef>& series,
                        const AxesRef&                target,

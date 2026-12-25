@@ -15,6 +15,7 @@
 #include "ui/commands/shortcut_manager.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/axis_link.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/overlay/data_interaction.hpp"
 #include "ui/viewmodel/axes_view_model.hpp"
 #include "ui/viewmodel/figure_view_model.hpp"
@@ -87,14 +88,14 @@ void InputHandler::set_tool_mode(ToolMode new_tool)
             data_interaction_->set_crosshair(crosshair_was_active_);
         measure_dragging_    = false;
         measure_click_state_ = 0;
-        measure_axes_        = nullptr;
+        clear_measure_axes();
     }
 
-    // Leaving Annotate mode: cancel any active editing, reset state
+    // Leaving Annotate mode: keep the text being typed, reset state
     if (tool_mode_ == ToolMode::Annotate)
     {
         if (data_interaction_)
-            data_interaction_->annotations().cancel_editing();
+            data_interaction_->annotations().commit_edit();
         annotate_dragging_     = false;
         annotate_press_active_ = false;
     }
@@ -131,8 +132,11 @@ void InputHandler::on_focus_lost()
 // End every in-progress drag without recording a view-history entry for the
 // interrupted one: cancel_active_gesture() drops the half-finished tool
 // gesture (restoring what it can), the flags below clear the pan / zoom drags.
+// The text of a note is kept.
 void InputHandler::end_all_gestures()
 {
+    if (data_interaction_)
+        data_interaction_->annotations().commit_edit();
     cancel_active_gesture();
     is_3d_orbit_drag_     = false;
     is_3d_pan_drag_       = false;
@@ -248,8 +252,8 @@ bool InputHandler::cancel_active_gesture()
             mode_ = InteractionMode::Idle;
         measure_dragging_    = false;
         measure_click_state_ = 0;
-        measure_axes_        = nullptr;
-        cancelled            = true;
+        clear_measure_axes();
+        cancelled = true;
     }
 
     // Data tip drag: put the tip back on the sample it started on.
@@ -299,8 +303,8 @@ bool InputHandler::dismiss_tool_results()
     if (measure_click_state_ == 2)
     {
         measure_click_state_ = 0;
-        measure_axes_        = nullptr;
-        dismissed            = true;
+        clear_measure_axes();
+        dismissed = true;
     }
     if (data_interaction_ && data_interaction_->has_region_selection())
     {
@@ -500,12 +504,12 @@ void InputHandler::clear_figure_cache(Figure* fig)
 
     if (!fig || figure_ == fig)
     {
-        figure_               = nullptr;
-        active_axes_          = nullptr;
-        active_axes_base_     = nullptr;
-        last_pressed_axes_    = nullptr;
-        drag3d_axes_          = nullptr;
-        measure_axes_         = nullptr;
+        figure_            = nullptr;
+        active_axes_       = nullptr;
+        active_axes_base_  = nullptr;
+        last_pressed_axes_ = nullptr;
+        drag3d_axes_       = nullptr;
+        clear_measure_axes();
         tip_dragging_         = false;
         mode_                 = InteractionMode::Idle;
         is_3d_orbit_drag_     = false;
@@ -526,9 +530,11 @@ void InputHandler::drop_dead_targets()
     const bool active_died  = active_axes_.id() != 0 && !active_axes_.get();
     const bool base_died    = active_axes_base_.id() != 0 && !active_axes_base_.get();
     const bool pressed_died = last_pressed_axes_.id() != 0 && !last_pressed_axes_.get();
-    const bool measure_died = measure_axes_.id() != 0 && !measure_axes_.get();
-    const bool drag3d_died  = drag3d_axes_.id() != 0 && !drag3d_axes_.get();
-    const bool hover_died   = last_hover_axes_.id() != 0 && !last_hover_axes_.get();
+    const bool measure_died = (measure_axes_.id() != 0 && !measure_axes_.get())
+                              || (measure_start_axes_.id() != 0 && !measure_start_axes_.get())
+                              || (measure_end_axes_.id() != 0 && !measure_end_axes_.get());
+    const bool drag3d_died = drag3d_axes_.id() != 0 && !drag3d_axes_.get();
+    const bool hover_died  = last_hover_axes_.id() != 0 && !last_hover_axes_.get();
 
     if (active_died || base_died || pressed_died || measure_died || drag3d_died)
     {
@@ -558,7 +564,7 @@ void InputHandler::drop_dead_targets()
     if (pressed_died)
         last_pressed_axes_ = nullptr;
     if (measure_died)
-        measure_axes_ = nullptr;
+        clear_measure_axes();
     if (drag3d_died)
         drag3d_axes_ = nullptr;
     if (hover_died)
@@ -713,8 +719,20 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
             {
                 handle_gutter_press(gutter, gutter_axes, button, x, y);
             }
+            // The box of the Select tool can start in the margin beside a plot.
+            else if (button == MOUSE_BUTTON_LEFT && tool_mode_ == ToolMode::Select && figure_
+                     && first_plot(*figure_))
+            {
+                handle_mouse_button_select(action, x, y);
+            }
             return;
         }
+    }
+
+    if (button == MOUSE_BUTTON_LEFT && action == ACTION_RELEASE && select_rect_active_)
+    {
+        handle_mouse_button_select(action, x, y);
+        return;
     }
 
     // Handle 3D axes camera interaction
@@ -938,6 +956,13 @@ void InputHandler::on_mouse_move(double x, double y)
 
     update_axes3d_arrow_hover(hit_base, x, y);
 
+    // Update select rectangle drag (Select mode)
+    if (select_rect_active_ && tool_mode_ == ToolMode::Select)
+    {
+        handle_mouse_move_select(x, y);
+        return;
+    }
+
     if (!active_axes_)
         return;
 
@@ -977,13 +1002,6 @@ void InputHandler::on_mouse_move(double x, double y)
     {
         handle_mouse_move_measure(x, y);
         // Don't return — allow cursor readout to update
-    }
-
-    // Update select rectangle drag (Select mode)
-    if (select_rect_active_ && tool_mode_ == ToolMode::Select)
-    {
-        handle_mouse_move_select(x, y);
-        return;
     }
 
     // Update region selection drag (ROI mode)
@@ -1074,14 +1092,32 @@ void InputHandler::on_scroll(double x_offset,
     AxisGutter gutter      = AxisGutter::None;
     if (!hit_base)
         gutter = hit_test_gutter(cursor_x, cursor_y, &gutter_axes);
-    if (gutter != AxisGutter::None && gutter_axes)
+    const bool pages = figure_ && visible_height_ > 0.0f && figure_->needs_scroll(visible_height_);
+    const bool on_page =
+        pages && page_wheel_at_
+        && std::hypot(cursor_x - page_wheel_at_->first, cursor_y - page_wheel_at_->second)
+               < click_distance();
+    if (!on_page)
+        page_wheel_at_.reset();
+    if (on_page || (!hit_base && !gutter_axes))
+    {
+        // Cursor is not over any axes: scroll a page of subplots instead of zooming.
+        if (pages)
+        {
+            scroll_page(*figure_, visible_height_, -static_cast<float>(y_offset) * PAGE_WHEEL_STEP);
+            if (!on_page)
+                page_wheel_at_ = {cursor_x, cursor_y};
+        }
+        return;
+    }
+    if (gutter_axes)
     {
         // Over the tick labels: zoom / pan that axis only.
         active_axes_base_ = gutter_axes;
         active_axes_      = gutter_axes;
         wheel_axes        = gutter == AxisGutter::X ? ViewAxes::X : ViewAxes::Y;
     }
-    else if (hit_base)
+    else
     {
         active_axes_base_ = hit_base;
         active_axes_      = nullptr;
@@ -1096,21 +1132,6 @@ void InputHandler::on_scroll(double x_offset,
                 }
             }
         }
-    }
-    else if (figure_ && figure_->needs_scroll(visible_height_) && visible_height_ > 0.0f)
-    {
-        // Cursor is not over any axes and the figure has scrollable overflow.
-        // Scroll the page instead of zooming.
-        constexpr float SCROLL_SPEED = 40.0f;
-        float new_offset = figure_->scroll_offset_y() - static_cast<float>(y_offset) * SCROLL_SPEED;
-        float max_scroll = std::max(0.0f, figure_->content_height() - visible_height_);
-        new_offset       = std::clamp(new_offset, 0.0f, max_scroll);
-        figure_->set_scroll_offset_y(new_offset);
-        return;
-    }
-    else
-    {
-        return;
     }
 
     // 3D: the camera zooms toward the cursor; Shift+wheel scales the ranges.

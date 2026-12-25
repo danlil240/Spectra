@@ -528,22 +528,30 @@ NearestQuery make_nearest_query(const Axes&   axes,
     q.y       = y;
     q.snap_px = snap_px;
     add_bits(q.view, snap_px, only ? only->instance_id() : 0);
-    add_axes(q, axes);
-    NearestAxes& out = q.axes.emplace_back();
-    out.map          = AxisMapping(axes);
-    add_sources(out, axes);
-    std::erase_if(out.sources,
-                  [&](const NearestSource& s)
-                  {
-                      return only ? s.series != only
-                                  : dynamic_cast<const LineSeries*>(s.series) == nullptr
-                                        && dynamic_cast<const ScatterSeries*>(s.series) == nullptr;
-                  });
-    for (NearestSource& s : out.sources)
+    const auto add = [&](const Axes& side)
     {
-        s.segments = false;
-        s.sorted   = s.sorted && !only;
-    }
+        add_axes(q, side);
+        NearestAxes& out = q.axes.emplace_back();
+        out.index        = q.axes.size() - 1;
+        out.map          = AxisMapping(side);
+        add_sources(out, side);
+        std::erase_if(out.sources,
+                      [&](const NearestSource& s)
+                      {
+                          return only ? s.series != only
+                                      : dynamic_cast<const LineSeries*>(s.series) == nullptr
+                                            && dynamic_cast<const ScatterSeries*>(s.series)
+                                                   == nullptr;
+                      });
+        for (NearestSource& s : out.sources)
+        {
+            s.segments = false;
+            s.sorted   = s.sorted && !only;
+        }
+    };
+    add(axes);
+    if (axes.twin() && !only)
+        add(*axes.twin());
     return q;
 }
 

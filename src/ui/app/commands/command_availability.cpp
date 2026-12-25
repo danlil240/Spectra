@@ -11,6 +11,7 @@
 #include "ui/camera/view_presets.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/overlay/data_interaction.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -83,6 +84,7 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
          "plot.vline_zero",
          "series.edit_style",
          "series.cycle_selection",
+         "series.cycle_selection_back",
          "data.copy_to_clipboard",
          "data.export_html_table",
          "accessibility.copy_summary",
@@ -98,6 +100,26 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
         });
     set({"file.save_layout"},
         [figure]() { return figure() ? Reason() : Reason("Nothing to export"); });
+
+    set({"view.page_up", "view.page_down"},
+        [ui, figure]()
+        {
+            const Figure* fig = figure();
+            if (!fig)
+                return Reason("No figure is open");
+            return fig->needs_scroll(ui->input_handler.visible_height())
+                       ? Reason()
+                       : Reason("All plots of the figure are in view");
+        });
+
+    set({"tool.box_zoom", "tool.select", "tool.measure", "tool.annotate", "tool.roi"},
+        [figure]()
+        {
+            const Figure* fig = figure();
+            return fig && !first_plot(*fig) && first_axes(*fig)
+                       ? Reason("This tool works on 2D plots only")
+                       : Reason();
+        });
 
     const auto needs_3d = [ui, figure]() -> Reason
     {

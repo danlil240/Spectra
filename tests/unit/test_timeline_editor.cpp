@@ -88,12 +88,34 @@ TEST(TimelineEditorPlayback, TogglePlay)
     EXPECT_TRUE(te.is_playing());
 }
 
-TEST(TimelineEditorPlayback, PlayResetsFromStopped)
+// Play goes on from the place the user chose, also after a stop; at the end it
+// starts again.
+TEST(TimelineEditorPlayback, PlayStartsAtThePlayhead)
 {
     TimelineEditor te;
     te.set_playhead(5.0f);
     te.play();
+    EXPECT_FLOAT_EQ(te.playhead(), 5.0f);
+    te.stop();
+    te.scrub_to(3.0f);
+    te.toggle_play();
+    EXPECT_FLOAT_EQ(te.playhead(), 3.0f);
+
+    EXPECT_FALSE(te.advance(100.0f));   // to the end
+    te.toggle_play();
     EXPECT_FLOAT_EQ(te.playhead(), 0.0f);
+    te.pause();
+    te.set_playhead(te.duration());
+    te.play();
+    EXPECT_FLOAT_EQ(te.playhead(), 0.0f);
+
+    // A loop goes on from its end by itself.
+    te.stop();
+    te.set_loop_mode(LoopMode::PingPong);
+    te.set_playhead(te.duration());
+    te.play();
+    te.advance(1.0f);
+    EXPECT_FLOAT_EQ(te.playhead(), te.duration() - 1.0f);
 }
 
 TEST(TimelineEditorPlayback, PausePreservesPlayhead)

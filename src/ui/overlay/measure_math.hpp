@@ -38,8 +38,16 @@ bool point_at(const Series& series, size_t index, double& x, double& y);
 // With @p half_window > 0 (data X units) the slope is the least-squares fit
 // of the samples within ±half_window of the sample (at least its
 // neighbours), so dense noisy data reads the slope of the curve as drawn,
-// not of two adjacent noisy samples.
-bool point_derivative(const Series& series, size_t index, float& dy_dx, double half_window = 0.0);
+// not of two adjacent noisy samples.  @p reach gets the X distance of the
+// farthest sample of that fit, 0 for a slope between the neighbours.
+bool point_derivative(const Series& series,
+                      size_t        index,
+                      float&        dy_dx,
+                      double        half_window = 0.0,
+                      double*       reach       = nullptr);
+
+// The slope for a readout, with the X range it is fitted over: "50.2 (±0.017 s)".
+std::string slope_text(float dy_dx, double reach, const Axes* axes);
 
 // Readout slope window: data X distance of SLOPE_HALF_WINDOW_PX screen pixels
 // at @p x on @p axes (0 when unknown, which means adjacent samples).
@@ -47,7 +55,8 @@ inline constexpr double SLOPE_HALF_WINDOW_PX = 5.0;
 double                  slope_half_window(const Axes* axes, double x);
 
 // True when sample @p index of a line series is a local maximum or minimum
-// (higher, or lower, than both neighbours; one side of a flat top counts).
+// (higher, or lower, than both neighbours).  Equal samples in a row count as one
+// point, their first sample: a step of a rising staircase is no extremum.
 // False at the two ends, for other series types and around non-finite values.
 bool is_local_extremum(const Series& series, size_t index);
 
@@ -80,12 +89,13 @@ struct SnapPoint
     double        x           = 0.0;   // absolute data coordinates
     double        y           = 0.0;
     const Series* series      = nullptr;
+    const Axes*   axes        = nullptr;   // that hold the series: @p axes or its twinx() twin
     size_t        index       = 0;
     double        distance_px = 0.0;
 };
 
-// Nearest sample of a visible line / scatter series of @p axes within
-// @p radius_px screen pixels of (sx, sy).  Distances are measured on screen
+// Nearest sample of a visible line / scatter series of @p axes (or of its right
+// Y axis, twinx) within @p radius_px screen pixels of (sx, sy).  Distances are measured on screen
 // through @p map, so a log axis snaps to the point drawn under the cursor.
 SnapPoint snap_to_data(const Axes&        axes,
                        const AxisMapping& map,
@@ -155,6 +165,8 @@ struct MeasureFormat
     // Lead with the start / end values and, on a time axis, add 1/Δx in Hz
     // (the Measure tool; tip-to-tip labels sit next to tips showing them).
     bool endpoints = false;
+    // "right axis": written after the values, in a plot with two Y axes.
+    std::string y_axis{};
 };
 
 // Units (from the axis labels; seconds on a date-time axis), scales and the
@@ -167,6 +179,20 @@ MeasureFormat measure_format(const Axes& axes, double x_at, double y_at);
 // "start  1, 10" and "end  4.37, -193", and "1/Δx  0.297 Hz" after Δx when X
 // is in seconds.
 std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFormat& fmt);
+
+// One end of the Measure tool's line: a data point on @p axes, which is the
+// plot or its right Y axis (twinx).
+struct MeasureEnd
+{
+    const Axes* axes    = nullptr;
+    double      x       = 0.0;
+    double      y       = 0.0;
+    bool        snapped = false;   // an exact sample: shown in full precision
+};
+
+// Label lines of the Measure tool.  In a plot with two Y axes they name the
+// axis; between ends on different axes there is no Δy, nor a slope.
+std::vector<std::string> measure_tool_lines(const MeasureEnd& a, const MeasureEnd& b);
 
 // ─── Screen geometry ────────────────────────────────────────────────────────
 

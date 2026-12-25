@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include <chrono>
+#include <functional>
 #include <limits>
 #include <gtest/gtest.h>
 #include <thread>
@@ -12,6 +13,7 @@
 #include <vector>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series_image.hpp>
 
 #include "ui/animation/animation_controller.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -1549,6 +1551,341 @@ TEST_F(ViewInputFixture, AFitOfA3DPlotIsAnimated)
     EXPECT_FLOAT_EQ(ax3.camera().distance, dist);
     EXPECT_DOUBLE_EQ(ax3.x_limits().min, fit.min);
     EXPECT_DOUBLE_EQ(ax3.x_limits().max, fit.max);
+}
+
+// The right Y axis goes back with the left one, also when the view it goes back
+// to is an automatic one.
+TEST_F(ViewInputFixture, ViewChangesOfARightAxisAreUndone)
+{
+    AnimationController anim;
+    add_ramp(axes());
+    Axes& right = axes().twinx();
+    right.line(std::vector<float>{0.0f, 100.0f}, std::vector<float>{-3.0f, 3.0f});
+    axes().auto_fit();
+    fig_->compute_layout();
+    const auto draw = [&]
+    {
+        for (int i = 0; i < 20; ++i)
+        {
+            handler_.update(0.05f);
+            axes().sync_twin_y();   // as the renderer does
+        }
+    };
+    draw();
+    const AxisLimits left0  = axes().y_limits();
+    const AxisLimits right0 = right.y_limits();
+
+    const auto wheel     = [&] { handler_.on_scroll(0.0, 3.0, px(0.5), py(0.3)); };
+    const auto pan       = [&] { drag(kLeft, px(0.5), py(0.5), px(0.6), py(0.8)); };
+    const auto box       = [&] { drag(kLeft, px(0.3), py(0.2), px(0.6), py(0.6), kCtrl); };
+    const auto rightdrag = [&] { drag(1, px(0.5), py(0.5), px(0.5) + 4.0, py(0.2)); };
+    int        step      = 0;
+    for (const bool animated : {false, true})
+    {
+        handler_.set_animation_controller(animated ? &anim : nullptr);
+        handler_.set_smooth_wheel(animated);
+        for (const std::function<void()>& gesture :
+             std::vector<std::function<void()>>{wheel, pan, box, rightdrag})
+        {
+            SCOPED_TRACE(step++);
+            gesture();
+            draw();
+            const AxisLimits left1  = axes().y_limits();
+            const AxisLimits right1 = right.y_limits();
+            EXPECT_NE(left1.min, left0.min);
+            // Both moved by the same share of their range.
+            EXPECT_NEAR((right1.min - right0.min) / (right0.max - right0.min),
+                        (left1.min - left0.min) / (left0.max - left0.min),
+                        1e-9);
+
+            ASSERT_TRUE(handler_.view_back());
+            draw();
+            EXPECT_DOUBLE_EQ(axes().y_limits().min, left0.min);
+            EXPECT_DOUBLE_EQ(right.y_limits().min, right0.min);
+            EXPECT_DOUBLE_EQ(right.y_limits().max, right0.max);
+            EXPECT_FALSE(right.explicit_ylim().has_value());
+
+            ASSERT_TRUE(handler_.view_forward());
+            draw();
+            EXPECT_NEAR(axes().y_limits().min, left1.min, 1e-9);
+            EXPECT_NEAR(right.y_limits().min, right1.min, 1e-9);
+            EXPECT_NEAR(right.y_limits().max, right1.max, 1e-9);
+            ASSERT_TRUE(undo_.undo());
+            draw();
+            EXPECT_DOUBLE_EQ(right.y_limits().max, right0.max);
+        }
+    }
+
+    // A zoom of the right axis alone, then one of the plot.
+    handler_.on_scroll(0.0, 3.0, vp().x + vp().w + 20.0, py(0.3));
+    draw();
+    handler_.on_scroll(0.0, 3.0, px(0.5), py(0.3));
+    draw();
+    ASSERT_TRUE(undo_.undo());
+    draw();
+    EXPECT_DOUBLE_EQ(axes().y_limits().min, left0.min);
+    EXPECT_DOUBLE_EQ(right.y_limits().min, right0.min);
+
+    // The left axis typed into the Inspector.
+    const AxisLimits x = axes().x_limits();
+    axes().ylim(10.0, 20.0);
+    handler_.commit_axes_limits_edit(fig_.get(), &axes(), x, left0, "inspector-ylim:1");
+    draw();
+    EXPECT_NE(right.y_limits().min, right0.min);
+    ASSERT_TRUE(undo_.undo());
+    draw();
+    EXPECT_NEAR(right.y_limits().min, right0.min, 1e-9);
+    EXPECT_NEAR(right.y_limits().max, right0.max, 1e-9);
+}
+
+// A run of view changes is one undo step, also when they were in several plots.
+TEST_F(ViewInputFixture, UndoOfARunTakesEveryPlotBack)
+{
+    Axes& other = fig_->subplot(2, 1, 2);
+    other.xlim(0.0, 10.0);
+    other.ylim(0.0, 10.0);
+    fig_->compute_layout();
+    const auto zoom = [&](const Axes& ax)
+    {
+        const Rect& r = ax.viewport();
+        handler_.on_scroll(0.0, 2.0, r.x + r.w * 0.5, r.y + r.h * 0.5);
+    };
+    zoom(axes());
+    zoom(other);
+    const double a = axes().x_limits().min;
+    const double b = other.x_limits().min;
+    ASSERT_GT(a, 0.0);
+    ASSERT_GT(b, 0.0);
+    ASSERT_TRUE(undo_.undo());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, 0.0);
+    ASSERT_TRUE(undo_.redo());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, a);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, b);
+
+    // The zoom of the second plot is taken back alone, then the first is
+    // changed again: redo brings only what was there.
+    ASSERT_TRUE(handler_.view_back());
+    EXPECT_DOUBLE_EQ(other.x_limits().min, 0.0);
+    zoom(axes());
+    ASSERT_TRUE(undo_.undo());
+    ASSERT_TRUE(undo_.redo());
+    EXPECT_GT(axes().x_limits().min, a);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, 0.0);
+}
+
+namespace
+{
+// Two 3D plots of the same data, linked on all axes.
+struct Linked3D
+{
+    Linked3D(Figure& fig, AxisLinkManager& links)
+        : a(fig.subplot3d(1, 2, 1)), b(fig.subplot3d(1, 2, 2))
+    {
+        const std::vector<float> v{0.0f, 1.0f, 2.0f};
+        for (Axes3D* ax : {&a, &b})
+        {
+            ax->line3d(v, v, v);
+            ax->auto_fit();
+        }
+        fig.compute_layout();
+        links.link_3d(&a, &b);
+        fit = a.x_limits();
+    }
+    double x(const Axes3D& ax, double f) const { return ax.viewport().x + ax.viewport().w * f; }
+    double y(const Axes3D& ax, double f) const { return ax.viewport().y + ax.viewport().h * f; }
+
+    Axes3D&    a;
+    Axes3D&    b;
+    AxisLimits fit;
+};
+}   // namespace
+
+// Ctrl+Z and Back after a pan or a range zoom take linked 3D plots back together.
+TEST_F(ViewInputFixture, Linked3DPlotsGoBackTogether)
+{
+    fig_ = std::make_unique<Figure>(FigureConfig{800, 600});
+    Linked3D p(*fig_, links_);
+    handler_.set_figure(fig_.get());
+
+    const auto pan = [&]
+    { drag(kLeft, p.x(p.a, 0.3), p.y(p.a, 0.7), p.x(p.a, 0.6), p.y(p.a, 0.7), kShift); };
+    const auto zoom = [&] { handler_.on_scroll(0.0, 2.0, p.x(p.a, 0.5), p.y(p.a, 0.5), kShift); };
+    for (const std::function<void()>& gesture : std::vector<std::function<void()>>{pan, zoom})
+    {
+        gesture();
+        const AxisLimits moved = p.a.x_limits();
+        ASSERT_NE(moved.min, p.fit.min);
+        ASSERT_DOUBLE_EQ(p.b.x_limits().min, moved.min);
+
+        ASSERT_TRUE(undo_.undo());
+        EXPECT_DOUBLE_EQ(p.a.x_limits().min, p.fit.min);
+        EXPECT_DOUBLE_EQ(p.b.x_limits().min, p.fit.min);
+        EXPECT_DOUBLE_EQ(p.b.x_limits().max, p.fit.max);
+        ASSERT_TRUE(undo_.redo());
+        EXPECT_DOUBLE_EQ(p.b.x_limits().min, moved.min);
+        ASSERT_TRUE(handler_.view_back());
+        EXPECT_DOUBLE_EQ(p.b.x_limits().min, p.fit.min);
+    }
+}
+
+// Home and Fit of linked 3D plots end at the fit, also when the second plot is
+// turned back at the same time.
+TEST_F(ViewInputFixture, AFitOfLinked3DPlotsGetsThere)
+{
+    AnimationController anim;
+    handler_.set_animation_controller(&anim);
+    fig_ = std::make_unique<Figure>(FigureConfig{800, 600});
+    Linked3D p(*fig_, links_);
+    handler_.set_figure(fig_.get());
+    const float azimuth = p.b.camera().azimuth;
+
+    p.b.camera().azimuth += 20.0f;
+    p.a.xlim(5.0, 7.0);
+    links_.propagate_from_3d(&p.a);
+    const ViewState before = handler_.capture_figure_view_3d(*fig_);
+    for (Axes3D* ax : {&p.a, &p.b})
+        ax->auto_fit();
+    p.b.camera().azimuth = azimuth;
+    handler_.ease_3d_views_from(before);
+    for (int i = 0; i < 60; ++i)
+        handler_.update(1.0f / 60.0f);
+    EXPECT_DOUBLE_EQ(p.a.x_limits().min, p.fit.min);
+    EXPECT_DOUBLE_EQ(p.a.x_limits().max, p.fit.max);
+    EXPECT_DOUBLE_EQ(p.b.x_limits().min, p.fit.min);
+    EXPECT_DOUBLE_EQ(p.b.x_limits().max, p.fit.max);
+    EXPECT_FLOAT_EQ(p.b.camera().azimuth, azimuth);
+}
+
+// A 3D plot cannot be zoomed out until its ranges are no longer numbers.
+TEST_F(ViewInputFixture, ZoomingOutA3DPlotStops)
+{
+    fig_ = std::make_unique<Figure>(FigureConfig{800, 600});
+    Linked3D p(*fig_, links_);
+    handler_.set_figure(fig_.get());
+    for (int i = 0; i < 200; ++i)
+        for (const double to : {-3000.0, 3000.0})
+        {
+            const AxisLimits before = p.a.x_limits();
+            drag(1, p.x(p.a, 0.5), p.y(p.a, 0.5), p.x(p.a, 0.5) + to, p.y(p.a, 0.5));
+            if (p.a.x_limits().max - p.a.x_limits().min < before.max - before.min)
+                undo_.undo();   // that way zooms in
+        }
+    for (const AxisLimits& l : {p.a.x_limits(), p.a.y_limits(), p.a.z_limits()})
+    {
+        EXPECT_TRUE(std::isfinite(l.min) && std::isfinite(l.max));
+        EXPECT_LE(l.max - l.min, 1e16);
+    }
+    for (int i = 0; i < 2000; ++i)
+        handler_.on_scroll(0.0, -10.0, p.x(p.a, 0.5), p.y(p.a, 0.5), kShift);
+    EXPECT_LE(p.a.x_limits().max - p.a.x_limits().min, 1e16);
+    EXPECT_LE(p.a.z_limits().max - p.a.z_limits().min, 1e16);
+}
+
+// Linked axes that run backwards fit the data of them all too.
+TEST_F(ViewInputFixture, AFitOfReversedLinkedAxesFitsAllTheirData)
+{
+    const auto line = [](Axes& ax, float x1)
+    { ax.line(std::vector<float>{0.0f, x1}, std::vector<float>{0.0f, x1}); };
+    Axes& wider = fig_->subplot(2, 1, 2);
+    line(axes(), 100.0f);
+    line(wider, 1000.0f);
+    links_.link(&axes(), &wider, LinkAxis::Both);
+    for (Axes* ax : {&axes(), &wider})
+    {
+        ax->xlim(40.0, 20.0);
+        ax->ylim(40.0, 20.0);
+    }
+    handler_.fit_axes_with_links(&axes(), "Fit");
+    for (Axes* ax : {&axes(), &wider})
+    {
+        EXPECT_GE(ax->x_limits().min, 1000.0);
+        EXPECT_LE(ax->x_limits().max, 0.0);
+        EXPECT_GE(ax->y_limits().min, 1000.0);
+        EXPECT_LE(ax->y_limits().max, 0.0);
+    }
+}
+
+// A double-click on the Y tick labels fits bars, stems and images as well, and
+// bars stand on the axis as after Fit.
+TEST_F(ViewInputFixture, FitYLooksAtEverySeriesType)
+{
+    GestureRecognizer gesture;
+    handler_.set_gesture_recognizer(&gesture);
+    std::vector<float> x, bars, line;
+    for (int i = 0; i < 20; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        line.push_back(4.0f + 0.1f * static_cast<float>(i));
+        bars.push_back(10.0f + static_cast<float>(i));
+    }
+    axes().line(x, line);
+    axes().bar(x, bars);
+    axes().auto_fit();
+    const AxisLimits fit = axes().y_limits();
+    ASSERT_GE(fit.max, 29.0);
+
+    const auto fit_y = [&]
+    {
+        gesture.cancel_click();
+        axes().ylim(-500.0, 500.0);
+        for (int i = 0; i < 2; ++i)
+        {
+            handler_.on_mouse_button(kLeft, kPress, 0, vp().x - 20.0, py(0.5));
+            handler_.on_mouse_button(kLeft, kRelease, 0, vp().x - 20.0, py(0.5));
+        }
+        return axes().y_limits();
+    };
+    const AxisLimits all = fit_y();
+    EXPECT_NEAR(all.min, fit.min, 1e-6);
+    EXPECT_NEAR(all.max, fit.max, 1e-6);
+
+    // Only the bars on screen.
+    axes().xlim(-1.0, 4.5);
+    const AxisLimits some = fit_y();
+    EXPECT_GE(some.max, 14.0);
+    EXPECT_LT(some.max, 16.0);
+
+    axes().imshow(std::vector<float>(4, 1.0f), 2, 2).extent(0.0, 3.0, -50.0, 50.0);
+    const AxisLimits image = fit_y();
+    EXPECT_LE(image.min, -50.0);
+    EXPECT_GE(image.max, 50.0);
+}
+
+// With larger text the tick labels take more room, and the band that zooms and
+// pans their axis covers them.
+TEST_F(ViewInputFixture, TheGuttersGrowWithTheText)
+{
+    axes().twinx();
+    axes().set_text_scale(2.0f);
+    Axes* hit = nullptr;
+    EXPECT_EQ(handler_.hit_test_gutter(px(0.5), vp().y + vp().h + 60.0, &hit), AxisGutter::X);
+    EXPECT_EQ(handler_.hit_test_gutter(vp().x - 110.0, py(0.5), &hit), AxisGutter::Y);
+    EXPECT_EQ(hit, &axes());
+    EXPECT_EQ(handler_.hit_test_gutter(vp().x + vp().w + 110.0, py(0.5), &hit), AxisGutter::Y);
+    EXPECT_EQ(hit, axes().twin());
+    axes().set_text_scale(1.0f);
+    EXPECT_EQ(handler_.hit_test_gutter(px(0.5), vp().y + vp().h + 60.0, &hit), AxisGutter::None);
+}
+
+// A box zoom dragged past the plot ends at its edge.
+TEST_F(ViewInputFixture, ABoxZoomStaysInsideThePlot)
+{
+    for (const int mods : {0, kCtrl})
+    {
+        SCOPED_TRACE(mods);
+        handler_.set_tool_mode(mods == 0 ? ToolMode::BoxZoom : ToolMode::Pan);
+        handler_.on_mouse_button(kLeft, kPress, mods, px(0.5), py(0.5));
+        handler_.on_mouse_move(vp().x - 60.0, vp().y + vp().h + 30.0);
+        EXPECT_DOUBLE_EQ(handler_.box_zoom_rect().x1, vp().x);
+        EXPECT_DOUBLE_EQ(handler_.box_zoom_rect().y1, static_cast<double>(vp().y) + vp().h);
+        handler_.on_mouse_button(kLeft, kRelease, mods, vp().x - 60.0, vp().y + vp().h + 30.0);
+        EXPECT_NEAR(axes().x_limits().min, 0.0, 1e-9);
+        EXPECT_NEAR(axes().x_limits().max, 5.0, 1e-9);
+        EXPECT_NEAR(axes().y_limits().min, 0.0, 1e-9);
+        EXPECT_NEAR(axes().y_limits().max, 5.0, 1e-9);
+        ASSERT_TRUE(undo_.undo());
+    }
 }
 
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)

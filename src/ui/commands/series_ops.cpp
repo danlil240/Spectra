@@ -8,6 +8,7 @@
 #include <spectra/series_stats.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -112,6 +113,144 @@ std::vector<SeriesRef> live_selection(const Host& host, const ui::SelectionConte
 namespace
 {
 
+// The figure's plots in order, each with its right Y axis after it.
+std::vector<AxesBase*> all_axes_of(Figure& fig)
+{
+    std::vector<AxesBase*> out;
+    for (auto& ax : fig.axes_mut())
+        if (ax)
+        {
+            out.push_back(ax.get());
+            if (ax->twin())
+                out.push_back(ax->twin());
+        }
+    for (auto& ab : fig.all_axes_mut())
+        if (ab && std::find(out.begin(), out.end(), ab.get()) == out.end())
+            out.push_back(ab.get());
+    return out;
+}
+
+}   // namespace
+
+Series* next_series(Figure& fig, const Series* current, const AxesBase* start, bool back)
+{
+    std::vector<Series*> list;
+    size_t               from = 0;   // the series of `start` are list[from, to)
+    size_t               to   = 0;
+    const auto*          a2   = dynamic_cast<const Axes*>(start);
+    for (AxesBase* axes : all_axes_of(fig))
+    {
+        const size_t before = list.size();
+        for (auto& s : axes->series_mut())
+            if (s && s->visible())
+                list.push_back(s.get());
+        if (axes == start)
+            from = before;
+        if (axes == start || (a2 && a2->twin() && axes == a2->twin()))
+            to = list.size();
+    }
+    if (list.empty())
+        return nullptr;
+    const size_t n = list.size();
+    if (const auto at = std::find(list.begin(), list.end(), current); at != list.end())
+        return list[(static_cast<size_t>(at - list.begin()) + (back ? n - 1 : 1)) % n];
+    if (from == to)
+        return back ? list.back() : list.front();
+    return list[back ? to - 1 : from];
+}
+
+AxesBase* paste_target(Figure&                          fig,
+                       const ui::SelectionContext&      sel,
+                       std::initializer_list<AxesBase*> then)
+{
+    if (sel.figure == &fig
+        && (sel.type == ui::SelectionType::Series || sel.type == ui::SelectionType::Axes))
+    {
+        AxesBase* wanted =
+            sel.axes_base.get() ? sel.axes_base.get() : static_cast<AxesBase*>(sel.axes.get());
+        if (figure_owns_axes(fig, wanted))
+            return wanted;
+    }
+    for (AxesBase* axes : then)
+        if (figure_owns_axes(fig, axes))
+            return axes;
+    return first_axes(fig);
+}
+
+std::vector<const Series*> series_of_plot(const AxesBase& axes)
+{
+    std::vector<const Series*> out;
+    const auto                 add = [&out](const AxesBase* a)
+    {
+        if (a)
+            for (const auto& s : a->series())
+                if (s)
+                    out.push_back(s.get());
+    };
+    add(&axes);
+    if (const auto* a2 = dynamic_cast<const Axes*>(&axes))
+    {
+        add(a2->twin());
+        add(a2->twin_host());
+    }
+    return out;
+}
+
+int unused_color_slot(const std::vector<const Series*>& series)
+{
+    int slot = 0;
+    while (std::any_of(series.begin(),
+                       series.end(),
+                       [&](const Series* s) { return s->auto_color_index() == slot; }))
+        ++slot;
+    return slot;
+}
+
+namespace
+{
+
+// "a (2)" for "a", the first number none of @p series has.
+std::string numbered_name(const std::string& name, const std::vector<const Series*>& series)
+{
+    std::string base = name;
+    // One that has a number already gets another, not a second one.
+    if (const size_t open = name.rfind(" (");
+        open != std::string::npos && open > 0 && name.back() == ')' && open + 3 < name.size()
+        && std::all_of(name.begin() + static_cast<ptrdiff_t>(open) + 2,
+                       name.end() - 1,
+                       [](unsigned char c) { return std::isdigit(c) != 0; }))
+        base = name.substr(0, open);
+    for (int n = 2;; ++n)
+    {
+        std::string out = base + " (" + std::to_string(n) + ")";
+        if (std::none_of(series.begin(),
+                         series.end(),
+                         [&](const Series* s) { return s->label() == out; }))
+            return out;
+    }
+}
+
+// Gives a series about to join @p plot a colour of its own when the plot has its
+// automatic colour, and a @p copy with a name of the plot a number, and a colour
+// when that series looks the same.
+void make_distinct(SeriesSnapshot& snap, const std::vector<const Series*>& plot, bool copy)
+{
+    const auto same_name = [&](const Series* s)
+    { return copy && !snap.label.empty() && s->label() == snap.label; };
+    const auto same_color = [&](const Series* s)
+    {
+        if (snap.auto_color_index >= 0)
+            return s->auto_color_index() == snap.auto_color_index;
+        const Color& c = s->color();
+        return same_name(s) && c.r == snap.color.r && c.g == snap.color.g && c.b == snap.color.b;
+    };
+    const bool numbered = std::any_of(plot.begin(), plot.end(), same_name);
+    if (std::any_of(plot.begin(), plot.end(), same_color))
+        snap.auto_color_index = unused_color_slot(plot);
+    if (numbered)
+        snap.label = numbered_name(snap.label, plot);
+}
+
 // One series of an operation.  `cell->live` is its current incarnation
 // (nullptr while it is removed); `snap` restores it.
 struct Item
@@ -176,6 +315,13 @@ struct Transaction
     std::vector<Item> items;
     // Both halves of a move between axes of one figure (Host::removed, added).
     bool move = false;
+    // The items join other series: make_distinct(), as copies or not.
+    enum class Joins
+    {
+        No,
+        Moved,
+        Copied
+    } joins = Joins::No;
 };
 
 // Series a step has removed but that are still in their axes until the
@@ -266,6 +412,15 @@ void make_present(Transaction& t, const Pending& pending = {})
         const auto*            ax2d      = dynamic_cast<Axes*>(axes);
         const ui::AutoFitState before =
             ax2d ? ui::capture_auto_fit_state(*ax2d) : ui::AutoFitState{};
+        if (t.joins != Transaction::Joins::No)
+        {
+            auto plot = series_of_plot(*axes);
+            std::erase_if(plot,
+                          [&](const Series* s) {
+                              return std::find(pending.begin(), pending.end(), s) != pending.end();
+                          });
+            make_distinct(it.snap, plot, t.joins == Transaction::Joins::Copied);
+        }
         Series* made = SeriesClipboard::paste_to(*axes, it.snap);
         if (made)
         {
@@ -420,8 +575,9 @@ std::vector<Series*> add_series(const Host&                        host,
     std::vector<Series*> created;
     if (snaps.empty() || !resolve(host, target))
         return created;
-    auto t  = std::make_shared<Transaction>();
-    t->host = host;
+    auto t   = std::make_shared<Transaction>();
+    t->host  = host;
+    t->joins = Transaction::Joins::Copied;
     for (const SeriesSnapshot& snap : snaps)
     {
         Item it;
@@ -554,8 +710,9 @@ size_t transfer_series(const Host&                   host,
     auto source = removal_of(host, series);
     if (source->items.empty())
         return 0;
-    auto added  = std::make_shared<Transaction>();
-    added->host = host;
+    auto added   = std::make_shared<Transaction>();
+    added->host  = host;
+    added->joins = copy ? Transaction::Joins::Copied : Transaction::Joins::Moved;
     for (const Item& src : source->items)
     {
         Item it;

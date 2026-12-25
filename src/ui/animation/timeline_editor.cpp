@@ -21,12 +21,7 @@ TimelineEditor::TimelineEditor() : view_end_(duration_) {}
 void TimelineEditor::play()
 {
     std::lock_guard lock(mutex_);
-    if (state_ == PlaybackState::Stopped)
-    {
-        playhead_      = 0.0f;
-        ping_pong_dir_ = 1;
-    }
-    state_ = PlaybackState::Playing;
+    start_playing();
     fire_playback_change();
 }
 
@@ -58,14 +53,20 @@ void TimelineEditor::toggle_play()
     }
     else
     {
-        if (state_ == PlaybackState::Stopped)
-        {
-            playhead_      = 0.0f;
-            ping_pong_dir_ = 1;
-        }
-        state_ = PlaybackState::Playing;
+        start_playing();
     }
     fire_playback_change();
+}
+
+void TimelineEditor::start_playing()
+{
+    if (state_ == PlaybackState::Stopped)
+        ping_pong_dir_ = 1;
+    // From where the playhead is; at the end there is nothing left to play.
+    if (state_ != PlaybackState::Playing && loop_mode_ == LoopMode::None
+        && playhead_ >= effective_loop_out())
+        playhead_ = 0.0f;
+    state_ = PlaybackState::Playing;
 }
 
 PlaybackState TimelineEditor::playback_state() const

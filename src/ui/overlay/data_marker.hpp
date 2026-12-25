@@ -2,6 +2,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <cstdint>
     #include <spectra/color.hpp>
     #include <spectra/series.hpp>
     #include <string>
@@ -41,6 +42,16 @@ struct DataMarker
     bool                    dy_dx_valid = false;   // true when derivative was computed
     bool                    is_3d       = false;
     bool                    selected    = false;   // picked for arrow-key stepping / delta readout
+
+    // The slope is fitted over this X distance to each side, taken from the view
+    // when the tip was put there: a zoom does not change its number.  0: not yet.
+    double slope_window = 0.0;
+    double dy_dx_reach  = 0.0;   // what of it has samples, for the label
+
+    // Samples the series had dropped at its front when point_index was right.
+    std::uint64_t dropped = 0;
+    // Names the sample for good, also after a live series dropped its oldest ones.
+    std::uint64_t sample() const { return dropped + point_index; }
 };
 
 // Manages a collection of persistent data markers.
@@ -113,7 +124,10 @@ class DataMarkerManager
 
     // Move tip @p idx to sample @p point_index of its series (drag / arrow
     // keys).  Returns false when the tip or the sample does not exist.
-    bool   move_to_point(size_t idx, size_t point_index);
+    bool move_to_point(size_t idx, size_t point_index);
+    // The same with DataMarker::sample(); false once the series dropped it.
+    bool move_to_sample(size_t idx, std::uint64_t sample);
+
     size_t count() const { return markers_.size(); }
 
     // Draw all markers. Converts data coords to screen coords through @p map

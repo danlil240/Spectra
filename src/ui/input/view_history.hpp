@@ -98,6 +98,10 @@ void set_axes_view(ViewState& state, const AxesView& view);
 // The caller has checked that they are alive.
 void restore_2d_views(const ViewState& state);
 
+// Both Y axes of a plot (twinx) just got their ranges from @p state: the left
+// one's change must not move the right one again (Axes::sync_twin_y).
+void mark_twins_synced(const ViewState& state);
+
 // Set every axes of @p state that still belongs to @p fig to its limits, and
 // every 3D axes to its camera and ranges (stale pointers of removed axes are
 // skipped).  Returns the count applied.
@@ -151,13 +155,13 @@ class ViewHistory
     const ViewState& redo_entry(const std::shared_ptr<ViewHistoryEntry>& entry);
 
     // Undo / redo of @p run, consecutive entries pushed as one undo step.
-    // Undo returns the state from before the run's first entry and moves the
-    // cursor there; nullptr when the cursor is already at or before it (the
-    // view is already older: Ctrl+Z never moves the view forward).  Redo
-    // returns the state after the run's last entry, the cursor just after it.
+    // Both return the states to apply, one after the other: an entry holds only
+    // the axes it changed.  Undo moves the cursor before the run's first entry;
+    // nothing to apply when it is already there or older (Ctrl+Z never moves
+    // the view forward).  Redo moves it just after the run's last entry.
     using EntryRun = std::vector<std::shared_ptr<ViewHistoryEntry>>;
-    const ViewState* undo_run(const EntryRun& run);
-    const ViewState* redo_run(const EntryRun& run);
+    std::vector<const ViewState*> undo_run(const EntryRun& run);
+    std::vector<const ViewState*> redo_run(const EntryRun& run);
 
     // Labels of the entries Back / Forward would cross ("" at an end).
     std::string back_label() const;

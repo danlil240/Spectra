@@ -206,46 +206,40 @@ AxesDecorations measure_decorations(const Axes& axes)
 
     d.left = left_label_extent(axes);
 
-    // X tick labels are centred on their ticks: the outer ones may stick out
-    // past the plot edges.
+    // X tick labels are centred on their ticks: the outer ones stick out past
+    // the plot edges by up to half their width.  That much is reserved wherever
+    // the ticks are, so that a pan or zoom does not move the plot edges (and
+    // with them the data under the pointer).
     if (axes.x_tick_labels_visible() && vp.w > 0.0f)
     {
-        const TickResult xt     = axes.compute_x_ticks();
-        const ScaleType  sc     = axes.xscale();
-        const AxisLimits lim    = axes.x_limits();
-        const double     a0     = to_axis_space(sc, lim.min);
-        const double     a1     = to_axis_space(sc, lim.max);
-        const double     range  = a1 - a0 != 0.0 ? a1 - a0 : 1.0;
-        float            over_l = 0.0f;
-        float            over_r = 0.0f;
-        float            widest = 0.0f;   // half the widest visible label
+        const TickResult xt    = axes.compute_x_ticks();
+        const ScaleType  sc    = axes.xscale();
+        const AxisLimits lim   = axes.x_limits();
+        const double     a0    = to_axis_space(sc, lim.min);
+        const double     a1    = to_axis_space(sc, lim.max);
+        const double     range = a1 - a0 != 0.0 ? a1 - a0 : 1.0;
+        float            over  = 0.0f;   // half the widest visible label
         for (size_t i = 0; i < xt.positions.size() && i < xt.labels.size(); ++i)
         {
             const float px =
                 vp.x + static_cast<float>((to_axis_space(sc, xt.positions[i]) - a0) / range) * vp.w;
             if (!(px >= vp.x - 0.5f && px <= vp.x + vp.w + 0.5f))
                 continue;
-            const float half = inter_text_width(xt.labels[i], m.tick_px) * 0.5f;
-            over_l           = std::max(over_l, vp.x - (px - half));
-            over_r           = std::max(over_r, px + half - (vp.x + vp.w));
-            widest           = std::max(widest, half);
+            // Every digit as wide as a 0: "1180" and "1205" need the same room.
+            std::string label = xt.labels[i];
+            std::ranges::replace_if(label, [](char c) { return c >= '0' && c <= '9'; }, '0');
+            over = std::max(over, inter_text_width(label, m.tick_px) * 0.5f);
         }
         if (Axes::LayoutHold& h = axes.layout_hold(); h.moving)
         {
-            // While the view moves, an overhang reservation does not creep with
-            // the tick positions: once needed it takes the position-independent
-            // bound (an overhang never exceeds half a label) and never shrinks.
-            if (over_l > 0.0f || h.over_l > 0.0f)
-                over_l = std::max(widest, h.over_l);
-            if (over_r > 0.0f || h.over_r > 0.0f)
-                over_r = std::max(widest, h.over_r);
-            h.over_l = over_l;
-            h.over_r = over_r;
+            over         = std::max(over, h.x_overhang);   // never shrinks while moving
+            h.x_overhang = over;
         }
-        if (over_l > 0.0f)
-            d.left = std::max(d.left, over_l + m.px(EDGE_TICK_PAD));
-        if (over_r > 0.0f)
-            d.right = over_r + m.px(EDGE_TICK_PAD);
+        if (over > 0.0f)
+        {
+            d.left  = std::max(d.left, over + m.px(EDGE_TICK_PAD));
+            d.right = over + m.px(EDGE_TICK_PAD);
+        }
     }
 
     d.bottom = bottom_label_extent(axes, m);

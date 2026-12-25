@@ -712,8 +712,7 @@ class Axes : public AxesBase
         bool                                  moving = false;
         // Held measurements (only meaningful while moving).
         float y_tick_w     = 0.0f;    // widest y tick label
-        float over_l       = 0.0f;    // x tick label overhang reserved on the left
-        float over_r       = 0.0f;    // ... and on the right
+        float x_overhang   = 0.0f;    // half the widest x tick label
         bool  x_offset_row = false;   // row for the x tick offset label
         bool  y_offset_row = false;   // row for the y tick offset label
         // What the hold was measured for; a change resets it.
@@ -726,8 +725,7 @@ class Axes : public AxesBase
             moving       = false;
             have_change  = false;
             y_tick_w     = 0.0f;
-            over_l       = 0.0f;
-            over_r       = 0.0f;
+            x_overhang   = 0.0f;
             x_offset_row = false;
             y_offset_row = false;
         }

@@ -780,6 +780,198 @@ TEST(CsvPickerModel, OffersToSortAnXColumnOutOfOrder)
     EXPECT_FLOAT_EQ(data->columns[0][0], 2.0f);
 }
 
+TEST(CsvPickerModel, XFromSecondsAndNanoseconds)
+{
+    CsvPickerModel m;
+    m.reset(parse("ax,sec,nanosec,gy\n1,100,250000000,5\n2,100,750000000,6\n3,101,0,7\n"));
+    ASSERT_EQ(m.x_source(), CsvXSource::Column);
+    ASSERT_EQ(m.selected_in_column_order(), (std::vector<int>{1, 2, 3}));
+
+    m.use_seconds_fraction();
+    EXPECT_EQ(m.x_source(), CsvXSource::SecondsFraction);
+    EXPECT_EQ(m.seconds_fraction(), (CsvSecondsFraction{1, 2, CsvFractionUnit::Nanoseconds}));
+    EXPECT_EQ(m.x_error(), "");
+    EXPECT_EQ(m.x_name(), "Time (s)");
+    EXPECT_DOUBLE_EQ(m.x_at(1), 100.75);
+    EXPECT_TRUE(m.x_in_order());
+    // What x is made of is no y, unless the user says so.
+    EXPECT_EQ(m.selected_in_column_order(), std::vector<int>{3});
+    EXPECT_EQ(m.listed(), (std::vector<int>{0, 1, 2, 3}));
+    m.toggle(1);
+    EXPECT_TRUE(m.is_selected(1));
+    m.finish_x_formula();
+    EXPECT_TRUE(m.is_selected(1));
+    m.toggle(1);
+
+    const CsvPlotRequest request = m.make_request("/data/imu.csv", false);
+    EXPECT_EQ(m.data()->num_cols, 4u) << "the file stays as it was read";
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, request), 1u);
+    const auto& line = dynamic_cast<const LineSeries&>(*fig.axes()[0]->series()[0]);
+    EXPECT_EQ(line.label(), "gy");
+    EXPECT_DOUBLE_EQ(abs_x(line, 0), 100.25);
+    EXPECT_DOUBLE_EQ(abs_x(line, 2), 101.0);
+    EXPECT_EQ(fig.axes()[0]->xlabel(), "Time (s)");
+
+    // Another unit, and another column.
+    m.set_seconds_fraction({1, 0, CsvFractionUnit::Milliseconds});
+    EXPECT_DOUBLE_EQ(m.x_at(1), 100.002);
+
+    m.set_x_col(1);
+    EXPECT_EQ(m.x_source(), CsvXSource::Column);
+    EXPECT_EQ(m.make_request("/data/imu.csv", false).data, m.shared_data());
+    EXPECT_EQ(m.make_request("/data/imu.csv", false).x_col, 1);
+}
+
+TEST(CsvPickerModel, XFromAFormula)
+{
+    CsvPickerModel m;
+    m.reset(parse("t_ms,s,sec,v,w\n1000,1,7,1,10\n2000,2,7,2,20\n"));
+    m.use_x_formula();
+    EXPECT_EQ(m.x_source(), CsvXSource::Formula);
+    EXPECT_EQ(m.x_formula(), "t_ms") << "no pair: from the column that was x";
+    EXPECT_EQ(m.x_error(), "");
+    ASSERT_EQ(m.selected().size(), 4u);
+
+    // On the way to "sec" the text names another column.
+    m.edit_x_formula("s");
+    m.edit_x_formula("se");
+    EXPECT_NE(m.x_error().find("'se'"), std::string::npos) << m.x_error();
+    EXPECT_FALSE(m.can_plot());
+    m.finish_x_formula();
+    m.edit_x_formula("sec + t_ms / 1e3");
+    EXPECT_EQ(m.x_error(), "");
+    EXPECT_TRUE(m.can_plot());
+    EXPECT_EQ(m.selected().size(), 4u);
+    m.finish_x_formula();
+    EXPECT_EQ(m.selected_in_column_order(), (std::vector<int>{1, 3, 4}));
+    EXPECT_EQ(m.x_name(), "sec + t_ms / 1e3");
+
+    const CsvPlotRequest request = m.make_request("a.csv", false);
+    EXPECT_EQ(request.data->x_formula, "sec + t_ms / 1e3");
+    EXPECT_EQ(request.data->columns.at(static_cast<size_t>(request.x_col)),
+              (std::vector<double>{8.0, 9.0}));
+
+    // z is no longer the column that x reads.
+    m.set_z_col(4);
+    m.edit_x_formula("w");
+    m.finish_x_formula();
+    EXPECT_EQ(m.z_col(), -1);
+
+    m.edit_x_formula("sqrt(-w)");
+    m.finish_x_formula();
+    EXPECT_NE(m.x_error(), "") << "a number in no row";
+    EXPECT_FALSE(m.can_plot());
+
+    // Another file starts anew.
+    m.reset(parse("a,b\n1,2\n"));
+    EXPECT_EQ(m.x_source(), CsvXSource::Column);
+    EXPECT_TRUE(m.can_plot());
+}
+
+TEST(CsvPickerModel, TheFormulaStartsWithTheChosenPair)
+{
+    CsvPickerModel m;
+    m.reset(parse("v,stamp.sec,stamp.nanosec\n1,2,3\n"));
+    m.use_x_formula();
+    EXPECT_EQ(m.x_formula(), "stamp_sec + stamp_nanosec / 1e9");
+    m.use_seconds_fraction();
+    m.set_seconds_fraction({1, 0, CsvFractionUnit::Seconds});
+    m.use_x_formula();
+    EXPECT_EQ(m.x_formula(), "stamp_sec + v");
+
+    // Without names to go by: x and the column after it.
+    m.reset(parse("v,a,b\n1,2,500\n"));
+    m.set_x_col(1);
+    m.use_seconds_fraction();
+    EXPECT_EQ(m.seconds_fraction(), (CsvSecondsFraction{1, 2, CsvFractionUnit::Milliseconds}));
+    m.reset(parse("v,name\n1,x\n"));
+    EXPECT_FALSE(m.has_two_numbers()) << "nothing to add up";
+}
+
+TEST(CsvPickerModel, AComputedXCanBeOutOfOrder)
+{
+    CsvPickerModel m;
+    m.reset(parse("sec,nanosec,v\n2,0,3\n1,500000000,2\n1,0,1\n"));
+    m.use_seconds_fraction();
+    EXPECT_FALSE(m.x_in_order());
+    // While another formula is typed that is not known.
+    m.use_x_formula();
+    EXPECT_FALSE(m.x_in_order());
+    m.edit_x_formula("-sec");
+    EXPECT_TRUE(m.x_in_order());
+    m.edit_x_formula("sec + nanosec / 1e9");
+    m.finish_x_formula();
+    EXPECT_FALSE(m.x_in_order());
+
+    // What was found for the formula does not hold for a column.
+    m.set_x_col(0);
+    EXPECT_FALSE(m.x_in_order());
+    m.use_x_formula();
+    m.edit_x_formula("-sec");
+    m.finish_x_formula();
+    EXPECT_TRUE(m.x_in_order());
+    m.set_x_col(0);
+    EXPECT_FALSE(m.x_in_order());
+    m.use_seconds_fraction();
+
+    m.set_sort_by_x(true);
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, m.make_request("a.csv", false)), 1u);
+    const auto& line = dynamic_cast<const LineSeries&>(*fig.axes()[0]->series()[0]);
+    EXPECT_DOUBLE_EQ(abs_x(line, 0), 1.0);
+    EXPECT_DOUBLE_EQ(abs_x(line, 1), 1.5);
+    EXPECT_DOUBLE_EQ(abs_y(line, 2), 3.0);
+}
+
+TEST(CsvPickerModel, DatesInAFormula)
+{
+    CsvPickerModel m;
+    m.reset(parse("day,ms,v\n01/02/2024,500,1\n02/02/2024,0,2\n"));
+    m.use_x_formula();
+    m.edit_x_formula("day + ms / 1e3");
+    m.finish_x_formula();
+    ASSERT_TRUE(m.x_date_ambiguous());
+    EXPECT_EQ(m.x_date_order(), CsvDateOrder::MonthFirst);
+    m.set_x_date_order(CsvDateOrder::DayFirst);
+    EXPECT_EQ(m.x_date_order(), CsvDateOrder::DayFirst);
+    EXPECT_DOUBLE_EQ(m.x_at(0), 1706745600.5) << "1 February";
+
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, m.make_request("a.csv", false)), 1u);
+    EXPECT_TRUE(fig.axes()[0]->xaxis_datetime());
+    EXPECT_DOUBLE_EQ(abs_x(dynamic_cast<const LineSeries&>(*fig.axes()[0]->series()[0]), 0),
+                     1706745600.5);
+}
+
+TEST(CsvPickerModel, DatesInAFormulaHaveOneOrder)
+{
+    CsvPickerModel m;
+    m.reset(parse("start,end,v\n01/02/2024,02/02/2024,1\n"
+                  "02/02/2024,02/02/2024,2\n01/03/2024,02/03/2024,3\n"));
+    m.use_x_formula();
+    m.edit_x_formula("end - start");
+    m.finish_x_formula();
+    EXPECT_EQ(m.x_date_order(), CsvDateOrder::DayFirst);
+    EXPECT_DOUBLE_EQ(m.x_at(2), 86400.0);
+    m.set_x_date_order(CsvDateOrder::MonthFirst);
+    EXPECT_EQ(m.data()->date_order(0), CsvDateOrder::MonthFirst);
+    EXPECT_EQ(m.data()->date_order(1), CsvDateOrder::MonthFirst);
+}
+
+TEST(CsvPickerModel, AComputedXIn3D)
+{
+    CsvPickerModel m;
+    m.reset(parse("sec,nanosec,v,w\n1,0,3,4\n1,500000000,5,6\n"));
+    m.use_seconds_fraction();
+    m.set_z_col(3);
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, m.make_request("a.csv", false)), 1u);
+    const auto* ax = dynamic_cast<const Axes3D*>(fig.all_axes().back().get());
+    ASSERT_NE(ax, nullptr);
+    EXPECT_EQ(ax->xlabel(), "Time (s)");
+}
+
 // ─── Precision and dates ────────────────────────────────────────────────────
 
 TEST(CsvPlot, EveryValueReachesTheSeriesAsWritten)

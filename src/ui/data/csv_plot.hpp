@@ -70,6 +70,7 @@ bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi
 // True when the column's values never decrease from one row to the next
 // (empty cells skipped).  A line then reads left to right.
 bool csv_column_increasing(const CsvData& data, size_t column);
+bool csv_values_increasing(const std::vector<double>& values);
 
 // A copy of `data` with its rows sorted by `column` (stable, empty cells
 // last).  The preview rows are not reordered.
@@ -81,7 +82,7 @@ bool csv_ranges_differ(const CsvData& data, const std::vector<int>& columns);
 
 // Layout binding of column `y_col` plotted against `x_col` from the file at
 // `path` (as plot_csv_column() records it): the x column is "" for the row
-// number.  "" for a column that cannot be plotted.
+// number.  "" for a column that cannot be plotted, or is not in the file.
 std::string csv_column_binding(const CsvData&     data,
                                const std::string& path,
                                int                x_col,

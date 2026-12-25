@@ -52,6 +52,7 @@ panes refer to figures by position in the file, not by this session's ids.
 | `csv://<file>#<column>` | Column of a CSV file; x is the row index |
 | `csv://<file>?x=<column>#<column>` | Same, with an x column, e.g. `csv://flight.csv?x=time#alt` |
 | `csv://<file>?x=<column>&dates=dmy#<column>` | Same, when the dates of the x column read both ways (03/04/2024): `dmy` day first, `mdy` month first |
+| `csv://<file>?xformula=<formula>#<column>` | Same, with an x computed from several columns, e.g. `csv://imu.csv?xformula=sec + nanosec / 1e9#ax` ([the names of the columns](getting_started.md#an-x-axis-from-several-csv-columns)) |
 | `ulog://<topic>.<field>` | Field of the PX4 ULog that is open, e.g. `ulog://vehicle_attitude.q[0]`; another instance of a topic: `ulog://sensor_gps/1.alt` |
 | `log://<topic>.<field>` | Field of another recording that is open (MCAP, ROS 2 bag), e.g. `log:///imu.angular_velocity.x` |
 
@@ -62,7 +63,11 @@ loads: `csv://flight.csv?x=time&steps=Scale:2;Abs#alt`,
 their parameters: `Scale:<factor>`, `Offset:<value>`, `Clamp:<min>:<max>`,
 `FFT:<sample rate, 0 = automatic>` followed by `:db`, `:hann` and `:dc` for the
 options that are on. The result of a custom formula or of a combination of
-several series has no binding.
+several series has no binding, and neither has an x computed with `xformula` when
+it is drawn as a curve itself.
+
+`xformula` is new after Spectra 0.8.1: older versions draw such a curve against the
+row number.
 
 Import options chosen when the CSV file was opened are in the binding too:
 `csv://scope.csv?x=TIME&read=header:6;separator:tab;decimal:comma#CH1`. The
@@ -97,7 +102,8 @@ stored; those of a flight log are drawn from the open log.
 
 Bindings are recorded when a series is created: dropping a topic on a plot or
 pressing **Plot** in the Topics panel records `topic://<name>`, plotting
-columns from **Load CSV** records `csv://<file>?x=<x column>#<y column>`, and
+columns from **Load CSV** records `csv://<file>?x=<x column>#<y column>` (with
+`xformula=` when x was made from several columns), and
 plotting a field of a log records `ulog://<topic>.<field>` or
 `log://<topic>.<field>`.
 Series created from code have no binding unless you set one with

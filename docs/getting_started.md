@@ -296,6 +296,25 @@ edits. Neither are empty figures, nor a data file, saved figure, workspace or la
 A workspace remembers the data files that were open. When you open it again, the Data panel lists them as
 *not loaded*; click one to read it and plot more from it.
 
+### An X Axis from Several CSV Columns
+
+When you open a CSV file, **X axis** in the column picker offers, besides the columns:
+
+- **Seconds + fraction...** for a time that is split over two columns, such as the `sec` and
+  `nanosec` of a ROS message. Choose both columns, and whether the fraction counts milliseconds,
+  microseconds or nanoseconds. Columns with usual names are found for you.
+- **Formula...** for anything else, e.g. `sec - 1767000000 + nanosec / 1e9` or `sqrt(x^2 + y^2)`.
+  Type it, or put columns in with **Insert column**. The first values show below it while you type.
+
+In a formula, characters that are not letters, digits or `_` become `_`: the column
+`header.stamp.sec` is `header_stamp_sec`, and `400` is `_400`. `col3` is the third column, unless a
+column has that name. `e`, `pi`, `inf` and `nan` are numbers: use `col3` for a column called so.
+A row where one of the columns is empty has no x. The formula is saved in layouts, and computed again
+when the file is reloaded.
+
+Times are 64-bit numbers: seconds since 1970 are exact to about 0.2 microseconds. Subtract the
+start first, as in the example above, to keep every nanosecond.
+
 ## Python API
 
 Spectra provides a Python client that communicates with the C++ backend via IPC

@@ -21,6 +21,7 @@
 
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
+#include "ui/data/csv_x_formula.hpp"
 #include "core/data_binding.hpp"
 #include "ui/data_sidebar/builtin_providers.hpp"
 #include "ui/data_sidebar/data_sidebar.hpp"
@@ -753,6 +754,83 @@ TEST(DataSidebarProviders, CsvColumnsPlotAgainstChosenXColumn)
     auto* by_row = dynamic_cast<spectra::LineSeries*>(ax.series()[1].get());
     ASSERT_NE(by_row, nullptr);
     EXPECT_FLOAT_EQ(by_row->x_data()[2], 2.0f);
+    std::filesystem::remove(path);
+}
+
+// The user chose how the dates are read: that holds when the file is read again.
+TEST(DataSidebarProviders, AComputedXKeepsItsDateOrder)
+{
+    const std::string path = temp_path("two_dates.csv");
+    std::ofstream(path) << "day,ms,v\n01/02/2024,500,1\n02/02/2024,0,2\n";
+    DataSidebarModel model;
+    CsvProvider*     csv = install_builtin_providers(model, {});
+    const uint64_t   id  = csv->open_file(path);
+    auto             data =
+        spectra::csv_with_date_order(spectra::parse_csv(path), 0, spectra::CsvDateOrder::DayFirst);
+    csv->replace_data(path,
+                      std::make_shared<const spectra::CsvData>(
+                          spectra::csv_with_x_formula(data, "day + ms / 1e3", "Time")));
+    ASSERT_TRUE(csv->set_x_column(id, 3));
+    const std::string before = csv->field_binding(id, 2);
+    EXPECT_NE(before.find("dates=dmy"), std::string::npos) << before;
+    ASSERT_EQ(csv->open_file(path), id);
+    EXPECT_EQ(csv->field_binding(id, 2), before);
+    std::filesystem::remove(path);
+}
+
+// The Column Picker made x from two columns.
+TEST(DataSidebarProviders, CsvColumnsPlotAgainstAComputedX)
+{
+    const std::string path = temp_path("two_columns.csv");
+    std::ofstream(path) << "sec,nanosec,v\n100,250000000,5\n100,750000000,6\n";
+    DataSidebarModel  model;
+    CsvProvider*      csv     = install_builtin_providers(model, {});
+    const uint64_t    id      = csv->open_file(path);
+    const std::string formula = "sec + nanosec / 1e9";
+    csv->replace_data(
+        path,
+        std::make_shared<const spectra::CsvData>(
+            spectra::csv_with_x_formula(spectra::parse_csv(path), formula, "Time (s)")));
+    ASSERT_TRUE(csv->set_x_column(id, 3));
+    model.refresh();
+    const auto& fields = model.sources(0).at(0).fields;
+    ASSERT_EQ(fields.size(), 4u);
+    EXPECT_EQ(fields[3].name, "Time (s)");
+    EXPECT_EQ(fields[3].detail, "x, computed");
+    EXPECT_EQ(fields[0].detail, "");
+
+    Figure     fig({.width = 640, .height = 480});
+    Axes&      ax = fig.subplot(1, 1, 1);
+    PlotTarget t;
+    t.axes = &ax;
+    ASSERT_TRUE(model.plot_field(0, id, 2, t).ok) << model.status();
+    const auto x_of = [&](size_t series, size_t i)
+    {
+        const auto& line = dynamic_cast<const spectra::LineSeries&>(*ax.series().at(series));
+        return line.x_offset() + line.x_at(i);
+    };
+    EXPECT_DOUBLE_EQ(x_of(0, 1), 100.75);
+    EXPECT_EQ(ax.xlabel(), "Time (s)");
+    EXPECT_EQ(ax.series()[0]->data_binding(), csv->field_binding(id, 2));
+
+    // The file grew: read again, it is the same entry with the same x.
+    std::ofstream(path) << "sec,nanosec,v\n100,250000000,5\n100,750000000,6\n101,5e8,7\n";
+    EXPECT_EQ(csv->open_file(path), id);
+    EXPECT_EQ(csv->file_x_column(id), 3);
+    ASSERT_TRUE(model.plot_field(0, id, 2, t).ok) << model.status();
+    EXPECT_DOUBLE_EQ(x_of(1, 2), 101.5);
+
+    // Another x, and back.
+    ASSERT_TRUE(csv->set_x_column(id, 0));
+    model.refresh();
+    EXPECT_EQ(model.sources(0).at(0).fields[3].detail, "computed");
+    ASSERT_TRUE(csv->set_x_column(id, 3));
+
+    // A column that it was made from is gone.
+    std::ofstream(path) << "sec,v\n1,5\n2,6\n";
+    const uint64_t other = csv->open_file(path);
+    EXPECT_NE(other, id);
+    EXPECT_EQ(csv->file_x_column(other), 0);
     std::filesystem::remove(path);
 }
 

@@ -1,5 +1,6 @@
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <cmath>
     #include <cstdio>
     #include <format>
     #include <optional>
@@ -12,6 +13,7 @@
 
     #include "imgui_integration_internal.hpp"
     #include "core/bidi.hpp"
+    #include "core/datetime_ticks.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -180,6 +182,188 @@ void ImGuiIntegration::draw_csv_import_options(const CsvData& data)
         csv_read_again_ = chosen;
 }
 
+std::string ImGuiIntegration::csv_computed_x_text(size_t row)
+{
+    const double x = csv_picker_.x_at(row);
+    if (std::isnan(x))
+        return "(empty)";
+    if (csv_picker_.x_is_datetime())
+        return format_datetime_readout(x);
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.15g", x);
+    return text;
+}
+
+bool ImGuiIntegration::draw_csv_computed_x(const CsvData& data)
+{
+    if (csv_picker_.x_source() == CsvXSource::Column)
+        return false;
+    const auto&       colors   = ui::theme();
+    const ImGuiStyle& style    = ImGui::GetStyle();
+    bool              has_keys = false;
+    // Lists the columns with numbers; true when one is chosen.
+    const auto choose_column = [&](int& column, const std::vector<std::string>* names)
+    {
+        bool chosen = false;
+        for (int c = 0; c < static_cast<int>(data.num_cols); ++c)
+        {
+            const size_t i = static_cast<size_t>(c);
+            if (!data.plottable(i))
+                continue;
+            std::string text = visual_order(data.header(i));
+            if (names && (*names)[i] != data.header(i))
+                text += "   " + (*names)[i];
+            ImGui::PushID(c);
+            if (ImGui::Selectable(text.c_str(), c == column))
+            {
+                column = c;
+                chosen = true;
+            }
+            if (c == column && ImGui::IsWindowAppearing())
+                ImGui::SetItemDefaultFocus();
+            ImGui::PopID();
+        }
+        return chosen;
+    };
+
+    if (csv_picker_.x_source() == CsvXSource::SecondsFraction)
+    {
+        CsvSecondsFraction           pair    = csv_picker_.seconds_fraction();
+        static constexpr const char* UNITS[] = {
+            "seconds",
+            "milliseconds",
+            "microseconds",
+            "nanoseconds",
+        };
+        const float inner  = style.ItemInnerSpacing.x;
+        const float unit_w = ImGui::CalcTextSize("milliseconds").x + ImGui::GetFrameHeight()
+                             + style.FramePadding.x * 2.0f;
+        // A row for each: names such as header.stamp.sec and
+        // header.stamp.nanosec differ in their last letters.
+        const float left = ImGui::GetCursorPosX();
+        const float text_w =
+            std::max(ImGui::CalcTextSize("Seconds").x, ImGui::CalcTextSize("Fraction").x) + inner;
+        const float column_w =
+            std::max(ImGui::GetFrameHeight() * 2.0f,
+                     ImGui::GetContentRegionAvail().x - text_w - unit_w - style.ItemSpacing.x);
+        bool       changed = false;
+        const auto column  = [&](const char* label, const char* id, int& value)
+        {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(label);
+            ImGui::SameLine(left + text_w);
+            ImGui::SetNextItemWidth(column_w);
+            bool chosen = false;
+            if (ImGui::BeginCombo(id,
+                                  visual_order(data.header(static_cast<size_t>(value))).c_str()))
+            {
+                chosen = choose_column(value, nullptr);
+                ImGui::EndCombo();
+            }
+            changed = changed || chosen;
+            return chosen;
+        };
+        column("Seconds", "##csv_x_seconds", pair.seconds);
+        if (column("Fraction", "##csv_x_fraction", pair.fraction))
+            pair.unit = guess_fraction_unit(data, static_cast<size_t>(pair.fraction));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(unit_w);
+        if (ImGui::BeginCombo("##csv_x_unit", UNITS[static_cast<int>(pair.unit)]))
+        {
+            for (int i = 0; i < 4; ++i)
+            {
+                if (ImGui::Selectable(UNITS[i], static_cast<int>(pair.unit) == i))
+                {
+                    pair.unit = static_cast<CsvFractionUnit>(i);
+                    changed   = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (changed)
+            csv_picker_.set_seconds_fraction(pair);
+    }
+    else
+    {
+        const auto track_cursor = [](ImGuiInputTextCallbackData* text) -> int
+        {
+            auto* self = static_cast<ImGuiIntegration*>(text->UserData);
+            if (self->csv_formula_focus_)
+            {
+                self->csv_formula_focus_ = false;
+                text->CursorPos =
+                    std::min(static_cast<int>(self->csv_formula_end_), text->BufTextLen);
+                text->SelectionStart = text->CursorPos;
+                text->SelectionEnd   = text->CursorPos;
+            }
+            const int a = text->HasSelection() ? text->SelectionStart : text->CursorPos;
+            const int b = text->HasSelection() ? text->SelectionEnd : text->CursorPos;
+            self->csv_formula_begin_ = static_cast<size_t>(std::min(a, b));
+            self->csv_formula_end_   = static_cast<size_t>(std::max(a, b));
+            return 0;
+        };
+        char buf[1024];
+        std::snprintf(buf, sizeof(buf), "%s", csv_picker_.x_formula().c_str());
+        const float list_w = ImGui::CalcTextSize("Insert column").x + ImGui::GetFrameHeight()
+                             + style.FramePadding.x * 2.0f;
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - list_w - style.ItemSpacing.x);
+        if (csv_formula_focus_)
+            ImGui::SetKeyboardFocusHere();
+        if (ImGui::InputTextWithHint("##csv_x_formula",
+                                     "sec + nanosec / 1e9",
+                                     buf,
+                                     sizeof(buf),
+                                     ImGuiInputTextFlags_CallbackAlways,
+                                     track_cursor,
+                                     this))
+            csv_picker_.edit_x_formula(buf);
+        has_keys = ImGui::IsItemActive() || ImGui::IsItemDeactivated();
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            csv_picker_.finish_x_formula();
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(list_w);
+        if (ImGui::BeginCombo("##csv_x_insert", "Insert column"))
+        {
+            const std::vector<std::string> names  = csv_formula_names(data);
+            int                            column = -1;
+            if (choose_column(column, &names))
+            {
+                std::string  formula = csv_picker_.x_formula();
+                const size_t cursor  = ui::insert_into_formula(formula,
+                                                              csv_formula_begin_,
+                                                              csv_formula_end_,
+                                                              names[static_cast<size_t>(column)]);
+                if (formula.size() < sizeof(buf))
+                {
+                    csv_picker_.edit_x_formula(formula);
+                    csv_picker_.finish_x_formula();
+                    csv_formula_begin_ = csv_formula_end_ = cursor;
+                    csv_formula_focus_                    = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+    }
+
+    // What it gives, or what is wrong with it.
+    ImGui::PushTextWrapPos(0.0f);
+    if (!csv_picker_.x_error().empty())
+    {
+        ImGui::TextColored(ui::to_imvec4(colors.error, 1.0f),
+                           "%s",
+                           visual_order(csv_picker_.x_error()).c_str());
+    }
+    else
+    {
+        std::string line = "First rows:  ";
+        for (size_t row = 0; row < std::min<size_t>(data.num_rows, 3); ++row)
+            line += (row ? ",  " : "") + csv_computed_x_text(row);
+        ImGui::TextColored(ui::to_imvec4(colors.text_secondary, 1.0f), "%s", line.c_str());
+    }
+    ImGui::PopTextWrapPos();
+    return has_keys;
+}
+
 void ImGuiIntegration::draw_csv_dialog()
 {
     const auto& colors = ui::theme();
@@ -197,8 +381,14 @@ void ImGuiIntegration::draw_csv_dialog()
     const float ui_s     = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
     const float dialog_w = std::min(600.0f * ui_s, std::max(360.0f, io.DisplaySize.x - 48.0f));
     const float row_h    = ImGui::GetFrameHeightWithSpacing();
-    const float options_h =
-        (csv_import_options_ ? row_h : 0.0f) + (csv_reload_count_ > 0 ? row_h : 0.0f);
+    // The rows of draw_csv_computed_x().
+    const CsvXSource x_from   = csv_picker_.x_source();
+    const float      x_rows_h = x_from == CsvXSource::Column
+                                    ? 0.0f
+                                    : row_h * (x_from == CsvXSource::SecondsFraction ? 2.0f : 1.0f)
+                                     + ImGui::GetTextLineHeightWithSpacing();
+    const float      options_h =
+        (csv_import_options_ ? row_h : 0.0f) + (csv_reload_count_ > 0 ? row_h : 0.0f) + x_rows_h;
     const float dialog_h  = std::min(std::max(io.DisplaySize.y * 0.6f, 560.0f * ui_s) + options_h,
                                     std::max(360.0f, io.DisplaySize.y - 32.0f));
     const bool  appearing = csv_dialog_appearing_;
@@ -336,13 +526,16 @@ void ImGuiIntegration::draw_csv_dialog()
                     return none;
                 return data->header(static_cast<size_t>(col));
             };
-            auto column_combo = [&](const char* id, int current, const char* none, auto&& set)
+            // `more` draws the choices that are no column.
+            auto column_combo = [&](const char*        id,
+                                    int                current,
+                                    const std::string& preview,
+                                    auto&&             more,
+                                    auto&&             set)
             {
-                const std::string preview = visual_order(column_name(current, none));
-                if (ImGui::BeginCombo(id, preview.c_str()))
+                if (ImGui::BeginCombo(id, visual_order(preview).c_str()))
                 {
-                    if (ImGui::Selectable(none, current < 0))
-                        set(-1);
+                    more();
                     for (int c = 0; c < static_cast<int>(data->num_cols); ++c)
                     {
                         if (!data->plottable(static_cast<size_t>(c)))
@@ -367,19 +560,57 @@ void ImGuiIntegration::draw_csv_dialog()
             ImGui::TextUnformatted("X axis");
             ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
             ImGui::SetNextItemWidth(half_w - x_text);
-            column_combo("##csv_x",
-                         csv_picker_.x_col(),
-                         "(row index)",
-                         [&](int c) { csv_picker_.set_x_col(c); });
+            const CsvXSource x_source = csv_picker_.x_source();
+            column_combo(
+                "##csv_x",
+                csv_picker_.x_col(),
+                x_source == CsvXSource::SecondsFraction ? "Seconds + fraction"
+                : x_source == CsvXSource::Formula       ? "Formula"
+                                                  : column_name(csv_picker_.x_col(), "(row index)"),
+                [&]()
+                {
+                    const bool by_column = x_source == CsvXSource::Column;
+                    if (ImGui::Selectable("(row index)", by_column && csv_picker_.x_col() < 0))
+                        csv_picker_.set_x_col(CSV_ROW_INDEX);
+                    ImGui::BeginDisabled(!csv_picker_.has_two_numbers());
+                    if (ImGui::Selectable("Seconds + fraction...",
+                                          x_source == CsvXSource::SecondsFraction)
+                        && x_source != CsvXSource::SecondsFraction)
+                        csv_picker_.use_seconds_fraction();
+                    ImGui::EndDisabled();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip("Seconds in one column, their fraction (such as "
+                                          "nanoseconds) in another");
+                    if (ImGui::Selectable("Formula...", x_source == CsvXSource::Formula)
+                        && x_source != CsvXSource::Formula)
+                    {
+                        csv_picker_.use_x_formula();
+                        csv_formula_begin_ = csv_formula_end_ = csv_picker_.x_formula().size();
+                        csv_formula_focus_                    = true;
+                    }
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Compute x from any columns");
+                    ImGui::Separator();
+                },
+                [&](int c) { csv_picker_.set_x_col(c); });
+            if (csv_picker_.x_source() != x_source)
+                csv_dialog_display_h_ = 0.0f;   // the picker gets taller, or shorter
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted("Z (3D)");
             ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
             ImGui::SetNextItemWidth(half_w - z_text);
-            column_combo("##csv_z",
-                         csv_picker_.z_col(),
-                         "(none)",
-                         [&](int c) { csv_picker_.set_z_col(c); });
+            column_combo(
+                "##csv_z",
+                csv_picker_.z_col(),
+                column_name(csv_picker_.z_col(), "(none)"),
+                [&]()
+                {
+                    if (ImGui::Selectable("(none)", csv_picker_.z_col() < 0))
+                        csv_picker_.set_z_col(-1);
+                },
+                [&](int c) { csv_picker_.set_z_col(c); });
+            const bool formula_has_keys = draw_csv_computed_x(*data);
             // Dates such as 03/04/2024 read both ways: show which one was
             // taken, and let the user change it.
             if (csv_picker_.x_date_ambiguous())
@@ -387,7 +618,7 @@ void ImGuiIntegration::draw_csv_dialog()
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextColored(ui::to_imvec4(colors.warning),
                                    "The dates in %s read both ways:",
-                                   column_name(csv_picker_.x_col(), "x").c_str());
+                                   column_name(csv_picker_.x_date_column(), "x").c_str());
                 const CsvDateOrder order  = csv_picker_.x_date_order();
                 auto               choice = [&](const char* text, CsvDateOrder to)
                 {
@@ -406,7 +637,7 @@ void ImGuiIntegration::draw_csv_dialog()
             // the plot: say so, and offer to sort the rows by x.
             if (!csv_picker_.x_in_order())
             {
-                const std::string x_name = column_name(csv_picker_.x_col(), "x");
+                const std::string x_name = csv_picker_.x_short_name();
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextColored(ui::to_imvec4(colors.warning),
                                    "%s is not in increasing order.",
@@ -450,6 +681,7 @@ void ImGuiIntegration::draw_csv_dialog()
 
             // ── Fixed rows below the list ──────────────────────────────
             static constexpr int PREVIEW_ROWS = 3;
+            static constexpr int COMPUTED_X   = -2;   // in place of a column
             const float          ROW_H        = ui::widgets::check_box_size() + 6.0f * ui_s;
             const float          cell_pad_y   = 2.0f * ui_s;
             const float preview_h = (PREVIEW_ROWS + 1) * (line_h + cell_pad_y * 2.0f) + 2.0f;
@@ -538,7 +770,10 @@ void ImGuiIntegration::draw_csv_dialog()
             // ── Preview: raw text of the first rows ────────────────────
             if (show_preview)
             {
+                const bool       computed = csv_picker_.x_source() != CsvXSource::Column;
                 std::vector<int> cols;
+                if (computed)
+                    cols.push_back(COMPUTED_X);
                 if (csv_picker_.x_col() >= 0)
                     cols.push_back(csv_picker_.x_col());
                 for (int c : csv_picker_.selected_in_column_order())
@@ -573,7 +808,10 @@ void ImGuiIntegration::draw_csv_dialog()
                             {
                                 ImGui::TableNextColumn();
                                 ImGui::TextUnformatted(
-                                    visual_order(data->header(static_cast<size_t>(c))).c_str());
+                                    visual_order(c == COMPUTED_X
+                                                     ? csv_picker_.x_short_name()
+                                                     : data->header(static_cast<size_t>(c)))
+                                        .c_str());
                             }
                             ImGui::PopStyleColor();
                             const size_t rows =
@@ -584,6 +822,11 @@ void ImGuiIntegration::draw_csv_dialog()
                                 for (int c : cols)
                                 {
                                     ImGui::TableNextColumn();
+                                    if (c == COMPUTED_X)
+                                    {
+                                        ImGui::TextUnformatted(csv_computed_x_text(r).c_str());
+                                        continue;
+                                    }
                                     const auto& row = data->preview[r];
                                     // The cell as written in the file
                                     // ("2024-01-02T09:30:00"), not a parsed number.
@@ -688,7 +931,8 @@ void ImGuiIntegration::draw_csv_dialog()
             // Enter plots, Esc cancels (unless a combo popup has the keys).
             if (focused && !popup_open && !ui::list_had_keys())
             {
-                if (can_plot && ui::default_button_key_pressed())
+                // Enter in the formula ends the formula.
+                if (can_plot && !formula_has_keys && ui::default_button_key_pressed())
                     plot = true;
                 if (ui::dialog_escape_pressed())
                     open = false;
@@ -734,20 +978,17 @@ void ImGuiIntegration::draw_csv_plot_as_combo(bool is_3d)
     }
     ImGui::EndDisabled();
     // What the choice does, in words, next to it.
-    const CsvData* data = csv_picker_.data();
-    std::string    hint;
+    std::string hint;
     if (is_3d)
         hint = "A Z column plots 3D lines";
     else if (current == PlotKind::Histogram)
         hint = "Counts of each column's values";
     else if (current == PlotKind::Bar)
         hint = "One bar per row";
-    else if (data && csv_picker_.x_col() >= 0)
-        hint = std::string(current == PlotKind::Scatter ? "Points" : "Lines") + " against "
-               + data->header(static_cast<size_t>(csv_picker_.x_col()));
     else
-        hint = std::string(current == PlotKind::Scatter ? "Points" : "Lines")
-               + " against the row number";
+        hint = std::string(current == PlotKind::Scatter ? "Points" : "Lines") + " against "
+               + (csv_picker_.x_source() == CsvXSource::Formula ? "the formula"
+                                                                : csv_picker_.x_name());
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(ui::to_imvec4(theme_colors().text_tertiary, 1.0f),
@@ -763,7 +1004,7 @@ size_t ImGuiIntegration::reload_csv_curves()
     std::shared_ptr<const CsvData> data = csv_picker_.shared_data();
     if (data && csv_picker_.sort_by_x() && !csv_picker_.x_in_order())
         data = std::make_shared<const CsvData>(
-            csv_sorted_by(*data, static_cast<size_t>(csv_picker_.x_col())));
+            csv_sorted_by(*csv_picker_.plot_data(), static_cast<size_t>(csv_picker_.plot_x_col())));
     const CsvReload done =
         reload_csv(undo_manager_, inspector_.live_figures()(), csv_file_path_, std::move(data));
     if (data_sidebar_ && data_sidebar_->csv_provider())
@@ -784,6 +1025,7 @@ size_t ImGuiIntegration::reload_csv_curves()
 
 bool ImGuiIntegration::plot_csv_selection()
 {
+    csv_picker_.finish_x_formula();   // it may still be in the field
     if (!csv_data_loaded_ || !csv_picker_.can_plot())
         return false;
     if (csv_plot_cb_)
@@ -801,6 +1043,7 @@ bool ImGuiIntegration::plot_csv_selection()
         if (data_sidebar_ && data_sidebar_->csv_provider())
         {
             auto* csv = data_sidebar_->csv_provider();
+            csv->replace_data(csv_file_path_, request.data);
             csv->set_x_column(csv->file_id(csv_file_path_), request.x_col);
         }
         // Everything the callback creates is one undo step: the series, and
@@ -816,6 +1059,13 @@ bool ImGuiIntegration::plot_csv_selection()
         {
             const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot CSV columns");
             csv_plot_cb_(request);
+        }
+        // The Data panel has the columns with the computed x now: a large file
+        // is not kept twice.
+        if (request.data != csv_picker_.shared_data())
+        {
+            csv_picker_.reset(nullptr);
+            csv_data_loaded_ = false;
         }
     }
     csv_dialog_open_ = false;

@@ -164,7 +164,7 @@ std::string csv_column_binding(const CsvData&     data,
                                int                x_col,
                                size_t             y_col)
 {
-    if (!data.plottable(y_col))
+    if (!data.plottable(y_col) || data.is_computed(y_col))
         return {};
     DataBinding b;
     b.scheme = BindingScheme::Csv;
@@ -174,7 +174,10 @@ std::string csv_column_binding(const CsvData&     data,
     if (!plots_against_row(data, x_col, y_col))
     {
         const size_t x = static_cast<size_t>(x_col);
-        b.x_field      = data.header(x);
+        if (data.is_computed(x))
+            b.x_formula = data.x_formula;
+        else
+            b.x_field = data.header(x);
         // The file cannot tell the next reader which one it was.
         if (data.ambiguous_date(x))
             b.x_dates = data.date_order(x) == CsvDateOrder::DayFirst ? "dmy" : "mdy";
@@ -234,11 +237,14 @@ bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi
 
 bool csv_column_increasing(const CsvData& data, size_t column)
 {
-    if (column >= data.columns.size())
-        return true;
+    return column >= data.columns.size() || csv_values_increasing(data.columns[column]);
+}
+
+bool csv_values_increasing(const std::vector<double>& values)
+{
     bool   have = false;
     double prev = 0.0;
-    for (double v : data.columns[column])
+    for (double v : values)
     {
         if (!std::isfinite(v))
             continue;

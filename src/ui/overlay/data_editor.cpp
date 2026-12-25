@@ -866,7 +866,7 @@ void DataEditor::draw_data_table_2d(Series&         series,
     std::string x_name = host ? host->xlabel() : std::string();
     if (x_name.empty())   // only the lowest of linked subplots has the label
         if (const auto binding = parse_data_binding(series.data_binding()))
-            x_name = binding->x_field;
+            x_name = binding->x_formula.empty() ? binding->x_field : binding->x_formula;
     const std::vector<std::string> names = {
         x_name.empty() ? "X" : visual_order(x_name),
         series.label().empty() ? "Y" : visual_order(series.label())};

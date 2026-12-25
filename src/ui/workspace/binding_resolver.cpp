@@ -17,6 +17,7 @@
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/transform_steps.hpp"
 #include "ui/data/csv_plot.hpp"
+#include "ui/data/csv_x_formula.hpp"
 #include "ui/data/time_axis.hpp"
 
 namespace spectra
@@ -200,6 +201,22 @@ BindingResult unresolved(std::string msg, std::string file = {})
     return {BindingStatus::Unresolved, std::move(msg), std::move(file)};
 }
 
+// The x values that `formula` gives, with the dates it reads in `order`.
+std::vector<double> computed_x(const CsvData&     data,
+                               const std::string& formula,
+                               CsvDateOrder       order,
+                               std::string&       error)
+{
+    CsvFormula as_read(data, formula);
+    error = as_read.error();
+    if (std::none_of(as_read.columns().begin(),
+                     as_read.columns().end(),
+                     [&](size_t c) { return data.ambiguous_date(c); }))
+        return as_read.values();
+    const CsvData in_order = csv_with_formula_dates(data, formula, order);
+    return CsvFormula(in_order, formula).values();
+}
+
 // Of a line or scatter series.
 void set_samples(Series& series, std::span<const double> x, std::span<const double> y)
 {
@@ -287,13 +304,21 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
 
             std::vector<double> y = data.columns[static_cast<size_t>(y_col)];
             std::vector<double> x;
-            if (x_col >= 0)
+            // Dates that read both ways: as they were read when it was saved.
+            const auto order = binding->x_dates == "dmy"   ? CsvDateOrder::DayFirst
+                               : binding->x_dates == "mdy" ? CsvDateOrder::MonthFirst
+                                                           : CsvDateOrder::None;
+            if (!binding->x_formula.empty())
             {
-                // Dates that read both ways: as they were read when it was saved.
+                x = computed_x(data, binding->x_formula, order, error);
+                if (!error.empty())
+                    return unresolved("X in " + name + ": " + error, path);
+                if (axes)
+                    to_axis_time(*axes, x);
+            }
+            else if (x_col >= 0)
+            {
                 const auto xc    = static_cast<size_t>(x_col);
-                const auto order = binding->x_dates == "dmy"   ? CsvDateOrder::DayFirst
-                                   : binding->x_dates == "mdy" ? CsvDateOrder::MonthFirst
-                                                               : CsvDateOrder::None;
                 const bool other = data.ambiguous_date(xc) && order != CsvDateOrder::None
                                    && order != data.date_order(xc);
                 x = other ? csv_with_date_order(data, xc, order).columns[xc] : data.columns[xc];

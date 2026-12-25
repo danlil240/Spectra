@@ -17,6 +17,8 @@
 //                                         bag) that is open, e.g.
 //                                         log:///imu.angular_velocity.x
 //
+// x can be computed from columns: csv://<file name>?xformula=sec + nanosec / 1e9#<column>
+// (ui/data/csv_x_formula.hpp).
 // "read" of a CSV file says how to read it where the user chose that:
 // csv://<file name>?read=header:6;separator:tab#<column> (csv_options_text()).
 // "steps" holds the transforms applied to the data since it was read
@@ -61,6 +63,9 @@ struct DataBinding
     std::string steps{};
     // csv: the options the file is read with.  "" = automatic.
     std::string read{};
+    // csv: x is computed from other columns with this formula, instead of x_field
+    // (ui/data/csv_x_formula.hpp).
+    std::string x_formula{};
 
     bool operator==(const DataBinding&) const = default;
 };

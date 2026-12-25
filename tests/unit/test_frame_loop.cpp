@@ -160,6 +160,42 @@ TEST_F(FrameLoop, AFrameDuringAWindowDragShowsNewData)
     EXPECT_EQ(line_->x_data().size(), 4u);
 }
 
+// Live data of a tab behind another one kept the window drawing at the full
+// frame rate.
+TEST_F(FrameLoop, DataForAHiddenTabIsStoredWithoutAFrame)
+{
+    line_->set_thread_safe(true);
+    auto&          figs   = *window().ui_ctx->fig_mgr;
+    const FigureId live   = window().active_figure_id;
+    const FigureId front  = figs.create_figure({.width = 640, .height = 480});
+    const auto     append = [&]
+    {
+        const size_t n = line_->x_data().size();
+        line_->append(static_cast<float>(n), 1.0f);
+        app_->step();
+        EXPECT_EQ(line_->x_data().size(), n + 1);
+        return !app_->session()->redraw_tracker().is_idle();
+    };
+    const auto show = [&](FigureId id)
+    {
+        figs.queue_switch(id);
+        app_->session()->redraw_tracker().mark_dirty("test");
+        app_->step();
+        settle();
+        EXPECT_EQ(window().active_figure_id, id);
+    };
+    show(front);
+    EXPECT_FALSE(append());
+    show(live);
+    EXPECT_TRUE(append());
+    settle();
+
+    // Both on screen.
+    ASSERT_NE(window().ui_ctx->dock_system.split_figure_right(front, live), nullptr);
+    show(front);
+    EXPECT_TRUE(append());
+}
+
 // The legend, data tips, cursor and plugin overlays are drawn where the plot is
 // in the same frame, also while a resize or a panel moves it.
 TEST_F(FrameLoop, OverlaysAreDrawnWhereThePlotIsInTheSameFrame)

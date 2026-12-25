@@ -93,6 +93,15 @@ uint64_t shown_content(WindowContext& w, FigureRegistry& registry)
     return h;
 }
 
+bool shows_figure(WindowContext& w, FigureRegistry& registry, FigureId id)
+{
+    // A window without tabs shows the figure it has.
+    if (!w.ui_ctx)
+        return true;
+    const auto shown = WindowRuntime::shown_figures(*w.ui_ctx, registry.get(w.active_figure_id));
+    return std::find(shown.begin(), shown.end(), registry.get(id)) != shown.end();
+}
+
 uint64_t shown_in_all(WindowManager& windows, FigureRegistry& registry)
 {
     uint64_t h = 1469598103934665603ull;
@@ -1399,12 +1408,17 @@ void SessionRuntime::commit_thread_safe_series(const std::vector<WindowUIContext
         bool in_window = false;
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         if (window_mgr)
-            for (const auto* w : window_mgr->windows())
+            for (auto* w : window_mgr->windows())
                 if (std::find(w->assigned_figures.begin(), w->assigned_figures.end(), id)
                     != w->assigned_figures.end())
                 {
-                    redraw_tracker_.mark_dirty("series_commit", w->id);
                     in_window = true;
+    #ifdef SPECTRA_USE_IMGUI
+                    // Nothing on screen changes for a tab that is behind another.
+                    if (!shows_figure(*w, registry_, id))
+                        continue;
+    #endif
+                    redraw_tracker_.mark_dirty("series_commit", w->id);
                 }
 #endif
         if (!in_window)

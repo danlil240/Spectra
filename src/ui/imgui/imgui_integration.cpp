@@ -2299,8 +2299,13 @@ std::string ImGuiIntegration::csv_dialog_title() const
     return visual_order(title);
 }
 
-void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
+void ImGuiIntegration::load_csv_into_dialog(const std::string& file)
 {
+    // "imu.csv" of the command line: series remember their file by its path.
+    std::error_code   ec;
+    const std::string path = std::filesystem::path(file).is_relative()
+                                 ? std::filesystem::absolute(file, ec).lexically_normal().string()
+                                 : file;
     // Opened directly (file dialog, automation) rather than from the queue.
     if (csv_batch_total_ == 0 || csv_batch_index_ >= csv_batch_total_)
     {
@@ -2315,8 +2320,7 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
     // Small files parse faster than a thread starts; large ones (a 2M-row
     // file takes seconds) go to a worker so the window stays responsive.
     static constexpr std::uintmax_t ASYNC_THRESHOLD_BYTES = 4u * 1024u * 1024u;
-    std::error_code                 ec;
-    const std::uintmax_t            size = std::filesystem::file_size(path, ec);
+    const std::uintmax_t            size                  = std::filesystem::file_size(path, ec);
     if (ec || size < ASYNC_THRESHOLD_BYTES)
     {
         finish_csv_load(path, std::make_shared<const CsvData>(parse_csv(path)));
@@ -2359,12 +2363,7 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
 
 bool ImGuiIntegration::csv_target_has_other_data() const
 {
-    if (!current_figure_)
-        return false;
-    const size_t slash = csv_file_path_.find_last_of("/\\");
-    return figure_has_other_data(
-        *current_figure_,
-        slash == std::string::npos ? csv_file_path_ : csv_file_path_.substr(slash + 1));
+    return current_figure_ && figure_has_other_data(*current_figure_, csv_file_path_);
 }
 
 const WelcomeRecent& ImGuiIntegration::recent()

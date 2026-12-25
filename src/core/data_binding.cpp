@@ -258,4 +258,40 @@ std::string csv_binding_uri(std::string_view file_name,
     return format_data_binding(b);
 }
 
+std::string_view csv_file_name(std::string_view source)
+{
+    const size_t slash = source.find_last_of("/\\");
+    return slash == std::string_view::npos ? source : source.substr(slash + 1);
+}
+
+std::string_view csv_file_stem(std::string_view source)
+{
+    const std::string_view name = csv_file_name(source);
+    const size_t           dot  = name.find_last_of('.');
+    return dot == std::string_view::npos || dot == 0 ? name : name.substr(0, dot);
+}
+
+bool same_csv_source(std::string_view a, std::string_view b)
+{
+    const std::string_view name_a = csv_file_name(a);
+    const std::string_view name_b = csv_file_name(b);
+    return a == b || (name_a == name_b && (name_a == a || name_b == b));
+}
+
+bool same_csv_binding(std::string_view a, std::string_view b)
+{
+    if (a == b)
+        return true;
+    // Without parsing: this runs for every series and field of the Data panel.
+    static constexpr std::string_view SCHEME = "csv://";
+    if (!a.starts_with(SCHEME) || !b.starts_with(SCHEME))
+        return false;
+    const size_t end_a = a.find_first_of("?#");
+    const size_t end_b = b.find_first_of("?#");
+    return end_a != std::string_view::npos && end_b != std::string_view::npos
+           && a.substr(end_a) == b.substr(end_b)
+           && same_csv_source(a.substr(SCHEME.size(), end_a - SCHEME.size()),
+                              b.substr(SCHEME.size(), end_b - SCHEME.size()));
+}
+
 }   // namespace spectra

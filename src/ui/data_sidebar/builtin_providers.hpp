@@ -117,6 +117,7 @@ class CsvProvider final : public DataProvider
         std::string                    name;   // file name without directories
         std::shared_ptr<const CsvData> data;
         int                            x_col = -1;   // column on x, -1 for the row number
+        std::string                    size_text;    // of the file: "12.3 MB"
     };
 
     // `open_dialog` shows the host's CSV file dialog (may be empty).

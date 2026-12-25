@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <format>
 #include <limits>
 #include <span>
@@ -56,46 +57,90 @@ std::string shared_y_label(const CsvData& data, const std::vector<int>& columns)
     return unit;
 }
 
-// "name (logA)": a column name with the stem of the file it comes from.
-std::string label_with_file(const std::string& name, std::string_view file_name)
+// "name (logA)": a column name with the stem of the file it comes from, or
+// "name (run1/imu.csv)" when another of `sources` has that stem.
+std::string label_with_file(const std::string&              name,
+                            const std::string&              source,
+                            const std::vector<std::string>& sources)
 {
-    std::string_view stem = file_name;
-    const size_t     dot  = stem.find_last_of('.');
-    if (dot != std::string_view::npos && dot > 0)
-        stem = stem.substr(0, dot);
-    return name + " (" + std::string(stem) + ")";
+    const std::string_view stem = csv_file_stem(source);
+    const bool             alone =
+        std::none_of(sources.begin(),
+                     sources.end(),
+                     [&](const std::string& other)
+                     { return csv_file_stem(other) == stem && !same_csv_source(other, source); });
+    return name + " (" + (alone ? std::string(stem) : csv_short_name(source, sources)) + ")";
+}
+
+// True for a label that label_with_file() made, whatever the other files were.
+bool is_label_with_file(std::string_view label, std::string_view name, std::string_view source)
+{
+    if (label.size() < name.size() + 3 || !label.starts_with(name)
+        || label.substr(name.size(), 2) != " (" || label.back() != ')')
+        return false;
+    label.remove_prefix(name.size() + 2);
+    label.remove_suffix(1);
+    return label == csv_file_stem(source)
+           || (source.ends_with(label) && label.ends_with(csv_file_name(source)));
 }
 
 // Two files with a column of the same name on one axes: both series are
 // named by their file ("alt (logA)", "alt (logB)"), else the legend shows
 // "alt" twice.  A series of another file is renamed only while it still
 // carries its column name.
-void name_by_file_on_clash(Axes& ax, LineSeries& line, const std::string& file_name)
+void name_by_file_on_clash(Axes& ax, LineSeries& line, const std::string& source)
 {
-    const std::string name    = line.label();
-    bool              clashes = false;
-    for (const auto& s : ax.series())
+    const std::string        name    = line.label();
+    bool                     clashes = false;
+    std::vector<Series*>     renamed;
+    std::vector<std::string> sources;
+    for (const auto& s : ax.series_mut())
     {
         if (!s || s.get() == &line)
             continue;
         const auto binding = parse_data_binding(s->data_binding());
         const bool csv     = binding && binding->scheme == BindingScheme::Csv;
-        if (csv && binding->source == file_name)
+        if (csv && same_csv_source(binding->source, source))
             continue;   // the same column of the same file again
         // A third file's "alt" clashes with "alt (logA)" too.
         const bool named_by_file =
-            csv && binding->field == name && s->label() == label_with_file(name, binding->source);
+            csv && binding->field == name && is_label_with_file(s->label(), name, binding->source);
         if (s->label() != name && !named_by_file)
             continue;
         clashes = true;
-        if (csv && binding->field == name)
-            s->label(label_with_file(name, binding->source));
+        if (!csv || binding->field != name)
+            continue;
+        renamed.push_back(s.get());
+        sources.push_back(binding->source);
     }
-    if (clashes)
-        line.label(label_with_file(name, file_name));
+    if (!clashes)
+        return;
+    sources.push_back(source);
+    renamed.push_back(&line);
+    for (size_t i = 0; i < renamed.size(); ++i)
+        renamed[i]->label(label_with_file(name, sources[i], sources));
 }
 
 }   // namespace
+
+std::string csv_short_name(std::string_view source, const std::vector<std::string>& sources)
+{
+    const auto is_slash = [](char c) { return c == '/' || c == '\\'; };
+    size_t     start    = source.size() - csv_file_name(source).size();
+    const auto shared   = [&](const std::string& other)
+    {
+        const std::string_view tail = source.substr(start);
+        return other != source && other.ends_with(tail)
+               && (other.size() == tail.size() || is_slash(other[other.size() - tail.size() - 1]));
+    };
+    while (start > 1 && std::any_of(sources.begin(), sources.end(), shared))
+    {
+        --start;   // take in one folder more
+        while (start > 0 && !is_slash(source[start - 1]))
+            --start;
+    }
+    return std::string(source.substr(start));
+}
 
 // A column against itself is not useful: it is plotted against the row number,
 // as is any column when x is the row number or a text column.
@@ -106,7 +151,7 @@ static bool plots_against_row(const CsvData& data, int x_col, size_t y_col)
 }
 
 std::string csv_column_binding(const CsvData&     data,
-                               const std::string& file_name,
+                               const std::string& path,
                                int                x_col,
                                size_t             y_col)
 {
@@ -114,7 +159,7 @@ std::string csv_column_binding(const CsvData&     data,
         return {};
     DataBinding b;
     b.scheme = BindingScheme::Csv;
-    b.source = file_name;
+    b.source = std::filesystem::path(path).generic_string();
     b.field  = data.header(y_col);
     if (!plots_against_row(data, x_col, y_col))
     {
@@ -263,7 +308,7 @@ bool csv_ranges_differ(const CsvData& data, const std::vector<int>& columns)
 
 LineSeries* plot_csv_column(Axes&              ax,
                             const CsvData&     data,
-                            const std::string& file_name,
+                            const std::string& path,
                             int                x_col,
                             size_t             y_col,
                             std::string*       error)
@@ -277,7 +322,7 @@ LineSeries* plot_csv_column(Axes&              ax,
     if (y_col >= data.num_cols || y_col >= data.columns.size())
         return fail("Unknown column");
     if (data.num_rows == 0)
-        return fail(file_name + " has no rows");
+        return fail(std::string(csv_file_name(path)) + " has no rows");
     if (!data.plottable(y_col))
         return fail(data.header(y_col) + " is a text column and cannot be plotted");
 
@@ -297,11 +342,10 @@ LineSeries* plot_csv_column(Axes&              ax,
     LineSeries& line =
         ax.line(std::span<const double>(x.data(), n), std::span<const double>(y.data(), n));
     line.label(data.header(y_col));
-    // Saved by File > Save Layout: the file by name, so a teammate's copy
-    // elsewhere still matches.  The Data sidebar finds the column's series by
-    // it too, also for columns plotted against the row number.
-    line.set_data_binding(csv_column_binding(data, file_name, x_col, y_col));
-    name_by_file_on_clash(ax, line, file_name);
+    // Saved by File > Save Layout.  The Data sidebar finds the column's series
+    // by it too, also for columns plotted against the row number.
+    line.set_data_binding(csv_column_binding(data, path, x_col, y_col));
+    name_by_file_on_clash(ax, line, std::filesystem::path(path).generic_string());
     if (!use_index)
     {
         if (first_series)
@@ -366,12 +410,8 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
     CsvData sorted;
     if (request.sort_by_x && valid_column(*request.data, request.x_col))
         sorted = csv_sorted_by(*request.data, static_cast<size_t>(request.x_col));
-    const CsvData&    data = !sorted.columns.empty() ? sorted : *request.data;
-    const std::string file = [&]
-    {
-        const size_t slash = request.path.find_last_of("/\\");
-        return slash == std::string::npos ? request.path : request.path.substr(slash + 1);
-    }();
+    const CsvData&     data = !sorted.columns.empty() ? sorted : *request.data;
+    const std::string& file = request.path;
 
     std::vector<int> y_cols;
     for (int c : request.y_cols)
@@ -486,8 +526,9 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
     return added;
 }
 
-bool figure_has_other_data(const Figure& fig, std::string_view file_name)
+bool figure_has_other_data(const Figure& fig, std::string_view path)
 {
+    const std::string source = std::filesystem::path(path).generic_string();
     for (const auto& ax : fig.axes())
     {
         if (!ax)
@@ -497,7 +538,8 @@ bool figure_has_other_data(const Figure& fig, std::string_view file_name)
             if (!s)
                 continue;
             const auto binding = parse_data_binding(s->data_binding());
-            if (!binding || binding->scheme != BindingScheme::Csv || binding->source != file_name)
+            if (!binding || binding->scheme != BindingScheme::Csv
+                || !same_csv_source(binding->source, source))
                 return true;
         }
     }

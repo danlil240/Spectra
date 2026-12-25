@@ -52,7 +52,7 @@ void LayoutSession::poll()
             const auto b = parse_data_binding(slot.uri);
             if (slot.result.status == BindingStatus::Waiting && b
                 && b->scheme == BindingScheme::Csv)
-                rebind_slot(slot, slot.uri, *registry_, resolver());
+                refill_slot(slot, *registry_, resolver());
         }
     };
     if (fill_guard_)
@@ -104,7 +104,14 @@ std::string LayoutSession::csv_source_name(const std::string& replaced, const st
     if (!registry_ || std::filesystem::equivalent(csv_.locate(name), path, ec))
         return name;
     // Series that go on with another file of that name need it for themselves.
-    bool taken = false;
+    bool taken = std::any_of(slots_.begin(),
+                             slots_.end(),
+                             [&](const LayoutBindingSlot& slot)
+                             {
+                                 const auto b = parse_data_binding(slot.uri);
+                                 return b && b->scheme == BindingScheme::Csv && b->source == name
+                                        && name != replaced && !slot.result.file.empty();
+                             });
     for (FigureId id : registry_->all_ids())
     {
         const Figure* fig = registry_->get(id);

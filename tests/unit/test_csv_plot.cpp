@@ -599,6 +599,31 @@ TEST(CsvPlot, SameColumnFromTwoFilesIsNamedByFile)
     EXPECT_EQ(plot_csv_column(bottom, *b, "logB_50hz.csv", 0, 1)->label(), "alt");
 }
 
+// Runs in folders of their own, with one fixed file name.
+TEST(CsvPlot, FilesOfOneNameAreToldApartByTheirFolder)
+{
+    const auto  data = parse("t,ax\n0,1\n1,2\n");
+    Figure      fig;
+    Axes&       ax    = fig.subplot(1, 1, 1);
+    LineSeries* first = plot_csv_column(ax, *data, "/logs/run1/imu.csv", 0, 1);
+    EXPECT_EQ(first->label(), "ax");
+    EXPECT_FALSE(figure_has_other_data(fig, "/logs/run1/imu.csv"));
+    EXPECT_TRUE(figure_has_other_data(fig, "/logs/run2/imu.csv"));
+
+    LineSeries* second = plot_csv_column(ax, *data, "/logs/run2/imu.csv", 0, 1);
+    EXPECT_EQ(first->label(), "ax (run1/imu.csv)");
+    EXPECT_EQ(second->label(), "ax (run2/imu.csv)");
+    EXPECT_NE(first->data_binding(), second->data_binding());
+
+    // As many folders as it takes; a file with a name of its own has none.
+    LineSeries* third  = plot_csv_column(ax, *data, "/old/run1/imu.csv", 0, 1);
+    LineSeries* fourth = plot_csv_column(ax, *data, "/logs/run1/gps.csv", 0, 1);
+    EXPECT_EQ(first->label(), "ax (logs/run1/imu.csv)");
+    EXPECT_EQ(second->label(), "ax (run2/imu.csv)");
+    EXPECT_EQ(third->label(), "ax (old/run1/imu.csv)");
+    EXPECT_EQ(fourth->label(), "ax (gps)");
+}
+
 // QA S1-10: an x column out of order (unsorted_x.csv) was drawn as a line
 // zig-zagging across the plot, with no warning and no way to sort it.
 TEST(CsvPickerModel, OffersToSortAnXColumnOutOfOrder)

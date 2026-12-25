@@ -109,11 +109,10 @@ std::string series_name(const Series& series)
     const auto  b    = parse_data_binding(series.data_binding());
     if (!b || b->scheme != BindingScheme::Csv || b->source.empty())
         return name;
-    std::string_view stem = b->source;
-    const size_t     dot  = stem.find_last_of('.');
-    if (dot != std::string_view::npos && dot > 0)
-        stem = stem.substr(0, dot);
-    const std::string tag = " (" + std::string(stem) + ")";
+    // Named already: "sig (logA)", or "sig (run1/log.csv)".
+    if (name.ends_with(std::string(csv_file_name(b->source)) + ")"))
+        return name;
+    const std::string tag = " (" + std::string(csv_file_stem(b->source)) + ")";
     if (name.find(tag) == std::string::npos)
         name += tag;
     return name;

@@ -61,15 +61,18 @@ open empty. Both use the `.spectra` extension; **Open Recent** and the start
 page label each file as *Workspace* or *Layout*.
 
 CSV files are stored by file name only. The layout also records the folders
-those files were in, absolute and relative to the layout file (`data_dirs`,
-`data_dirs_rel`). When a layout is opened a CSV file is searched for next to
-the layout, in the relative folders, in the absolute folders, in the working
-directory and in the folders of recently opened data files; anything still
-missing can be picked in **File > Data Bindings**. If this search would find
-another file of the same name first, the layout stores the file with its path
-from the layout's folder, e.g. `csv://../day2/flight.csv#alt`. `%`, `#`, `?`,
-`&`, `=` and control characters in names are percent-encoded (`%23` for `#`).
-Scheme names are case-insensitive.
+those files were in, relative to the layout file (`data_dirs_rel`), so nothing
+of your own folders goes into a file you share. Only a folder that has no
+relative path, on another Windows drive, is recorded as it is (`data_dirs`).
+When a layout is opened a CSV file is searched for next to the layout, in these
+folders, in the folders of recently opened data files and last in the working
+directory; anything still missing can be picked in **File > Data Bindings**. If
+this search would find another file of the same name first, or when the layout
+uses two files of one name (`run1/imu.csv` and `run2/imu.csv`), the layout
+stores the file with its path from the layout's folder, e.g.
+`csv://../day2/flight.csv#alt`. `%`, `#`, `?`, `&`, `=` and control characters
+in names are percent-encoded (`%23` for `#`). Scheme names are
+case-insensitive.
 
 Bindings are recorded when a series is created: dropping a topic on a plot or
 pressing **Plot** in the Topics panel records `topic://<name>`, plotting
@@ -86,9 +89,9 @@ resolved:
   the subscription is *pending* and starts receiving samples as soon as the
   publisher appears (status *Waiting*). Axes with a live topic follow the data
   until you pan or zoom, as with a dropped topic.
-- **csv://** — the file is looked up next to the layout file, then in the
-  working directory, and the column is matched by header name (`Column N` for
-  files without a header row). The axes' saved transform steps (scale, offset,
+- **csv://** — the file is looked up as described above, and the column is
+  matched by header name (`Column N` for a column without one). The axes' saved
+  transform steps (scale, offset,
   abs, ...) are applied to the loaded data.
 - **ulog://** — reported as unresolved for now.
 

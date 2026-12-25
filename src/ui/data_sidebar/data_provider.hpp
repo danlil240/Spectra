@@ -60,7 +60,9 @@ struct DataSource
     std::string            detail;
     uint64_t               key   = 0;
     State                  state = State::Static;
-    std::vector<DataField> fields;   // fields sharing a group are contiguous
+    std::vector<DataField> fields;      // fields sharing a group are contiguous
+    std::string            tooltip{};   // more about it, under its name ("" = nothing)
+    std::string            warning{};   // something is wrong with it: marked on its row
 
     bool operator==(const DataSource&) const = default;
 };

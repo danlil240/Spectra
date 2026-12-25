@@ -30,6 +30,19 @@ void FileCsvBindingProvider::add_search_dir(const std::string& dir)
     dirs_.push_back(dir);
 }
 
+void FileCsvBindingProvider::search_first(const std::vector<std::string>& dirs)
+{
+    std::vector<std::string> earlier;
+    earlier.swap(dirs_);
+    for (const auto& dir : dirs)
+        add_search_dir(dir);
+    for (const auto& dir : earlier)
+        add_search_dir(dir);
+    for (auto& [name, path] : picked_)
+        picked_earlier_[name] = std::move(path);
+    picked_.clear();
+}
+
 void FileCsvBindingProvider::set_file(const std::string& file_name, const std::string& path)
 {
     picked_[file_name] = path;
@@ -53,6 +66,9 @@ std::string FileCsvBindingProvider::locate(const std::string& file_name)
         if (fs::is_regular_file(candidate, ec))
             return (name.has_parent_path() ? candidate.lexically_normal() : candidate).string();
     }
+    if (auto it = picked_earlier_.find(file_name);
+        it != picked_earlier_.end() && fs::is_regular_file(it->second, ec))
+        return it->second;
     return {};
 }
 
@@ -168,9 +184,9 @@ int find_column(const CsvData& data, const std::string& name)
     return -1;
 }
 
-BindingResult unresolved(std::string msg)
+BindingResult unresolved(std::string msg, std::string file = {})
 {
-    return {BindingStatus::Unresolved, std::move(msg)};
+    return {BindingStatus::Unresolved, std::move(msg), std::move(file)};
 }
 
 }   // namespace
@@ -223,21 +239,22 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
             const std::string path = csv_->locate(binding->source);
             if (path.empty())
                 return unresolved("file " + binding->source + " not found");
+            const std::string name(csv_file_name(binding->source));
             if (!csv_->ready(path))
-                return {BindingStatus::Waiting, "loading " + binding->source};
+                return {BindingStatus::Waiting, "loading " + name, path};
             const CsvData& data = csv_->load(path);
             if (!data.error.empty())
-                return unresolved(binding->source + ": " + data.error);
+                return unresolved(name + ": " + data.error, path);
 
             const int y_col = find_column(data, binding->field);
             if (y_col < 0)
-                return unresolved("no column '" + binding->field + "' in " + binding->source);
+                return unresolved("no column '" + binding->field + "' in " + name, path);
             int x_col = -1;
             if (!binding->x_field.empty())
             {
                 x_col = find_column(data, binding->x_field);
                 if (x_col < 0)
-                    return unresolved("no column '" + binding->x_field + "' in " + binding->source);
+                    return unresolved("no column '" + binding->x_field + "' in " + name, path);
             }
 
             std::vector<double> y = data.columns[static_cast<size_t>(y_col)];

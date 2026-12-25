@@ -22,6 +22,7 @@
         #include <SDL3/SDL.h>
     #endif
 
+    #include "core/data_binding.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/series_ops.hpp"
@@ -647,7 +648,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                             continue;
                         for (const auto& s : ax->series())
                         {
-                            if (s && s->data_binding() == binding)
+                            if (s && same_csv_binding(s->data_binding(), binding))
                                 return {ax.get(), s.get()};
                         }
                     }

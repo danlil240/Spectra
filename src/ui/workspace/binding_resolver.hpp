@@ -84,7 +84,10 @@ class CsvBindingProvider
 class FileCsvBindingProvider final : public CsvBindingProvider
 {
    public:
-    void                            add_search_dir(const std::string& dir);
+    void add_search_dir(const std::string& dir);
+    // A layout is opened: its directories come before those of the layouts
+    // opened earlier, and before the files that were picked for those.
+    void                            search_first(const std::vector<std::string>& dirs);
     const std::vector<std::string>& search_dirs() const { return dirs_; }
 
     // Use @p path for bindings naming @p file_name (e.g. picked in a dialog).
@@ -118,6 +121,7 @@ class FileCsvBindingProvider final : public CsvBindingProvider
 
     std::vector<std::string>                     dirs_;
     std::unordered_map<std::string, std::string> picked_;
+    std::unordered_map<std::string, std::string> picked_earlier_;   // for other layouts
     std::unordered_map<std::string, CsvData>     cache_;
     std::map<std::string, std::unique_ptr<Job>>  jobs_;   // by path
 };
@@ -133,7 +137,7 @@ struct BindingResult
 {
     BindingStatus status = BindingStatus::Unresolved;
     std::string   message;   // reason when unresolved, details otherwise
-    std::string   file{};    // csv: path of the file the data was read from
+    std::string   file{};    // csv: path of the file the binding was found in
 };
 
 // Fills a series from a field of the log a window has open.  Implemented by

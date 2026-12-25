@@ -21,6 +21,7 @@
 
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
+#include "core/data_binding.hpp"
 #include "ui/data_sidebar/builtin_providers.hpp"
 #include "ui/data_sidebar/data_sidebar.hpp"
 #include "ui/data_sidebar/data_sidebar_model.hpp"
@@ -576,6 +577,45 @@ TEST(DataSidebarProviders, CsvColumnsPlotAgainstFirstColumn)
     EXPECT_TRUE(csv->close_source(id2));
     EXPECT_TRUE(csv->files().empty());
     std::filesystem::remove(path);
+}
+
+TEST(DataSidebarProviders, FilesOfOneNameShowTheirFolder)
+{
+    const std::string root = temp_path("runs");
+    for (const char* run : {"run1", "run2"})
+    {
+        std::filesystem::create_directories(std::filesystem::path(root) / run);
+        std::ofstream(std::filesystem::path(root) / run / "imu.csv") << "t,ax\n0,1\n1,2\n";
+    }
+    std::ofstream(std::filesystem::path(root) / "gps.csv") << "t,lat\n0,1\n";
+
+    DataSidebarModel model;
+    CsvProvider*     csv = install_builtin_providers(model, {});
+    std::string      files[3];
+    const char*      names[] = {"run1/imu.csv", "run2/imu.csv", "gps.csv"};
+    for (int i = 0; i < 3; ++i)
+    {
+        files[i] = (std::filesystem::path(root) / names[i]).generic_string();
+        ASSERT_NE(csv->open_file(files[i]), 0u);
+    }
+    model.refresh();
+    const auto& srcs = model.sources(0);
+    ASSERT_EQ(srcs.size(), 3u);
+    for (int i = 0; i < 3; ++i)
+    {
+        EXPECT_EQ(srcs[i].name, names[i]);
+        EXPECT_NE(srcs[i].tooltip.find(files[i]), std::string::npos) << srcs[i].tooltip;
+    }
+    EXPECT_NE(srcs[0].tooltip.find("2 rows, 13 bytes"), std::string::npos) << srcs[0].tooltip;
+
+    // A column of one run is not that of the other; a series of an earlier
+    // version, which names no folder, is still found.
+    const std::string first  = csv->field_binding(srcs[0].key, 1);
+    const std::string second = csv->field_binding(srcs[1].key, 1);
+    EXPECT_FALSE(spectra::same_csv_binding(first, second));
+    EXPECT_TRUE(spectra::same_csv_binding("csv://imu.csv?x=t#ax", second));
+    EXPECT_FALSE(spectra::same_csv_binding("csv://imu.csv?x=t#ay", second));
+    std::filesystem::remove_all(root);
 }
 
 TEST(DataSidebarProviders, CsvColumnsPlotAgainstChosenXColumn)

@@ -32,6 +32,22 @@ std::string count_text(size_t n, const char* one, const char* many)
     return std::to_string(n) + " " + (n == 1 ? one : many);
 }
 
+std::string byte_text(std::uintmax_t bytes)
+{
+    const char* unit  = "bytes";
+    double      value = static_cast<double>(bytes);
+    for (const char* larger : {"kB", "MB", "GB"})
+    {
+        if (value < 1000.0)
+            break;
+        value /= 1000.0;
+        unit = larger;
+    }
+    char text[32];
+    std::snprintf(text, sizeof(text), bytes < 1000 ? "%.0f %s" : "%.1f %s", value, unit);
+    return text;
+}
+
 template <typename T>
 DragPayload make_payload(const char* type, const T& value)
 {
@@ -285,6 +301,9 @@ uint64_t CsvProvider::add_file(const std::string& path, std::shared_ptr<const Cs
     f.name  = std::filesystem::path(path).filename().string();
     f.x_col = x_column(*data);
     f.data  = std::move(data);
+    std::error_code ec;
+    if (const auto bytes = std::filesystem::file_size(path, ec); !ec)
+        f.size_text = byte_text(bytes);
     files_.push_back(std::move(f));
     return files_.back().id;
 }
@@ -338,13 +357,19 @@ uint64_t CsvProvider::open_file(const std::string& path)
 
 void CsvProvider::list_sources(std::vector<DataSource>& out)
 {
+    std::vector<std::string> paths;
+    for (const auto& file : files_)
+        paths.push_back(file.path);
     for (const auto& file : files_)
     {
         const CsvData& d = *file.data;
         DataSource     src;
-        src.name     = file.name;
-        src.key      = file.id;
-        src.detail   = count_text(d.num_rows, "row", "rows");
+        src.name    = csv_short_name(file.path, paths);
+        src.key     = file.id;
+        src.detail  = count_text(d.num_rows, "row", "rows");
+        src.tooltip = file.path + "\n" + src.detail;
+        if (!file.size_text.empty())
+            src.tooltip += ", " + file.size_text;
         const int xc = file.x_col;
         for (size_t c = 0; c < d.num_cols; ++c)
         {
@@ -387,7 +412,7 @@ PlotResult CsvProvider::plot_field(uint64_t source_key, uint64_t field_key, cons
     // Same helper as the Column Picker: offsets, datetime axis, labels.
     std::string error;
     LineSeries* line =
-        plot_csv_column(*t.axes, d, it->name, it->x_col, static_cast<size_t>(field_key), &error);
+        plot_csv_column(*t.axes, d, it->path, it->x_col, static_cast<size_t>(field_key), &error);
     if (!line)
         return {false, error};
     return {true,
@@ -401,7 +426,7 @@ std::string CsvProvider::field_binding(uint64_t source_key, uint64_t field_key) 
     for (const auto& f : files_)
     {
         if (f.id == source_key)
-            return csv_column_binding(*f.data, f.name, f.x_col, static_cast<size_t>(field_key));
+            return csv_column_binding(*f.data, f.path, f.x_col, static_cast<size_t>(field_key));
     }
     return {};
 }

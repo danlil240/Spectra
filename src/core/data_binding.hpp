@@ -16,9 +16,10 @@
 //
 // Components are percent-encoded where needed ('%', '#', '?', '&', '=' and
 // control characters), so file and column names may contain any character.
-// The CSV file is stored by name only, so a teammate's copy in another
-// directory still matches; with a path where the name alone would find another
-// file.  See docs/layouts.md.
+// While its series is open, a binding names the CSV file by its full path.  A
+// layout file stores the name only, so a teammate's copy in another directory
+// still matches; with a path where the name alone would find another file
+// (keep_csv_files()).  See docs/layouts.md.
 
 #include <optional>
 #include <string>
@@ -65,5 +66,14 @@ std::string topic_binding_uri(std::string_view topic_name);
 std::string csv_binding_uri(std::string_view file_name,
                             std::string_view x_column,
                             std::string_view y_column);
+
+// "imu.csv" of "/runs/1/imu.csv", and "imu" of it.
+std::string_view csv_file_name(std::string_view source);
+std::string_view csv_file_stem(std::string_view source);
+// True when two sources of csv:// bindings are one file: the same path, or the
+// same name when one of them has no folder (files of earlier versions).
+bool same_csv_source(std::string_view a, std::string_view b);
+// The same for two binding URIs: same_csv_source(), columns and dates.
+bool same_csv_binding(std::string_view a, std::string_view b);
 
 }   // namespace spectra

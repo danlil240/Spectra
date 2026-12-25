@@ -25,6 +25,7 @@
 #include "daemon/topic_registry.hpp"
 #include "env_guard.hpp"
 #include "math/data_transform.hpp"
+#include "ui/data/csv_plot.hpp"
 #include "ui/workspace/binding_resolver.hpp"
 #include "core/data_binding.hpp"
 #include "ui/workspace/layout.hpp"
@@ -640,7 +641,7 @@ TEST(LayoutResolve, UnresolvedBindingsAreLabelledAndCanBeReplaced)
     ASSERT_TRUE(rebind_slot(result.slots[1], "csv://other.csv#temp", registry, resolver));
     EXPECT_EQ(result.slots[1].result.status, BindingStatus::Bound);
     EXPECT_EQ(temp->label(), "temp");
-    EXPECT_EQ(temp->data_binding(), "csv://other.csv#temp");
+    EXPECT_EQ(temp->data_binding(), "csv:///fake/other.csv#temp");   // the very file
     ASSERT_EQ(temp->point_count(), 2u);
     EXPECT_FLOAT_EQ(temp->y_data()[1], 5.0f);   // the axes' transform still applies
 
@@ -724,7 +725,6 @@ TEST(LayoutResolve, FileCsvProviderSearchesDirsAndPickedFiles)
     fs::remove_all(dir);
 }
 
-// Wide values with small changes: a 0.01 Pa step on 101325 Pa, 7 decimals of
 // df.to_csv() of pandas writes no name for the index: ",temp,volt".  A layout
 // calls that column what the app shows, "Column 1".
 TEST(LayoutResolve, AColumnWithoutAHeaderIsFound)
@@ -744,6 +744,7 @@ TEST(LayoutResolve, AColumnWithoutAHeaderIsFound)
               BindingStatus::Unresolved);
 }
 
+// Wide values with small changes: a 0.01 Pa step on 101325 Pa, 7 decimals of
 // latitude.  Neither the values nor their derivative may come out as stairs.
 TEST(LayoutResolve, CsvValuesKeepTheirDigitsAlsoThroughATransform)
 {
@@ -879,16 +880,31 @@ namespace
 // holds.
 struct OpenedLayout
 {
+    OpenedLayout() { session.set_figure_registry(&registry); }
     explicit OpenedLayout(const std::string& layout, std::vector<std::string> other_dirs = {})
+        : OpenedLayout()
+    {
+        open(layout, std::move(other_dirs));
+    }
+
+    void open(const std::string& layout, std::vector<std::string> other_dirs = {})
     {
         WorkspaceData data;
         EXPECT_TRUE(Workspace::load(layout, data));
-        session.set_figure_registry(&registry);
-        for (const auto& dir : Workspace::layout_search_dirs(data, layout, other_dirs))
-            session.csv_provider().add_search_dir(dir);
+        session.csv_provider().search_first(
+            Workspace::layout_search_dirs(data, layout, other_dirs));
         auto result = instantiate_layout(data, registry, session.resolver());
         figure      = registry.get(result.figure_ids.at(0));
         session.adopt(std::move(result));
+    }
+
+    // Column 1 of a CSV file against column 0, as from the Data panel.
+    void plot(const fs::path& csv)
+    {
+        if (!figure)
+            figure = registry.get(registry.register_figure(std::make_unique<Figure>()));
+        Axes& ax = figure->axes().empty() ? figure->subplot(1, 1, 1) : *figure->axes()[0];
+        EXPECT_NE(plot_csv_column(ax, parse_csv(csv.string()), csv.string(), 0, 1), nullptr);
     }
 
     // File > Export > Shareable Layout.
@@ -921,6 +937,14 @@ struct OpenedLayout
     LayoutSession  session;
     Figure*        figure = nullptr;
 };
+
+// The binding @p uri with its file name replaced by the path @p file.
+std::string in_folder_of(const std::string& uri, const fs::path& file)
+{
+    auto binding    = parse_data_binding(uri);
+    binding->source = file.generic_string();
+    return format_data_binding(*binding);
+}
 
 void write_text(const fs::path& path, const std::string& text)
 {
@@ -968,10 +992,14 @@ TEST(LayoutSession, AReplacedCsvIsWhatIsSaved)
                                                "csv://other.csv#a",
                                                "csv://day 2.csv#a",
                                                "csv://day 2.csv#b"};
+    const std::vector<fs::path>    files    = {root / "d2/day 2.csv",
+                                               root / "d1/other.csv",
+                                               root / "d2/day 2.csv",
+                                               root / "d2/day 2.csv"};
     for (size_t i = 0; i < expected.size(); ++i)
     {
         EXPECT_EQ(first.session.slots()[i].uri, expected[i]);
-        EXPECT_EQ(first.series(i).data_binding(), expected[i]);
+        EXPECT_EQ(first.series(i).data_binding(), in_folder_of(expected[i], files[i]));
     }
     EXPECT_EQ(fs::path(first.file(0)), root / "d2/day 2.csv");
     EXPECT_EQ(fs::path(first.file(1)), root / "d1/other.csv");
@@ -985,12 +1013,86 @@ TEST(LayoutSession, AReplacedCsvIsWhatIsSaved)
     first.export_to(second);
     OpenedLayout reopened(second, {(root / "d1").string()});
     for (size_t i = 0; i < expected.size(); ++i)
-        EXPECT_EQ(reopened.series(i).data_binding(), expected[i]);
+    {
+        EXPECT_EQ(reopened.session.slots()[i].uri, expected[i]);
+        EXPECT_EQ(reopened.series(i).data_binding(), in_folder_of(expected[i], files[i]));
+    }
     EXPECT_EQ(reopened.session.unresolved_count(), 1u);
     EXPECT_EQ(reopened.first_y(0), 10.0);
     EXPECT_EQ(reopened.line(0).x_offset() + reopened.line(0).x_at(0), 1709251200.0);   // 1 March
     EXPECT_EQ(reopened.first_y(1), 7.0);
     EXPECT_EQ(reopened.first_y(2), 10.0);
+    fs::remove_all(root);
+}
+
+// Two runs with an imu.csv each, plotted together.
+TEST(LayoutSession, TwoCsvFilesOfOneNameStayTwo)
+{
+    const fs::path root = temp_path("two_runs");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    write_text(root / "a/run1/imu.csv", "t,ax\n0,1\n");
+    write_text(root / "a/run2/imu.csv", "t,ax\n0,30\n");
+    write_text(root / "a/run2/gps.csv", "t,ax\n0,500\n");
+    fs::create_directories(root / "a/layouts");
+
+    OpenedLayout plotted;
+    plotted.plot(root / "a/run1/imu.csv");
+    plotted.plot(root / "a/run2/imu.csv");
+    plotted.plot(root / "a/run2/gps.csv");
+    for (const char* folder : {"layouts", "run1", "run2"})
+    {
+        const std::string layout = (root / "a" / folder / "dash.spectra").string();
+        plotted.export_to(layout);
+        OpenedLayout opened(layout);
+        EXPECT_EQ(opened.session.unresolved_count(), 0u) << folder;
+        EXPECT_EQ(opened.first_y(0), 1.0) << folder;
+        EXPECT_EQ(opened.first_y(1), 30.0) << folder;
+        EXPECT_EQ(opened.first_y(2), 500.0) << folder;
+        // The name alone stands for no run but one next to the layout.
+        EXPECT_EQ(opened.session.slots()[0].uri == "csv://imu.csv?x=t#ax",
+                  folder == std::string("run1"));
+        EXPECT_EQ(opened.session.slots()[1].uri == "csv://imu.csv?x=t#ax",
+                  folder == std::string("run2"));
+        EXPECT_EQ(opened.session.slots()[2].uri, "csv://gps.csv?x=t#ax") << folder;
+
+        // It is shared: no folder of this PC is in it.
+        std::ifstream     in(layout);
+        const std::string text((std::istreambuf_iterator<char>(in)), {});
+        EXPECT_EQ(text.find(root.filename().string()), std::string::npos) << text;
+    }
+
+    // On another PC, and there without the first run.
+    fs::rename(root / "a", root / "b");
+    EXPECT_EQ(OpenedLayout((root / "b/layouts/dash.spectra").string()).first_y(1), 30.0);
+    fs::remove(root / "b/run1/imu.csv");
+    OpenedLayout one_run((root / "b/layouts/dash.spectra").string());
+    EXPECT_EQ(one_run.session.unresolved_count(), 1u) << "the second run is not the first one";
+    EXPECT_EQ(one_run.session.slots()[0].result.status, BindingStatus::Unresolved);
+    fs::remove_all(root);
+}
+
+// Layouts of two projects, each with its own log.csv, in one window.
+TEST(LayoutSession, ASecondLayoutGetsItsOwnFile)
+{
+    const fs::path root = temp_path("two_layouts");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    write_text(root / "d1/log.csv", "a\n1\n");
+    write_text(root / "d2/log.csv", "a\n2\n");
+    write_text(root / "d3/picked.csv", "a\n3\n");
+    write_text(root / "d3/log.csv", "a\n4\n");
+    for (const char* folder : {"d1", "d2", "d3"})
+        write_layout(root / folder / "l.spectra", {"csv://log.csv#a"});
+
+    OpenedLayout window((root / "d1/l.spectra").string());
+    EXPECT_EQ(window.first_y(0), 1.0);
+    window.open((root / "d2/l.spectra").string());
+    EXPECT_EQ(window.first_y(0), 2.0);
+    // Nor the file that was picked for another layout.
+    window.session.use_csv_file("log.csv", (root / "d3/picked.csv").string());
+    window.open((root / "d3/l.spectra").string());
+    EXPECT_EQ(window.first_y(0), 4.0);
     fs::remove_all(root);
 }
 
@@ -1021,7 +1123,7 @@ TEST(LayoutSession, AReplacedCsvOfTheSameNameIsWhatIsSaved)
         EXPECT_EQ(fs::path(reopened.file(0)), root / "d2/log.csv") << folder;
         // The folder is only named where the name alone finds the other file.
         EXPECT_EQ(
-            reopened.series(0).data_binding(),
+            reopened.session.slots()[0].uri,
             folder == std::string("d1") ? "csv://../d2/log.csv?x=t#a" : "csv://log.csv?x=t#a");
         // And it can be exported again from there.
         reopened.export_to((root / "d3/third.spectra").string());
@@ -1043,7 +1145,7 @@ TEST(LayoutSession, AReplacedCsvIsNotMixedUpWithAnotherOfItsName)
 
     OpenedLayout first((root / "d1/first.spectra").string());
     EXPECT_EQ(first.session.use_csv_file("a.csv", (root / "d2/b.csv").string()), 1u);
-    EXPECT_EQ(first.series(1).data_binding(), "csv://b.csv#v");
+    EXPECT_EQ(first.session.slots()[1].uri, "csv://b.csv#v");
     EXPECT_NE(first.series(0).data_binding(), first.series(1).data_binding());
     for (const char* folder : {"d1", "d2"})
     {

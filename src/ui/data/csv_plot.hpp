@@ -79,13 +79,17 @@ CsvData csv_sorted_by(const CsvData& data, size_t column);
 // axes the widest would flatten the others.
 bool csv_ranges_differ(const CsvData& data, const std::vector<int>& columns);
 
-// Layout binding of column `y_col` plotted against `x_col` from `file_name`
-// (as plot_csv_column() records it): the x column is "" for the row number.
-// "" for a column that cannot be plotted.
+// Layout binding of column `y_col` plotted against `x_col` from the file at
+// `path` (as plot_csv_column() records it): the x column is "" for the row
+// number.  "" for a column that cannot be plotted.
 std::string csv_column_binding(const CsvData&     data,
-                               const std::string& file_name,
+                               const std::string& path,
                                int                x_col,
                                size_t             y_col);
+
+// The file name of `source`, after as many of its folders as it takes to tell
+// it from the other files of that name in `sources`: "run1/imu.csv".
+std::string csv_short_name(std::string_view source, const std::vector<std::string>& sources);
 
 // True when the view of `ax` is not the one auto_fit() gives: the user zoomed,
 // panned or typed limits.  Adding data then keeps that view.
@@ -99,7 +103,7 @@ bool view_differs_from_fit(const Axes& ax);
 // the new data unless the user zoomed it (view_differs_from_fit()).
 LineSeries* plot_csv_column(Axes&              ax,
                             const CsvData&     data,
-                            const std::string& file_name,
+                            const std::string& path,
                             int                x_col,
                             size_t             y_col,
                             std::string*       error = nullptr);
@@ -117,7 +121,7 @@ LineSeries* plot_csv_column(Axes&              ax,
 // Returns the number of series added.
 size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& request);
 
-// True when `fig` already shows series that do not come from `file_name`.
-bool figure_has_other_data(const Figure& fig, std::string_view file_name);
+// True when `fig` already shows series that do not come from the file at `path`.
+bool figure_has_other_data(const Figure& fig, std::string_view path);
 
 }   // namespace spectra

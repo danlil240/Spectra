@@ -63,10 +63,17 @@ bool rebind_slot(LayoutBindingSlot&     slot,
                  FigureRegistry&        registry,
                  const BindingResolver& resolver);
 
-// CSV bindings name a file without its folder, and opening the layout searches
-// for it (Workspace::layout_search_dirs()).  Where that would find another file
-// of the same name, the binding gets the path from the layout's folder.  @p files:
-// path of the file behind each name.  Call after Workspace::set_layout_data_dirs().
+// Resolve a slot again that waited for the file it was found in.  Returns false
+// when the slot's series no longer exists.
+bool refill_slot(LayoutBindingSlot&     slot,
+                 FigureRegistry&        registry,
+                 const BindingResolver& resolver);
+
+// CSV bindings of a layout file name a file without its folder, and opening the
+// layout searches for it (Workspace::layout_search_dirs()).  Where that would
+// find another file of the same name, or the layout uses two of that name, the
+// binding gets the path from the layout's folder.  @p files: path of the file
+// behind the source of each binding.  Call after Workspace::set_layout_data_dirs().
 void keep_csv_files(WorkspaceData&                            data,
                     const std::string&                        layout_path,
                     const std::map<std::string, std::string>& files);

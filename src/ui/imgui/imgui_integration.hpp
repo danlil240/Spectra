@@ -1599,7 +1599,7 @@ class ImGuiIntegration
     // Parses `path` and opens the column picker.  Files above a few MB are
     // parsed on a worker thread (see csv_load_); a parse error is reported as
     // a toast.
-    void load_csv_into_dialog(const std::string& path);
+    void load_csv_into_dialog(const std::string& file);
     void finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data);
     void draw_csv_loading();
     void finish_log_open(const std::string& path, bool in_sidebar);

@@ -727,9 +727,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         data.active_figure_index = position_of(fig_mgr.active_index()).value_or(0);
         data.dock_state          = remap_dock_figures(data.dock_state, position_of);
 
-        // CSV bindings hold file names only: remember the folders those files
-        // are in (absolute and relative to the layout) so the layout finds
-        // them when it is saved somewhere else than next to its data.
+        // The CSV bindings of a layout hold file names only: remember the
+        // folders those files are in, so the layout finds them when it is
+        // saved somewhere else than next to its data.
         {
             std::vector<std::string>           dirs;
             std::map<std::string, std::string> files;
@@ -739,7 +739,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     const auto binding = parse_data_binding(ss.binding);
                     if (!binding || binding->scheme != BindingScheme::Csv)
                         continue;
-                    std::string found = layout_session.csv_provider().locate(binding->source);
+                    std::string found = std::filesystem::path(binding->source).is_absolute()
+                                            ? binding->source
+                                            : layout_session.csv_provider().locate(binding->source);
                     if (found.empty() && ui_ctx.settings_store)
                         for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
                             if (std::filesystem::path(recent).filename().string()
@@ -868,8 +870,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             if (ui_ctx.settings_store)
                 for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
                     extra.push_back(fs::path(recent).parent_path().string());
-            for (const std::string& dir : Workspace::layout_search_dirs(data, path, extra))
-                layout_session.csv_provider().add_search_dir(dir);
+            layout_session.csv_provider().search_first(
+                Workspace::layout_search_dirs(data, path, extra));
         }
         layout_session.last_dir = abs_path.parent_path().string();
 

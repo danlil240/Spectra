@@ -61,6 +61,7 @@ class CsvPickerModel
     bool   x_is_datetime() const { return computed_ && computed_->is_datetime(); }
     // As the axis is called: "Time (s)", the formula, or the column.
     std::string x_name() const;
+    std::string x_short_name() const;   // "X" for a formula
     // The file's data with the computed x, when there is one, as its last column,
     // and the index of the x column in it.
     std::shared_ptr<const CsvData> plot_data() const;

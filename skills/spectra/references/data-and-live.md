@@ -32,6 +32,7 @@ point at other data:
 | `topic://imu/accel_x` | A live topic. It waits if the publisher has not started |
 | `csv://run.csv?x=time#alt` | Column `alt` against column `time` |
 | `csv://run.csv#alt` | Column `alt` against the row number |
+| `csv://run.csv?xformula=sec + nanosec / 1e9#alt` | Column `alt` against an x computed from columns; `.` and spaces in names become `_` |
 
 CSV files are looked up next to the layout first. File > Data Bindings lists each binding and
 its status. Only 2D line and scatter series are restored. Series made from code have no

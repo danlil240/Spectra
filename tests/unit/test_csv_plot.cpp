@@ -895,6 +895,15 @@ TEST(CsvPickerModel, AComputedXCanBeOutOfOrder)
     m.reset(parse("sec,nanosec,v\n2,0,3\n1,500000000,2\n1,0,1\n"));
     m.use_seconds_fraction();
     EXPECT_FALSE(m.x_in_order());
+    // While another formula is typed that is not known.
+    m.use_x_formula();
+    EXPECT_FALSE(m.x_in_order());
+    m.edit_x_formula("-sec");
+    EXPECT_TRUE(m.x_in_order());
+    m.edit_x_formula("sec + nanosec / 1e9");
+    m.finish_x_formula();
+    EXPECT_FALSE(m.x_in_order());
+
     m.set_sort_by_x(true);
     Figure fig;
     ASSERT_EQ(plot_csv_selection(fig, nullptr, m.make_request("a.csv", false)), 1u);

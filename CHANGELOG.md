@@ -30,6 +30,9 @@ summarise the main changes rather than listing every commit.
 #### Files, layouts and data
 
 - The CSV column picker has import options: header line, separator and decimal sign.
+- The CSV column picker makes the x axis from several columns: **Seconds + fraction** adds a seconds column and
+  a column of milli-, micro- or nanoseconds, and **Formula** computes x from any columns
+  (`sec + nanosec / 1e9`). Layouts save the formula, and the Data panel plots more columns against the same x.
 
 #### Windows, tabs and panels
 

@@ -238,18 +238,20 @@ bool ImGuiIntegration::draw_csv_computed_x(const CsvData& data)
         const float inner  = style.ItemInnerSpacing.x;
         const float unit_w = ImGui::CalcTextSize("milliseconds").x + ImGui::GetFrameHeight()
                              + style.FramePadding.x * 2.0f;
-        const float labels_w =
-            ImGui::CalcTextSize("Seconds").x + ImGui::CalcTextSize("Fraction").x + inner * 2.0f;
-        const float column_w = std::max(
-            ImGui::GetFrameHeight() * 2.0f,
-            (ImGui::GetContentRegionAvail().x - labels_w - unit_w - style.ItemSpacing.x * 2.0f)
-                * 0.5f);
+        // A row for each: names such as header.stamp.sec and
+        // header.stamp.nanosec differ in their last letters.
+        const float left = ImGui::GetCursorPosX();
+        const float text_w =
+            std::max(ImGui::CalcTextSize("Seconds").x, ImGui::CalcTextSize("Fraction").x) + inner;
+        const float column_w =
+            std::max(ImGui::GetFrameHeight() * 2.0f,
+                     ImGui::GetContentRegionAvail().x - text_w - unit_w - style.ItemSpacing.x);
         bool       changed = false;
         const auto column  = [&](const char* label, const char* id, int& value)
         {
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(label);
-            ImGui::SameLine(0.0f, inner);
+            ImGui::SameLine(left + text_w);
             ImGui::SetNextItemWidth(column_w);
             bool chosen = false;
             if (ImGui::BeginCombo(id,
@@ -262,7 +264,6 @@ bool ImGuiIntegration::draw_csv_computed_x(const CsvData& data)
             return chosen;
         };
         column("Seconds", "##csv_x_seconds", pair.seconds);
-        ImGui::SameLine();
         if (column("Fraction", "##csv_x_fraction", pair.fraction))
             pair.unit = guess_fraction_unit(data, static_cast<size_t>(pair.fraction));
         ImGui::SameLine();
@@ -377,13 +378,17 @@ void ImGuiIntegration::draw_csv_dialog()
     // About 60% of the window height: the column list gets what the fixed
     // rows above and below it leave over.  Sizes grow with the UI scale and
     // stay inside the window.
-    const float ui_s       = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
-    const float dialog_w   = std::min(600.0f * ui_s, std::max(360.0f, io.DisplaySize.x - 48.0f));
-    const float row_h      = ImGui::GetFrameHeightWithSpacing();
-    const bool  computed_x = csv_picker_.x_source() != CsvXSource::Column;
-    const float options_h  = (csv_import_options_ ? row_h : 0.0f)
-                            + (csv_reload_count_ > 0 ? row_h : 0.0f)
-                            + (computed_x ? row_h + ImGui::GetTextLineHeightWithSpacing() : 0.0f);
+    const float ui_s     = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
+    const float dialog_w = std::min(600.0f * ui_s, std::max(360.0f, io.DisplaySize.x - 48.0f));
+    const float row_h    = ImGui::GetFrameHeightWithSpacing();
+    // The rows of draw_csv_computed_x().
+    const CsvXSource x_from   = csv_picker_.x_source();
+    const float      x_rows_h = x_from == CsvXSource::Column
+                                    ? 0.0f
+                                    : row_h * (x_from == CsvXSource::SecondsFraction ? 2.0f : 1.0f)
+                                     + ImGui::GetTextLineHeightWithSpacing();
+    const float      options_h =
+        (csv_import_options_ ? row_h : 0.0f) + (csv_reload_count_ > 0 ? row_h : 0.0f) + x_rows_h;
     const float dialog_h  = std::min(std::max(io.DisplaySize.y * 0.6f, 560.0f * ui_s) + options_h,
                                     std::max(360.0f, io.DisplaySize.y - 32.0f));
     const bool  appearing = csv_dialog_appearing_;
@@ -632,8 +637,7 @@ void ImGuiIntegration::draw_csv_dialog()
             // the plot: say so, and offer to sort the rows by x.
             if (!csv_picker_.x_in_order())
             {
-                const std::string x_name =
-                    csv_picker_.x_source() == CsvXSource::Formula ? "X" : csv_picker_.x_name();
+                const std::string x_name = csv_picker_.x_short_name();
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextColored(ui::to_imvec4(colors.warning),
                                    "%s is not in increasing order.",
@@ -805,7 +809,7 @@ void ImGuiIntegration::draw_csv_dialog()
                                 ImGui::TableNextColumn();
                                 ImGui::TextUnformatted(
                                     visual_order(c == COMPUTED_X
-                                                     ? csv_picker_.x_name()
+                                                     ? csv_picker_.x_short_name()
                                                      : data->header(static_cast<size_t>(c)))
                                         .c_str());
                             }
@@ -983,7 +987,8 @@ void ImGuiIntegration::draw_csv_plot_as_combo(bool is_3d)
         hint = "One bar per row";
     else
         hint = std::string(current == PlotKind::Scatter ? "Points" : "Lines") + " against "
-               + csv_picker_.x_name();
+               + (csv_picker_.x_source() == CsvXSource::Formula ? "the formula"
+                                                                : csv_picker_.x_name());
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(ui::to_imvec4(theme_colors().text_tertiary, 1.0f),

@@ -143,7 +143,8 @@ void CsvPickerModel::edit_x_formula(std::string formula)
 {
     if (x_source_ != CsvXSource::Formula || formula == x_formula_)
         return;
-    x_formula_ = std::move(formula);
+    x_formula_  = std::move(formula);
+    x_in_order_ = true;   // not known before it is complete
     compute_x();
 }
 
@@ -187,6 +188,11 @@ std::string CsvPickerModel::x_name() const
             break;
     }
     return data_ && x_col_ >= 0 ? data_->header(static_cast<size_t>(x_col_)) : "the row number";
+}
+
+std::string CsvPickerModel::x_short_name() const
+{
+    return x_source_ == CsvXSource::Formula ? "X" : x_name();
 }
 
 std::shared_ptr<const CsvData> CsvPickerModel::plot_data() const

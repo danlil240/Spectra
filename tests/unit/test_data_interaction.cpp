@@ -1685,6 +1685,71 @@ TEST(DataInteractionUndo, AnnotationUndoAfterATabSwitchReachesItsFigure)
     EXPECT_EQ(t.di.annotations().annotations()[0].axes.get(), &t.ax_a);
 }
 
+// A note being typed is kept when something else takes over; only Esc drops it.
+TEST(DataInteractionAnnotations, TheTextOfAnOpenNoteIsKept)
+{
+    TwoFigures   t;
+    InputHandler input;
+    t.di.set_theme_manager(&t.theme);
+    t.install_lookup();
+    input.set_figure(&t.a);
+    input.set_data_interaction(&t.di);
+    t.di.update(t.cur, t.a);
+    auto&      notes = t.di.annotations();
+    const auto frame = [&]()
+    {
+        t.di.draw_overlays(900.0f, 600.0f, &t.a);
+        ImGui::EndFrame();
+        ImGui::NewFrame();
+    };
+    const auto type = [&](const char* text)
+    {
+        for (int i = 0; i < 3; ++i)   // the text field of the note before is gone
+            frame();
+        input.set_tool_mode(ToolMode::Annotate);
+        ASSERT_TRUE(t.di.on_mouse_click_annotate(0, 450.0, 300.0));
+        frame();
+        frame();
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        frame();
+        frame();
+        ASSERT_TRUE(notes.is_editing());
+    };
+
+    type("tool");
+    input.set_tool_mode(ToolMode::Pan);
+    ASSERT_EQ(notes.count(), 1u);
+    EXPECT_EQ(notes.annotations()[0].text, "tool");
+    EXPECT_FALSE(notes.is_editing());
+    ASSERT_TRUE(t.undo.undo());
+    EXPECT_EQ(notes.count(), 0u);
+
+    type("window");
+    input.on_focus_lost();
+    ASSERT_EQ(notes.count(), 1u);
+    EXPECT_EQ(notes.annotations()[0].text, "window");
+    ASSERT_TRUE(t.undo.undo());
+
+    type("first");
+    ASSERT_TRUE(t.di.on_mouse_click_annotate(0, 200.0, 100.0));
+    ASSERT_EQ(notes.count(), 2u);
+    EXPECT_EQ(notes.annotations()[0].text, "first");
+    EXPECT_TRUE(notes.annotations()[1].editing);
+
+    // An existing one gets its new text; an empty new one goes.
+    input.set_tool_mode(ToolMode::Pan);
+    ASSERT_EQ(notes.count(), 1u);
+    type(" more");
+    input.set_tool_mode(ToolMode::Pan);
+    ASSERT_EQ(notes.count(), 1u);
+    EXPECT_NE(notes.annotations()[0].text, "first");
+
+    type("dropped");
+    EXPECT_TRUE(input.cancel_active_gesture());
+    ASSERT_EQ(notes.count(), 1u);
+    EXPECT_NE(notes.annotations()[0].text, "dropped");
+}
+
 // Without a figure lookup, a step acts only while its figure is current: it
 // never lands on another figure's axes that has the same node ID.
 TEST(DataInteractionUndo, AnnotationStepsWithoutALookupNeverTouchAnotherFigure)

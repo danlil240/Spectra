@@ -2044,7 +2044,7 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
     if (button == 0)
     {
         // If currently editing an annotation, commit it first
-        annotations_.cancel_editing();
+        annotations_.commit_edit();
 
         // Hit-test existing annotations — clicking on one starts editing
         int hit = annotations_.hit_test(static_cast<float>(screen_x),

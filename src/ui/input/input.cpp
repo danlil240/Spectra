@@ -90,11 +90,11 @@ void InputHandler::set_tool_mode(ToolMode new_tool)
         clear_measure_axes();
     }
 
-    // Leaving Annotate mode: cancel any active editing, reset state
+    // Leaving Annotate mode: keep the text being typed, reset state
     if (tool_mode_ == ToolMode::Annotate)
     {
         if (data_interaction_)
-            data_interaction_->annotations().cancel_editing();
+            data_interaction_->annotations().commit_edit();
         annotate_dragging_     = false;
         annotate_press_active_ = false;
     }
@@ -131,8 +131,11 @@ void InputHandler::on_focus_lost()
 // End every in-progress drag without recording a view-history entry for the
 // interrupted one: cancel_active_gesture() drops the half-finished tool
 // gesture (restoring what it can), the flags below clear the pan / zoom drags.
+// The text of a note is kept.
 void InputHandler::end_all_gestures()
 {
+    if (data_interaction_)
+        data_interaction_->annotations().commit_edit();
     cancel_active_gesture();
     is_3d_orbit_drag_     = false;
     is_3d_pan_drag_       = false;

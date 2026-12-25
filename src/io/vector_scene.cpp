@@ -796,7 +796,8 @@ std::vector<float> dash_array(LineStyle ls, float width)
     std::vector<float> out;
     for (int i = 0; i + 1 < dp.count && i < 8; i += 2)
     {
-        const float on = std::max(dp.segments[i] - width, 0.0f);
+        // Not 0: some viewers (cairo) leave out the dots of a dash-dot line then.
+        const float on = std::max(dp.segments[i] - width, 0.01f);
         out.push_back(on);
         out.push_back(dp.segments[i + 1] + (dp.segments[i] - on));
     }

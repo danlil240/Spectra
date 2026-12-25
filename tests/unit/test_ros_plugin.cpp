@@ -729,6 +729,8 @@ TEST_F(RosPluginTest, StartedAsAnAppNamesItsWindowsAndShowsTheLayoutOnce)
     EXPECT_EQ(shown_panels(0),
               (std::vector<std::string>{"ros.topic_list", "ros.topic_stats", "ros.diagnostics"}));
     EXPECT_TRUE(shown_panels(1).empty());   // the options are for the first window
+    // Its panels come first in the rail.
+    EXPECT_EQ(ui_[0]->app_shell->panels().all().front()->id(), "ros.topic_list");
 
     // A layout from the menu replaces the panels on screen.
     EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.layout.plot-only"));

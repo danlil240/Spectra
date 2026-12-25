@@ -511,7 +511,12 @@ TEST(UiShellWelcomeGpu, SettingsAndHelpStayInViewWhenTheRailScrolls)
         // Where the rail reacts as this button: top and bottom, or 0 and 0 if nowhere.
         const auto button = [&](const char* label)
         {
-            const ImGuiID id = ImHashStr("##btn", 0, ImHashStr(label, 0, rail()->ID));
+            std::vector<ui::shell::NavItem> items;
+            shell.spectra_nav_rail().build_items(items);
+            const std::string item =
+                std::ranges::find(items, label, &ui::shell::NavItem::label)->id;
+            const ImGuiID row = ImHashStr(item.c_str(), 0, rail()->ID);
+            const ImGuiID id  = ImHashStr("##btn", 0, ImHashStr(label, 0, row));
             ImVec2        range(0.0f, 0.0f);
             for (float y = rail()->Pos.y; y < height; y += 4.0f)
             {

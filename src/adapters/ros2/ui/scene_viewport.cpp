@@ -763,11 +763,11 @@ void SceneViewport::draw(bool*              p_open,
         if (ImGui::Button("Clear Selection##scene_viewport"))
             scene.clear_selection();
         ImGui::SameLine();
-        ImGui::TextDisabled("Open Inspector for details.");
+        ImGui::TextDisabled("Open 3D Inspector for details.");
     }
     else
     {
-        ImGui::TextDisabled("Select an entity, then open Inspector for details.");
+        ImGui::TextDisabled("Select an entity, then open 3D Inspector for details.");
     }
     if (!paint.opaque_window_bg)
     {

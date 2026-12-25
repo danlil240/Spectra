@@ -581,20 +581,20 @@ const std::vector<RosPanels::PanelSpec>& RosPanels::panel_specs()
 {
     // clang-format off
     static const std::vector<PanelSpec> specs{
-        {"ros.topic_list",     "Topic Monitor",  "Topics",      Icon::List,      DockSlot::Left,   true,  &RosPanels::draw_topic_list, &RosPanels::set_title<&RosPanels::topic_list_>},
-        {"ros.topic_echo",     "Topic Echo",     "Topics",      Icon::Command,   DockSlot::Bottom, false, &RosPanels::draw_topic_echo, &RosPanels::set_title<&RosPanels::topic_echo_>},
-        {"ros.topic_stats",    "Topic Stats",    "Topics",      Icon::BarChart,  DockSlot::Right,  false, &RosPanels::draw_topic_stats, &RosPanels::set_title<&RosPanels::topic_stats_>},
-        {"ros.bag_info",       "Bag Info",       "Bag",         Icon::Database,  DockSlot::Left,   false, &RosPanels::draw_bag_info, &RosPanels::set_title<&RosPanels::bag_info_>},
-        {"ros.bag_playback",   "Bag Playback",   "Bag",         Icon::Play,      DockSlot::Bottom, false, &RosPanels::draw_bag_playback, &RosPanels::set_title<&RosPanels::bag_playback_>},
-        {"ros.log_viewer",     "Log Viewer",     "Diagnostics", Icon::FileText,  DockSlot::Bottom, false, &RosPanels::draw_log_viewer, &RosPanels::set_title<&RosPanels::log_viewer_>},
-        {"ros.diagnostics",    "Diagnostics",    "Diagnostics", Icon::Warning,   DockSlot::Right,  false, &RosPanels::draw_diagnostics, &RosPanels::set_title<&RosPanels::diagnostics_>},
-        {"ros.node_graph",     "Node Graph",     "Diagnostics", Icon::Link,      DockSlot::Right,  false, &RosPanels::draw_node_graph, &RosPanels::set_title<&RosPanels::node_graph_>},
-        {"ros.displays",       "Displays",       "3D / RViz",   Icon::Eye,       DockSlot::Left,   false, &RosPanels::draw_displays, &RosPanels::set_title<&RosPanels::displays_>},
-        {"ros.scene_viewport", "3D Scene",       "3D / RViz",   Icon::Maximize,  DockSlot::Center, false, &RosPanels::draw_scene_viewport, &RosPanels::set_title<&RosPanels::scene_viewport_>},
-        {"ros.inspector",      "Inspector",      "3D / RViz",   Icon::Search,    DockSlot::Right,  false, &RosPanels::draw_inspector, &RosPanels::set_title<&RosPanels::inspector_>},
-        {"ros.tf_tree",        "TF Tree",        "3D / RViz",   Icon::Timeline,  DockSlot::Left,   false, &RosPanels::draw_tf_tree, &RosPanels::set_title<&RosPanels::tf_tree_>},
-        {"ros.param_editor",   "Param Editor",   "Services",    Icon::Settings,  DockSlot::Right,  false, &RosPanels::draw_param_editor, &RosPanels::set_title<&RosPanels::param_editor_>},
-        {"ros.service_caller", "Service Caller", "Services",    Icon::Wrench,    DockSlot::Right,  false, &RosPanels::draw_service_caller, &RosPanels::set_title<&RosPanels::service_caller_>},
+        {"ros.topic_list",     "Topic Monitor",  "Topics",      Icon::List,      DockSlot::Left,   true,  &RosPanels::draw_topic_list, &RosPanels::set_title<&RosPanels::topic_list_>, "Monitor"},
+        {"ros.topic_echo",     "Topic Echo",     "Topics",      Icon::Command,   DockSlot::Bottom, false, &RosPanels::draw_topic_echo, &RosPanels::set_title<&RosPanels::topic_echo_>, "Echo"},
+        {"ros.topic_stats",    "Topic Stats",    "Topics",      Icon::BarChart,  DockSlot::Right,  false, &RosPanels::draw_topic_stats, &RosPanels::set_title<&RosPanels::topic_stats_>, "Stats"},
+        {"ros.bag_info",       "Bag Info",       "Bag",         Icon::Database,  DockSlot::Left,   false, &RosPanels::draw_bag_info, &RosPanels::set_title<&RosPanels::bag_info_>, "Bag Info"},
+        {"ros.bag_playback",   "Bag Playback",   "Bag",         Icon::Play,      DockSlot::Bottom, false, &RosPanels::draw_bag_playback, &RosPanels::set_title<&RosPanels::bag_playback_>, "Playback"},
+        {"ros.log_viewer",     "Log Viewer",     "Diagnostics", Icon::FileText,  DockSlot::Bottom, false, &RosPanels::draw_log_viewer, &RosPanels::set_title<&RosPanels::log_viewer_>, "ROS Log"},
+        {"ros.diagnostics",    "Diagnostics",    "Diagnostics", Icon::Warning,   DockSlot::Right,  false, &RosPanels::draw_diagnostics, &RosPanels::set_title<&RosPanels::diagnostics_>, "Diagnostics"},
+        {"ros.node_graph",     "Node Graph",     "Diagnostics", Icon::Link,      DockSlot::Right,  false, &RosPanels::draw_node_graph, &RosPanels::set_title<&RosPanels::node_graph_>, "Node Graph"},
+        {"ros.displays",       "Displays",       "3D / RViz",   Icon::Eye,       DockSlot::Left,   false, &RosPanels::draw_displays, &RosPanels::set_title<&RosPanels::displays_>, "Displays"},
+        {"ros.scene_viewport", "3D Scene",       "3D / RViz",   Icon::Maximize,  DockSlot::Center, false, &RosPanels::draw_scene_viewport, &RosPanels::set_title<&RosPanels::scene_viewport_>, "3D Scene"},
+        {"ros.inspector",      "3D Inspector",   "3D / RViz",   Icon::Search,    DockSlot::Right,  false, &RosPanels::draw_inspector, &RosPanels::set_title<&RosPanels::inspector_>, "3D Inspect"},
+        {"ros.tf_tree",        "TF Tree",        "3D / RViz",   Icon::Timeline,  DockSlot::Left,   false, &RosPanels::draw_tf_tree, &RosPanels::set_title<&RosPanels::tf_tree_>, "TF Tree"},
+        {"ros.param_editor",   "Param Editor",   "Services",    Icon::Settings,  DockSlot::Right,  false, &RosPanels::draw_param_editor, &RosPanels::set_title<&RosPanels::param_editor_>, "Parameters"},
+        {"ros.service_caller", "Service Caller", "Services",    Icon::Wrench,    DockSlot::Right,  false, &RosPanels::draw_service_caller, &RosPanels::set_title<&RosPanels::service_caller_>, "Services"},
     };
     // clang-format on
     return specs;

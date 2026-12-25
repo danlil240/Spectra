@@ -188,6 +188,8 @@ class RosPanels
         bool                         default_visible;
         void (RosPanels::*draw)(bool* p_open);
         void (RosPanels::*set_title)(const char* title);
+        const char* rail_label;     // short name for the navigation rail
+        float       share = 0.0f;   // of the window's height or width, PanelInfo::share
     };
     static const std::vector<PanelSpec>& panel_specs();
 

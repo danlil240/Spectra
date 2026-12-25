@@ -14,6 +14,7 @@
     #include "ui/commands/series_combine.hpp"
     #include "ui/commands/series_transform.hpp"
     #include "ui/overlay/overlay_scale.hpp"
+    #include "ui/overlay/overlay_text_fit.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -193,10 +194,21 @@ static bool icon_label_button(const char* icon_codepoint,
 
     if (label_font)
     {
-        ImVec2 lsz = label_font->CalcTextSizeA(label_draw_sz, FLT_MAX, 0.0f, label);
-        float  lx  = std::floor(cursor.x + (width - lsz.x) * 0.5f);
-        float  ly  = std::floor(y_start + icon_draw_sz + icon_gap);
-        dl->AddText(label_font, label_draw_sz, ImVec2(lx, ly), text_col, label);
+        const auto text_w = [&](std::string_view text)
+        {
+            return label_font
+                ->CalcTextSizeA(label_draw_sz,
+                                FLT_MAX,
+                                0.0f,
+                                text.data(),
+                                text.data() + text.size())
+                .x;
+        };
+        const std::string fitting =
+            ui::overlay_fit::ellipsize(label, width - 4.0f, text_w, "\xE2\x80\xA6");
+        float lx = std::floor(cursor.x + (width - text_w(fitting)) * 0.5f);
+        float ly = std::floor(y_start + icon_draw_sz + icon_gap);
+        dl->AddText(label_font, label_draw_sz, ImVec2(lx, ly), text_col, fitting.c_str());
     }
 
     if (clicked)

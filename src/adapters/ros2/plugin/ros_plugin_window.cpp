@@ -416,6 +416,14 @@ void RosPluginWindow::register_panels()
 
     PluginErrors& errors   = plugin_.errors();
     auto&         registry = host_.panels();
+    // In the ROS application they come before Spectra's own.
+    const auto add = [&](std::unique_ptr<spectra::ui::shell::Panel> panel)
+    {
+        if (plugin_.is_app())
+            registry.add_before(std::move(panel), "core.data");
+        else
+            registry.add(std::move(panel));
+    };
     for (const RosPanels::PanelSpec& spec : RosPanels::panel_specs())
     {
         const bool scene = std::string_view(spec.id) == kSceneId;
@@ -426,10 +434,11 @@ void RosPluginWindow::register_panels()
         info.icon     = spec.icon;
         // The scene is drawn under the UI: it stays docked, on the right.
         info.slot            = scene ? DockSlot::Right : spec.slot;
-        info.share           = scene ? 0.5f : 0.0f;
+        info.share           = scene ? 0.5f : spec.share;
+        info.rail_label      = spec.rail_label;
         info.default_visible = false;
         auto draw            = spec.draw;
-        registry.add(std::make_unique<CallbackPanel>(
+        add(std::make_unique<CallbackPanel>(
             std::move(info),
             [this, &errors, draw, scene](bool* p_open)
             {
@@ -461,7 +470,7 @@ void RosPluginWindow::register_panels()
     plots.icon            = spectra::ui::Icon::ChartLine;
     plots.slot            = DockSlot::Right;
     plots.default_visible = false;
-    registry.add(std::make_unique<CallbackPanel>(
+    add(std::make_unique<CallbackPanel>(
         std::move(plots),
         [this, &errors](bool* p_open)
         { draw_guarded(errors, "ROS panel", [&] { plots_panel_->draw(p_open); }); }));
@@ -470,11 +479,12 @@ void RosPluginWindow::register_panels()
     PanelInfo expression;
     expression.id              = kExpressionId;
     expression.title           = kExpressionTitle;
+    expression.rail_label      = "Expression";
     expression.category        = "ROS Plots";
     expression.icon            = spectra::ui::Icon::Edit;
     expression.slot            = DockSlot::Bottom;
     expression.default_visible = false;
-    registry.add(std::make_unique<CallbackPanel>(
+    add(std::make_unique<CallbackPanel>(
         std::move(expression),
         [this, &errors](bool* p_open)
         { draw_guarded(errors, "ROS panel", [&] { expressions_->draw(p_open); }); }));
@@ -487,28 +497,28 @@ void RosPluginWindow::register_panels()
     record.icon            = spectra::ui::Icon::Circle;
     record.slot            = DockSlot::Right;
     record.default_visible = false;
-    registry.add(std::make_unique<CallbackPanel>(std::move(record),
-                                                 [this, &errors](bool* p_open)
-                                                 {
-                                                     draw_guarded(
-                                                         errors,
+    add(std::make_unique<CallbackPanel>(std::move(record),
+                                        [this, &errors](bool* p_open)
+                                        {
+                                            draw_guarded(errors,
                                                          "ROS panel",
                                                          [&]
                                                          {
                                                              if (record_panel_)
                                                                  record_panel_->draw(p_open);
                                                          });
-                                                 }));
+                                        }));
     panel_ids_.emplace_back(kRecordId);
 
     PanelInfo video;
     video.id              = kVideoId;
     video.title           = "Record Video";
+    video.rail_label      = "Video";
     video.category        = "ROS Tools";
     video.icon            = spectra::ui::Icon::Play;
     video.slot            = DockSlot::Right;
     video.default_visible = false;
-    registry.add(std::make_unique<CallbackPanel>(
+    add(std::make_unique<CallbackPanel>(
         std::move(video),
         [this, &errors](bool* p_open)
         { draw_guarded(errors, "ROS panel", [&] { video_->draw(p_open); }); }));
@@ -523,7 +533,7 @@ void RosPluginWindow::register_panels()
     windows.slot            = DockSlot::Floating;
     windows.closable        = false;
     windows.default_visible = true;
-    registry.add(std::make_unique<CallbackPanel>(
+    add(std::make_unique<CallbackPanel>(
         std::move(windows),
         [this, &errors](bool*)
         {

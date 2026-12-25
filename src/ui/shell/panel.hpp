@@ -31,6 +31,8 @@ struct PanelInfo
     // Least share of the workspace for the panel's side when the panel first
     // appears there; 0 is the usual share of the slot.
     float share = 0.0f;
+    // Shorter name for the narrow navigation rail; empty for the title.
+    std::string rail_label;
 };
 
 class Panel
@@ -44,6 +46,10 @@ class Panel
 
     const std::string& id() const { return info_.id; }
     const std::string& title() const { return info_.title; }
+    const std::string& rail_label() const
+    {
+        return info_.rail_label.empty() ? info_.title : info_.rail_label;
+    }
     Icon               icon() const { return info_.icon; }
     const std::string& category() const { return info_.category; }
     DockSlot           default_slot() const { return info_.slot; }

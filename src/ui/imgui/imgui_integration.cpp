@@ -139,6 +139,16 @@ static bool load_embedded_texture(spectra::VulkanBackend& backend,
     return true;
 }
 
+// The red boxes about an id used twice are for the author of a panel, not for its user.
+static void no_developer_messages(ImGuiIO& io)
+{
+    #ifdef NDEBUG
+    io.ConfigDebugHighlightIdConflicts = false;
+    #else
+    (void)io;
+    #endif
+}
+
 namespace spectra
 {
 std::unique_ptr<ImGuiIntegration> make_imgui_integration()
@@ -217,6 +227,7 @@ bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool ins
     // imgui.ini, so letting ImGui write/read its own .ini file only causes
     // conflicts.
     ImGui::GetIO().IniFilename = nullptr;
+    no_developer_messages(ImGui::GetIO());
 
     // Initialize theme system
     if (theme_mgr_)
@@ -297,6 +308,7 @@ bool ImGuiIntegration::init_sdl3(VulkanBackend& backend, SDL_Window* window)
     imgui_context_ = ImGui::CreateContext(nullptr);
     ImGui::SetCurrentContext(imgui_context_);
     ImGui::GetIO().IniFilename = nullptr;
+    no_developer_messages(ImGui::GetIO());
 
     if (theme_mgr_)
         theme_mgr_->ensure_initialized();
@@ -357,6 +369,7 @@ bool ImGuiIntegration::init_headless(VulkanBackend& backend, uint32_t width, uin
     io.ConfigFlags |= ImGuiConfigFlags_NavNoCaptureKeyboard;
     // No ini file for headless
     io.IniFilename = nullptr;
+    no_developer_messages(io);
 
     // Initialize theme system
     if (theme_mgr_)

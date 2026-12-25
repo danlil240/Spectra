@@ -246,6 +246,12 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
     std::ranges::stable_partition(out, [](const NavItem& item) { return !item.pin_bottom; });
 }
 
+// Height of the rows of draw_overflow_cues().
+static float overflow_cue_height(float scale)
+{
+    return std::max(ui::tokens::SPACE_5 * scale, ui::tokens::SPACE_4);
+}
+
 void SpectraNavRail::draw()
 {
     if (!imgui_ || !layout_manager_ || !imgui_->show_nav_rail_)
@@ -361,8 +367,13 @@ void SpectraNavRail::draw()
         if (fixed_pins)
             room.h = pin_y - bounds.y;
         const float room_bottom = room.y + room.h;
-        if (fixed_pins)
-            ImGui::PushClipRect(ImVec2(room.x, room.y), ImVec2(room.x + room.w, room_bottom), true);
+        // The rows of the arrows are theirs: no entry shows or is hit under them.
+        const float cue_h     = overflow_cue_height(scale);
+        const bool  cue_above = ImGui::GetScrollY() > 0.5f;
+        const bool  cue_below = ImGui::GetScrollY() < ImGui::GetScrollMaxY() - 0.5f;
+        ImGui::PushClipRect(ImVec2(room.x, room.y + (cue_above ? cue_h : 0.0f)),
+                            ImVec2(room.x + room.w, room_bottom - (cue_below ? cue_h : 0.0f)),
+                            true);
         ImVec2 content_end(0.0f, 0.0f);
 
         bool  pinned_placed = false;
@@ -429,14 +440,17 @@ void SpectraNavRail::draw()
             if (!item.tool_mode)
                 flush_tray();
             const bool active = item.is_active && item.is_active();
-            if (imgui_->icon_label_button_rail(ui::icon_str(item.icon),
-                                               item.label.c_str(),
-                                               active,
-                                               imgui_->font_icon_,
-                                               label_font,
-                                               btn_w,
-                                               scale,
-                                               item.tooltip.c_str()))
+            ImGui::PushID(item.id.c_str());   // two panels may have the same name
+            const bool clicked = imgui_->icon_label_button_rail(ui::icon_str(item.icon),
+                                                                item.label.c_str(),
+                                                                active,
+                                                                imgui_->font_icon_,
+                                                                label_font,
+                                                                btn_w,
+                                                                scale,
+                                                                item.tooltip.c_str());
+            ImGui::PopID();
+            if (clicked)
             {
                 if (item.on_click)
                     item.on_click();
@@ -462,6 +476,8 @@ void SpectraNavRail::draw()
             }
         }
         flush_tray();
+        if (!fixed_pins)
+            ImGui::PopClipRect();
         // Where the fixed buttons are must not count for the length of the scrolled part.
         if (fixed_pins)
             ImGui::GetCurrentWindow()->DC.CursorMaxPos = content_end;
@@ -478,22 +494,18 @@ void SpectraNavRail::draw()
 void SpectraNavRail::draw_overflow_cues(const spectra::Rect& bounds, float scale)
 {
     // QA S3-34: on a window too short for every item, even at the smallest
-    // cells, the rail scrolls with the wheel.  A fading band with a chevron at
-    // the edge of the scrolled part where items are hidden says so.
+    // cells, the rail scrolls with the wheel.  A row with a chevron at the edge
+    // of the scrolled part where items are hidden says so.
     const float scroll_y   = ImGui::GetScrollY();
     const float scroll_max = ImGui::GetScrollMaxY();
     if (scroll_max < 1.0f)
         return;
 
     const auto& c      = ui::theme();
-    const float band_h = std::max(ui::tokens::SPACE_6 * scale, ui::tokens::SPACE_5);
+    const float band_h = overflow_cue_height(scale);
     const float half_w = std::max(ui::tokens::SPACE_1 * 1.5f * scale, ui::tokens::SPACE_1 + 1.0f);
     ImDrawList* dl     = ImGui::GetWindowDrawList();
-    const ImU32 solid  = ImGui::ColorConvertFloat4ToU32(
-        ImVec4(c.bg_secondary.r, c.bg_secondary.g, c.bg_secondary.b, 0.96f));
-    const ImU32 clear = ImGui::ColorConvertFloat4ToU32(
-        ImVec4(c.bg_secondary.r, c.bg_secondary.g, c.bg_secondary.b, 0.0f));
-    const ImU32 arrow = ImGui::ColorConvertFloat4ToU32(
+    const ImU32 arrow  = ImGui::ColorConvertFloat4ToU32(
         ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, 0.85f));
 
     dl->PushClipRect(ImVec2(bounds.x, bounds.y),
@@ -501,19 +513,9 @@ void SpectraNavRail::draw_overflow_cues(const spectra::Rect& bounds, float scale
                      false);
     auto cue = [&](bool top)
     {
-        const float  y0 = top ? bounds.y : bounds.y + bounds.h - band_h;
-        const ImVec2 p0(bounds.x, y0);
-        const ImVec2 p1(bounds.x + bounds.w, y0 + band_h);
-        const ImU32  edge  = solid;
-        const ImU32  inner = clear;
-        dl->AddRectFilledMultiColor(p0,
-                                    p1,
-                                    top ? edge : inner,
-                                    top ? edge : inner,
-                                    top ? inner : edge,
-                                    top ? inner : edge);
+        const float y0 = top ? bounds.y : bounds.y + bounds.h - band_h;
         const float cx = bounds.x + bounds.w * 0.5f;
-        const float cy = top ? y0 + band_h * 0.35f : y0 + band_h * 0.65f;
+        const float cy = y0 + band_h * 0.5f;
         const float dy = half_w * 0.6f;
         if (top)
             dl->AddTriangleFilled(ImVec2(cx - half_w, cy + dy),

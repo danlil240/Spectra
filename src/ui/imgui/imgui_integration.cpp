@@ -2777,6 +2777,18 @@ void ImGuiIntegration::after_present() const
     ui::release_platform_windows();
 }
 
+namespace
+{
+// An active item that uses the pointer (a slider being dragged, text being
+// selected).  A text field that only has the caret does not: the wheel and a
+// press over the plot are the plot's, and the press ends the text entry.
+bool active_item_holds_mouse()
+{
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    return g.ActiveId != 0 && (g.ActiveId != g.InputTextState.ID || ImGui::IsAnyMouseDown());
+}
+}   // namespace
+
 bool ImGuiIntegration::wants_capture_mouse() const
 {
     return capture_mouse(true);
@@ -2805,11 +2817,10 @@ bool ImGuiIntegration::capture_mouse(bool count_last_frame_item) const
     // IsAnyItemHovered() also counts the item hovered last frame.
     bool any_item_hovered = count_last_frame_item ? ImGui::IsAnyItemHovered()
                                                   : ImGui::GetCurrentContext()->HoveredId != 0;
-    bool any_item_active  = ImGui::IsAnyItemActive();
 
     // If an ImGui item is actively being interacted with (e.g. dragging a slider),
     // always capture — regardless of cursor position.
-    if (any_item_active)
+    if (active_item_holds_mouse())
         return true;
 
     if (layout_manager_)
@@ -2836,7 +2847,7 @@ bool ImGuiIntegration::wants_capture_mouse_at(float x, float y) const
 {
     if (!initialized_)
         return false;
-    if (ImGui::GetTopMostPopupModal() != nullptr || ImGui::IsAnyItemActive())
+    if (ImGui::GetTopMostPopupModal() != nullptr || active_item_holds_mouse())
         return true;
     if (layout_manager_)
     {

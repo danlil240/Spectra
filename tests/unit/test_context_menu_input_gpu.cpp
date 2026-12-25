@@ -97,6 +97,7 @@ class ContextMenuInputGpu : public ::testing::Test
         fi.display_h     = h_;
         fi.mouse_x       = mx;
         fi.mouse_y       = my;
+        fi.mouse_down[0] = left_down_;
         fi.mouse_down[1] = right_down;
         fi.mouse_wheel   = wheel;
         ui_->new_frame_headless(fi);
@@ -129,9 +130,10 @@ class ContextMenuInputGpu : public ::testing::Test
     InputHandler                      input_;
     DataInteraction                   di_;
     std::unique_ptr<ImGuiIntegration> ui_;
-    bool                              ready_ = false;
-    float                             w_     = 800.0f;
-    float                             h_     = 600.0f;
+    bool                              ready_     = false;
+    bool                              left_down_ = false;
+    float                             w_         = 800.0f;
+    float                             h_         = 600.0f;
 };
 
 }   // namespace
@@ -253,6 +255,76 @@ TEST_F(ContextMenuInputGpu, HoverTooltipFollowsTheFirstMoveOffAWindow)
     EXPECT_TRUE(input_.cursor_readout().valid);
     EXPECT_TRUE(di_.nearest_point().found) << "no hover tooltip for the line under the pointer";
     EXPECT_EQ(di_.nearest_point().series, line_);
+}
+
+// A text field that has the focus takes the keys, not the pointer over the plot:
+// the wheel zooms, and the press that ends the text is the plot's too.  With the
+// Annotate tool that press places the next note.
+TEST_F(ContextMenuInputGpu, APlotWorksWhileATextFieldHasTheFocus)
+{
+    di_.set_theme_manager(&tm_);
+    input_.set_data_interaction(&di_);
+    input_.set_tool_mode(ToolMode::Annotate);
+    const auto at = [&](float x, float y)
+    {
+        frame(x, y);
+        frame(x, y);
+        if (!ui_->wants_capture_mouse())
+            input_.on_mouse_move(x, y);
+        di_.update(input_.cursor_readout(), fig_);
+    };
+    // As the window's button callback routes them.
+    const auto click = [&](float x, float y)
+    {
+        at(x, y);
+        if (!ui_->wants_capture_mouse())
+            input_.on_mouse_button(0, 1, 0, x, y);
+        left_down_ = true;
+        frame(x, y);
+        di_.update(input_.cursor_readout(), fig_);
+        left_down_ = false;
+        input_.on_mouse_button(0, 0, 0, x, y);
+        frame(x, y);
+    };
+    const auto type = [&](const char* text)
+    {
+        frame(720.0f, 500.0f);
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        frame(720.0f, 500.0f);
+        frame(720.0f, 500.0f);
+    };
+    const auto& notes = di_.annotations().annotations();
+
+    click(600.0f, 100.0f);
+    ASSERT_EQ(notes.size(), 1u);
+    click(250.0f, 150.0f);   // the empty one goes
+    ASSERT_EQ(notes.size(), 1u);
+    EXPECT_NEAR(notes[0].data_x, 2.5, 0.01);
+    ASSERT_TRUE(notes[0].editing);
+    type("first");
+    ASSERT_TRUE(ImGui::GetIO().WantTextInput);
+
+    at(600.0f, 250.0f);
+    EXPECT_FALSE(ui_->wants_capture_mouse());
+    EXPECT_FALSE(ui_->wants_capture_mouse_at(600.0f, 250.0f));
+    ASSERT_TRUE(ImGui::GetIO().WantTextInput) << "the pointer took the focus away";
+
+    click(600.0f, 250.0f);
+    ASSERT_EQ(notes.size(), 2u) << "the click only ended the first note";
+    EXPECT_EQ(notes[0].text, "first");
+    type("second");
+    EXPECT_TRUE(notes[1].editing);
+
+    // Text being selected with the mouse keeps the pointer, also over the plot.
+    const ImGuiWindow* box = ImGui::GetCurrentContext()->ActiveIdWindow;
+    ASSERT_NE(box, nullptr);
+    const ImVec2 in = box->Rect().GetCenter();
+    frame(in.x, in.y);
+    left_down_ = true;
+    frame(in.x, in.y);
+    frame(250.0f, 250.0f);
+    EXPECT_TRUE(ui_->wants_capture_mouse());
+    EXPECT_TRUE(ui_->wants_capture_mouse_at(250.0f, 250.0f));
 }
 
 // While a window keeps the pointer, the dropped move waits.

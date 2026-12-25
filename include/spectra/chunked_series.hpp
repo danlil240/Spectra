@@ -102,11 +102,14 @@ class ChunkedLineSeries : public Series
 
     /// Set a memory budget for streaming mode.  When the total data exceeds
     /// this budget, the oldest chunks are dropped.  0 = unlimited (default).
+    /// The chunks are at most 1/16 of it, unless set_chunk_size() chose a size;
+    /// the last chunk always stays.
     /// Chunks of doubles take twice the bytes, so half as many points fit.
     ChunkedLineSeries&        set_memory_budget(std::size_t bytes);
     [[nodiscard]] std::size_t memory_budget() const;
 
-    /// Set the chunk size (number of points per chunk).
+    /// Set the chunk size (number of points per chunk; 0 = the default, 1048576).
+    /// With the default a small memory budget makes the chunks smaller than this.
     ChunkedLineSeries&        set_chunk_size(std::size_t size);
     [[nodiscard]] std::size_t chunk_size() const;
 

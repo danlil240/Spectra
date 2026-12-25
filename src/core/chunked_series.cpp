@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -58,7 +59,8 @@ struct ChunkedLineSeries::Impl
     data::BlockBounds  y_bounds;
 
     bool        lod_enabled        = true;
-    std::size_t memory_budget      = 0;   // 0 = unlimited
+    std::size_t memory_budget      = 0;                                  // 0 = unlimited
+    std::size_t chunk_size         = data::Column::DEFAULT_CHUNK_SIZE;   // as set
     float       line_width         = 2.0f;
     std::size_t max_visible_points = 65536;
     float       prefetch_margin    = 0.1f;
@@ -174,6 +176,23 @@ struct ChunkedLineSeries::Impl
     std::size_t trim(std::size_t max_points)
     {
         return x.size() > max_points ? erase_front(x.size() - max_points) : 0;
+    }
+
+    // The default size is only the upper limit when there is a memory budget: with
+    // chunks of at most 1/16 of it a rolling window stays close to the budget while
+    // whole chunks go.
+    void update_chunk_size()
+    {
+        constexpr std::size_t PARTS       = 16;
+        constexpr std::size_t POINT_BYTES = 2 * sizeof(double);
+        constexpr std::size_t MIN_SIZE    = 64;
+        std::size_t           size        = chunk_size;
+        if (memory_budget > 0 && size == data::Column::DEFAULT_CHUNK_SIZE)
+            size = std::clamp(std::bit_floor(memory_budget / (PARTS * POINT_BYTES)),
+                              MIN_SIZE,
+                              data::Column::DEFAULT_CHUNK_SIZE);
+        x.set_chunk_size(size);
+        y.set_chunk_size(size);
     }
 
     // Looks at the samples that came since the last time.
@@ -634,6 +653,7 @@ bool ChunkedLineSeries::lod_enabled() const
 ChunkedLineSeries& ChunkedLineSeries::set_memory_budget(std::size_t bytes)
 {
     impl_->memory_budget = bytes;
+    impl_->update_chunk_size();
     enforce_memory_budget();
     return *this;
 }
@@ -645,16 +665,14 @@ std::size_t ChunkedLineSeries::memory_budget() const
 
 ChunkedLineSeries& ChunkedLineSeries::set_chunk_size(std::size_t size)
 {
-    if (size == 0)
-        size = data::Column::DEFAULT_CHUNK_SIZE;
-    impl_->x.set_chunk_size(size);
-    impl_->y.set_chunk_size(size);
+    impl_->chunk_size = size > 0 ? size : data::Column::DEFAULT_CHUNK_SIZE;
+    impl_->update_chunk_size();
     return *this;
 }
 
 std::size_t ChunkedLineSeries::chunk_size() const
 {
-    return impl_->x.chunk_size();
+    return impl_->chunk_size;
 }
 
 ChunkedLineSeries& ChunkedLineSeries::width(float w)

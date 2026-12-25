@@ -226,6 +226,48 @@ TEST(ChunkedLineSeries, MemoryBudgetEnforced)
     EXPECT_LE(series.memory_bytes(), 1024u);   // Some slack for chunk alignment
 }
 
+// Without a chunk size of its own the series picks one that suits the budget: a
+// rolling window near it, not whole chunks of a million points.
+TEST(ChunkedLineSeries, ABudgetKeepsARollingWindow)
+{
+    for (const bool doubles : {false, true})
+    {
+        constexpr std::size_t BUDGET = 1'000'000;
+        const std::size_t     fits   = BUDGET / (doubles ? 16 : 8);
+        ChunkedLineSeries     series;
+        series.set_memory_budget(BUDGET);
+        std::size_t least = fits;
+        for (std::size_t i = 0; i < 4 * fits; ++i)
+        {
+            if (doubles)
+                series.append(static_cast<double>(i) + 0.1, 0.1);
+            else
+                series.append(static_cast<float>(i), 0.5f);
+            if (i > fits)
+                least = std::min(least, series.point_count());
+        }
+        EXPECT_EQ(series.has_doubles(), doubles);
+        EXPECT_GE(least, fits * 8 / 10) << (doubles ? "doubles" : "floats");
+        EXPECT_LE(series.point_count(), fits);
+    }
+}
+
+TEST(ChunkedLineSeries, ASmallBudgetIsKeptToo)
+{
+    ChunkedLineSeries series;
+    for (int i = 0; i < 20'000; ++i)
+        series.append(static_cast<float>(i), 0.0f);
+    series.enable_lod(false).set_memory_budget(8000);
+    EXPECT_LE(series.memory_bytes(), 8000u);
+    EXPECT_GE(series.point_count(), 800u);
+    EXPECT_EQ(series.x_at(series.point_count() - 1), 19'999.0) << "the newest stay";
+
+    // What a loaded file sets.
+    EXPECT_EQ(series.chunk_size(), std::size_t{1} << 20);
+    series.set_chunk_size(series.chunk_size());
+    EXPECT_LE(series.memory_bytes(), 8000u);
+}
+
 // ─── Load binary ────────────────────────────────────────────────────────────
 
 TEST(ChunkedLineSeries, LoadBinaryInterleaved)

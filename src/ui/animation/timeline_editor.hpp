@@ -200,6 +200,7 @@ class TimelineEditor
     std::function<std::string(float)> time_text_;
 
     // Internal helpers
+    void  start_playing();
     float effective_loop_out() const;
     float snapped(float time) const;
     void  clamp_playhead();

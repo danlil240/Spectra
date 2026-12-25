@@ -46,7 +46,14 @@ class PerfMetrics
 
     // ─── Startup timing ─────────────────────────────────────────────────
 
-    void mark_startup_begin() { startup_begin_ = Clock::now(); }
+    // The start has two parts, the App constructor and init_runtime(): what a
+    // program does between them (it fills its figures) is not counted.
+    void mark_startup_begin()
+    {
+        startup_total_us_ = 0.0;
+        mark_startup_resume();
+    }
+    void mark_startup_resume() { startup_begin_ = Clock::now(); }
 
     void mark_startup_phase(const char* phase)
     {
@@ -59,7 +66,7 @@ class PerfMetrics
 
     void mark_startup_end()
     {
-        startup_total_us_ =
+        startup_total_us_ +=
             std::chrono::duration<double, std::micro>(Clock::now() - startup_begin_).count();
     }
 

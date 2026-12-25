@@ -109,6 +109,9 @@ App::App(const AppConfig& config) : App(config, nullptr) {}
 
 App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(config)
 {
+    if (!config_.headless)
+        PerfMetrics::instance().mark_startup_begin();
+
     // Install the default console/file sinks unless the host application has
     // already configured logging (its own sinks or setup_dual_logging()).
     spectra::ensure_default_logging();
@@ -178,6 +181,8 @@ App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(conf
     }
 
     initialized_ = true;
+    if (!config_.headless)
+        PerfMetrics::instance().mark_startup_end();
     SPECTRA_LOG_INFO("app", "Spectra application initialized successfully");
 }
 
@@ -708,7 +713,7 @@ void App::init_runtime()
 {
     // The numbers of the process, so not those of a headless export App in it.
     if (!config_.headless)
-        PerfMetrics::instance().mark_startup_begin();
+        PerfMetrics::instance().mark_startup_resume();
 
     if (!initialized_ || !backend_ || !renderer_)
     {

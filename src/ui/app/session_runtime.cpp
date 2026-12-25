@@ -1160,7 +1160,9 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 #endif
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-    if (window_mgr)
+    // It takes about 0.1 s, in which no input is handled: not while there is
+    // something to draw.  A tab that is dragged out before makes it itself.
+    if (window_mgr && redraw_tracker_.is_idle())
         window_mgr->warmup_preview_when_shown();
 #endif
 

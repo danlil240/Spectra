@@ -34,6 +34,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifndef _WIN32
@@ -48,6 +49,7 @@
 #include "env_guard.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "ui/app/perf_metrics.hpp"
 #include "ui/app/session_runtime.hpp"
 #include "ui/automation/automation_handler.hpp"
 #include "ui/automation/automation_server.hpp"
@@ -260,6 +262,29 @@ TEST(WindowedAutomation, ClickOnAMenuOverThePlotDoesNotReachThePlot)
     run_input(app, "mouse_click", at(mx, my));
     step(app, 4);
     EXPECT_EQ(deselected, 1) << "the click on the menu reached the plot and deselected";
+    app.shutdown_runtime();
+}
+
+// The number in the log is what the user waits for, so the graphics device counts,
+// which the App makes in its constructor.
+TEST(WindowedStartup, TheStartIsMeasuredFromTheConstructor)
+{
+    if (!std::getenv("DISPLAY"))
+        GTEST_SKIP() << "No X display";
+    using Clock      = std::chrono::steady_clock;
+    using Micro      = std::chrono::duration<double, std::micro>;
+    const auto begin = Clock::now();
+    App        app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    const Micro made = Clock::now() - begin;
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));   // the program's own work
+    const auto resumed = Clock::now();
+    app.init_runtime();
+    const Micro  initialized = Clock::now() - resumed;
+    const double start       = PerfMetrics::instance().startup_total_us();
+    EXPECT_GT(start, made.count() + 0.95 * initialized.count());
+    EXPECT_LE(start, made.count() + initialized.count());
     app.shutdown_runtime();
 }
 

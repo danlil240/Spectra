@@ -288,7 +288,7 @@ class WindowManager
     // Safe to call multiple times (no-op if already warmed up).
     void warmup_preview_window(uint32_t width = 280, uint32_t height = 200);
     // The same once the new windows are on the screen, so they do not wait for
-    // it.  warmup_preview_when_shown() is called every tick.
+    // it.  warmup_preview_when_shown() is called every tick with nothing to draw.
     void request_preview_warmup() { preview_warmup_wanted_ = true; }
     void warmup_preview_when_shown();
 

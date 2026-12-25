@@ -269,6 +269,53 @@ TEST(UiShellWelcomeGpu, BarsMenusAndHintsHaveTheScaleOfTheDisplay)
     backend.shutdown();
 }
 
+// The app draws no frames while nothing moves: it must not stop while the
+// timeline slides open, or the panel stays half as high and over the plot.
+TEST(UiShellWelcomeGpu, FramesKeepComingUntilTheTimelineIsOpen)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 1, 1);
+        TimelineEditor   timeline;
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui.set_timeline_editor(&timeline);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        const auto settle = [&](float width = 800.0f)
+        {
+            int frames = 0;
+            do
+            {
+                ImGuiIntegration::HeadlessFrameInput fi{};
+                fi.display_w = width;
+                fi.display_h = 600.0f;
+                ui.new_frame_headless(fi);
+                ui.build_ui(fig);
+                ImGui::EndFrame();
+            } while (ui.has_active_chrome_animations() && ++frames < 200);
+            EXPECT_LT(frames, 200);
+            return ui.get_layout_manager().bottom_panel_height();
+        };
+        EXPECT_FLOAT_EQ(settle(), 0.0f);
+        ui.set_timeline_visible(true);
+        EXPECT_FLOAT_EQ(settle(), 175.0f);
+        // Controls without room go into a second row, above the ruler.
+        EXPECT_GT(settle(420.0f), 200.0f);
+        EXPECT_FLOAT_EQ(settle(), 175.0f);
+        ui.set_timeline_visible(false);
+        EXPECT_FLOAT_EQ(settle(), 0.0f);
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 // A menu that is open is above the notifications.
 TEST(UiShellWelcomeGpu, NotificationsStayBelowAnOpenMenu)
 {

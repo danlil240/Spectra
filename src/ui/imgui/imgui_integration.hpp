@@ -1194,8 +1194,12 @@ class ImGuiIntegration
     // Timeline & animation (not owned)
     TimelineEditor* timeline_editor_   = nullptr;
     bool            show_timeline_     = false;
-    float           timeline_height_   = 175.0f;
+    float           timeline_height_   = 175.0f;   // at 100 % UI scale
+    float           timeline_rows_h_   = 0.0f;     // pixels its controls need for more rows
     bool            timeline_resizing_ = false;
+
+    // Height the timeline slides to, in pixels; 0 while it is hidden.
+    float timeline_target_height() const;
 
     // Series clipboard (not owned)
     SeriesClipboard* series_clipboard_ = nullptr;

@@ -1992,7 +1992,7 @@ void InputHandler::record_view_change(Figure*                             fig,
         if (!f)
             return;   // figure closed
         finalize_pending_view();
-        if (const ViewState* st = back ? h->undo_run(run->entries) : h->redo_run(run->entries))
+        for (const ViewState* st : back ? h->undo_run(run->entries) : h->redo_run(run->entries))
             apply_view(f, *st);
     };
     undo_mgr_->push(

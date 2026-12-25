@@ -1551,6 +1551,42 @@ TEST_F(ViewInputFixture, AFitOfA3DPlotIsAnimated)
     EXPECT_DOUBLE_EQ(ax3.x_limits().max, fit.max);
 }
 
+// A run of view changes is one undo step, also when they were in several plots.
+TEST_F(ViewInputFixture, UndoOfARunTakesEveryPlotBack)
+{
+    Axes& other = fig_->subplot(2, 1, 2);
+    other.xlim(0.0, 10.0);
+    other.ylim(0.0, 10.0);
+    fig_->compute_layout();
+    const auto zoom = [&](const Axes& ax)
+    {
+        const Rect& r = ax.viewport();
+        handler_.on_scroll(0.0, 2.0, r.x + r.w * 0.5, r.y + r.h * 0.5);
+    };
+    zoom(axes());
+    zoom(other);
+    const double a = axes().x_limits().min;
+    const double b = other.x_limits().min;
+    ASSERT_GT(a, 0.0);
+    ASSERT_GT(b, 0.0);
+    ASSERT_TRUE(undo_.undo());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, 0.0);
+    ASSERT_TRUE(undo_.redo());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, a);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, b);
+
+    // The zoom of the second plot is taken back alone, then the first is
+    // changed again: redo brings only what was there.
+    ASSERT_TRUE(handler_.view_back());
+    EXPECT_DOUBLE_EQ(other.x_limits().min, 0.0);
+    zoom(axes());
+    ASSERT_TRUE(undo_.undo());
+    ASSERT_TRUE(undo_.redo());
+    EXPECT_GT(axes().x_limits().min, a);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, 0.0);
+}
+
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)
 {
     handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));

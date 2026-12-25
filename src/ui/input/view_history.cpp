@@ -299,28 +299,38 @@ const ViewState& ViewHistory::redo_entry(const std::shared_ptr<ViewHistoryEntry>
     return entry->after;
 }
 
-const ViewState* ViewHistory::undo_run(const EntryRun& run)
+std::vector<const ViewState*> ViewHistory::undo_run(const EntryRun& run)
 {
     if (run.empty())
-        return nullptr;
+        return {};
     const auto it = std::find(entries_.begin(), entries_.end(), run.front());
-    if (it == entries_.end())
-        return &run.front()->before;   // dropped from the history
-    const auto k = static_cast<size_t>(it - entries_.begin());
-    if (cursor_ <= k)
-        return nullptr;
-    cursor_ = k;
-    return &run.front()->before;
+    if (it != entries_.end())   // else: dropped from the history
+    {
+        const auto k = static_cast<size_t>(it - entries_.begin());
+        if (cursor_ <= k)
+            return {};
+        cursor_ = k;
+    }
+    std::vector<const ViewState*> states;
+    for (auto e = run.rbegin(); e != run.rend(); ++e)
+        states.push_back(&(*e)->before);
+    return states;
 }
 
-const ViewState* ViewHistory::redo_run(const EntryRun& run)
+std::vector<const ViewState*> ViewHistory::redo_run(const EntryRun& run)
 {
     if (run.empty())
-        return nullptr;
+        return {};
+    const auto known = [this](const auto& e)
+    { return std::find(entries_.begin(), entries_.end(), e) != entries_.end(); };
     const auto it = std::find(entries_.begin(), entries_.end(), run.back());
     if (it != entries_.end())
         cursor_ = static_cast<size_t>(it - entries_.begin()) + 1;
-    return &run.back()->after;
+    std::vector<const ViewState*> states;
+    for (const auto& e : run)   // one that Back undid, dropped since, stays undone
+        if (e == run.back() || known(e))
+            states.push_back(&e->after);
+    return states;
 }
 
 std::string ViewHistory::back_label() const

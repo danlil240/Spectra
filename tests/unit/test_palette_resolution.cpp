@@ -17,6 +17,7 @@
 #include "ipc/codec_fb.hpp"
 #include "ipc/message.hpp"
 #include "model_edits.hpp"
+#include "ui/plot/plot_annotations.hpp"
 #include "ui/theme/theme.hpp"
 
 using spectra::Color;
@@ -71,6 +72,23 @@ class ThemePaletteTest : public ::testing::Test
 }   // namespace
 
 // ─── Series auto-colour state ───────────────────────────────────────────────
+
+TEST(PaletteResolution, ReferenceLinesOfTheUiFollowTheBackground)
+{
+    spectra::Figure   fig;
+    spectra::Axes&    ax     = fig.subplot(1, 1, 1);
+    spectra::Series&  across = spectra::ui::add_horizontal_reference_line(ax, 2.5);
+    spectra::Series&  up     = spectra::ui::add_vertical_reference_line(ax, 1.0);
+    const DataPalette palette;
+    const auto        brightness = [](const Color& c) { return (c.r + c.g + c.b) / 3.0f; };
+    for (spectra::Series* line : {&across, &up})
+    {
+        spectra::ui::resolve_auto_series_colors(fig, palette, false);
+        EXPECT_GT(brightness(line->color()), 0.7f);
+        spectra::ui::resolve_auto_series_colors(fig, palette, true);
+        EXPECT_LT(brightness(line->color()), 0.3f);
+    }
+}
 
 TEST(PaletteResolution, ANewSeriesGetsAColourNoOtherHas)
 {

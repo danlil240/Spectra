@@ -18,8 +18,8 @@ namespace spectra::ui
 
 LineSeries& add_horizontal_reference_line(Axes& ax, double y, std::string_view label)
 {
-    auto& line = ax.hline(y, "c--");
-    line.color(Color(0.75f, 1.0f, 1.0f, 0.85f));
+    auto& line = ax.hline(y, "k--");   // black, or light grey on a dark theme
+    line.opacity(0.85f);
     line.width(0.7f);
     if (label.empty())
         line.label(std::format("y = {:.6g}", y));
@@ -30,8 +30,8 @@ LineSeries& add_horizontal_reference_line(Axes& ax, double y, std::string_view l
 
 LineSeries& add_vertical_reference_line(Axes& ax, double x, std::string_view label)
 {
-    auto& line = ax.vline(x, "c--");
-    line.color(Color(0.75f, 1.0f, 1.0f, 0.85f));
+    auto& line = ax.vline(x, "k--");
+    line.opacity(0.85f);
     line.width(0.7f);
     if (label.empty())
         line.label(std::format("x = {:.6g}", x));

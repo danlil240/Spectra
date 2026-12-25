@@ -7,6 +7,7 @@
     #include <unordered_set>
 
     #include "core/bidi.hpp"
+    #include "ui/figures/subplot_ops.hpp"
     #include "ui/figures/tab_title_fit.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/live_status.hpp"
@@ -1244,12 +1245,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
                             paste_fig = get_figure_ptr_(pane_ctx_menu_fig_);
                         if (paste_fig)
                         {
-                            // Prefer all_axes (unified 2D+3D), fall back to 2D-only
-                            AxesBase* target = nullptr;
-                            if (!paste_fig->all_axes().empty())
-                                target = paste_fig->all_axes_mut()[0].get();
-                            else if (!paste_fig->axes().empty())
-                                target = paste_fig->axes_mut()[0].get();
+                            AxesBase* target = first_axes(*paste_fig);
                             // One undo step, told to the structure hooks.
                             if (target && series_clipboard_->peek())
                                 series_ops::add_series(

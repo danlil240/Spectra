@@ -15,6 +15,7 @@
 
 #include "core/data_origin.hpp"
 #include "core/data_binding.hpp"
+#include "ui/figures/subplot_ops.hpp"
 
 namespace spectra
 {
@@ -463,8 +464,9 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
 
     Axes* ax = target;
     if (!ax)
-        ax = (!fig.axes().empty() && fig.axes().front()) ? fig.axes().front().get()
-                                                         : &fig.subplot(1, 1, 1);
+        ax = first_plot(fig);
+    if (!ax)
+        ax = &fig.subplot(1, 1, 1);
     const bool was_empty = ax->series().empty();
     // Histograms of several columns overlay on the axes the first one went to.
     Axes* col_ax = ax;

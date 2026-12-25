@@ -9,8 +9,16 @@ namespace spectra
 {
 
 class Axes;
+class AxesBase;
 class Figure;
 class UndoManager;
+
+// The figure's first 2D axes; null when it has none.  Figure::axes() has a
+// null entry for a cell with a 3D plot, so its first entry can be null.
+Axes* first_plot(const Figure& fig);
+
+// The figure's first axes in grid order, 2D or 3D; null when it has none.
+AxesBase* first_axes(const Figure& fig);
 
 // The figure's first 2D axes; a figure without one gets a 1x1 plot first, as
 // an undo step named "New plot" when `undo` is set.

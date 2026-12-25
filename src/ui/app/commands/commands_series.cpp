@@ -13,6 +13,7 @@
 #include "ui/commands/series_clipboard.hpp"
 #include "ui/commands/series_ops.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/figures/subplot_ops.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/theme/icons.hpp"
@@ -215,12 +216,7 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                      target = wanted;
              }
              if (!target)
-             {
-                 if (!current_fig->all_axes().empty())
-                     target = current_fig->all_axes_mut()[0].get();
-                 else if (!current_fig->axes().empty())
-                     target = current_fig->axes_mut()[0].get();
-             }
+                 target = first_axes(*current_fig);
              if (!target)
                  return;
              constexpr size_t kMaxSeriesPerAxes = 200;
@@ -320,14 +316,14 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                         if (!fig || fig->axes().empty())
                             return;
                         // The last clicked axes of this figure, else its first.
-                        int         idx     = 0;
+                        int         idx     = -1;
                         const Axes* pressed = ui_ctx.input_handler.last_pressed_axes();
                         for (size_t i = 0; i < fig->axes().size(); ++i)
-                            if (fig->axes()[i] && fig->axes()[i].get() == pressed)
+                            if (fig->axes()[i] && (idx < 0 || fig->axes()[i].get() == pressed))
                                 idx = static_cast<int>(i);
-                        Axes* ax = fig->axes_mut()[static_cast<size_t>(idx)].get();
-                        if (!ax)
+                        if (idx < 0)
                             return;
+                        Axes* ax  = fig->axes_mut()[static_cast<size_t>(idx)].get();
                         auto& sel = imgui_ui->selection_context();
                         sel.select_axes(fig, ax, idx);
                         sel.axes_base = ax;

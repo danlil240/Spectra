@@ -344,6 +344,7 @@
      "opacity": 1.0,
      "reference_line": false,
      "show_in_legend": true,
+     "time_shift": 0.0,
      "visible": true
     }
    },
@@ -395,6 +396,7 @@
      "opacity": 1.0,
      "reference_line": false,
      "show_in_legend": true,
+     "time_shift": 0.0,
      "visible": true
     }
    },
@@ -430,6 +432,7 @@
      "opacity": 1.0,
      "reference_line": false,
      "show_in_legend": true,
+     "time_shift": 0.0,
      "visible": true
     }
    },
@@ -475,6 +478,7 @@
      "opacity": 1.0,
      "reference_line": false,
      "show_in_legend": false,
+     "time_shift": 0.0,
      "visible": true
     }
    }
@@ -676,6 +680,7 @@
      "opacity": 1.0,
      "reference_line": false,
      "show_in_legend": true,
+     "time_shift": 0.0,
      "visible": true
     }
    },
@@ -705,6 +710,7 @@
      "opacity": 1.0,
      "reference_line": false,
      "show_in_legend": true,
+     "time_shift": 0.0,
      "visible": true
     }
    },
@@ -755,6 +761,7 @@
      "opacity": 1.0,
      "reference_line": false,
      "show_in_legend": true,
+     "time_shift": 0.0,
      "visible": true
     }
    }

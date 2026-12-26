@@ -52,9 +52,9 @@ struct SeriesLog
     ValueLimits   limits;
     double        x_offset = 0.0;
     double        y_offset = 0.0;
-    std::uint64_t edition = 0;
-    std::uint64_t next    = 0;
-    bool          used    = false;
+    std::uint64_t edition  = 0;
+    std::uint64_t next     = 0;
+    bool          used     = false;
     std::string   binding;   // Series::data_binding()
 };
 

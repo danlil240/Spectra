@@ -15,6 +15,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
+#include "table_file_makers.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_picker_model.hpp"
 #include "ui/commands/plot_kind.hpp"
@@ -147,6 +148,11 @@ TEST(CsvPlot, HeaderUnits)
     EXPECT_EQ(csv_header_unit("accel_x"), "");
     EXPECT_EQ(csv_header_unit("(V)"), "");
     EXPECT_EQ(csv_header_unit("f()"), "");
+    // The place of a column in an array is no unit.
+    EXPECT_EQ(csv_header_unit("q[0]"), "");
+    EXPECT_EQ(csv_header_unit("pos(:,1)"), "");
+    EXPECT_EQ(csv_header_unit("pos[:,0]"), "");
+    EXPECT_EQ(csv_header_unit("rate (1/s)"), "1/s");
 }
 
 TEST(CsvPlot, RangesDifferByTenTimes)
@@ -680,6 +686,29 @@ TEST(CsvPlot, DollarSignsInColumnNamesAreDrawn)
         first->label("$\\alpha$");
         EXPECT_EQ(legend(*first), "\xce\xb1");
     }
+}
+
+// Two sheets of one workbook on one plot.
+TEST(CsvPlot, SameColumnFromTwoTablesOfAFileIsNamedByTable)
+{
+    const auto table = [](const char* name)
+    {
+        CsvData data       = parse_csv_text("t,alt\n0,1\n1,2\n");
+        data.options.table = name;
+        return data;
+    };
+    Figure      fig({.width = 640, .height = 480});
+    Axes&       ax    = fig.subplot(1, 1, 1);
+    LineSeries* first = plot_csv_column(ax, table("Run 1"), "book.xlsx", 0, 1);
+    EXPECT_EQ(first->label(), "alt");
+    EXPECT_NE(first->data_binding().find("read=table:Run 1"), std::string::npos)
+        << first->data_binding();
+    LineSeries* second = plot_csv_column(ax, table("Run 2"), "book.xlsx", 0, 1);
+    EXPECT_EQ(first->label(), "alt (Run 1)");
+    EXPECT_EQ(second->label(), "alt (Run 2)");
+    LineSeries* third = plot_csv_column(ax, table("Run 3"), "book.xlsx", 0, 1);
+    EXPECT_EQ(first->label(), "alt (Run 1)");
+    EXPECT_EQ(third->label(), "alt (Run 3)");
 }
 
 TEST(CsvPlot, SameColumnFromTwoFilesIsNamedByFile)
@@ -1239,6 +1268,11 @@ TEST(CsvRuns, ColumnsOfAFileComeFromItsFirstRows)
     EXPECT_EQ(csv_file_columns(path.string(), options), (std::vector<std::string>{"t", "v"}));
     std::filesystem::remove(path);
     EXPECT_TRUE(csv_file_columns(path.string(), options).empty());
+
+    // Of any table: the runs of a test saved with numpy.savez.
+    const std::string     values = test::npy("'<f8'", "(2,)", std::string(16, '\0'));
+    const test::TableFile npz("run.npz", test::zip({{"v.npy", values}, {"t.npy", values}}));
+    EXPECT_EQ(csv_file_columns(npz.path(), {}), (std::vector<std::string>{"t", "v"}));
 }
 
 TEST(CsvRuns, AFileIsHiddenInEveryPlotAsOneStep)

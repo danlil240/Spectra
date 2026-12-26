@@ -763,7 +763,7 @@ class ImGuiIntegration
     // one is loaded once the column picker of the previous one is closed.  Those with
     // the columns of the file in the picker can be plotted with it (csv_more_files()).
     void request_csv_load(const std::string& path);
-    // Show the "Open CSV" file dialog on the next build_ui() call.
+    // Show the "Open Table" file dialog on the next build_ui() call.
     void request_open_csv_dialog() { pending_open_csv_ = true; }
 
     // CSV column picker state (read by tests and automation).
@@ -1699,6 +1699,8 @@ class ImGuiIntegration
     std::string                 csv_error_;
     bool                        csv_import_options_ = false;   // their row is shown
     size_t                      csv_reload_count_   = 0;       // see csv_reload_count()
+    uint64_t                    csv_listed_         = 0;       // in the Data panel, by this picker
+    bool                        csv_focus_filter_   = false;   // on the next frame
     // The user chose other ones: the file is read again after the frame.
     std::optional<CsvOptions> csv_read_again_;
 
@@ -1783,7 +1785,7 @@ class ImGuiIntegration
     // command line).  Called from build_ui() and build_empty_ui().
     void process_pending_opens();
 
-    // Native "Open CSV" dialog; on success parses the file and opens the column picker.
+    // Native "Open Table" dialog; on success parses the file and opens the column picker.
     // Shared by the canvas welcome button and the empty-app welcome.
     void open_csv_with_dialog();
     // Parses `path` and opens the column picker.  Files above a few MB are
@@ -1806,6 +1808,7 @@ class ImGuiIntegration
     void leave_csv_picker();   // Cancel
     void finish_csv_replacement(std::shared_ptr<const CsvData> data);
     void draw_csv_import_options(const CsvData& data);
+    void draw_csv_tables(const CsvData& data);
     // The rows below "X axis" when x is made from several columns.  True while
     // the formula has the keys.
     bool        draw_csv_computed_x(const CsvData& data);

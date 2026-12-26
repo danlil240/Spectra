@@ -133,6 +133,35 @@ void name_by_file_on_clash(Axes& ax, LineSeries& line, const std::string& source
         renamed[i]->label(label_with_file(name, sources[i], sources));
 }
 
+// Two sheets of one file with a column of the same name: "alt (Run 1)" and
+// "alt (Run 2)".
+void name_by_table_on_clash(Axes& ax, LineSeries& line, const std::string& source)
+{
+    const auto table_of = [&](const Series& s) -> std::string
+    {
+        const auto binding = parse_data_binding(s.data_binding());
+        return binding && binding->scheme == BindingScheme::Csv
+                       && same_csv_source(binding->source, source)
+                   ? csv_options_from_text(binding->read).table
+                   : std::string();
+    };
+    const std::string name    = line.label();
+    const std::string table   = table_of(line);
+    bool              clashes = false;
+    for (const auto& s : ax.series_mut())
+    {
+        const std::string other = s && s.get() != &line ? table_of(*s) : std::string();
+        if (table.empty() || other.empty() || other == table)
+            continue;
+        const std::string named = name + " (" + other + ")";
+        clashes                 = clashes || s->label() == name || s->label() == named;
+        if (s->label() == name)
+            s->label(named);
+    }
+    if (clashes)
+        line.label(name + " (" + table + ")");
+}
+
 }   // namespace
 
 std::string file_label(const std::string&              name,
@@ -235,7 +264,10 @@ std::string csv_header_unit(std::string_view header)
     const size_t start = header.rfind(open);
     if (start == std::string_view::npos || start == 0 || start + 2 > header.size() - 1)
         return {};
-    return std::string(header.substr(start + 1, header.size() - start - 2));
+    const std::string_view unit = header.substr(start + 1, header.size() - start - 2);
+    // The place in an array: q[0], pos(:,1).
+    return unit.find_first_not_of("0123456789:, ") == std::string_view::npos ? std::string()
+                                                                             : std::string(unit);
 }
 
 bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi)
@@ -409,6 +441,7 @@ LineSeries* plot_csv_column(Axes&              ax,
     // by it too, also for columns plotted against the row number.
     line.set_data_binding(csv_column_binding(data, path, x_col, y_col));
     name_by_file_on_clash(ax, line, std::filesystem::path(path).generic_string());
+    name_by_table_on_clash(ax, line, std::filesystem::path(path).generic_string());
     if (!use_index)
     {
         if (first_series)

@@ -709,6 +709,50 @@ TEST(DataSidebarProviders, AChangedCsvKeepsItsEntry)
     std::filesystem::remove(path);
 }
 
+// Two sheets of a workbook stand side by side.
+TEST(DataSidebarProviders, EachTableOfAFileHasItsEntry)
+{
+    const auto table = [](const std::string& name, int rows)
+    {
+        spectra::CsvData data =
+            spectra::parse_csv_text("t,v\n" + std::string(rows == 2 ? "0,1\n" : "") + "1,2\n");
+        data.options.table = name;
+        return data;
+    };
+    DataSidebarModel model;
+    CsvProvider*     csv   = install_builtin_providers(model, {});
+    const uint64_t   first = csv->add_file("/d/book.xlsx", table("Run 1", 1));
+    const uint64_t   other = csv->add_file("/d/book.xlsx", table("Run 2", 1));
+    EXPECT_NE(first, other);
+    EXPECT_EQ(csv->add_file("/d/book.xlsx", table("Run 1", 2)), first);
+    model.refresh();
+    ASSERT_EQ(model.sources(0).size(), 2u);
+    EXPECT_EQ(model.sources(0)[0].name, "book.xlsx: Run 1");
+    EXPECT_EQ(model.sources(0)[0].detail, "2 rows");
+    EXPECT_EQ(model.sources(0)[1].name, "book.xlsx: Run 2");
+    EXPECT_NE(csv->field_binding(other, 1).find("table:Run 2"), std::string::npos)
+        << csv->field_binding(other, 1);
+    const std::string name = "Run 2";
+    EXPECT_EQ(csv->file_id("/d/book.xlsx"), first);
+    EXPECT_EQ(csv->file_id("/d/book.xlsx", &name), other);
+    std::vector<std::string> files;
+    csv->list_files(files);
+    EXPECT_EQ(files.size(), 1u);
+
+    // Closing one leaves the other, and it can come back.
+    EXPECT_TRUE(csv->close_source(first));
+    EXPECT_TRUE(csv->reopen_source(first));
+    EXPECT_EQ(csv->files().size(), 2u);
+    // The file has only one table now.
+    EXPECT_NE(csv->add_file("/d/book.xlsx", table("", 1)), 0u);
+    EXPECT_EQ(csv->files().size(), 2u);
+    // One that was only looked at goes, and does not come back.
+    csv->remove_file(other);
+    ASSERT_EQ(csv->files().size(), 1u);
+    EXPECT_EQ(csv->files()[0].id, first);
+    EXPECT_FALSE(csv->reopen_source(other));
+}
+
 TEST(DataSidebarProviders, CsvColumnsPlotAgainstChosenXColumn)
 {
     // QA S1-02: the X picked in the Column Picker (time_s) was ignored by the

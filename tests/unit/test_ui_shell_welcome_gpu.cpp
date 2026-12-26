@@ -23,6 +23,7 @@
     #include "imgui_internal.h"
     #include "render/renderer.hpp"
     #include "render/vulkan/vk_backend.hpp"
+    #include "table_file_makers.hpp"
     #include "ui/animation/timeline_editor.hpp"
     #include "ui/commands/command_palette.hpp"
     #include "ui/app/session_runtime.hpp"
@@ -479,6 +480,52 @@ TEST(UiShellWelcomeGpu, TheColumnPickerKeepsItsButtonsInView)
     }
     std::error_code ec;
     fs::remove(file, ec);
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// The sheets of a workbook stand above the filter, which has the keyboard from the
+// start: in a small window they must not be scrolled away for it.
+TEST(UiShellWelcomeGpu, TheColumnPickerShowsTheSheetsOfAWorkbook)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(1600, 1200));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    const std::string     rows = "<row><c><v>1</v></c><c><v>2</v></c></row>"
+                                 "<row><c><v>2</v></c><c><v>4</v></c></row>";
+    const test::TableFile book("tests.xlsx", test::xlsx({{"Run 1", rows}, {"Run 2", rows}}));
+    {
+        Figure           fig(FigureConfig{.width = 800, .height = 600});
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 1600, 1200));
+        ui.request_csv_load(book.path());
+        ImGuiWindow* dialog = nullptr;
+        for (int i = 0; i < 200 && (i < 8 || !dialog); ++i)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 720.0f;
+            fi.display_h = 432.0f;
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            dialog = ImGui::FindWindowByName("###csv_dialog");
+            ImGui::EndFrame();
+            if (!dialog)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        ASSERT_NE(dialog, nullptr) << "column picker not opened";
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        ASSERT_NE(g.ActiveIdWindow, nullptr) << "nothing has the keyboard";
+        const ImGuiWindow& content = *g.ActiveIdWindow;
+        EXPECT_NE(&content, dialog);
+        EXPECT_EQ(content.RootWindow, dialog->RootWindow);
+        EXPECT_GT(content.ScrollMax.y, 0.0f) << "large enough for all of it: tests nothing";
+        EXPECT_EQ(content.Scroll.y, 0.0f);
+    }
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
 }

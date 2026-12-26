@@ -46,21 +46,19 @@ std::vector<Source> csv_sources_of(const std::vector<std::string>& bindings)
 class CsvHead
 {
    public:
-    explicit CsvHead(const std::string& path) : text_(read_csv_head(path)) {}
+    explicit CsvHead(const std::string& path) : path_(path) {}
 
     const CsvData& read(const std::string& options)
     {
         const auto it = read_.find(options);
         if (it != read_.end())
             return it->second;
-        return read_
-            .emplace(options,
-                     parse_csv_text(text_, nullptr, nullptr, csv_options_from_text(options)))
+        return read_.emplace(options, parse_csv_head(path_, csv_options_from_text(options)))
             .first->second;
     }
 
    private:
-    std::string                    text_;
+    std::string                    path_;
     std::map<std::string, CsvData> read_;
 };
 

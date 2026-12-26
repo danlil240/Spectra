@@ -59,7 +59,7 @@ apps, Jupyter notebooks or your own tools.
 - **C++, Python and Rust** — a native C++20 library, plus Python and Rust clients that start the
   Spectra backend for you.
 - **Headless export** — render PNG, SVG, PDF, GIF or MP4 without a window, for CI and batch jobs.
-- **Open your data** — drop a CSV, MCAP or ULog file on the window and drag fields onto plots;
+- **Open your data** — drop a CSV, Excel, NumPy, MATLAB, MCAP or ULog file on the window and drag fields onto plots;
   save the dashboard as a layout file and reopen it on new data.
 
 ## Why Spectra?
@@ -292,7 +292,7 @@ target_link_libraries(my_app PRIVATE spectra::spectra)
 | **Python** | One-liners, a `spectra.pyplot` module for matplotlib-style code, `savefig()`, pandas DataFrames and Series, NumPy fast path, inline plots and a live canvas in Jupyter |
 | **Rust** | The `spectra-plot` crate: the same figures, series, streaming, topics and export as the Python client, in pure Rust |
 | **Live data** | Cheap appends, frame callbacks, named topics from any process, UDP JSON/CSV bridge, knobs (sliders your code reads) |
-| **Files and layouts** | CSV, PX4 ULog and MCAP (JSON and ROS 2 CDR, no ROS install needed) by drag and drop; layout files that save a dashboard without its data |
+| **Files and layouts** | CSV, Excel, NumPy, MATLAB, PX4 ULog and MCAP (JSON and ROS 2 CDR, no ROS install needed) by drag and drop; layout files that save a dashboard without its data |
 | **UI** | Command palette, undo/redo, docking and split views, inspector, data sidebar, configurable shortcuts, style presets, colour-blind palettes |
 | **Data interaction** | Tooltips, crosshair, markers, linked axes, shared cursor, compare at x, data transforms |
 | **Animation** | Frame callbacks, timeline with scrubbing and loop modes |

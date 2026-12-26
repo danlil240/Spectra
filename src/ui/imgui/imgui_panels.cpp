@@ -200,7 +200,7 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
 
             // Subtitle
             ImGui::PushFont(font_heading_);
-            const char* subtitle    = "Drop a CSV file or use the command palette to get started";
+            const char* subtitle    = "Drop a data file or use the command palette to get started";
             ImVec2      subtitle_sz = ImGui::CalcTextSize(subtitle);
             ImGui::SetCursorScreenPos(ImVec2(cx - subtitle_sz.x * 0.5f, cy - 28.0f * scale));
             ImGui::PushStyleColor(ImGuiCol_Text,
@@ -232,9 +232,9 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
             ImGui::PushStyleColor(ImGuiCol_Text,
                                   ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f));
 
-            // Open CSV button — triggers the native file dialog (CSV filter)
+            // Open Table button — triggers the native file dialog
             ImGui::SetCursorScreenPos(ImVec2(cx - total_w * 0.5f, btn_y));
-            if (ImGui::Button("Open CSV", ImVec2(btn_w, btn_h)))
+            if (ImGui::Button("Open Table", ImVec2(btn_w, btn_h)))
             {
                 pending_open_csv_ = true;
             }

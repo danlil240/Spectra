@@ -18,6 +18,7 @@
 #include "ui/commands/transform_steps.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/csv_x_formula.hpp"
+#include "ui/data/table_file.hpp"
 #include "ui/data/time_axis.hpp"
 #include "ui/overlay/offview_hint.hpp"
 
@@ -99,9 +100,7 @@ bool FileCsvBindingProvider::ready(const std::string& path, const CsvOptions& op
         return true;
     if (jobs_.count(key) == 0)
     {
-        std::error_code ec;
-        const auto      size = fs::file_size(path, ec);
-        if (ec || size < BACKGROUND_BYTES)
+        if (table_work_bytes(path) < BACKGROUND_BYTES)
             return true;
         auto job    = std::make_unique<Job>();
         job->result = std::async(std::launch::async,
@@ -194,7 +193,8 @@ int find_column(const CsvData& data, const std::string& name)
         if (data.header(c) == name)
             return static_cast<int>(c);
     }
-    return -1;
+    const size_t before = data.column_before_names(name);
+    return before < data.columns.size() ? static_cast<int>(before) : -1;
 }
 
 BindingResult unresolved(std::string msg, std::string file = {})
@@ -390,14 +390,25 @@ class OneCsvFile final : public CsvBindingProvider
             return *data_;
         auto& other = read_other_ways_[csv_options_text(options)];
         if (!other)
-            other = std::make_unique<CsvData>(parse_csv(path, nullptr, nullptr, options));
+            other = std::make_shared<const CsvData>(parse_csv(path, nullptr, nullptr, options));
         return *other;
+    }
+    std::vector<std::shared_ptr<const CsvData>> other_tables() const
+    {
+        std::vector<std::shared_ptr<const CsvData>> out;
+        for (const auto& [options, table] : read_other_ways_)
+            if (table->error.empty() && table->options.table != data_->options.table
+                && std::ranges::none_of(out,
+                                        [&](const auto& t)
+                                        { return t->options.table == table->options.table; }))
+                out.push_back(table);
+        return out;
     }
 
    private:
-    std::string                                     path_;
-    std::shared_ptr<const CsvData>                  data_;
-    std::map<std::string, std::unique_ptr<CsvData>> read_other_ways_;
+    std::string                                           path_;
+    std::shared_ptr<const CsvData>                        data_;
+    std::map<std::string, std::shared_ptr<const CsvData>> read_other_ways_;
 };
 
 struct CsvSeries
@@ -604,6 +615,7 @@ CsvReload replace_csv(UndoManager*                      undo,
                                show_data(*ax, false);
                        }
                    });
+    result.other_tables = file.other_tables();
     return result;
 }
 

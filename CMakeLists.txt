@@ -417,11 +417,16 @@ foreach(_ui_src
     src/ui/app/window_runtime.cpp
     src/ui/app/session_runtime.cpp
     src/ui/figures/figure_registry.cpp
+    src/ui/data/array_table.cpp
     src/ui/data/csv_loader.cpp
     src/ui/data/csv_plot.cpp
     src/ui/data/csv_runs.cpp
     src/ui/data/csv_x_formula.cpp
     src/ui/data/csv_picker_model.cpp
+    src/ui/data/mat_reader.cpp
+    src/ui/data/npy_reader.cpp
+    src/ui/data/table_file.cpp
+    src/ui/data/xlsx_reader.cpp
     src/ui/data/series_statistics.cpp
     src/ui/data/time_axis.cpp
     src/ui/figures/subplot_ops.cpp

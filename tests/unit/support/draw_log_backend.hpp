@@ -37,6 +37,7 @@ struct LoggedDraw
     float               light[3]    = {};      // FrameUBO::light_dir
     float               viewport[4] = {};      // FrameUBO's x, y, width, height
     float               pixel_scale = 1.0f;    // FrameUBO::pixel_scale
+    float               proj[16]    = {};      // FrameUBO::projection
     std::string         geometry;              // the vertices drawn (DrawLogBackend::log_geometry)
 };
 
@@ -295,6 +296,7 @@ class DrawLogBackend : public Backend
             state_.viewport[2] = ubo->second.viewport_width;
             state_.viewport[3] = ubo->second.viewport_height;
             state_.pixel_scale = ubo->second.pixel_scale;
+            std::copy_n(ubo->second.projection, 16, state_.proj);
         }
     }
     void bind_index_buffer(BufferHandle h) override

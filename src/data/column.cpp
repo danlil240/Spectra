@@ -250,6 +250,13 @@ void Column::append(std::span<const double> values)
     }
 }
 
+void Column::fill(Chunk& chunk, std::span<const float> values)
+{
+    chunk.floats.assign(values.begin(), values.end());
+    std::vector<double>().swap(chunk.doubles);
+    chunk.is_double = false;
+}
+
 void Column::fill(Chunk& chunk, std::span<const double> values, double origin, bool doubles)
 {
     constexpr std::size_t BLOCK = 2048;
@@ -281,14 +288,19 @@ void Column::fill(Chunk& chunk, std::span<const double> values, double origin, b
 
 void Column::assign(std::span<const float> values)
 {
-    std::vector<std::shared_ptr<Chunk>> before;   // to the end, if `values` are in there
-    if (std::ranges::any_of(chunks_, [&](const auto& c) { return lies_in(values, c->floats); }))
-        before = std::move(chunks_);
-    clear();
-    append(values);
+    refill(values, [](Chunk& chunk, std::span<const float> part) { fill(chunk, part); });
 }
 
 void Column::assign(std::span<const double> values, double origin)
+{
+    refill(values,
+           [&](Chunk& chunk, std::span<const double> part)
+           { fill(chunk, part, origin, has_doubles()); });
+}
+
+// Replaces all samples: fill_chunk(chunk, its samples) for one chunk after the other.
+template <typename T, typename F>
+void Column::refill(std::span<const T> values, F&& fill_chunk)
 {
     const auto before = std::move(chunks_);   // to the end: `values` may be in there
     clear();
@@ -301,10 +313,10 @@ void Column::assign(std::span<const double> values, double origin)
         {
             const std::size_t room = std::max(c->floats.capacity(), c->doubles.capacity());
             return c.use_count() == 1 && room / 2 <= n   // else much of it stays empty
-                   && !lies_in(values, c->doubles);
+                   && !lies_in(values, samples_of<T>(*c));
         };
         auto chunk = i < before.size() && usable(before[i]) ? before[i] : std::make_shared<Chunk>();
-        fill(*chunk, values.first(n), origin, has_doubles());
+        fill_chunk(*chunk, values.first(n));
         chunks_.push_back(std::move(chunk));
         size_ += n;
         values = values.subspan(n);

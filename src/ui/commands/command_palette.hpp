@@ -109,8 +109,9 @@ class CommandPalette
     void search_all(const std::string& query);
     void load_signals();
     bool handle_keyboard();
-    // Runs the i-th result as Enter and a click do.  False when it cannot run.
-    bool activate(size_t i);
+    // Runs the i-th result as Enter and a click do; `mods` are the ImGuiMod_ keys
+    // held with it.  False when it cannot run.
+    bool activate(size_t i, int mods);
     // The signal's marker, name and file; the row's selection is drawn already.
     void draw_signal_row(const PaletteSignal& signal,
                          float                left,

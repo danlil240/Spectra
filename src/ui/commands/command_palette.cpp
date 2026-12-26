@@ -21,6 +21,32 @@
 namespace spectra
 {
 
+namespace
+{
+
+// The modifiers held when `key` went down in this frame.  io.KeyMods is their
+// state after all of the frame's events, so without the Shift of a quick
+// Shift+Enter that is let go before the next frame.
+ImGuiKeyChord mods_at_press(ImGuiKey key)
+{
+    ImGuiKeyChord mods  = ImGui::GetIO().KeyMods;
+    const auto&   trail = ImGui::GetCurrentContext()->InputEventsTrail;
+    // Back from the end of the frame to the press, undoing each change.
+    for (int i = trail.Size - 1; i >= 0; --i)
+    {
+        const ImGuiInputEvent& e = trail[i];
+        if (e.Type != ImGuiInputEventType_Key)
+            continue;
+        if (e.Key.Key == key && e.Key.Down)
+            return mods;
+        if ((e.Key.Key & ImGuiMod_Mask_) != 0)
+            mods = e.Key.Down ? (mods & ~e.Key.Key) : (mods | e.Key.Key);
+    }
+    return ImGui::GetIO().KeyMods;
+}
+
+}   // namespace
+
 // ─── Open / Close ────────────────────────────────────────────────────────────
 
 void CommandPalette::open()
@@ -198,7 +224,7 @@ bool CommandPalette::lists_signals() const
     return signals_listed_ > 0;
 }
 
-bool CommandPalette::activate(size_t i)
+bool CommandPalette::activate(size_t i, int mods)
 {
     if (i >= results_.size())
         return false;
@@ -216,10 +242,9 @@ bool CommandPalette::activate(size_t i)
     const PaletteSignal signal = signals_[results_[i].signal];
     if (!signal.disabled.empty() || !signal_plotter_)
         return false;
-    const ImGuiIO&           io = ImGui::GetIO();
-    const PaletteSignalPlace place =
-        io.KeyShift ? PaletteSignalPlace::NewSubplot : PaletteSignalPlace::ActivePlot;
-    if (!io.KeyCtrl)
+    const PaletteSignalPlace place = (mods & ImGuiMod_Shift) != 0 ? PaletteSignalPlace::NewSubplot
+                                                                  : PaletteSignalPlace::ActivePlot;
+    if ((mods & ImGuiMod_Ctrl) == 0)
     {
         close();
         signal_plotter_(signal, place);
@@ -284,10 +309,9 @@ bool CommandPalette::handle_keyboard()
     }
 
     // Not while it is held: Ctrl+Enter would plot a signal many times.
-    if ((ImGui::IsKeyPressed(ImGuiKey_Enter, false)
-         || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
-        && selected_index_ >= 0)
-        return activate(static_cast<size_t>(selected_index_));
+    for (const ImGuiKey key : {ImGuiKey_Enter, ImGuiKey_KeypadEnter})
+        if (selected_index_ >= 0 && ImGui::IsKeyPressed(key, false))
+            return activate(static_cast<size_t>(selected_index_), mods_at_press(key));
 
     return false;
 }
@@ -944,7 +968,7 @@ bool CommandPalette::draw(float window_width, float window_height)
             if (clicked >= 0)
             {
                 selected_index_ = clicked;
-                executed        = activate(static_cast<size_t>(clicked));
+                executed        = activate(static_cast<size_t>(clicked), ImGui::GetIO().KeyMods);
             }
         }
         else if (open_)

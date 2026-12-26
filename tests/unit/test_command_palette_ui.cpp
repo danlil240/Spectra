@@ -230,6 +230,49 @@ TEST_F(CommandPaletteUi, CtrlEnterKeepsThePaletteOpenForTheNextSignal)
     EXPECT_EQ(plotted_[1].first, 2u);
 }
 
+// Shift let go in the frame that sees Enter go down: the signal went to the
+// plot clicked last, and with Ctrl the palette closed.
+TEST_F(CommandPaletteUi, AModifierReleasedRightAfterEnterStillCounts)
+{
+    add_signals();
+    ImGuiIO&   io    = ImGui::GetIO();
+    const auto quick = [&](ImGuiKey mod)
+    {
+        io.AddKeyEvent(mod, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        io.AddKeyEvent(mod, false);
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        frame();
+        frame();
+        frame();
+    };
+    show(1280, 800);
+    type("motor");
+    quick(ImGuiMod_Ctrl);
+    ASSERT_EQ(plotted_.size(), 1u);
+    EXPECT_EQ(plotted_[0].second, PaletteSignalPlace::ActivePlot);
+    EXPECT_TRUE(palette_.is_open());
+    quick(ImGuiMod_Shift);
+    ASSERT_EQ(plotted_.size(), 2u);
+    EXPECT_EQ(plotted_[1].second, PaletteSignalPlace::NewSubplot);
+    EXPECT_FALSE(palette_.is_open());
+}
+
+// Nor does one pressed after Enter count.
+TEST_F(CommandPaletteUi, AModifierPressedRightAfterEnterDoesNotCount)
+{
+    add_signals();
+    show(1280, 800);
+    type("motor");
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    io.AddKeyEvent(ImGuiMod_Shift, true);
+    frame();
+    ASSERT_EQ(plotted_.size(), 1u);
+    EXPECT_EQ(plotted_[0].second, PaletteSignalPlace::ActivePlot);
+}
+
 TEST_F(CommandPaletteUi, AtSignListsSignalsOnly)
 {
     add_signals();

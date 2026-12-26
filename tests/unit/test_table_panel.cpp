@@ -106,6 +106,7 @@ class TablePanelTest : public ::testing::Test
         if (text)
         {
             *text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            std::erase(*text, '\r');   // Dear ImGui ends lines as the system does
             ImGui::LogFinish();
         }
         ImGui::Render();

@@ -476,7 +476,8 @@ void Axes::ylim(double min, double max)
     // streaming time window while locking or zooming the Y axis manually.
     if (!std::isfinite(min) || !std::isfinite(max))
         return;
-    ylim_ = widened(min, max);
+    ylim_          = widened(min, max);
+    keep_y_fitted_ = fitted_y_reversed_ = false;
     if (event_system_)
     {
         auto xl = x_limits();
@@ -489,7 +490,8 @@ void Axes::ylim(double min, double max)
         {
             if (m == this)
                 continue;
-            m->ylim_ = AxisLimits{min, max};
+            m->ylim_          = AxisLimits{min, max};
+            m->keep_y_fitted_ = m->fitted_y_reversed_ = false;
             if (m->event_system_)
             {
                 auto xl = m->x_limits();
@@ -518,6 +520,25 @@ void Axes::clear_ylim()
         for (Axes* m : share_y_->members)
             m->ylim_.reset();
     }
+}
+
+void Axes::keep_y_fitted(bool enabled)
+{
+    const auto set = [enabled](Axes& m)
+    {
+        if (m.keep_y_fitted_ == enabled)
+            return;
+        m.fitted_y_reversed_ = enabled && m.ylim_ && m.ylim_->min > m.ylim_->max;
+        m.keep_y_fitted_     = enabled;
+        m.held_fitted_y_.reset();
+        if (enabled)
+            m.ylim_.reset();
+    };
+    set(*this);
+    if (share_y_)
+        for (Axes* m : share_y_->members)
+            if (m != this)
+                set(*m);
 }
 
 // --- Shared axes ---
@@ -640,7 +661,7 @@ void Axes::sync_twin_y()
     const AxisLimits now  = y_limits();
     const auto       seen = twin_seen_ylim_;
     twin_seen_ylim_       = now;
-    if (!ylim_ || !seen || (seen->min == now.min && seen->max == now.max))
+    if (!ylim_ || !seen || (seen->min == now.min && seen->max == now.max) || twin_->keep_y_fitted_)
         return;
     const AxisLimits o    = axis_space_limits(yscale_, *seen);
     const AxisLimits n    = axis_space_limits(yscale_, now);
@@ -695,6 +716,11 @@ void Axes::sharey(Axes& other)
         return;
     unshare_y();
     join_share_group(this, &other, share_y_, other.share_y_);
+    keep_y_fitted_     = other.keep_y_fitted_;
+    fitted_y_reversed_ = other.fitted_y_reversed_;
+    held_fitted_y_.reset();
+    if (keep_y_fitted_)
+        ylim_.reset();
     std::optional<AxisLimits> u;
     for (Axes* m : share_y_->members)
     {
@@ -801,8 +827,9 @@ void Axes::autoscale_mode(AutoscaleMode mode)
         }
         if (!ylim_.has_value())
         {
-            auto lim = y_limits();
-            ylim_    = lim;
+            auto lim       = y_limits();
+            ylim_          = lim;
+            keep_y_fitted_ = fitted_y_reversed_ = false;
         }
         // Manual mode should not keep a moving streaming window.  The axes
         // that share x stop with it, at the same limits.
@@ -1963,8 +1990,53 @@ AxisLimits Axes::x_limits_unclamped() const
     return auto_limits(true);
 }
 
+bool Axes::fitted_y_limits(const AxisLimits& x, AxisLimits& y) const
+{
+    const auto [lo, hi] = std::minmax(x.min, x.max);
+    std::lock_guard lock(extent_mutex_);
+    sync_bar_layout();
+    refresh_live_cache();
+    LiveWindowCache& c = live_cache_;
+    if (!c.has_fit || c.fit_x.min != lo || c.fit_x.max != hi || c.fit_mode != autoscale_mode_
+        || c.fit_scale != yscale_)
+    {
+        c.fit_found = detail::fitted_y_in(*this, lo, hi, c.fit);
+        c.fit_x     = {lo, hi};
+        c.fit_mode  = autoscale_mode_;
+        c.fit_scale = yscale_;
+        c.has_fit   = true;
+    }
+    if (c.fit_found)
+        y = c.fit;
+    return c.fit_found;
+}
+
+// The automatic y range while keep_y_fitted() is on.
+AxisLimits Axes::kept_y_fit() const
+{
+    std::optional<AxisLimits> all;
+    const auto                add = [&all](const Axes& m)
+    {
+        AxisLimits y;
+        if (m.fitted_y_limits(m.x_limits(), y))
+            all = all ? AxisLimits{std::min(all->min, y.min), std::max(all->max, y.max)} : y;
+    };
+    add(*this);
+    if (share_y_)
+        for (const Axes* m : share_y_->members)
+            if (m != this)
+                add(*m);
+    AxisLimits y = all ? *all : auto_limits(false);
+    if (fitted_y_reversed_)
+        std::swap(y.min, y.max);
+    return y;
+}
+
 AxisLimits Axes::y_limits_unclamped() const
 {
+    if (keep_y_fitted_)
+        return held_fitted_y_ ? *held_fitted_y_ : kept_y_fit();
+
     if (ylim_.has_value() || autoscale_mode_ == AutoscaleMode::Manual)
         return ylim_.value_or(AxisLimits{0.0, 1.0});
 
@@ -2074,8 +2146,10 @@ void Axes::topic_auto_zoom_tick()
         const AxisLimits& ly    = *last_auto_ylim_;
         const double      eps_x = std::max(std::abs(lx.max - lx.min), 1.0) * 1e-9;
         const double      eps_y = std::max(std::abs(ly.max - ly.min), 1.0) * 1e-9;
-        if (std::abs(cur_x.min - lx.min) > eps_x || std::abs(cur_x.max - lx.max) > eps_x
-            || std::abs(cur_y.min - ly.min) > eps_y || std::abs(cur_y.max - ly.max) > eps_y)
+        const bool        y_moved =
+            !keep_y_fitted_
+            && (std::abs(cur_y.min - ly.min) > eps_y || std::abs(cur_y.max - ly.max) > eps_y);
+        if (std::abs(cur_x.min - lx.min) > eps_x || std::abs(cur_x.max - lx.max) > eps_x || y_moved)
         {
             topic_auto_zoom_ = false;
             last_auto_xlim_.reset();
@@ -2114,8 +2188,9 @@ void Axes::topic_auto_zoom_tick()
         return;
     }
 
-    xlim_           = new_x;
-    ylim_           = new_y;
+    xlim_ = new_x;
+    if (!keep_y_fitted_)
+        ylim_ = new_y;
     last_auto_xlim_ = new_x;
     last_auto_ylim_ = new_y;
 

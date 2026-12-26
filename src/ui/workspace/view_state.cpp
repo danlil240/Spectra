@@ -234,7 +234,8 @@ bool apply_view_state(std::string_view text, const std::vector<Figure*>& figures
                                {
                                    if (finite_range(v.lim[0], v.lim[1]))
                                        a2->xlim(v.lim[0], v.lim[1]);
-                                   if (finite_range(v.lim[2], v.lim[3]))
+                                   // One kept fitted is where x puts it.
+                                   if (finite_range(v.lim[2], v.lim[3]) && !a2->keep_y_fitted())
                                        a2->ylim(v.lim[2], v.lim[3]);
                                }
                            });

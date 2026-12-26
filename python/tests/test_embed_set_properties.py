@@ -121,7 +121,9 @@ NEEDS = {
     "marker_size": {"marker_style": "Circle"},
     "show_in_legend": {"label": "a"},
 }
-NEEDS_HERE = {("Axes3DState", "colorbar_label"): {"colorbar_visible": True},
+NEEDS_HERE = {("AxesState", "keep_y_fitted"): {"x_limits": (1.5, 2.5)},
+              ("AxesState", "fitted_y_reversed"): {"keep_y_fitted": True},
+              ("Axes3DState", "colorbar_label"): {"colorbar_visible": True},
               ("SurfaceState", "edge_color"): {"show_edges": True}}
 # Properties that do not show in these pictures.
 NOT_SHOWN = {

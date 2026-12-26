@@ -123,6 +123,15 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
     for (const std::string& name : style::available())
         registry.set_unavailable("style." + name, needs_figure);
 
+    set({"view.fit_y_visible", "view.keep_y_fitted"},
+        [figure]()
+        {
+            const Figure* fig = figure();
+            if (!fig)
+                return Reason("No figure is open");
+            return first_plot(*fig) ? Reason() : Reason("This works on 2D plots only");
+        });
+
     set({"file.data_bindings"},
         [ui]()
         {

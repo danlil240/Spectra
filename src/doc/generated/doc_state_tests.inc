@@ -1035,6 +1035,20 @@ TEST(DocStateAxes, AxesVisible)
     check_property(s, AxesProp::AxesVisible);
 }
 
+TEST(DocStateAxes, KeepYFitted)
+{
+    spectra::doc::fb::AxesStateT s;
+    s.keep_y_fitted = true;
+    check_property(s, AxesProp::KeepYFitted);
+}
+
+TEST(DocStateAxes, FittedYReversed)
+{
+    spectra::doc::fb::AxesStateT s;
+    s.fitted_y_reversed = true;
+    check_property(s, AxesProp::FittedYReversed);
+}
+
 TEST(DocStateAxes, AllProperties)
 {
     spectra::doc::fb::AxesStateT s;
@@ -1042,7 +1056,6 @@ TEST(DocStateAxes, AllProperties)
     s.xlabel = "xlabel";
     s.ylabel = "ylabel";
     s.x_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
-    s.y_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
     s.autoscale_mode = spectra::doc::fb::AutoscaleMode::Fit;
     s.xscale = spectra::doc::fb::ScaleType::Log10;
     s.yscale = spectra::doc::fb::ScaleType::Log10;
@@ -1082,6 +1095,8 @@ TEST(DocStateAxes, AllProperties)
     s.live_window = 1.5f;
     s.live_window_edge = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     s.axes_visible = false;
+    s.keep_y_fitted = true;
+    s.fitted_y_reversed = true;
     check_state(s);
 }
 
@@ -1092,7 +1107,6 @@ TEST(DocStateAxes, ResetsToDefaults)
     s.xlabel = "xlabel";
     s.ylabel = "ylabel";
     s.x_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
-    s.y_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
     s.autoscale_mode = spectra::doc::fb::AutoscaleMode::Fit;
     s.xscale = spectra::doc::fb::ScaleType::Log10;
     s.yscale = spectra::doc::fb::ScaleType::Log10;
@@ -1132,6 +1146,8 @@ TEST(DocStateAxes, ResetsToDefaults)
     s.live_window = 1.5f;
     s.live_window_edge = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     s.axes_visible = false;
+    s.keep_y_fitted = true;
+    s.fitted_y_reversed = true;
     check_reset(s);
 }
 

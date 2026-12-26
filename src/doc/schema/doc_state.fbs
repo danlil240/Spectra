@@ -29,6 +29,8 @@
 //   accepts only some strings (a style name).
 //   sample: "none" leaves a field out of them and of the clients' properties:
 //   hand code fills it when needed.
+// - drops: "..." names a field that the object lets go of when this one is set;
+//   the generated tests that set every field leave that one out.
 // - A /// comment on a node field is what a user of the property has to know
 //   (units, what 0 or absent means).  It is printed in docs/python_properties.md;
 //   notes on the mapping stay // comments.
@@ -54,6 +56,7 @@ attribute "node";       // table: a document node, mapped to the named C++ class
 attribute "cpp_type";   // enum: the C++ enum it mirrors
 attribute "range";      // number: "lo hi", the values the C++ setter keeps
 attribute "sample";     // string: a value the C++ setter accepts, for the tests
+attribute "drops";      // node field: the one it takes the place of
 attribute "get";        // node field: the C++ getter (default: the field name)
 attribute "set";        // node field: the C++ setter (default: the field name)
 attribute "member";     // node field: a C++ data member instead of get / set
@@ -438,6 +441,11 @@ table AxesState (node: "spectra::Axes")
     live_window_edge: Coordinate (save, undo, affects: "view", map: "manual");
     /// The grid, border or box, ticks, labels and arrows; not the title or the data.
     axes_visible: bool = true (save, undo, affects: "layout", set: "show_axes");
+    // Before fitted_y_reversed, which it resets.
+    /// The automatic y range fits the samples inside the x range, not all; drops y_limits.
+    keep_y_fitted: bool = false (save, undo, affects: "view", drops: "y_limits");
+    /// The range of keep_y_fitted runs from high to low.
+    fitted_y_reversed: bool = false (save, undo, affects: "view");
 }
 
 // 3D axes (spectra::Axes3D).  The camera position follows from its orbit

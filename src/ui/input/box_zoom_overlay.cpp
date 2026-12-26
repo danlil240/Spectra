@@ -37,7 +37,7 @@ void BoxZoomOverlay::update(float dt)
         if (const Axes* ax = input_handler_->active_axes())
         {
             const auto&       vp   = ax->viewport();
-            const BoxZoomKind kind = classify_box_zoom(bz.x1 - bz.x0, bz.y1 - bz.y0);
+            const BoxZoomKind kind = input_handler_->box_zoom_kind();
             if (kind == BoxZoomKind::X)
             {
                 rect_y0_ = vp.y;
@@ -210,8 +210,7 @@ void BoxZoomOverlay::draw_dimension_label_impl(float        x0,
     BoxZoomKind kind = BoxZoomKind::XY;
     if (input_handler_ && input_handler_->active_axes())
     {
-        const auto& bz = input_handler_->box_zoom_rect();
-        kind           = classify_box_zoom(bz.x1 - bz.x0, bz.y1 - bz.y0);
+        kind = input_handler_->box_zoom_kind();
         // Convert corners to data space for the label
         double d_x0 = NAN;
         double d_y0 = NAN;

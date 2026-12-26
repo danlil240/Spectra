@@ -44,6 +44,8 @@ Axes and figures: `title`, `suptitle`, `xlabel`, `ylabel`, `xlim`, `ylim`, `xtic
 `subplots(rows, cols, sharex=)`, `subplot3d`, `figure`, `tab`, `gcf`, `gca`, `clear`, `close`,
 `close_all`. `xlim` and `ylim` take two numbers or one pair. Labels accept mathtext such as `$\alpha_1$`. Datetime x values give a date axis in UTC;
 a `datetime` or `date` without a time zone is shown as given. Limits read back are Unix seconds.
+`ax.keep_y_fitted = True` fits the y range to the samples in view, also after every zoom and pan in the window
+(newer than 0.9.0).
 
 ```python
 import numpy as np

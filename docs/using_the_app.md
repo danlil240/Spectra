@@ -34,6 +34,9 @@ arrows go from control to control. **Esc** gives it back to the plot. On macOS o
 | Drag, wheel or double-click on an axis | Pan, zoom or fit that axis only | |
 
 - **A** fits the active plot and **R** all plots. **Home** goes back to the original view.
+- **Shift+A** fits only the y axes, to what is in view: zoom in on a moment, press it, and every plot with a linked
+  x axis uses its whole height. Turn on **View > Keep Y Fitted** and it happens after each zoom and pan. Setting the
+  y range of an axis by hand takes that axis out of it. The setting is saved with the figure.
 - The arrow keys pan, **+** and **-** zoom.
 - A figure with more subplots than fit the window scrolls: turn the wheel beside the plots, or press **PageUp**
   and **PageDown**.

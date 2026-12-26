@@ -160,6 +160,8 @@ void capture_generated(const spectra::Axes& obj, spectra::doc::fb::AxesStateT& s
     s.grid_width = obj.axis_style().grid_width;
     s.tick_size = obj.axis_style().tick_size;
     s.axes_visible = obj.axes_visible();
+    s.keep_y_fitted = obj.keep_y_fitted();
+    s.fitted_y_reversed = obj.fitted_y_reversed();
 }
 
 void apply_generated(const spectra::doc::fb::AxesStateT& s, spectra::Axes& obj)
@@ -190,6 +192,8 @@ void apply_generated(const spectra::doc::fb::AxesStateT& s, spectra::Axes& obj)
     obj.axis_style().grid_width = s.grid_width;
     obj.axis_style().tick_size = s.tick_size;
     obj.show_axes(s.axes_visible);
+    obj.keep_y_fitted(s.keep_y_fitted);
+    obj.fitted_y_reversed(s.fitted_y_reversed);
 }
 
 // ─── BandState (spectra::BandSeries) ────────────────────────────────

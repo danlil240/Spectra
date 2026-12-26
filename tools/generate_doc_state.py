@@ -624,7 +624,9 @@ def gen_tests(nodes: list[Node], schema: dict) -> str:
                 body = "".join(f"    {s}\n" for s in stmts)
                 o.append(f"TEST({suite}, {pascal(f['name'])}{suffix})\n{{\n    {n.state} s;\n{body}"
                          f"    check_property(s, {n.prop}::{pascal(f['name'])});\n}}\n")
-        body = "".join(f"    {s}\n" for f in n.fields for s in sample_statements("s", f, schema))
+        dropped = {attrs(f).get("drops") for f in n.fields}
+        body = "".join(f"    {s}\n" for f in n.fields if f["name"] not in dropped
+                       for s in sample_statements("s", f, schema))
         o.append(f"TEST({suite}, AllProperties)\n{{\n    {n.state} s;\n{body}    check_state(s);\n}}\n")
         o.append(f"TEST({suite}, ResetsToDefaults)\n{{\n    {n.state} s;\n{body}    check_reset(s);\n}}\n")
     return "\n".join(o)

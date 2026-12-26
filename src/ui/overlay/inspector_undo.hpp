@@ -212,6 +212,7 @@ struct AxesPropsState
     // other fields is not in its step.  No part of describe_axes_change().
     std::optional<AxisLimits> xlim;
     std::optional<AxisLimits> ylim;
+    bool                      keep_y = false;
 };
 
 inline AxesPropsState capture_axes_props(const Axes& ax)
@@ -231,6 +232,7 @@ inline AxesPropsState capture_axes_props(const Axes& ax)
     st.bar_mode    = ax.bar_mode();
     st.xlim        = ax.explicit_xlim();
     st.ylim        = ax.explicit_ylim();
+    st.keep_y      = ax.keep_y_fitted();
     return st;
 }
 
@@ -269,6 +271,7 @@ inline void apply_axes_props(Axes& ax, const AxesPropsState& st)
             ax.ylim(st.ylim->min, st.ylim->max);
         else if (ax.explicit_ylim())
             ax.clear_ylim();
+        ax.keep_y_fitted(st.keep_y);
     }
     if (ax.bar_mode() != st.bar_mode)
         ax.bar_mode(st.bar_mode);

@@ -42,6 +42,7 @@ struct WorkspaceData
         int  y_scale    = 0;
         bool x_datetime = false;
         bool y_datetime = false;
+        bool keep_y     = false;   // Axes::keep_y_fitted()
         // Optional plot-style keys (absent: the defaults below).
         bool minor_grid  = true;
         bool minor_ticks = false;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <spectra/animator.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/camera.hpp>
@@ -66,6 +67,9 @@ class AnimationController
     // If a limit animation is active for this axes, return its target.
     // Returns false if no active limit animation exists for the axes.
     bool get_pending_target(const Axes* axes, AxisLimits& out_x, AxisLimits& out_y) const;
+
+    // Where a running limit animation or pan inertia takes x of the axes.
+    std::optional<AxisLimits> x_target(const Axes& axes) const;
 
    private:
     struct LimitAnim

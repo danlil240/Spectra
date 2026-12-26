@@ -215,6 +215,8 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
     m.command("view.reset");
     if (!state.is_3d)
     {
+        m.command("view.fit_y_visible");
+        m.command("view.keep_y_fitted");
         m.command("view.back");
         m.command("view.forward");
     }

@@ -308,6 +308,16 @@ class InputHandler
     void ease_3d_views_from(const ViewState& before);
     // Zoom to these limits as one history entry, animated; linked axes follow.
     void zoom_view(Axes* ax, AxisLimits x, AxisLimits y, const char* label);
+
+    // Fit y of the plot of @p ax, and of the plots that move along with it, to
+    // the samples that are visible, left and right axes each to their own:
+    // once, as one view-history entry, or (set_keep_y_fitted()) after every
+    // change of x (Axes::keep_y_fitted()).
+    void fit_y_visible(Axes* ax);
+    void set_keep_y_fitted(Axes* ax, bool on);
+
+    // What releasing the box-zoom drag does now.
+    BoxZoomKind box_zoom_kind() const;
     // Show from @p lo to @p hi on the x axis of @p plots and those linked to them, as one
     // history entry.
     void zoom_x(const std::vector<Axes*>& plots, double lo, double hi, const char* label);
@@ -510,6 +520,40 @@ class InputHandler
     void end_gutter_drag(bool commit);
     // Double-click on an axis gutter: fit that axis only (S3-36).
     void fit_gutter_axis(AxisGutter gutter, Axes* axes);
+
+    // ─── Y fitted to the visible samples (input_fit_y.cpp) ──────────────
+    // The y range of an axes on its way to the fit, or resting there.
+    struct YFit
+    {
+        LivePtr<Axes> axes;
+        bool          kept = false;   // keep_y_fitted(): the range is held, not set
+        AxisLimits    shown{};
+        AxisLimits    from{};
+        AxisLimits    to{};
+        float         elapsed = 0.0f;
+        bool          moving  = false;
+    };
+    std::vector<YFit> y_fits_;
+    // The user moved the view: kept axes move to their new fit.  Without it
+    // (new samples, a program that sets x) they are there at once.
+    bool ease_y_fits_ = false;
+    // Every y axis of the plots whose limits move with those of @p ax, its own too.
+    std::vector<Axes*> moves_along(Axes* ax) const;
+    // Where an animation is taking x of @p ax.
+    std::optional<AxisLimits> x_target(const Axes& ax) const;
+    // The y range for the samples inside x of @p ax (where it is going to be).
+    std::optional<AxisLimits> visible_y_fit(const Axes& ax) const;
+    YFit&                     hold_y(Axes& ax, const AxisLimits& y);
+    // keep_y_fitted() was on at the last update().
+    bool y_was_kept(const Axes& ax) const;
+    bool y_fits_moving() const;
+    bool gutter_drag_moved() const
+    {
+        return gutter_drag_ != AxisGutter::None && gutter_drag_moved_;
+    }
+    // An animation or a glide moves limits.
+    bool limits_moving() const;
+    void update_y_fits(float dt);
 
     // ─── Select/ROI helpers (input_select.cpp) ──────────────────────────
     void handle_mouse_button_select(int action, double x, double y);

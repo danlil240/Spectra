@@ -207,6 +207,8 @@ impl Sampled for AxesProp {
             (37, Self::LiveWindow(1.5)),
             (38, Self::LiveWindowEdge(Some(0.25))),
             (39, Self::AxesVisible(false)),
+            (40, Self::KeepYFitted(true)),
+            (41, Self::FittedYReversed(true)),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -251,6 +253,8 @@ impl Sampled for AxesProp {
             Self::LiveWindow(v) => v.same(s.live_window()),
             Self::LiveWindowEdge(v) => v.same(s.live_window_edge()),
             Self::AxesVisible(v) => v.same(s.axes_visible()),
+            Self::KeepYFitted(v) => v.same(s.keep_y_fitted()),
+            Self::FittedYReversed(v) => v.same(s.fitted_y_reversed()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {

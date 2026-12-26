@@ -47,6 +47,7 @@ AxesView axes_view_of(Axes& ax)
     v.auto_x    = !ax.explicit_xlim().has_value();
     v.auto_y    = !ax.explicit_ylim().has_value();
     v.following = ax.is_presented_buffer_following();
+    v.keep_y    = ax.keep_y_fitted();
     return v;
 }
 
@@ -62,9 +63,9 @@ AxesView fit_view(Axes& ax, const HomeView* home)
     // Automatic limits never do: these are fixed ones.
     if (const AxisLimits l = ax.x_limits(); flip_x && !ax.is_presented_buffer_following())
         ax.xlim(l.max, l.min);
-    if (const AxisLimits l = ax.y_limits(); flip_y)
+    if (const AxisLimits l = ax.y_limits(); flip_y && !backwards(l))
         ax.ylim(l.max, l.min);
-    if (flip_r)
+    if (flip_r && !backwards(right->y_limits()))
     {
         const AxisLimits l = right->y_limits();
         right->ylim(l.max, l.min);
@@ -73,7 +74,7 @@ AxesView fit_view(Axes& ax, const HomeView* home)
     {
         if (!home->auto_x)
             ax.xlim(home->x.min, home->x.max);
-        if (!home->auto_y)
+        if (!home->auto_y && !ax.keep_y_fitted())
             ax.ylim(home->y.min, home->y.max);
         if (home->following)
             ax.resume_follow();
@@ -118,6 +119,11 @@ void restore_2d_views(const ViewState& state)
             ax->xlim(v.x.min, v.x.max);
             if (v.auto_x)
                 ax->clear_xlim();
+        }
+        if (v.keep_y)
+        {
+            ax->keep_y_fitted(true);
+            continue;
         }
         ax->ylim(v.y.min, v.y.max);
         if (v.auto_y)
@@ -180,7 +186,7 @@ bool same_view(const ViewState& a, const ViewState& b)
             continue;
         }
         const AxesView* o = find_axes_view(b, v.axes);
-        if (!o || !same_limits(v.x, o->x) || !same_limits(v.y, o->y))
+        if (!o || !same_limits(v.x, o->x) || !same_limits(v.y, o->y) || v.keep_y != o->keep_y)
             return false;
     }
     return true;
@@ -209,7 +215,7 @@ size_t apply_view_state(Figure& fig, const ViewState& state)
             continue;
         }
         Axes* ax = v.axes;
-        if (!ax || !figure_has_2d_axes(fig, ax))
+        if (!ax || !(v.elsewhere || figure_has_2d_axes(fig, ax)))
             continue;
         flat.push_back(v);
         ++applied;

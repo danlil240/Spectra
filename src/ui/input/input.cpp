@@ -426,9 +426,7 @@ AxesBase* InputHandler::keyboard_axes_base() const
 
 // ─── Constructor / Destructor ────────────────────────────────────────────────
 
-InputHandler::InputHandler()  = default;
-InputHandler::~InputHandler() = default;
-
+InputHandler::InputHandler() = default;
 // Route limit mutations through AxesViewModel when available.
 void InputHandler::set_axes_xlim(Axes* ax, double min, double max)
 {
@@ -1272,6 +1270,11 @@ void InputHandler::on_key(int key, int action, int mods)
 
     if (key == KEY_A && !(mods & MOD_CONTROL))
     {
+        if (mods & MOD_SHIFT)
+        {
+            fit_y_visible(active_axes_);
+            return;
+        }
         // Animated auto-fit active axes only
         fit_axes_with_links(active_axes_, "Auto-fit");
         return;
@@ -1320,8 +1323,7 @@ void InputHandler::apply_box_zoom()
 
     // A click is ignored; a thin, nearly horizontal / vertical band zooms
     // only the axis along it (instead of being dropped).
-    const BoxZoomKind kind =
-        classify_box_zoom(box_zoom_.x1 - box_zoom_.x0, box_zoom_.y1 - box_zoom_.y0);
+    const BoxZoomKind kind = box_zoom_kind();
 
     if (kind != BoxZoomKind::None)
     {
@@ -1443,7 +1445,7 @@ void InputHandler::update(float dt)
         handle_mouse_move_measure(measure_screen_x_, measure_screen_y_);
     if (cursor_dragging() && data_interaction_->snap_pending())
         handle_mouse_move_cursors(cursor_screen_x_, cursor_screen_y_);
-    animating_ = has_active_animations();
+    animating_ = limits_moving();
     for (const Lead& lead : leads)
     {
         const AxisLimits x     = lead.axes->x_limits();
@@ -1460,6 +1462,7 @@ void InputHandler::update(float dt)
         if (Axes* ax = f.axes; ax && ax->twin())
             ax->mark_twin_y_synced();
     settle_fits();
+    update_y_fits(dt);
     // An animated view change (inertia, box zoom, auto-fit) has settled:
     // its history entry gets the final limits.
     if (pending_view_entry_ && !has_active_animations())
@@ -1469,6 +1472,11 @@ void InputHandler::update(float dt)
 // ─── Animation query ────────────────────────────────────────────────────────
 
 bool InputHandler::has_active_animations() const
+{
+    return limits_moving() || y_fits_moving();
+}
+
+bool InputHandler::limits_moving() const
 {
     if (glide_.running())
         return true;

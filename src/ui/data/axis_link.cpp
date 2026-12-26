@@ -232,7 +232,9 @@ void AxisLinkManager::propagate_from(Axes* source, AxisLimits /*old_xlim*/, Axis
             {
                 peer->xlim(new_xlim.min, new_xlim.max);
             }
-            if (has_flag(group.axis, LinkAxis::Y))
+            // Both kept fitted: they show the range that fits them both.
+            if (has_flag(group.axis, LinkAxis::Y)
+                && !(source->keep_y_fitted() && peer->keep_y_fitted()))
             {
                 peer->ylim(new_ylim.min, new_ylim.max);
             }
@@ -345,7 +347,9 @@ void AxisLinkManager::propagate_limits(Axes* source, AxisLimits new_xlim, AxisLi
             {
                 peer->xlim(new_xlim.min, new_xlim.max);
             }
-            if (has_flag(group.axis, LinkAxis::Y))
+            // Both kept fitted: they show the range that fits them both.
+            if (has_flag(group.axis, LinkAxis::Y)
+                && !(source->keep_y_fitted() && peer->keep_y_fitted()))
             {
                 peer->ylim(new_ylim.min, new_ylim.max);
             }

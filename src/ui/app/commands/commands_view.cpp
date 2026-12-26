@@ -128,6 +128,25 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         }
                     }});
 
+    cmds.push_back({"view.fit_y_visible", "Fit Y to Visible", "Shift+A", "View", 0, [&]() {
+                        input_handler.fit_y_visible(input_handler.keyboard_axes());
+                    }});
+    cmds.push_back({"view.keep_y_fitted",
+                    "Keep Y Fitted",
+                    "",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        Axes* ax = input_handler.keyboard_axes();
+                        input_handler.set_keep_y_fitted(ax, ax && !ax->keep_y_fitted());
+                    },
+                    [&]()
+                    {
+                        const Axes* ax = input_handler.keyboard_axes();
+                        return ax && ax->keep_y_fitted();
+                    }});
+
     // The 2D axes a menu or palette command acts on: the hovered / right-
     // clicked one, else the last one clicked, else the figure's first.
     auto command_axes = [&]() -> Axes*
@@ -708,9 +727,13 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
         [&input_handler,
          &axis_link_mgr](Axes& ax, AxisLimits new_x, AxisLimits new_y, const char* label)
     {
-        auto before = input_handler.capture_view(&ax);
+        auto             before = input_handler.capture_view(&ax);
+        const AxisLimits old_x  = ax.x_limits();
+        const bool       y_only = new_x.min == old_x.min && new_x.max == old_x.max;
         ax.xlim(new_x.min, new_x.max);
-        ax.ylim(new_y.min, new_y.max);
+        // A y range that is kept fitted follows x; moving it alone ends that.
+        if (y_only || !ax.keep_y_fitted())
+            ax.ylim(new_y.min, new_y.max);
         axis_link_mgr.propagate_limits(&ax, ax.x_limits(), ax.y_limits());
         input_handler.record_view_change(nullptr,
                                          label,

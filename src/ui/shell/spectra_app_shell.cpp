@@ -1427,6 +1427,8 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     auto& view = bar.menu("View");
     view.add(command("Fit Active Axes", "view.autofit"));
     view.add(command("Fit All Axes", "view.reset"));
+    view.add(command("Fit Y to Visible", "view.fit_y_visible"));
+    view.add(command("Keep Y Fitted", "view.keep_y_fitted"));
     view.add(command("Original View", "view.home"));
     view.add(command("Zoom In", "view.zoom_in"));
     view.add(command("Zoom Out", "view.zoom_out"));

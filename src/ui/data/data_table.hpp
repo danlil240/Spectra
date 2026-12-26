@@ -7,6 +7,9 @@
 // values is read sample by sample, another one at the x of the row, the way the
 // crosshair reads it: between two samples or at the nearest one (CellKind).
 //
+// A strip of states and a text column of a file are columns of words.  A state holds
+// until the next sample, so that is what is read between two.
+//
 // Nothing is copied to show it: cells are read from the series when they are asked for.
 // Sorting and filtering a long table run on a worker thread, which gets copies of the
 // columns (they share their memory with the series).  The rows shown stay until the
@@ -47,6 +50,7 @@ enum class CellKind : std::uint8_t
     Sample,         // a sample, exactly
     Interpolated,   // on the line between two samples
     Nearest,        // the sample nearest to the x of the row
+    Held,           // the state since the sample before
 };
 
 struct TableCell
@@ -63,7 +67,7 @@ struct TableColumn
     std::string          title;
     std::string          name;    // in a filter
     std::string          where;   // the title of its plot
-    std::optional<Color> color;
+    std::optional<Color> color;   // none of words: each state has its own
     bool                 dates      = false;
     const TimeZone*      zone       = nullptr;   // of the dates; null: as they are in the data
     bool                 right_axis = false;
@@ -78,6 +82,9 @@ struct TableColumn
     double           y_offset = 0.0;
     std::uint64_t    edition  = 0;   // StreamPosition
     std::uint64_t    first    = 0;
+    // Of a column of words, whose y is an index into them (NaN for none).  They belong
+    // to the series or the file.
+    const std::vector<std::string>* words = nullptr;
     // How a curve is read at the x of a row.
     const Series*    series    = nullptr;
     bool             ascending = true;    // x is sorted
@@ -97,14 +104,14 @@ struct CellRange
     bool operator==(const CellRange&) const = default;
 };
 
-// Of the finite values in some cells.
+// Of the finite values in some cells; words are none.
 struct CellSummary
 {
     std::size_t count = 0;
     double      sum   = 0.0;
     double      min   = std::numeric_limits<double>::infinity();
     double      max   = -std::numeric_limits<double>::infinity();
-    // The columns that count: x does only when it is alone.
+    // The columns that count: x does only without another one.
     std::vector<std::size_t> columns;
     double                   done = 0.0;   // 0..1
 
@@ -150,7 +157,7 @@ class DataTable
     /// Changes with the figure or the file.
     std::uint64_t source() const { return source_; }
     /// What is not listed: curves of plots with another x axis, text columns of a
-    /// file, and what is more than MAX_COLUMNS.
+    /// file with too many different words, and what is more than MAX_COLUMNS.
     static constexpr std::size_t MAX_COLUMNS = 500;
     std::size_t                  other_x() const { return other_x_; }
     std::size_t                  texts() const { return texts_; }
@@ -194,13 +201,14 @@ class DataTable
 
         bool operator==(const Sort&) const = default;
     };
-    /// Rows without a value there come last.
+    /// Rows without a value there come last.  Words are in the order of the alphabet.
     void                       sort_by(std::optional<Sort> sort) { sort_ = sort; }
     const std::optional<Sort>& sorted_by() const { return sort_; }
 
     /// A condition such as "current_a > 8" over TableColumn::name (its end is enough
     /// when only one has it), t or x, and i, the number of the sample from 0.  Rows
-    /// where it is not 0 stay.  "" shows all.
+    /// where it is not 0 stay.  Words are compared with == and !=: state == "FAULT".
+    /// "" shows all.
     void               set_filter(std::string text) { filter_ = std::move(text); }
     const std::string& filter() const { return filter_; }
     /// Why the filter does not work; all rows are shown then.
@@ -276,6 +284,8 @@ class DataTable
 
     const Format& format_of(std::size_t column) const;
     TableCell     read(std::size_t sample, std::size_t column) const;
+    // Tells @p engine which numbers the words in the filter are.  What does not fit.
+    std::string bind_words(ExpressionEngine& engine) const;
 
     std::function<void()> wake_;
     std::size_t           effort_ = EFFORT;

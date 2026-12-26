@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <format>
@@ -11,8 +13,10 @@
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include "core/datetime_ticks.hpp"
@@ -104,6 +108,50 @@ TableCell sample_cell(double stored, double offset)
     if (std::isnan(stored))
         return {};
     return {CellKind::Sample, offset + stored, stored};
+}
+
+// The cell of a column of @p words words; @p index: as stored.
+TableCell word_cell(double index, std::size_t words, CellKind kind = CellKind::Sample)
+{
+    if (!(index >= 0.0 && index < static_cast<double>(words)))
+        return {};
+    return {kind, index, index};
+}
+
+// The place of each word in the order of the alphabet.  Whole numbers come first, by
+// their value; upper and lower case matter only between words that are otherwise equal.
+std::vector<double> places_of(const std::vector<std::string>& words)
+{
+    using Key = std::tuple<bool, long long, std::string, std::string>;
+    std::vector<Key> keys;
+    keys.reserve(words.size());
+    for (const std::string& word : words)
+    {
+        long long   number  = 0;
+        const char* end     = word.data() + word.size();
+        const auto [at, ec] = std::from_chars(word.data(), end, number);
+        const bool  text    = ec != std::errc{} || at != end;
+        std::string lower   = word;
+        std::ranges::transform(lower,
+                               lower.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        keys.emplace_back(text, text ? 0 : number, std::move(lower), word);
+    }
+    std::vector<Key> sorted = keys;
+    std::ranges::sort(sorted);
+    std::vector<double> places;
+    places.reserve(keys.size());
+    for (const Key& key : keys)
+        places.push_back(
+            static_cast<double>(std::ranges::lower_bound(sorted, key) - sorted.begin()));
+    return places;
+}
+
+// A text that fits in one cell of the table, and of a copied one.
+std::string in_one_cell(std::string text)
+{
+    std::ranges::replace_if(text, [](char c) { return c == '\t' || c == '\n' || c == '\r'; }, ' ');
+    return text;
 }
 
 bool is_midnight(double t, const TimeZone* zone)
@@ -212,13 +260,16 @@ struct Reader
     bool                        cloud     = false;
     probe::ProbeMode            mode      = probe::ProbeMode::Interpolate;
     probe::ProbeScale           scale;
+    bool                        holds = false;   // words, and how many there are
+    std::size_t                 words = 0;
     std::shared_ptr<const void> keep;
     std::size_t                 at = 0;   // the sample of the last row
 
     explicit Reader(const TableColumn& c)
         : x(c.x), y(c.y), x_offset(c.x_offset), y_offset(c.y_offset), numbers(c.numbers),
           same_x(c.same_x), ascending(c.ascending), cloud(c.cloud), mode(c.mode),
-          scale{c.xscale, c.yscale, c.x_offset, c.y_offset}
+          scale{c.xscale, c.yscale, c.x_offset, c.y_offset}, holds(c.words != nullptr),
+          words(c.words ? c.words->size() : 0)
     {
     }
 
@@ -229,10 +280,14 @@ struct Reader
     {
         if (numbers)
             return sample_cell(static_cast<double>(sample), 0.0);
+        if (same_x && sample >= y.size())
+            return {};
         if (same_x)
-            return sample < y.size() ? sample_cell(y[sample], y_offset) : TableCell{};
+            return holds ? word_cell(y[sample], words) : sample_cell(y[sample], y_offset);
         if (cloud || !std::isfinite(at_x))
             return {};
+        if (holds)
+            return held(at_x);
         const double lx = at_x - x_offset;
         // The next row is mostly near the last one.
         const std::size_t  lo = at - std::min<std::size_t>(at, 2);
@@ -256,9 +311,30 @@ struct Reader
         return cell_of(s, at_x, x, y, x_offset, y_offset);
     }
 
+    // The state at @p at_x, as StateSeries::run_at() finds it: that of the last sample
+    // up to there, and none after the last of all.
+    TableCell held(double at_x)
+    {
+        const std::size_t n = std::min(x.size(), y.size());
+        // The offsets of two series can round the same x differently.
+        const auto time = [this](std::size_t i) { return x_offset + x[i]; };
+        // The next row is mostly near the last one.
+        std::size_t next = std::min(at, n);
+        if (next == 0 || time(next - 1) > at_x || (next + 1 < n && time(next + 1) <= at_x))
+            next = x.first(n).upper_bound(at_x - x_offset);
+        while (next < n && time(next) <= at_x)
+            ++next;
+        at = next;
+        if (next == 0 || (next == n && time(n - 1) < at_x))
+            return {};
+        return word_cell(y[next - 1],
+                         words,
+                         time(next - 1) == at_x ? CellKind::Sample : CellKind::Held);
+    }
+
     // Samples that are not in the order of x, put into it, so that read() finds what
     // probe::sample_unsorted_at_x() does: the line where x goes one way, else the
-    // nearest sample.
+    // nearest sample.  Of states every sample stays, also those without one.
     void make_ascending()
     {
         const std::size_t n    = std::min(x.size(), y.size());
@@ -276,11 +352,11 @@ struct Reader
         }
         auto samples   = std::make_shared<std::pair<std::vector<double>, std::vector<double>>>();
         auto& [xs, ys] = *samples;
-        if (up && down)
+        if (holds || (up && down))
         {
             std::vector<std::pair<double, double>> points;
             for (std::size_t i = 0; i < n; ++i)
-                if (std::isfinite(x[i]) && std::isfinite(y[i]))
+                if (std::isfinite(x[i]) && (holds || std::isfinite(y[i])))
                     points.emplace_back(x[i], y[i]);
             std::ranges::stable_sort(points, {}, &std::pair<double, double>::first);
             for (const auto& [px, py] : points)
@@ -332,9 +408,12 @@ void keep_samples(Reader& r, const Series& series, bool is_x)
         columns(*scatter);
     else if (const auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&series))
         columns(*chunked);
+    else if (const auto* states = dynamic_cast<const StateSeries*>(&series))
+        columns(*states);
 }
 
-// The column of a line, a scatter or a chunked line; nothing of another type.
+// The column of a line, a scatter, a chunked line or a strip of states; nothing of
+// another type.
 std::optional<TableColumn> column_of_series(const Series& series, probe::ProbeMode mode)
 {
     TableColumn c;
@@ -367,6 +446,14 @@ std::optional<TableColumn> column_of_series(const Series& series, probe::ProbeMo
         c.ascending = chunked->x_is_sorted();
         count       = chunked->point_count();
     }
+    else if (const auto* states = dynamic_cast<const StateSeries*>(&series))
+    {
+        c.x         = states->columns().x();
+        c.y         = states->columns().y();
+        c.ascending = states->columns().x_sorted();
+        c.words     = &states->state_names();
+        count       = states->point_count();
+    }
     else
     {
         return std::nullopt;
@@ -376,8 +463,8 @@ std::optional<TableColumn> column_of_series(const Series& series, probe::ProbeMo
     c.x              = c.x.first(std::min(count, c.x.size()));
     c.y              = c.y.first(std::min(count, c.y.size()));
     c.x_offset       = series.x_offset();
-    c.y_offset       = series.y_offset();
-    c.color          = series.color();
+    c.y_offset       = c.words ? 0.0 : series.y_offset();
+    c.color          = c.words ? std::nullopt : std::optional(series.color());
     const auto place = detail::StoredSamples::position(series);
     c.edition        = place.edition;
     c.first          = place.first;
@@ -400,6 +487,7 @@ struct DataTable::Rows
     std::vector<Reader>      columns;     // x, those of the filter, then the one to sort by
     std::vector<std::size_t> from;        // their positions in DataTable::columns_
     std::vector<std::size_t> variables;   // of the filter: positions in columns, ROW_NUMBER
+    std::vector<double>      places;      // of the words to sort by
     bool                     filtered   = false;
     ExpressionEngine*        filter     = nullptr;   // when filtered
     bool                     sorted     = false;
@@ -465,11 +553,15 @@ struct DataTable::Rows
                 out.push_back(row);
                 continue;
             }
-            const double key = columns.back().read(i, x).value;
+            double key = columns.back().read(i, x).value;
             if (std::isnan(key))
+            {
                 blank.push_back(row);
-            else
-                entries.push_back({descending ? -key : key, row});
+                continue;
+            }
+            if (columns.back().holds)
+                key = places[static_cast<std::size_t>(key)];
+            entries.push_back({descending ? -key : key, row});
         }
         if (sorted)
         {
@@ -599,9 +691,14 @@ void DataTable::show_figure(const Figure*          figure,
         return;
     }
 
-    // The rows: the curve asked for, or the first one with samples.
+    // The rows: the curve asked for, or the first one with samples.  States often have
+    // only those where they change.
     auto rows =
         std::ranges::find(curves, wanted_rows_, [](const Curve& c) { return c.column.key; });
+    if (rows == curves.end())
+        rows = std::ranges::find_if(curves,
+                                    [](const Curve& c)
+                                    { return !c.column.x.empty() && !c.column.words; });
     if (rows == curves.end())
         rows = std::ranges::find_if(curves, [](const Curve& c) { return !c.column.x.empty(); });
     if (rows == curves.end())
@@ -680,6 +777,7 @@ void DataTable::show_file(const std::shared_ptr<const CsvData>& file,
             column.zone    = file->has_zone(c) ? TimeZone::find("UTC") : nullptr;
             column.edition = edition_;
             column.y       = SampleChunk({}, file->columns[c]);
+            column.words   = file->has_states(c) ? &file->column_words[c] : nullptr;
             columns_.push_back(std::move(column));
         };
         if (x_column >= 0)
@@ -712,7 +810,7 @@ void DataTable::show_file(const std::shared_ptr<const CsvData>& file,
         {
             if (static_cast<int>(c) == x_column)
                 continue;
-            if (!file->plottable(c))
+            if (!file->plottable(c) && !file->has_states(c))
                 ++texts_;
             else if (columns_.size() >= MAX_COLUMNS)
                 ++too_many_;
@@ -935,13 +1033,22 @@ TableCell DataTable::read(std::size_t sample, std::size_t column) const
     const TableColumn& c = columns_[column];
     if (c.numbers)
         return sample_cell(static_cast<double>(sample), 0.0);
+    if (c.same_x && sample >= c.y.size())
+        return {};
     if (c.same_x)
-        return sample < c.y.size() ? sample_cell(c.y[sample], c.y_offset) : TableCell{};
+        return c.words ? word_cell(c.y[sample], c.words->size())
+                       : sample_cell(c.y[sample], c.y_offset);
     const double at_x = read(sample, 0).value;
     if (c.cloud || !std::isfinite(at_x))
         return {};
     if (c.ascending)
         return Reader(c).read(sample, at_x);
+    if (c.words)
+    {
+        // Which samples it had there is not looked for.
+        const StateRun* run = static_cast<const StateSeries*>(c.series)->run_at(at_x);
+        return run ? word_cell(run->state, c.words->size(), CellKind::Held) : TableCell{};
+    }
     const double            lx = at_x - c.x_offset;
     const probe::ProbeScale scale{c.xscale, c.yscale, c.x_offset, c.y_offset};
     const auto              s = std::min(c.x.size(), c.y.size()) >= probe::XIndex::MIN_SAMPLES
@@ -1047,6 +1154,8 @@ std::string DataTable::text(const TableCell& cell, std::size_t column) const
     const TableColumn& c = columns_[column];
     if (c.numbers)
         return std::format("{:.0f}", cell.value);
+    if (c.words)
+        return in_one_cell((*c.words)[static_cast<std::size_t>(cell.value)]);
     const Format& f = format_of(column);
     if (c.dates)
     {
@@ -1079,7 +1188,7 @@ bool DataTable::compile_filter()
     {
         engine_           = std::make_unique<ExpressionEngine>();
         compiled_         = text;
-        const auto result = engine_->compile(text, {.plain_names = true});
+        const auto result = engine_->compile(text, {.plain_names = true, .state_names = true});
         compile_error_    = result.ok ? "" : result.error;
     }
     if (!engine_->is_compiled() || !compile_error_.empty())
@@ -1144,7 +1253,20 @@ bool DataTable::compile_filter()
         filter_columns_.clear();
         return false;
     }
-    return true;
+    filter_error_ = in_one_cell(bind_words(*engine_));
+    if (!filter_error_.empty())
+        filter_columns_.clear();
+    return filter_error_.empty();
+}
+
+std::string DataTable::bind_words(ExpressionEngine& engine) const
+{
+    return bind_states(engine,
+                       [this](std::size_t variable)
+                       {
+                           const std::size_t c = filter_columns_[variable];
+                           return c == ROW_NUMBER ? nullptr : columns_[c].words;
+                       });
 }
 
 // The columns that decide the order, as they are now.
@@ -1173,6 +1295,8 @@ DataTable::Rows DataTable::rows_to_order(bool                       filtered,
     if (sort_column)
     {
         add(*sort_column);
+        if (const auto* words = columns_[*sort_column].words)
+            rows.places = places_of(*words);
         rows.sorted     = true;
         rows.descending = sort_ && sort_->descending;
     }
@@ -1354,7 +1478,8 @@ void DataTable::start_job(Rows                       rows,
     if (job.rows.filtered)
     {
         job.filter = std::make_unique<ExpressionEngine>();
-        job.filter->compile(compiled_, {.plain_names = true});
+        job.filter->compile(compiled_, {.plain_names = true, .state_names = true});
+        bind_words(*job.filter);
         job.rows.filter = job.filter.get();
     }
     if (wake_ && job.rows.cost() > effort_)
@@ -1466,8 +1591,12 @@ const CellSummary& DataTable::summarize(const CellRange& range, std::chrono::mic
         summary_lost_  = 0.0;
         summary_       = {};
         for (const std::size_t c : range.columns)
-            if (c < columns_.size() && (c != 0 || range.columns.size() == 1))
+            if (c != 0 && c < columns_.size() && !columns_[c].words)
                 summary_.columns.push_back(c);
+        if (summary_.columns.empty()
+            && std::ranges::find(range.columns, std::size_t{0}) != range.columns.end()
+            && !columns_.empty())
+            summary_.columns.push_back(0);
     }
     const std::size_t last  = std::min(range.last_row + 1, rows());
     const std::size_t count = last > range.first_row ? last - range.first_row : 0;
@@ -1533,8 +1662,7 @@ std::optional<std::string> DataTable::tsv(const CellRange& range,
         {
             if (k > 0)
                 out += '\t';
-            for (const char ch : heading(range.columns[k]))
-                out += ch == '\t' || ch == '\n' || ch == '\r' ? ' ' : ch;
+            out += in_one_cell(heading(range.columns[k]));
         }
         out += '\n';
     }

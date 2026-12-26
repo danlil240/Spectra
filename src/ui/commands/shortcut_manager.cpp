@@ -515,7 +515,7 @@ int layout_shortcut_key(int key, const char* printed, const char* printed_by_a)
 
 bool is_function_key(int key)
 {
-    return key >= KEY_F1 && key <= KEY_F12;
+    return key >= glfw_keys::KEY_F1 && key <= glfw_keys::KEY_F12;
 }
 
 bool is_shortcut_in_panel(int key, int glfw_mods, bool mac)

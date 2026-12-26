@@ -15,6 +15,8 @@ summarise the main changes rather than listing every commit.
 
 - A series is renamed by typing over its name at the top of the inspector.
 - Closing a log in the Data sidebar can be undone with Ctrl+Z, as closing a CSV file can.
+- `get_figure_info` of the automation server marks event lines and flight-mode bands with
+  `"reference_line": true`.
 
 ### Changed
 

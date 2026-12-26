@@ -51,8 +51,9 @@ int score_lower(const PaletteSignal& signal, std::string_view query)
     const std::string name = lower_copy(signal.name);
     // The last part is what people call it: "roll" of "attitude/roll".
     const size_t           slash = name.rfind('/');
-    const std::string_view leaf =
-        slash == std::string::npos ? std::string_view(name) : std::string_view(name).substr(slash + 1);
+    const std::string_view leaf  = slash == std::string::npos
+                                       ? std::string_view(name)
+                                       : std::string_view(name).substr(slash + 1);
 
     if (name == query || leaf == query)
         return 140;

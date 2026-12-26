@@ -1319,8 +1319,8 @@ TEST(DataSidebarProviders, ActiveFigureTargetPrefersThePlotGiven)
 TEST(PaletteSignals, ListsEveryFieldWhateverTheSidebarShows)
 {
     DataSidebarModel model;
-    FakeProvider*    logs            = add_logs(model);
-    logs->sources[0].fields[0].unit  = "rad";
+    FakeProvider*    logs               = add_logs(model);
+    logs->sources[0].fields[0].unit     = "rad";
     logs->sources[1].fields[0].disabled = true;
     model.refresh();
     model.set_query("lat");

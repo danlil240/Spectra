@@ -775,8 +775,8 @@ PlotTarget active_figure_target(FigureManager& figures, UndoManager* undo, const
         if (!fig)
             return t;
     }
-    Axes* ax        = (!fig->axes().empty() && fig->axes().front()) ? fig->axes().front().get()
-                                                                    : &first_plot_or_new(undo, *fig);
+    Axes* ax = (!fig->axes().empty() && fig->axes().front()) ? fig->axes().front().get()
+                                                             : &first_plot_or_new(undo, *fig);
     for (const auto& own : fig->axes())
     {
         if (preferred && own.get() == preferred)

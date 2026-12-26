@@ -21,6 +21,7 @@
 
     #include "imgui.h"
     #include "imgui_internal.h"
+    #include "math/data_transform.hpp"
     #include "render/backend.hpp"
     #include "render/renderer.hpp"
     #include "ui/app/session_runtime.hpp"
@@ -747,7 +748,10 @@ TEST_F(UiShellFixture, PaletteFindsPropertyEditsAndSpectrum)
                  {"marker", "series.edit_style"},
                  {"title", "axes.edit_properties"},
                  {"axis label", "axes.edit_properties"},
-                 {"fft", "data.show_spectrum"}};
+                 {"fft", "data.show_spectrum"},
+                 {"derivative", "transform.derivative"},
+                 {"smooth", "transform.low_pass"},
+                 {"filter", "transform.low_pass"}};
     for (const auto& c : cases)
     {
         SCOPED_TRACE(c.query);
@@ -761,6 +765,32 @@ TEST_F(UiShellFixture, PaletteFindsPropertyEditsAndSpectrum)
     std::vector<std::string> top = {label[0].command->id, label[1].command->id};
     std::sort(top.begin(), top.end());
     EXPECT_EQ(top, (std::vector<std::string>{"axes.edit_properties", "series.edit_style"}));
+}
+
+// A transform run as a command (Ctrl+K, a key, a script) does what its menu item
+// does, and a formula saved while the app runs gets a command too.
+TEST_F(UiShellFixture, TransformsAreCommands)
+{
+    auto  fig = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    Axes& ax  = fig->subplot(1, 1, 1);
+    ax.line(std::vector<float>{0, 1, 2}, std::vector<float>{0, 1, 4});
+    initial_id_ = registry_.register_figure(std::move(fig));
+    auto& ui    = build(true);
+
+    // Nothing is drawn yet, so there is no current figure.
+    const Command* derivative = ui.cmd_registry.find("transform.derivative");
+    ASSERT_NE(derivative, nullptr);
+    EXPECT_FALSE(derivative->unavailable_reason().empty());
+    EXPECT_NE(ui.cmd_registry.find("transform.combine.sum"), nullptr);
+    EXPECT_NE(ui.cmd_registry.find("transform.custom_formula"), nullptr);
+
+    TransformRegistry::instance().register_transform("palette test formula",
+                                                     [](float v) { return v; });
+    ui.imgui_ui->sync_transform_commands();
+    EXPECT_NE(ui.cmd_registry.find("transform.custom.palette test formula"), nullptr);
+    TransformRegistry::instance().unregister_transform("palette test formula");
+    ui.imgui_ui->sync_transform_commands();
+    EXPECT_EQ(ui.cmd_registry.find("transform.custom.palette test formula"), nullptr);
 }
 
 // Ctrl+K finds the columns of an open file, also with the Data panel closed, and

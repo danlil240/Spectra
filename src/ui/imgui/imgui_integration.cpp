@@ -1101,6 +1101,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         if (app_shell_)
             app_shell_->set_panel_visible("core.data", true);
     }
+    sync_transform_commands();   // a plugin was loaded, or a formula saved
     inspector_.set_figure_view_model(vm);
     inspector_.set_command_registry(command_registry_);
     inspector_.set_input_handler(input_handler_);

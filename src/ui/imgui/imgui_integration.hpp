@@ -312,6 +312,11 @@ class ImGuiIntegration
     void apply_menu_transform(const std::string& name);
     // Transforms > Combine: one series from the selected ones.
     void apply_menu_combine(SeriesCombineOp op);
+    // Transforms > Low-pass...: the Custom Formula dialog with that formula.
+    void open_lowpass_dialog();
+    // Keeps the registry's "transform." commands (transform_commands.hpp) in
+    // step with the transforms there are; cheap when nothing changed.
+    void sync_transform_commands();
     // The Transforms menu: targets caption, transforms, Custom Formula and
     // Show Spectrum / Spectrogram of the selected series.
     std::vector<MenuItem> transforms_menu_items();
@@ -1255,6 +1260,15 @@ class ImGuiIntegration
     // Command palette & productivity (not owned)
     CommandPalette*  command_palette_  = nullptr;
     CommandRegistry* command_registry_ = nullptr;
+    // What sync_transform_commands() registered last, and where.
+    std::vector<std::string> transform_command_names_;
+    const CommandRegistry*   transform_commands_in_ = nullptr;
+    // A menu row that runs a command and shows its keys; without a registry
+    // (headless) it calls `direct`.
+    MenuItem command_menu_item(const std::string&    label,
+                               const std::string&    command_id,
+                               std::function<void()> direct,
+                               bool                  enabled = true);
     ShortcutManager* shortcut_manager_ = nullptr;
     UndoManager*     undo_manager_     = nullptr;
 

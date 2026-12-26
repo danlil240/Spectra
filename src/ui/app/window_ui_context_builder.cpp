@@ -1128,6 +1128,8 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     bindings.window_mgr = options.window_manager;
     #endif
     register_standard_commands(bindings);
+    if (ui->imgui_ui)
+        ui->imgui_ui->sync_transform_commands();
     if (options.enable_autosave && !options.headless
         && options.mode == WindowUIContextBuildMode::Full)
     {

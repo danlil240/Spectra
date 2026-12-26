@@ -56,8 +56,8 @@ class CommandPalette
     // Of the i-th listed result: the command id, or "signal:<source>/<name>";
     // "" past the end.
     std::string result_id(size_t i) const;
-    int   selected_index() const { return selected_index_; }
-    float scroll_offset() const { return scroll_offset_; }
+    int         selected_index() const { return selected_index_; }
+    float       scroll_offset() const { return scroll_offset_; }
 
     // Draw the palette UI. Call each frame inside an ImGui context.
     // Returns true if a command was executed or a signal plotted this frame.
@@ -124,9 +124,9 @@ class CommandPalette
     CommandRegistry* registry_  = nullptr;
     ShortcutManager* shortcuts_ = nullptr;
 
-    std::function<bool()> has_figure_fn_;
-    std::function<void()> before_open_;
-    std::function<std::vector<PaletteSignal>()>                    signal_source_;
+    std::function<bool()>                                         has_figure_fn_;
+    std::function<void()>                                         before_open_;
+    std::function<std::vector<PaletteSignal>()>                   signal_source_;
     std::function<void(const PaletteSignal&, PaletteSignalPlace)> signal_plotter_;
 
     bool        open_            = false;
@@ -136,10 +136,10 @@ class CommandPalette
 
     // Cached search results
     std::vector<Result>        results_;
-    std::vector<PaletteSignal> signals_;             // as listed when the palette opened
-    size_t                     signals_found_  = 0;   // may be more than are listed
-    size_t                     signals_listed_ = 0;
-    int                        selected_index_ = 0;
+    std::vector<PaletteSignal> signals_;                  // as listed when the palette opened
+    size_t                     signals_found_      = 0;   // may be more than are listed
+    size_t                     signals_listed_     = 0;
+    int                        selected_index_     = 0;
     bool                       scroll_to_selected_ = false;   // Set true only on keyboard nav
 
     // Returns true when the palette is open and should consume all mouse input

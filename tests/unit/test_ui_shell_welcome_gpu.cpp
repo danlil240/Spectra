@@ -1223,6 +1223,20 @@ TEST(UiShellWelcomeGpu, MenuTransformNeedsASelectionWhenThePlotHasSeveralSeries)
         ui.apply_menu_transform("Negate");
         frame();
         EXPECT_EQ(ax.series().size(), 3u) << "the selected series gets one copy";
+
+        // The same as a command, which says why it cannot run.
+        CommandRegistry reg;
+        ui.set_command_registry(&reg);
+        frame();
+        const Command* negate = reg.find("transform.negate");
+        ASSERT_NE(negate, nullptr);
+        EXPECT_EQ(negate->unavailable_reason(), "");
+        EXPECT_EQ(reg.find("transform.combine.ratio")->unavailable_reason(),
+                  "Select exactly two series first");
+        EXPECT_TRUE(reg.execute("transform.negate"));
+        frame();
+        EXPECT_EQ(ax.series().size(), 4u);
+        ui.set_command_registry(nullptr);
     }
 
     ui::ThemeManager::set_current(nullptr);

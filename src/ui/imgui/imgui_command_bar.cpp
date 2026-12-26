@@ -12,6 +12,7 @@
     #include "core/bidi.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/series_combine.hpp"
+    #include "ui/commands/transform_commands.hpp"
     #include "ui/commands/series_transform.hpp"
     #include "ui/input/tool_hints.hpp"
     #include "ui/overlay/overlay_scale.hpp"
@@ -1158,8 +1159,76 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
     return axes_items;
 }
 
+ImGuiIntegration::MenuItem ImGuiIntegration::command_menu_item(const std::string&    label,
+                                                              const std::string&    command_id,
+                                                              std::function<void()> direct,
+                                                              bool                  enabled)
+{
+    MenuItem item(label);
+    if (!command_registry_ || !command_registry_->find(command_id))
+    {
+        if (enabled)
+            item.callback = std::move(direct);
+        return item;
+    }
+    if (enabled)
+        item.callback = [this, command_id]() { command_registry_->execute(command_id); };
+    if (shortcut_manager_)
+        item.shortcut = menu_shortcut_text(shortcut_manager_, command_registry_, command_id);
+    return item;
+}
+
+void ImGuiIntegration::open_lowpass_dialog()
+{
+    open_transform_dialog();
+    custom_transform_dialog_.set_formula("lowpass(y, 5)");
+}
+
+void ImGuiIntegration::sync_transform_commands()
+{
+    if (!command_registry_)
+        return;
+    std::vector<std::string> names = TransformRegistry::instance().available_transforms();
+    if (transform_commands_in_ == command_registry_ && names == transform_command_names_)
+        return;
+
+    TransformCommandActions actions;
+    actions.apply             = [this](const std::string& name) { apply_menu_transform(name); };
+    actions.apply_unavailable = [this]() -> std::string
+    {
+        if (!current_figure_)
+            return "No figure is open";
+        const auto targets = transform_targets();
+        if (targets.targets.empty())
+            return "No line or scatter series in the current plot";
+        return targets.needs_selection() ? "Select a series first" : "";
+    };
+    actions.combine             = [this](SeriesCombineOp op) { apply_menu_combine(op); };
+    actions.combine_unavailable = [this](SeriesCombineOp op) -> std::string
+    {
+        if (!current_figure_)
+            return "No figure is open";
+        const auto targets = transform_targets();
+        const auto entries = combine_menu_entries(
+            targets.from_selection ? targets.targets : std::vector<SeriesTransformTarget>{});
+        for (const auto& entry : entries)
+            if (entry.op == op && !entry.enabled)
+                return entry.tooltip;
+        return {};
+    };
+    actions.low_pass           = [this]() { open_lowpass_dialog(); };
+    actions.custom_formula     = [this]() { open_transform_dialog(); };
+    actions.dialog_unavailable = [this]() -> std::string
+    { return current_figure_ ? "" : "No figure is open"; };
+    spectra::sync_transform_commands(*command_registry_, names, actions);
+    transform_command_names_ = std::move(names);
+    transform_commands_in_   = command_registry_;
+}
+
 std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items()
 {
+    sync_transform_commands();
+
     // Target and mode are shown at the top so the user knows what a
     // click changes; every apply is one undoable step.
     const auto targets =
@@ -1245,10 +1314,11 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
         MenuItem combine("Combine Selected Series");
         for (const auto& entry : combine_menu_entries(selected))
         {
-            MenuItem item(entry.label,
-                          entry.enabled ? std::function<void()>([this, op = entry.op]()
-                                                                { apply_menu_combine(op); })
-                                        : nullptr);
+            MenuItem item = command_menu_item(
+                entry.label,
+                combine_command_id(entry.op),
+                [this, op = entry.op]() { apply_menu_combine(op); },
+                entry.enabled);
             item.tooltip = [tip = entry.tooltip]() { return tip; };
             combine.children.push_back(std::move(item));
         }
@@ -1264,10 +1334,11 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
         xform_items.push_back(std::move(heading));
         for (const auto& entry : group.entries)
         {
-            MenuItem item(entry.label,
-                          has_targets ? std::function<void()>([this, name = entry.name]()
-                                                              { apply_menu_transform(name); })
-                                      : nullptr);
+            MenuItem item = command_menu_item(
+                entry.label,
+                transform_command_id(entry.name),
+                [this, name = entry.name]() { apply_menu_transform(name); },
+                has_targets);
             if (targets.needs_selection())
                 item.tooltip = []() -> std::string
                 { return "Select the series to transform first (click a line)"; };
@@ -1281,19 +1352,18 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
         MenuItem heading("Filter", nullptr);
         heading.heading = true;
         xform_items.push_back(std::move(heading));
-        MenuItem lowpass("Low-pass...",
-                         [this]()
-                         {
-                             open_transform_dialog();
-                             custom_transform_dialog_.set_formula("lowpass(y, 5)");
-                         });
+        MenuItem lowpass = command_menu_item("Low-pass...",
+                                             TRANSFORM_LOWPASS_COMMAND,
+                                             [this]() { open_lowpass_dialog(); });
         lowpass.tooltip = []() -> std::string
         { return "First-order low-pass, cutoff in Hz: Custom Formula lowpass(y, 5)"; };
         xform_items.push_back(std::move(lowpass));
     }
 
     xform_items.emplace_back("", nullptr);
-    xform_items.emplace_back("Custom Formula...", [this]() { open_transform_dialog(); });
+    xform_items.push_back(command_menu_item("Custom Formula...",
+                                            TRANSFORM_FORMULA_COMMAND,
+                                            [this]() { open_transform_dialog(); }));
 
     // Spectrum / spectrogram of the one target in a new figure (S5-14).
     if (command_registry_ && command_registry_->find("data.show_spectrum"))

@@ -76,9 +76,9 @@ class CommandPaletteUi : public ::testing::Test
         speed.unit      = "m/s";
         speed.field_key = 1;
         PaletteSignal rpm;
-        rpm.name          = "motor/speed_rpm";
-        rpm.source        = "flight.ulg";
-        rpm.field_key     = 2;
+        rpm.name      = "motor/speed_rpm";
+        rpm.source    = "flight.ulg";
+        rpm.field_key = 2;
         PaletteSignal text;
         text.name      = "speed_note";
         text.source    = "run1.csv";
@@ -122,7 +122,7 @@ class CommandPaletteUi : public ::testing::Test
         frame();
     }
 
-    std::vector<PaletteSignal>                            signals_;
+    std::vector<PaletteSignal>                           signals_;
     std::vector<std::pair<uint64_t, PaletteSignalPlace>> plotted_;
 
     ui::ThemeManager tm_;

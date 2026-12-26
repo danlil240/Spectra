@@ -164,6 +164,8 @@ struct Synonym
 {
     std::string_view typed;
     std::string_view label_word;
+    // The command people mean, also where another has the typed word in its label.
+    bool first = false;
 };
 constexpr Synonym k_synonyms[] = {
     {"font", "ui scale"},
@@ -177,7 +179,8 @@ constexpr Synonym k_synonyms[] = {
     {"logarithmic", "log"},
     {"dark mode", "theme"},
     {"light mode", "theme"},
-    {"fft", "show spectrum"},   // the plot, not Spectrum Options
+    // The plot, not Spectrum Options or Transform: FFT.
+    {"fft", "show spectrum", true},
     {"frequency", "spectrum"},
     {"stats", "statistics"},   // the Statistics table (S5-27)
     {"screenshot", "export"},
@@ -207,6 +210,15 @@ constexpr Synonym k_synonyms[] = {
     {"minimum", "trough"},
     {"min", "trough"},
     {"duplicate", "copy"},
+    {"smooth", "low-pass"},
+    {"lowpass", "low-pass"},
+    {"low pass", "low-pass"},
+    {"average", "mean"},
+    {"subtract", "difference"},
+    {"divide", "ratio"},
+    {"multiply", "scale"},
+    {"gain", "scale"},
+    {"differentiate", "derivative"},
 };
 
 }   // namespace
@@ -327,15 +339,20 @@ std::vector<CommandSearchResult> CommandRegistry::search(const std::string& quer
     results.reserve(commands_.size());
 
     // The query with a synonym swapped in ("font" -> "ui scale"), one for each that occurs.
-    std::vector<std::string> alt_queries;
+    struct AltQuery
+    {
+        std::string text;
+        bool        first;
+    };
+    std::vector<AltQuery> alt_queries;
     const std::string        q_lower = lower_copy(query);
     for (const Synonym& syn : k_synonyms)
     {
         const size_t at = q_lower.find(syn.typed);
         if (at == std::string::npos || (at > 0 && is_word_char(q_lower[at - 1])))
             continue;
-        alt_queries.push_back(q_lower);
-        alt_queries.back().replace(at, syn.typed.size(), syn.label_word);
+        alt_queries.push_back({q_lower, syn.first});
+        alt_queries.back().text.replace(at, syn.typed.size(), syn.label_word);
     }
 
     // Ids are matched only for a query that looks like one ("view.reset",
@@ -351,8 +368,11 @@ std::vector<CommandSearchResult> CommandRegistry::search(const std::string& quer
         int id_score    = id_like ? fuzzy_score(query, cmd.id) * 2 / 3 : 0;
         int cat_score   = fuzzy_score(query, cmd.category) / 2;   // Category match worth less
         int syn_score   = 0;
-        for (const std::string& alt : alt_queries)
-            syn_score = std::max(syn_score, fuzzy_score(alt, cmd.label) / 2);
+        for (const AltQuery& alt : alt_queries)
+        {
+            const int score = fuzzy_score(alt.text, cmd.label);
+            syn_score       = std::max(syn_score, alt.first ? score : score / 2);
+        }
 
         int best = std::max({label_score, id_score, cat_score, syn_score});
         if (best > 0)

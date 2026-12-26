@@ -300,13 +300,13 @@ void CommandPalette::draw_signal_row(const PaletteSignal& signal,
                                      float                top,
                                      float                height) const
 {
-    const auto&  colors = ui::theme();
-    const float  s      = ui::overlay_scale();
-    const float  gap    = ui::tokens::SPACE_3 * s;
-    ImDrawList*  dl     = ImGui::GetWindowDrawList();
-    const float  text_y = top + (height - ImGui::GetTextLineHeight()) * 0.5f;
-    const bool   usable = signal.disabled.empty();
-    const auto   width  = [](std::string_view t)
+    const auto& colors = ui::theme();
+    const float s      = ui::overlay_scale();
+    const float gap    = ui::tokens::SPACE_3 * s;
+    ImDrawList* dl     = ImGui::GetWindowDrawList();
+    const float text_y = top + (height - ImGui::GetTextLineHeight()) * 0.5f;
+    const bool  usable = signal.disabled.empty();
+    const auto  width  = [](std::string_view t)
     { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; };
 
     // A dot in the colour of its series when it is plotted, else a ring: this
@@ -348,13 +348,10 @@ void CommandPalette::draw_signal_footer() const
     if (signals_listed_ < signals_found_)
         text = std::to_string(signals_listed_) + " of " + std::to_string(signals_found_)
                + " signals. " + text;
-    text = ui::overlay_fit::ellipsize(text,
-                                      ImGui::GetContentRegionAvail().x - ui::tokens::SPACE_3 * s,
-                                      [](std::string_view t)
-                                      {
-                                          return ImGui::CalcTextSize(t.data(), t.data() + t.size())
-                                              .x;
-                                      });
+    text = ui::overlay_fit::ellipsize(
+        text,
+        ImGui::GetContentRegionAvail().x - ui::tokens::SPACE_3 * s,
+        [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; });
     const auto ink = ui::ensure_contrast(colors.text_tertiary, colors.bg_elevated, 4.5f);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ui::tokens::SPACE_3 * s);
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ink));
@@ -689,14 +686,14 @@ bool CommandPalette::draw(float window_width, float window_height)
         if (font_body_)
             ImGui::PushFont(font_body_);
 
-        bool input_changed = ImGui::InputTextWithHint("##palette_search",
-                                                      signals_.empty()
-                                                          ? "Type a command..."
-                                                          : "Type a command or a signal, @ for "
-                                                            "signals only",
-                                                      search_buf_,
-                                                      sizeof(search_buf_),
-                                                      ImGuiInputTextFlags_AutoSelectAll);
+        bool input_changed =
+            ImGui::InputTextWithHint("##palette_search",
+                                     signals_.empty() ? "Type a command..."
+                                                      : "Type a command or a signal, @ for "
+                                                        "signals only",
+                                     search_buf_,
+                                     sizeof(search_buf_),
+                                     ImGuiInputTextFlags_AutoSelectAll);
 
         if (font_body_)
             ImGui::PopFont();
@@ -967,11 +964,11 @@ bool CommandPalette::draw(float window_width, float window_height)
             }
             else
             {
-                centred(signals_.empty() ? "No matching commands"
-                                         : "No matching commands or signals",
-                        colors.text_primary);
+                centred(
+                    signals_.empty() ? "No matching commands" : "No matching commands or signals",
+                    colors.text_primary);
                 // What people look for here and no command does.
-                centred("Filters and math: Transforms menu. Look of the plot: Inspector.",
+                centred("The look of a plot and its series is in the Inspector.",
                         colors.text_secondary);
             }
             if (font_body_)

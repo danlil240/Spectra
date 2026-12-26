@@ -17,6 +17,8 @@
 #include "ui/commands/ops_undo.hpp"
 #include "ui/commands/series_combine.hpp"
 #include "ui/commands/series_transform.hpp"
+#include "ui/commands/transform_commands.hpp"
+#include "ui/commands/command_registry.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/input/selection_context.hpp"
 #include "ui/settings/settings_store.hpp"
@@ -2055,4 +2057,55 @@ TEST(TransformMenu, BuiltInLabelsAreTitleCase)
         }
     }
     EXPECT_GT(checked, 15);
+}
+
+// ─── Transforms as commands ──────────────────────────────────────────────────
+
+TEST(TransformCommands, IdsAreStable)
+{
+    // Shortcuts are saved by these.
+    EXPECT_EQ(transform_command_id("Derivative"), "transform.derivative");
+    EXPECT_EQ(transform_command_id("CumulativeSum"), "transform.cumulative_sum");
+    EXPECT_EQ(transform_command_id("FFT"), "transform.fft");
+    EXPECT_EQ(transform_command_id("Log10"), "transform.log10");
+    EXPECT_EQ(transform_command_id("sqrt"), "transform.sqrt");
+    EXPECT_EQ(transform_command_id("My filter"), "transform.custom.My filter");
+    EXPECT_EQ(combine_command_id(SeriesCombineOp::ReverseDifference),
+              "transform.combine.reverse_difference");
+}
+
+TEST(TransformCommands, OneForEachTransformAndGoneWithIt)
+{
+    CommandRegistry          reg;
+    std::vector<std::string> applied;
+    std::string              reason = "Select a series first";
+    TransformCommandActions  actions;
+    actions.apply               = [&](const std::string& name) { applied.push_back(name); };
+    actions.apply_unavailable   = [&]() { return reason; };
+    actions.combine             = [&](SeriesCombineOp) { applied.emplace_back("combine"); };
+    actions.combine_unavailable = [](SeriesCombineOp) { return std::string(); };
+    actions.low_pass            = [&]() { applied.emplace_back("low-pass"); };
+    actions.custom_formula      = [] {};
+    actions.dialog_unavailable  = []() { return std::string(); };
+
+    sync_transform_commands(reg, {"Identity", "Scale", "Derivative", "My filter"}, actions);
+    EXPECT_EQ(reg.find("transform.identity"), nullptr);
+    ASSERT_NE(reg.find("transform.scale"), nullptr);
+    EXPECT_EQ(reg.find("transform.scale")->label, "Transform: Scale...");
+    EXPECT_EQ(reg.find("transform.scale")->category, "Transforms");
+    ASSERT_NE(reg.find("transform.custom.My filter"), nullptr);
+
+    EXPECT_TRUE(reg.execute("transform.derivative"));
+    EXPECT_TRUE(applied.empty()) << "nothing to apply it to";
+    reason.clear();
+    EXPECT_TRUE(reg.execute("transform.derivative"));
+    EXPECT_TRUE(reg.execute("transform.custom.My filter"));
+    EXPECT_TRUE(reg.execute("transform.low_pass"));
+    EXPECT_TRUE(reg.execute("transform.combine.sum"));
+    EXPECT_EQ(applied, (std::vector<std::string>{"Derivative", "My filter", "low-pass", "combine"}));
+
+    sync_transform_commands(reg, {"Scale", "Derivative"}, actions);
+    EXPECT_EQ(reg.find("transform.custom.My filter"), nullptr);
+    EXPECT_NE(reg.find("transform.derivative"), nullptr);
+    EXPECT_NE(reg.find("transform.combine.sum"), nullptr);
 }

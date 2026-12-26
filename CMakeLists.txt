@@ -928,6 +928,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/commands/doc_edit.cpp
         src/ui/commands/series_transform.cpp
         src/ui/commands/series_combine.cpp
+        src/ui/commands/transform_commands.cpp
         src/ui/workspace/workspace.cpp
         src/ui/workspace/addon_settings.cpp
         src/ui/workspace/workspace_autosave.cpp

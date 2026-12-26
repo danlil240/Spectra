@@ -91,13 +91,21 @@ class TablePanelTest : public ::testing::Test
         frame();
     }
 
-    TablePanel::Output frame()
+    // With @p text: all text that the panel draws, as Dear ImGui gets it.
+    TablePanel::Output frame(std::string* text = nullptr)
     {
         ui::update_popup_navigation();
         ImGui::NewFrame();
+        if (text)
+            ImGui::LogToBuffer();
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(size_);
         TablePanel::Output out = panel_.draw(in_);
+        if (text)
+        {
+            *text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
+        }
         ImGui::Render();
         EXPECT_EQ(ImGui::GetCurrentContext()->ErrorCountCurrentFrame, 0) << "wrong use of ImGui";
         if (out.chosen)
@@ -537,6 +545,110 @@ TEST_F(TablePanelTest, ShowsAnOpenFile)
     frame();
     EXPECT_EQ(panel_.file(), "");
     EXPECT_EQ(panel_.table().columns().size(), 2u);
+}
+
+// Names with Hebrew letters are turned round to be drawn, and copied as they are.
+TEST_F(TablePanelTest, NamesAreDrawnFromTheRight)
+{
+    size_    = ImVec2(900.0f, 500.0f);   // one line for all fields above the table
+    Axes& ax = figure_.subplot(1, 1, 1);
+    ax.title("ניסוי");
+    ax.xlabel("זמן");
+    line(ax, "מתח", {0, 1, 2}, {5, 6, 7});
+    line(ax, "זרם", {0, 0.5, 1.5, 2}, {1, 2, 3, 4});
+    line(ax, "a##b", {0, 1, 2}, {1, 1, 1});
+    in_.figure = &figure_;
+    ui::data_sidebar::CsvProvider files;
+    ASSERT_NE(files.add_file("/runs/טיסה.csv", parse_csv_text("זמן,מתח\n0,1\n1,3\n")), 0u);
+    in_.files = &files;
+    frame();
+    frame();
+
+    const auto shows = [this](const Strings& expected)
+    {
+        std::string text;
+        frame(&text);
+        for (const std::string& part : expected)
+            EXPECT_NE(text.find(part), std::string::npos) << part << " is not in\n" << text;
+        for (const char* stored : {"ניסוי", "זמן", "מתח", "זרם", "טיסה"})
+            EXPECT_EQ(text.find(stored), std::string::npos) << stored << " is in\n" << text;
+    };
+    const auto wait = [this]
+    {
+        for (int i = 0; i < 20; ++i)
+            frame();
+    };
+    // The fields above the table, at @p x from its left edge.
+    const auto above = [this](float x)
+    {
+        const ImRect r = table()->OuterRect;
+        return ImVec2(r.Min.x + x,
+                      r.Min.y - ImGui::GetStyle().ItemSpacing.y - 0.5f * ImGui::GetFrameHeight());
+    };
+
+    shows({"ןמז", "חתמ", "םרז", "a# #b", "Rows: חתמ", "Go to ןמז"});
+    move(at(-1, 1));
+    wait();
+    shows({"חתמ\n", "In יוסינ", "In a filter: "});
+    // The columns that can be hidden, then the signals that can give the rows.
+    button(true, 1);
+    button(false, 1);
+    wait();
+    ASSERT_FALSE(ImGui::GetCurrentContext()->OpenPopupStack.empty());
+    shows({"Size column to fit", "חתמ"});
+    press(ImGuiKey_Escape);
+    click(above(200.0f));
+    ASSERT_FALSE(ImGui::GetCurrentContext()->OpenPopupStack.empty());
+    shows({"חתמ", "םרז"});
+    press(ImGuiKey_Escape);
+    click(above(30.0f));
+    ASSERT_FALSE(ImGui::GetCurrentContext()->OpenPopupStack.empty());
+    shows({"Figure on screen", "csv.הסיט"});
+    press(ImGuiKey_Escape);
+
+    panel_.show_file("/runs/טיסה.csv");
+    frame();
+    frame();
+    move(above(30.0f));
+    wait();
+    shows({"csv.הסיט", "/runs/הסיט.csv", "ןמז", "חתמ"});
+
+    const auto tsv = panel_.table().tsv({0, 1, {0, 1}}, true, 1000);
+    ASSERT_TRUE(tsv);
+    EXPECT_EQ(*tsv, "זמן\tמתח\n0\t1\n1\t3\n");
+}
+
+// The figure on screen can change or close while the mouse selects cells.
+TEST_F(TablePanelTest, ADragEndsWithItsTable)
+{
+    ten_rows();
+    Figure other;
+    Figure empty;
+    line(other.subplot(1, 1, 1), "other", {0, 1, 2, 3}, {4, 5, 6, 7});
+    const std::vector<const Figure*> next = {&other, &empty, nullptr};
+    for (std::size_t i = 0; i < next.size(); ++i)
+    {
+        SCOPED_TRACE(i);
+        in_.figure = &figure_;
+        frame();
+        frame();
+        move(at(2, 1));
+        button(true);
+        const ImVec2 to = at(5, 2);
+        move(to);
+        ASSERT_TRUE(panel_.selection());
+        EXPECT_TRUE(panel_.wants_frame());
+
+        in_.figure = next[i];
+        move(ImVec2(to.x, to.y - 5.0f));
+        move(to);
+        EXPECT_FALSE(panel_.selection());
+        // No frames for a drag that is over.
+        for (int k = 0; k < 5; ++k)
+            frame();
+        EXPECT_FALSE(panel_.wants_frame());
+        button(false);
+    }
 }
 
 // The row that was clicked, while there are no cursors.

@@ -640,7 +640,7 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             if (fields.size() > 1)
                 ImGui::Text("%zu signals", fields.size());
             else
-                ImGui::TextUnformatted(r.label.c_str());
+                ImGui::TextUnformatted(visual_order(r.label).c_str());
             if (can_apart)
             {
                 ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(th.text_secondary));

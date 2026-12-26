@@ -1914,6 +1914,71 @@ TEST(DataSidebar, ClicksWithCtrlAndShiftSelectSeveralFields)
     spectra::ui::ThemeManager::set_current(nullptr);
 }
 
+// Dear ImGui draws letters from left to right: a Hebrew name is turned round for it.
+TEST(DataSidebar, TheNameUnderADragReadsFromTheRight)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    LayoutManager lm;
+    DataSidebar   sidebar;
+    sidebar.set_layout_manager(&lm);
+    auto&      model = sidebar.model();
+    auto       logs  = std::make_unique<FakeProvider>("logs", "Log files");
+    DataSource s;
+    s.name   = "flight.ulg";
+    s.key    = 7;
+    s.fields = {field("", "מתח", 0)};
+    logs->sources.push_back(s);
+    model.add_provider(std::move(logs));
+    lm.set_left_panel_visible(true);
+    lm.update(1280.0f, 800.0f);
+    std::string text;
+    const auto  frame = [&]
+    {
+        ImGui::NewFrame();
+        ImGui::LogToBuffer();
+        sidebar.draw();
+        text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::Render();
+    };
+    frame();
+    model.set_expanded("p:logs/s:7", true);
+    frame();
+    frame();
+    const ImGuiWindow* tree = nullptr;
+    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+        if (std::string(w->Name).find("##data_tree") != std::string::npos)
+            tree = w;
+    ASSERT_NE(tree, nullptr);
+    const float row_h = (tree->DC.CursorMaxPos.y - tree->DC.CursorStartPos.y)
+                        / static_cast<float>(model.rows().size());
+    const float y =
+        tree->DC.CursorStartPos.y + (static_cast<float>(row_named(model, "מתח")) + 0.5f) * row_h;
+    io.AddMousePosEvent(tree->Pos.x + 120.0f, y);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMousePosEvent(tree->Pos.x + 160.0f, y);
+    frame();
+    frame();
+    ASSERT_NE(ImGui::GetDragDropPayload(), nullptr);
+    EXPECT_NE(text.find("חתמ"), std::string::npos) << text;
+    EXPECT_EQ(text.find("מתח"), std::string::npos) << text;
+
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+}
+
 // QA S2-17: "Plotted temp_c (50000 rows)" stayed under the field count for the
 // whole session.  The status is now a notice that fades after a few seconds
 // (its row stays reserved, so the tree does not move).

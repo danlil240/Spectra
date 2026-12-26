@@ -1324,7 +1324,10 @@ def test_a_local_session_says_what_it_cannot_do(local):
     assert fig.id in local.list_figures()   # and goes on
 
 
-@pytest.mark.parametrize("ext, start", [("png", b"\x89PNG"), ("svg", b"<"), ("pdf", b"%PDF")])
+@pytest.mark.parametrize(
+    "ext, start",
+    [("png", b"\x89PNG"), ("svg", b"<"), ("pdf", b"%PDF"), ("html", b"<!DOCTYPE html>")],
+)
 def test_a_local_session_saves_under_any_name(local, tmp_path, ext, start):
     """python.exe's code page has no Hebrew letters; file names are UTF-8 all the same."""
     fig = local.figure(width=320, height=200)

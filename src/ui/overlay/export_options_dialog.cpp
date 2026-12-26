@@ -43,20 +43,12 @@ constexpr auto   PREVIEW_RENDER_H  = static_cast<uint32_t>(PREVIEW_HEIGHT * 2.0f
 constexpr double PREVIEW_DEBOUNCE  = 0.3;   // seconds after the last change
 constexpr int    TEXTURE_KEEPALIVE = 4;     // frames a released preview stays alive
 
-const char* const FORMAT_LABELS[] = {"PNG", "SVG", "PDF"};
+const char* const FORMAT_LABELS[] = {"PNG", "SVG", "PDF", "Interactive HTML"};
 const char* const THEME_LABELS[]  = {"Current", "Light", "Dark"};
 const char* const THEME_IDS[]     = {"current", "light", "dark"};
 const char* const UNIT_LABELS[]   = {"Pixels", "Inches"};
 const float       SCALES[]        = {1.0f, 2.0f, 3.0f, 4.0f};
 const char* const SCALE_LABELS[]  = {"1x", "2x", "3x", "4x"};
-
-// Height of all plots of a figure that scrolls in its window; 0: it fits.
-uint32_t full_height(const Figure& figure)
-{
-    return figure.needs_scroll(static_cast<float>(figure.height()))
-               ? static_cast<uint32_t>(std::lround(figure.content_height()))
-               : 0;
-}
 
 int index_of_theme(const std::string& theme)
 {
@@ -156,8 +148,10 @@ OffscreenExportJob ExportOptionsDialog::make_job(const Figure&               fig
     OffscreenExportJob job;
     job.device_of = backend_;
     job.format    = s.format;
-    job.size =
-        ui::settings::resolve_export_size(s, figure.width(), figure.height(), full_height(figure));
+    job.size      = ui::settings::resolve_export_size(s,
+                                                 figure.width(),
+                                                 figure.height(),
+                                                 full_export_height(figure));
     if (theme_mgr_)
     {
         job.app_theme   = theme_mgr_->current_theme_name();
@@ -165,7 +159,7 @@ OffscreenExportJob ExportOptionsDialog::make_job(const Figure&               fig
     }
     job.export_theme = ui::settings::export_theme_name(s);
     job.style        = s.style;
-    job.transparent  = s.transparent;
+    job.transparent  = s.transparent && s.format != ExportFormat::Html;
     job.vectors_only = s.vectors_only;
     job.notes        = s.notes;
     return job;
@@ -316,7 +310,7 @@ void ExportOptionsDialog::do_export(Figure& figure)
     (void)figure;
     const ExportFormat fmt            = settings_.format;
     const char*        ext            = ui::settings::export_format_extension(fmt);
-    const char* const  descriptions[] = {"PNG Image", "SVG Image", "PDF Document"};
+    const char* const  descriptions[] = {"PNG Image", "SVG Image", "PDF Document", "HTML Page"};
     remember_settings();
     // Non-blocking: the chosen path arrives on a later frame (draw() then
     // exports the figure that is active at that point).
@@ -503,8 +497,8 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     ExportDialogSettings& s = settings_;
 
     int fmt = static_cast<int>(s.format);
-    if (ui::widgets::combo_field("Format", fmt, FORMAT_LABELS, 3))
-        s.format = static_cast<ExportFormat>(std::clamp(fmt, 0, 2));
+    if (ui::widgets::combo_field("Format", fmt, FORMAT_LABELS, 4))
+        s.format = static_cast<ExportFormat>(std::clamp(fmt, 0, 3));
 
     int theme_idx = index_of_theme(s.theme);
     if (ui::widgets::combo_field("Theme", theme_idx, THEME_LABELS, 3))
@@ -528,13 +522,19 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
             s.style = cur <= 0 ? std::string() : names[static_cast<size_t>(cur - 1)];
     }
 
+    if (s.format == ExportFormat::Html)
+    {
+        draw_html_options(figure);
+        return;
+    }
+
     const bool raster = s.format == ExportFormat::Png;
     ui::widgets::small_spacing();
     int unit = static_cast<int>(s.unit);
     if (ui::widgets::combo_field("Size in", unit, UNIT_LABELS, 2))
         s.unit = unit == 1 ? ExportSizeUnit::Inches : ExportSizeUnit::Pixels;
 
-    const uint32_t full = full_height(figure);
+    const uint32_t full = full_export_height(figure);
     if (s.unit == ExportSizeUnit::Pixels)
     {
         int w = s.width_px > 0 ? static_cast<int>(s.width_px) : static_cast<int>(figure.width());
@@ -591,8 +591,10 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
 
     // What the file will be.
     ui::widgets::small_spacing();
-    const auto r =
-        ui::settings::resolve_export_size(s, figure.width(), figure.height(), full_height(figure));
+    const auto  r = ui::settings::resolve_export_size(s,
+                                                     figure.width(),
+                                                     figure.height(),
+                                                     full_export_height(figure));
     std::string summary;
     if (raster && s.unit == ExportSizeUnit::Inches)
         summary = std::format("{} x {} px at {:.0f} dpi", r.pixel_width, r.pixel_height, r.dpi);
@@ -617,6 +619,27 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     }
 }
 
+// A page has no size: it fills the window of the browser.
+void ExportOptionsDialog::draw_html_options(const Figure& figure)
+{
+    ui::widgets::small_spacing();
+    ui::widgets::checkbox_field("Notes and data tips", settings_.notes);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Show the notes and the data tips of 2D plots in the page");
+    ui::widgets::small_spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::theme().text_secondary));
+    ImGui::TextWrapped("One file for any browser: zoom, pan and read values, also offline.");
+    ImGui::Spacing();
+    ImGui::TextWrapped("It holds the data of all curves, also of hidden ones.");
+    const bool plots_3d = std::ranges::any_of(figure.all_axes(), [](const auto& a) { return !!a; });
+    if (plots_3d)
+    {
+        ImGui::Spacing();
+        ImGui::TextWrapped("3D plots are pictures in it: they do not turn or zoom.");
+    }
+    ImGui::PopStyleColor();
+}
+
 void ExportOptionsDialog::draw_preview(Figure& figure)
 {
     const auto& c = ui::theme();
@@ -637,7 +660,7 @@ void ExportOptionsDialog::draw_preview(Figure& figure)
         const ImVec2 img(preview_w_ * s, preview_h_ * s);
         const ImVec2 a(p0.x + (size.x - img.x) * 0.5f, p0.y + (size.y - img.y) * 0.5f);
         const ImVec2 b(a.x + img.x, a.y + img.y);
-        if (settings_.transparent)
+        if (settings_.transparent && settings_.format != ExportFormat::Html)
         {
             // Checkerboard behind a transparent export.
             constexpr float cell = 8.0f;

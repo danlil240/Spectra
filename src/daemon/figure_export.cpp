@@ -85,13 +85,15 @@ std::string resolve_export_format(const std::string& format, const std::string& 
     if (!format.empty())
     {
         const std::string f = lower(format);
-        return (f == "png" || f == "svg" || f == "pdf") ? f : std::string{};
+        return (f == "png" || f == "svg" || f == "pdf" || f == "html") ? f : std::string{};
     }
     const std::string ext = lower(path_to_utf8(path_from_utf8(path).extension()));
     if (ext == ".svg")
         return "svg";
     if (ext == ".pdf")
         return "pdf";
+    if (ext == ".html" || ext == ".htm")
+        return "html";
     return "png";
 }
 
@@ -105,7 +107,8 @@ FigureExportResult validate_export_request(const ipc::ReqExportFigurePayload& re
     if (!p.is_absolute())
         return fail(400, "export: path must be absolute: " + req.path);
     if (resolve_export_format(req.format, req.path).empty())
-        return fail(400, "export: unsupported format '" + req.format + "' (use png, svg or pdf)");
+        return fail(400,
+                    "export: unsupported format '" + req.format + "' (use png, svg, pdf or html)");
     if (req.width > MAX_EXPORT_EDGE || req.height > MAX_EXPORT_EDGE)
         return fail(400, "export: width/height must be at most " + std::to_string(MAX_EXPORT_EDGE));
 
@@ -166,6 +169,8 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
         queued = fig->save_svg(path_to_utf8(tmp), opts);
     else if (format == "pdf")
         queued = fig->save_pdf(path_to_utf8(tmp), opts);
+    else if (format == "html")
+        queued = fig->save_html(path_to_utf8(tmp), opts);
     else
         queued = fig->save_png(path_to_utf8(tmp), opts);
     if (!queued)

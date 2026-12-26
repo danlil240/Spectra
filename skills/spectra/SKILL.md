@@ -1,6 +1,6 @@
 ---
 name: spectra
-description: Plot data with Spectra, the GPU plotting library and app (pip package spectra-plot, `import spectra`, `spectra/easy.hpp`, Rust crate spectra-plot). Use when the user wants Spectra charts, live or streaming plots, CSV/MCAP/ULog files opened in the Spectra app, a running Spectra window controlled or screenshotted over MCP, or figures exported to PNG, SVG, PDF, video or an interactive .spectra file from Python, C++ or Rust.
+description: Plot data with Spectra, the GPU plotting library and app (pip package spectra-plot, `import spectra`, `spectra/easy.hpp`, Rust crate spectra-plot). Use when the user wants Spectra charts, live or streaming plots, CSV/MCAP/ULog files opened in the Spectra app, a running Spectra window controlled or screenshotted over MCP, or figures exported to PNG, SVG, PDF, an interactive HTML page, video or an interactive .spectra file from Python, C++ or Rust.
 ---
 
 # Using Spectra
@@ -178,7 +178,12 @@ spectra run.npz               # the same for the arrays of numpy.savez
 spectra run.mcap              # opens the log browser
 spectra --layout dash.spectra # reopens a saved dashboard against fresh data
 spectra --layout dash.spectra today.ulg   # draws it from another CSV file, ULog or MCAP recording
+spectra --layout dash.spectra --export report.pdf today.csv   # writes its figures to a file, no window
 ```
+
+`--export` (`.png`, `.svg`, `.pdf` or `.html`, repeatable) needs no display and never asks anything: use it to
+check a layout that you wrote, or for reports from new CSV files. `--size 3.5x2.5in`, `--dpi 600`
+and `--theme dark` go with it. It returns 1 and names on stderr what is missing.
 
 When the user wants a specific chart from a file, read the file yourself (pandas, numpy,
 csv) and plot it with the Python, C++ or Rust API. That is repeatable and can be exported.
@@ -270,8 +275,8 @@ More on topics, layouts, workspaces, plugins and environment variables:
 
 | Language | Call | Formats |
 |---|---|---|
-| Python | `sp.savefig("out.png")`, `fig.savefig(...)`, `plt.savefig(...)` | PNG, SVG, PDF |
-| C++ | `spectra::savefig("out.png")` | PNG, SVG, PDF |
+| Python | `sp.savefig("out.png")`, `fig.savefig(...)`, `plt.savefig(...)` | PNG, SVG, PDF, HTML |
+| C++ | `spectra::savefig("out.png")` | PNG, SVG, PDF, HTML |
 | Rust | `fig.savefig("out.png")?` | PNG, SVG, PDF |
 
 - Files are rendered offscreen at the figure's own size, not as a screenshot of the window.
@@ -280,6 +285,9 @@ More on topics, layouts, workspaces, plugins and environment variables:
   `io.BytesIO`.
 - C++ options: `spectra::savefig("out.png", {.width = 1920, .height = 1080, .theme = "dark"})`.
   It returns `false` when nothing was written, so check it.
+- **HTML** is one page for any browser, offline too: zoom, pan, values at the pointer, legend clicks.
+  Use it when the user wants to send somebody an interactive plot. It contains the data of all
+  curves (also hidden ones), so say that before the user shares it. 3D plots are pictures in it.
 - **No display (CI, servers, SSH):** in Python set `SPECTRA_DISPLAY=inline` (or call
   `sp.use_inline()`) before the first plot; then no window opens and `show()` returns at once.
   A `spectra.pyplot` script that only calls `savefig` needs nothing extra. In C++ call

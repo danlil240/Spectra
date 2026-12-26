@@ -843,6 +843,8 @@ TEST(ExportDialogSettings, ThemeAndExtension)
     EXPECT_EQ(ui::settings::with_export_extension("/tmp/a.png", ExportFormat::Pdf), "/tmp/a.pdf");
     EXPECT_EQ(ui::settings::with_export_extension("/tmp/a", ExportFormat::Svg), "/tmp/a.svg");
     EXPECT_EQ(ui::settings::with_export_extension("/tmp.d/a", ExportFormat::Png), "/tmp.d/a.png");
+    EXPECT_EQ(ui::settings::with_export_extension("/tmp/a.png", ExportFormat::Html), "/tmp/a.html");
+    EXPECT_EQ(ui::settings::export_format_from_string("html"), ExportFormat::Html);
 }
 
 TEST(ExportDialogSettings, RememberedInSettingsJson)

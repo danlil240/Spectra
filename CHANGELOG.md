@@ -72,6 +72,13 @@ summarise the main changes rather than listing every commit.
 - PX4: the events of a log are in the Messages tab and on the plots, a failsafe names its reason, *Failsafe /
   Arming* is a new preset, and *GPS / EKF Health* shows jamming, spoofing and EKF resets. In preset files a
   `field` that ends in `*` stands for the fields that change, and `"steps": true` draws steps.
+- **Interactive HTML export.** File > Export > Interactive HTML..., or `savefig("plot.html")` in Python and
+  C++, writes a figure as one page that opens in any browser, also offline: zoom, pan, values at the pointer,
+  linked plots, legend clicks, touch. The page holds the data of all curves, hidden ones too. 3D plots are
+  pictures in it.
+- **Reports without a window.** `spectra --layout dash.spectra --export report.pdf today.csv` (or `today.ulg`)
+  writes the figures of a layout as PNG, SVG, PDF or interactive HTML with new data. `--size`, `--dpi` and
+  `--theme` go with it; what is missing is an error with exit code 1. There is a man page for `spectra`.
 
 ### Changed
 
@@ -93,6 +100,7 @@ summarise the main changes rather than listing every commit.
   whole-number ticks.
 - Date axes made from Unix times or from dates with a time zone say "UTC", and a live topic with Unix time
   starts with a date axis.
+- `Figure::save_png("plot.html")` is refused with a message; it wrote a PNG under that name.
 
 ### Fixed
 

@@ -1201,7 +1201,7 @@ inline KnobManager& knobs()
 
 // ─── Export ─────────────────────────────────────────────────────────────────
 //
-// save_png / save_svg / save_pdf write the file before they return: the
+// save_png / save_svg / save_pdf / save_html write the file before they return: the
 // figure is rendered alone (no window, no UI chrome), so a script that only
 // saves never needs show().  Without a render device the request stays queued
 // and is written when show() runs.  They return false if the request was
@@ -1257,6 +1257,18 @@ inline bool save_pdf(const std::string& path)
 inline bool save_pdf(const std::string& path, const ExportOptions& options)
 {
     return detail::flush_export(detail::easy_state().ensure_figure().save_pdf(path, options));
+}
+
+/// Save current figure as one interactive HTML page.  See Figure::save_html().
+inline bool save_html(const std::string& path)
+{
+    return detail::flush_export(detail::easy_state().ensure_figure().save_html(path));
+}
+
+/// Save current figure as HTML with per-export options, e.g. {.theme = "light"}.
+inline bool save_html(const std::string& path, const ExportOptions& options)
+{
+    return detail::flush_export(detail::easy_state().ensure_figure().save_html(path, options));
 }
 
 /// Copy current figure to the system clipboard as a PNG image.

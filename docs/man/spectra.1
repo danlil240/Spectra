@@ -1,0 +1,99 @@
+.\" Man page for spectra
+.TH SPECTRA 1 "2026-12-26" "Spectra" "Spectra Manual"
+.SH NAME
+spectra \- plot data files and live data, or export plots without a window
+.SH SYNOPSIS
+.B spectra
+[\fIOPTIONS\fR] [\fIFILE\fR...]
+.br
+.B spectra \-\-layout
+\fILAYOUT\fR
+.B \-\-export
+\fIFILE\fR... [\fB\-\-size\fR \fIWxH\fR] [\fB\-\-dpi\fR \fIN\fR]
+[\fB\-\-theme\fR \fINAME\fR] [\fIDATA.csv\fR...]
+.SH DESCRIPTION
+.B spectra
+opens a window for the files that are given: CSV and TSV files, ULog (.ulg)
+and MCAP (.mcap) logs, and .spectra files. Without a file it shows the start
+page.
+.PP
+With \fB\-\-export\fR it writes the figures of a layout to files and exits.
+That needs no window and no display, never asks anything, and works in a
+script, a cron job or CI. It does need a Vulkan driver; on a computer without a
+GPU a software driver will do.
+.SH OPTIONS
+.TP
+.BR \-\-layout " " \fIfile\fR
+Open a layout: figures that say where their data is (\fBFile > Export >
+Shareable Layout\fR). CSV, Excel, NumPy or MATLAB files, ULogs and recordings
+given with it take the place of the layout's own. A file that was saved with its data (\fBFile > Save\fR) works too.
+.TP
+.BR \-\-addon " " "\fIname\fR [\fIarg\fR...]"
+Start for an installed add-on, e.g. PX4. Everything after its name is the
+add-on's own command line.
+.TP
+.B \-\-no\-plugins
+Start without the plugins of the plugins folders.
+.TP
+.B \-\-no\-native\-dialogs
+Do not use the file dialogs of the operating system.
+.TP
+.BR \-\-version ", " \-v
+Print the version number and exit.
+.TP
+.BR \-\-help ", " \-h
+Show usage information and exit.
+.TP
+.B \-\-
+Treat every following argument as a file.
+.SS Export
+.TP
+.BR \-\-export " " \fIfile\fR
+Write the figures of the layout to \fIfile\fR. The end of its name says how:
+\&.png, .svg, .pdf, or .html for an interactive page that opens in any browser
+and holds the data. The option can be given more than once. Of a layout with
+several figures, report.pdf becomes report\-1.pdf, report\-2.pdf and so on.
+The name of each file is printed once it is written.
+.TP
+.BR \-\-size " " \fIWxH\fR
+Width and height of the figure in px, in, cm or mm, for example
+\fB3.5x2.5in\fR or \fB1200x800px\fR. Without it a figure has the size it has
+in the layout. An .html page fills the browser window instead.
+.TP
+.BR \-\-dpi " " \fIn\fR
+Pixels per inch of a .png file, from 36 to 1200. Without it 300 for a size in
+in, cm or mm, else 96.
+.TP
+.BR \-\-theme " " \fIname\fR
+Theme of the files: \fBlight\fR (used without this option), \fBdark\fR or
+the name of another theme.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Something went wrong. With \fB\-\-export\fR the reason is on standard error,
+for example a missing file or a column that the layout needs and the data does
+not have. A file that was there before is then still the old one.
+.TP
+.B 2
+The command line is wrong.
+.SH ENVIRONMENT
+\fBspectra \-\-help\fR lists the environment variables.
+.SH EXAMPLES
+.TP
+Plot a file
+spectra flight.csv
+.TP
+The same report from new data, every night
+spectra \-\-layout dash.spectra \-\-export report.pdf \-\-export report.html today.csv
+.TP
+A figure for a paper
+spectra \-\-layout fig2.spectra \-\-export fig2.png \-\-size 3.5x2.5in \-\-dpi 600
+.SH SEE ALSO
+.BR spectra-backend (1)
+.SH AUTHORS
+Spectra contributors.
+.SH LICENSE
+MIT License.

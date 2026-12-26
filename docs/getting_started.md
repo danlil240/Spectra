@@ -308,7 +308,7 @@ In the Spectra app the **File** menu works on the window's `.spectra` file:
 | Open Recent | | Recently opened or saved files: `.spectra` workspaces and data files. |
 | Save | Ctrl+S | Saves every figure tab of the window, with its data, to the window's `.spectra` file (asks for a name the first time). |
 | Save As... | Ctrl+Shift+S | Saves under a new name. |
-| Export > Export Figure... | Ctrl+Shift+E | PNG, SVG or PDF of the active figure, with size, DPI, theme and a preview. |
+| Export > Export Figure... | Ctrl+Shift+E | PNG, SVG, PDF or an interactive HTML page of the active figure, with size, DPI, theme and a preview. |
 | Export > Export Again | Ctrl+E | Repeats the last export; the first time it opens the dialog. |
 | Export > CSV Data... | | The active figure's 2D line and scatter series and its states as CSV. |
 | Export > Layout | | Data bindings only (topics, CSV columns), no data. |

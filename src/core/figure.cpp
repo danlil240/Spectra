@@ -299,20 +299,32 @@ bool export_extension_matches(const std::string& path, const char* want, const c
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (ext == want)
         return true;
-    static const char* const other_formats[] =
-        {"png", "svg", "pdf", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp", "eps", "ps"};
+    static const char* const other_formats[] = {"png",
+                                                "svg",
+                                                "pdf",
+                                                "html",
+                                                "jpg",
+                                                "jpeg",
+                                                "bmp",
+                                                "gif",
+                                                "tif",
+                                                "tiff",
+                                                "webp",
+                                                "eps",
+                                                "ps"};
     for (const char* other : other_formats)
     {
         if (ext == other)
         {
-            SPECTRA_LOG_ERROR("export",
-                              "cannot save '{}' files with {}(): '{}' needs a .{} name "
-                              "(Spectra writes .png, .svg and .pdf; savefig() picks the format "
-                              "from the extension)",
-                              ext,
-                              func,
-                              path,
-                              want);
+            SPECTRA_LOG_ERROR(
+                "export",
+                "cannot save '{}' files with {}(): '{}' needs a .{} name "
+                "(Spectra writes .png, .svg, .pdf and .html; savefig() picks the format "
+                "from the extension)",
+                ext,
+                func,
+                path,
+                want);
             return false;
         }
     }
@@ -389,10 +401,30 @@ bool Figure::save_pdf(const std::string& path, const ExportOptions& options)
     return true;
 }
 
+bool Figure::save_html(const std::string& path)
+{
+    return save_html(path, ExportOptions{});
+}
+
+bool Figure::save_html(const std::string& path, const ExportOptions& options)
+{
+    if (!export_path_is_writable(path, "HTML")
+        || !export_extension_matches(path, "html", "save_html"))
+        return false;
+    FigureExportRequest* req = &export_req_;
+    if (!export_req_.html_path.empty() && export_req_.html_path != path)
+        req = &queued_exports_.emplace_back();
+    req->html_path  = path;
+    req->html_theme = options.theme;
+    req->html_extras.reset();
+    compute_layout();
+    return true;
+}
+
 bool Figure::promote_queued_export()
 {
     if (queued_exports_.empty() || !export_req_.png_path.empty() || !export_req_.svg_path.empty()
-        || !export_req_.pdf_path.empty())
+        || !export_req_.pdf_path.empty() || !export_req_.html_path.empty())
         return false;
     FigureExportRequest next = std::move(queued_exports_.front());
     queued_exports_.erase(queued_exports_.begin());
@@ -408,6 +440,7 @@ bool Figure::advance_export_queue()
     export_req_.png_path.clear();
     export_req_.svg_path.clear();
     export_req_.pdf_path.clear();
+    export_req_.html_path.clear();
     return promote_queued_export();
 }
 

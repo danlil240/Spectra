@@ -208,7 +208,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     //   file.export_dialog        Export Figure...   Ctrl+Shift+E
     //   file.export_again         Export Again       Ctrl+E  (same file and
     //                             settings; opens the dialog the first time)
-    //   file.export_png/svg/pdf   the dialog with that format selected
+    //   file.export_png/svg/pdf/html  the dialog with that format selected
     // A screenshot of the whole window is Tools > Screenshot (Window).
     // Last export target per figure (this session), for Export Again.
     auto last_targets = std::make_shared<std::unordered_map<FigureId, std::string>>();
@@ -242,6 +242,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         {"file.export_png", "Export PNG...", "", ui::settings::ExportFormat::Png},
         {"file.export_svg", "Export SVG...", "", ui::settings::ExportFormat::Svg},
         {"file.export_pdf", "Export PDF...", "Ctrl+Alt+E", ui::settings::ExportFormat::Pdf},
+        {"file.export_html", "Export Interactive HTML...", "", ui::settings::ExportFormat::Html},
     };
     for (const ImageExport& ex : image_exports)
     {

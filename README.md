@@ -58,7 +58,7 @@ apps, Jupyter notebooks or your own tools.
   multi-tab workspaces.
 - **C++, Python and Rust** — a native C++20 library, plus Python and Rust clients that start the
   Spectra backend for you.
-- **Headless export** — render PNG, SVG, PDF, GIF or MP4 without a window, for CI and batch jobs.
+- **Headless export** — render PNG, SVG, PDF, HTML, GIF or MP4 without a window, for CI and batch jobs.
 - **Open your data** — drop a CSV, Excel, NumPy, MATLAB, MCAP or ULog file on the window and drag fields onto plots;
   save the dashboard as a layout file and reopen it on new data.
 

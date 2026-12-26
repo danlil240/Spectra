@@ -150,6 +150,85 @@ TEST(LaunchArgs, AddonTakesTheRestOfTheLine)
     EXPECT_FALSE(same_addon_name("PX4", "PX"));
 }
 
+TEST(LaunchArgs, ExportOfALayout)
+{
+    const LaunchArgs a =
+        parse({"--layout", "d.spectra", "--export", "a.PDF", "today.csv", "--export=b.html"});
+    EXPECT_EQ(a.error, "");
+    EXPECT_EQ(a.exports, (std::vector<std::string>{"a.PDF", "b.html"}));
+    EXPECT_EQ(a.files, (std::vector<std::string>{"today.csv"}));
+    EXPECT_EQ(a.export_theme, "light");
+    // The size of the layout, at 96 pixels per inch.
+    EXPECT_EQ(a.export_size.width_px, 0u);
+    EXPECT_EQ(a.export_size.scale, 1.0f);
+    EXPECT_NE(launch_usage().find("--export FILE"), std::string::npos);
+}
+
+TEST(LaunchArgs, ExportSizes)
+{
+    using ui::settings::ExportSizeUnit;
+    const auto size = [](const char* text, const char* dpi = nullptr)
+    {
+        std::vector<const char*> args{"--layout", "d.spectra", "--export", "a.png", "--size", text};
+        if (dpi)
+            args.insert(args.end(), {"--dpi", dpi});
+        const LaunchArgs a = parse(args);
+        EXPECT_EQ(a.error, "") << text;
+        return a.export_size;
+    };
+    EXPECT_EQ(size("3.5x2.5in").unit, ExportSizeUnit::Inches);
+    EXPECT_FLOAT_EQ(size("3.5x2.5in").width_in, 3.5f);
+    EXPECT_FLOAT_EQ(size("3.5x2.5in").height_in, 2.5f);
+    EXPECT_FLOAT_EQ(size("3.5x2.5in").dpi, 300.0f);
+    EXPECT_FLOAT_EQ(size("3.5x2.5in", "600").dpi, 600.0f);
+    EXPECT_FLOAT_EQ(size("25.4x12.7cm").width_in, 10.0f);
+    EXPECT_FLOAT_EQ(size("254x127mm").height_in, 5.0f);
+    EXPECT_EQ(size("1200x800px").unit, ExportSizeUnit::Pixels);
+    EXPECT_EQ(size("1200x800").width_px, 1200u);
+    EXPECT_EQ(size("1200x800").height_px, 800u);
+    EXPECT_FLOAT_EQ(size("1200x800", "192").scale, 2.0f);
+
+    // Never a size that was not asked for.
+    for (const char* bad : {"",
+                            "big",
+                            "3.5",
+                            "3.5in",
+                            "x2in",
+                            "3x",
+                            "3x2ft",
+                            "-3x2in",
+                            "3x2x1in",
+                            "0x0px",
+                            "1e3x2in",
+                            "0.1x2in",
+                            "3x900in",
+                            "20000x100px",
+                            "3,5x2,5in"})
+        EXPECT_NE(parse({"--layout", "d.spectra", "--export", "a.png", "--size", bad})
+                      .error.find("--size"),
+                  std::string::npos)
+            << bad;
+    for (const char* bad : {"", "0", "fine", "20", "1201", "-96"})
+        EXPECT_NE(
+            parse({"--layout", "d.spectra", "--export", "a.png", "--dpi", bad}).error.find("--dpi"),
+            std::string::npos)
+            << bad;
+}
+
+TEST(LaunchArgs, ExportsThatMakeNoSenseAreErrors)
+{
+    EXPECT_NE(parse({"--layout", "d.spectra", "--export", "a.docx"}).error.find("a.docx"),
+              std::string::npos);
+    EXPECT_FALSE(parse({"--layout", "d.spectra", "--export", "report"}).error.empty());
+    EXPECT_FALSE(parse({"--layout", "d.spectra", "--export"}).error.empty());
+    EXPECT_NE(parse({"--export", "a.png", "today.csv"}).error.find("--layout"), std::string::npos);
+    EXPECT_NE(parse({"--layout", "d.spectra", "--dpi", "300"}).error.find("--export"),
+              std::string::npos);
+    EXPECT_FALSE(parse({"--layout", "d.spectra", "--export", "a.png", "--theme"}).error.empty());
+    EXPECT_FALSE(
+        parse({"--layout", "d.spectra", "--export", "a.png", "--addon", "PX4"}).error.empty());
+}
+
 TEST(LaunchArgs, DoubleDashMakesEverythingAFile)
 {
     const LaunchArgs a = parse({"--", "--weird-name.csv", "-v"});

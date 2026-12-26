@@ -200,6 +200,8 @@ class DataInteraction
     void remove_marker(size_t idx);
     void clear_markers();
     void insert_marker(size_t idx, DataMarker m) { markers_.insert(idx, std::move(m)); }
+    // The values of the tips as the series have them now.  update() does it on every frame.
+    void                           refresh_markers() { markers_.refresh_from_series(); }
     const std::vector<DataMarker>& markers() const { return markers_.markers(); }
     // @p series moved from @p from to @p to (left <-> right Y axis): its data
     // tips follow it.

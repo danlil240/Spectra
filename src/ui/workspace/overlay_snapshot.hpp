@@ -68,6 +68,10 @@ struct OverlaySnapshot
     // not drawn yet, or placed by the figure.  For an export; not saved.
     std::vector<LegendPosition> legend_corners;
 
+    // Plots (indices in Figure::axes()) whose x axes the window moves together.  For
+    // an export; not saved here.
+    std::vector<std::vector<size_t>> linked_x{};
+
     // The x of the cursors A and B, and the plot they were set in.  For a figure
     // that moves to another window or is opened again; not saved.
     std::optional<double> cursor_a{};

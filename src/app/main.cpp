@@ -14,6 +14,7 @@
 #include "ipc/message.hpp"
 #include "ipc/transport.hpp"
 #include "platform/win32_process.hpp"
+#include "ui/app/export_layout.hpp"
 #include "ui/app/launch_files.hpp"
 #include "ui/app/stdin_spool.hpp"
 #include "ui/native_dialog_policy.hpp"
@@ -249,6 +250,14 @@ int main(int argc, char* argv[])
             std::cerr << "spectra: layout file not found: " << layout_path << "\n";
             return 1;
         }
+    }
+
+    if (!args.exports.empty())
+    {
+        // What goes wrong is said on stderr, once.
+        spectra::setup_dual_logging(spectra::default_console_log_level(spectra::LogLevel::Critical),
+                                    spectra::default_file_log_level());
+        return spectra::export_layout(args, std::cout, std::cerr);
     }
 
     // Native plugins this process will load (manifests only, nothing opened

@@ -8,6 +8,7 @@
 // figure had is saved too, so links still find their axes when one of the
 // figures could not be loaded.
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -28,6 +29,10 @@ void restore_axis_links(AxisLinkManager&            mgr,
                         const std::string&          state,
                         const std::vector<Figure*>& figures,
                         bool                        keep_existing);
+
+// The plots of @p figure whose x axes are linked, by their positions in axes():
+// one entry per group with at least two of them.
+std::vector<std::vector<size_t>> linked_x_plots(const AxisLinkManager& mgr, const Figure& figure);
 
 // Which axes are linked on what, whatever the groups are called.
 uint64_t axis_links_fingerprint(const AxisLinkManager&                                 mgr,

@@ -16,9 +16,10 @@ namespace spectra::ui::settings
 
 enum class ExportFormat : uint8_t
 {
-    Png = 0,
-    Svg = 1,
-    Pdf = 2,
+    Png  = 0,
+    Svg  = 1,
+    Pdf  = 2,
+    Html = 3,   // interactive page
 };
 
 enum class ExportSizeUnit : uint8_t
@@ -63,6 +64,8 @@ inline const char* export_format_extension(ExportFormat f)
             return "svg";
         case ExportFormat::Pdf:
             return "pdf";
+        case ExportFormat::Html:
+            return "html";
         case ExportFormat::Png:
         default:
             return "png";
@@ -75,6 +78,8 @@ inline ExportFormat export_format_from_string(std::string_view s)
         return ExportFormat::Svg;
     if (s == "pdf")
         return ExportFormat::Pdf;
+    if (s == "html" || s == "htm")
+        return ExportFormat::Html;
     return ExportFormat::Png;
 }
 

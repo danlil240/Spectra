@@ -13,6 +13,7 @@ their own live system.
 | Reopen a recent layout | **File > Open Recent** |
 | Open a layout at startup | `spectra --layout dashboard.spectra` |
 | Open a layout with new data | `spectra --layout dashboard.spectra today.csv`, or `today.ulg`, `today.mcap` |
+| Write its figures to files, without a window | `spectra --layout dashboard.spectra --export report.pdf today.csv` |
 | Put another file in place of one | right-click it in the Data panel > **Replace File...** |
 | See / fix bindings | **File > Data Bindings** |
 
@@ -186,6 +187,31 @@ no curve shows any more is closed. It is one undo step. **Replace file...** and
 
 Curves that the PX4 add-on computes from a log, such as formulas and spectrograms, stay with
 the log they were made from, and a message says so.
+
+### Reports without a window
+
+```bash
+spectra --layout dashboard.spectra --export report.pdf --export report.html today.csv
+```
+
+writes the figures of the layout to files and exits. No window opens and no display is needed, so it
+runs in a script, a cron job or CI. Like the rest of Spectra it needs a Vulkan driver. On a computer without
+a GPU a software driver will do (`mesa-vulkan-drivers` on Ubuntu).
+
+- The end of the name says what the file is: `.png`, `.svg`, `.pdf`, or `.html` for an interactive page that
+  opens in any browser. `--export` can be given more than once. If the layout has several figures,
+  `report.pdf` becomes `report-1.pdf`, `report-2.pdf` and so on.
+- `--size 3.5x2.5in` sets the size of the figure (in `px`, `in`, `cm` or `mm`), `--dpi 600` the resolution of a PNG
+  (300 for a size in inches, cm or mm, else 96), and `--theme dark` the theme (light without it).
+- CSV, Excel, NumPy or MATLAB files, ULogs and MCAP recordings after the layout take the place of its own, as
+  above. Without them the layout finds its own files. The flight modes and events that the PX4 add-on draws are not
+  in these files.
+- A curve without data is an error here, not an empty plot: the command says on stderr what is missing, for example
+  `no column 'alt' in today.csv`, returns 1 and leaves files from earlier runs as they are. It returns 0 when
+  every file is written, and 2 for a mistake in the command line.
+- Curves of live topics have no data here, so a layout with them is refused.
+- A workspace or figure that was saved with its data works in place of the layout. Curves in it that no file is
+  given for, such as a fit, keep the data that they were saved with; the command names them on stderr.
 
 When a layout is opened in an empty window it also restores the data palette,
 whether the Inspector is open, and how the window was split between figures.

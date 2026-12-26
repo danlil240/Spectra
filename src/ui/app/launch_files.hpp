@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+#include "ui/settings/export_settings.hpp"
+
 namespace spectra
 {
 
@@ -91,15 +93,21 @@ struct LaunchArgs
     // --addon NAME ARGS...: the add-on to start for, and its own arguments.
     std::string              addon;
     std::vector<std::string> addon_args;
-    std::vector<std::string> warnings;   // printed one line each
-    std::string              error;      // non-empty: print it and exit with code 2
-    bool                     show_help    = false;
-    bool                     show_version = false;
-    bool                     no_plugins   = false;   // --no-plugins
+    // --export FILE (more than once), --size, --dpi and --theme: write the
+    // figures of the layout to files and open no window (export_layout()).
+    std::vector<std::string>           exports;
+    ui::settings::ExportDialogSettings export_size;   // unit, size, dpi and scale
+    std::string                        export_theme = "light";
+    std::vector<std::string>           warnings;   // printed one line each
+    std::string                        error;      // non-empty: print it and exit with code 2
+    bool                               show_help    = false;
+    bool                               show_version = false;
+    bool                               no_plugins   = false;   // --no-plugins
 };
 
 // Parses `spectra [OPTIONS] [FILE...]`.  Recognized options: --layout FILE
-// (also --layout=FILE), --no-plugins, --version/-v, --help/-h and
+// (also --layout=FILE), --export FILE, --size WxH, --dpi N, --theme NAME, --no-plugins,
+// --version/-v, --help/-h and
 // --no-native-dialogs (read by init_native_dialog_policy(), accepted here) and
 // --addon NAME, which takes the rest of the line.  Everything after "--" is a
 // file, and so is "-" (STDIN_ARGUMENT).  An unknown option is an error.

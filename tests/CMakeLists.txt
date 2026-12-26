@@ -186,6 +186,7 @@ set(SPECTRA_UNIT_TESTS
     test_ui_icons
     test_svg_export
     test_pdf_export
+    test_html_export
     test_draw_list
     test_annotations
     test_resize_layout

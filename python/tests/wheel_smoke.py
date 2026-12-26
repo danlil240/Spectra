@@ -13,7 +13,7 @@ It checks that:
   * the launcher resolves the bundled backend (no download fallback),
   * a figure can be created, plotted and shown through the bundled daemon,
   * the bundled library renders a frame in this process, and a session without a
-    backend saves PNG, SVG and PDF files.
+    backend saves PNG, SVG, PDF and HTML files.
 
 ``--library`` runs only the last check.
 """
@@ -101,7 +101,12 @@ def check_library(sp, pkg_dir: str) -> str:
     fig = local.figure("local")
     fig.subplot(1, 1, 1).line([0.0, 1.0, 2.0], [0.0, 1.0, 4.0])
     with tempfile.TemporaryDirectory() as tmp:
-        for ext, start in (("png", b"\x89PNG\r\n\x1a\n"), ("svg", b"<"), ("pdf", b"%PDF")):
+        for ext, start in (
+            ("png", b"\x89PNG\r\n\x1a\n"),
+            ("svg", b"<"),
+            ("pdf", b"%PDF"),
+            ("html", b"<!DOCTYP"),
+        ):
             # A Hebrew name: python.exe's code page has no such letters.
             path = os.path.join(tmp, "\u05d2\u05e8\u05e3." + ext)
             fig.savefig(path)

@@ -22,6 +22,7 @@
 namespace spectra
 {
 
+class Figure;
 struct FigureCopy;
 class VulkanBackend;
 
@@ -39,12 +40,18 @@ struct OffscreenExportJob
     std::string style;          ///< plot style to apply first ("" = keep)
     bool        transparent  = false;
     bool        vectors_only = false;   ///< ExportOptions::vectors_only
+    /// Read the user's settings and themes too, as savefig() in Python does.
+    bool user_settings = false;
     /// Draw the notes and the data tips of 2D plots that figure->overlay holds.
     bool notes = true;
     /// The backend of the windows: rendering on its device does not stop them,
     /// starting another one can.  It must outlive the job.  Null: a new device.
     const VulkanBackend* device_of = nullptr;
 };
+
+/// The height that shows all plots of a figure that scrolls in its window; 0
+/// when they fit.
+uint32_t full_export_height(const Figure& figure);
 
 /// A unique temporary file path with the given extension (no file is created).
 std::string offscreen_temp_path(const std::string& extension);

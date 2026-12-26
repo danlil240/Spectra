@@ -481,7 +481,7 @@ nothing. The curve does not change when the samples do: fit again.
 
 | Key | What it does |
 |---|---|
-| **Ctrl+Shift+E** | Export Figure: format (PNG, SVG, PDF), theme, style, size, DPI and a preview |
+| **Ctrl+Shift+E** | Export Figure: format (PNG, SVG, PDF, Interactive HTML), theme, style, size, DPI and a preview |
 | **Ctrl+E** | Repeats the last export of the figure; the first time it opens the dialog |
 | **Ctrl+Shift+C** | Copies the figure as an image |
 | **Ctrl+Shift+D** | Copies the data for a spreadsheet |
@@ -489,6 +489,26 @@ nothing. The curve does not change when the samples do: fit again.
 **Large series in SVG and PDF:** a series with more than 100,000 shapes is put into the file as a picture, because
 most viewers open such a file slowly or not at all. Tick **Large series as shapes** to keep the shapes. In code this is
 `vectors_only`, in C++ (`ExportOptions`), Python and Rust.
+
+**Interactive HTML** (**File > Export > Interactive HTML...**) writes the figure as one page that opens in any browser,
+also without a network connection. Nobody needs Spectra to look at it:
+
+- Drag to move, turn the wheel or pinch to zoom, **Ctrl + drag** for a zoom box, double-click for the first view. Linked
+  plots move together.
+- The page shows the values at the pointer. A click on a legend entry hides that curve.
+- Marked ranges and strips of states are in it, and dates are in the time zone of the figure wherever the page is
+  opened. The page has the names of marked ranges, not their notes.
+- A y axis that stays fitted to the visible data does so in the page too.
+- **The page contains the data**, also of hidden curves and outside the visible range. Whoever has the file has the data.
+- A series with more than 200,000 points is thinned out: the page keeps the lowest and the highest point of every
+  stretch and says so at the bottom. A strip with more than 200,000 bands keeps the longest ones, and puts short ones
+  together that follow each other.
+- 3D plots are pictures in the page: they do not turn or zoom.
+
+In code: `save_html()` or a name that ends in `.html` in C++, `savefig("name.html")` in Python.
+
+Without a window, for example every night in a script: `spectra --layout dashboard.spectra --export report.pdf today.csv`
+([Reports without a window](layouts.md#reports-without-a-window)).
 
 **CSV** (**File > Export > CSV Data...**) has three options:
 
@@ -525,6 +545,7 @@ spectra run1.csv run2.csv                         # compare files with the same 
 spectra --layout dashboard.spectra today.csv      # a saved layout with new data
 tail -f -n +1 log.csv | spectra -                 # plot what a program writes, while it does
 spectra --layout flight.spectra today.ulg         # also for flight logs and MCAP recordings
+spectra --layout dashboard.spectra --export report.pdf today.csv   # written to a file, no window
 spectra --addon PX4 flight.ulg                    # the same as spectra-px4 flight.ulg
 spectra --addon "ROS 2" --topics /cmd_vel:linear.x   # the same as spectra-ros --topics ...
 ```

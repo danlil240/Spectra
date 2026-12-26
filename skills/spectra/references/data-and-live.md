@@ -12,7 +12,8 @@
 | `.ulg` | Log browser |
 | `.spectra` | Workspace (with data) or layout (without data) |
 
-`--layout FILE` opens a layout, `--version` prints the version, and `--` ends the options.
+`--layout FILE` opens a layout, `--export FILE` with it writes its figures to files without a window,
+`--version` prints the version, and `--` ends the options.
 
 ## Workspaces and layouts
 

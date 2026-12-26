@@ -64,6 +64,29 @@ inline bool dialog_has_keys()
            && window->StateStorage.GetBool(ImHashStr("##keyboard_dialog"));
 }
 
+// Enter or Space on the control drawn last, for one that acts on ImGui::IsItemClicked().
+inline bool item_pressed_with_key()
+{
+    const ImGuiContext* ctx = ImGui::GetCurrentContext();
+    return ctx->LastItemData.ID != 0 && ctx->NavActivateId == ctx->LastItemData.ID;
+}
+
+// The list or menu being drawn was opened with a key: the frame is on its first row at once, and
+// the row under the resting mouse pointer is not the chosen one.
+inline void show_keyboard_choice()
+{
+    ImGuiContext& g            = *ImGui::GetCurrentContext();
+    g.NavCursorVisible         = true;
+    g.NavHighlightItemUnderNav = true;
+}
+
+// The rows follow the keyboard, not the mouse, until the mouse moves.
+inline bool choosing_with_keyboard()
+{
+    const ImGuiContext* ctx = ImGui::GetCurrentContext();
+    return ctx->NavCursorVisible && ctx->NavHighlightItemUnderNav;
+}
+
 // Enter for the default button of a dialog.  When a control has the keyboard's frame, Enter
 // presses that control instead.
 inline bool default_button_key_pressed()
@@ -75,13 +98,13 @@ inline bool default_button_key_pressed()
 }
 
 // Call before ImGui::NewFrame(): Tab, the arrow keys, Enter and Escape work in an open list or
-// menu and in a dialog.  Elsewhere they are the plot's, and a click into a panel must not take
-// them from it.
-inline void update_popup_navigation()
+// menu, in a dialog and in a panel that got the keyboard with F6 (@p in_panel).  Elsewhere they
+// are the plot's, and a click into a panel must not take them from it.
+inline void update_popup_navigation(bool in_panel = false)
 {
     ImGuiIO& io     = ImGui::GetIO();
     list_had_keys() = list_or_menu_open();
-    if (list_had_keys() || dialog_has_keys())
+    if (list_had_keys() || dialog_has_keys() || in_panel)
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     else
         io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;

@@ -14,6 +14,7 @@
     #include "ui/commands/series_combine.hpp"
     #include "ui/commands/transform_commands.hpp"
     #include "ui/commands/series_transform.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/input/tool_hints.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/overlay_text_fit.hpp"
@@ -322,8 +323,28 @@ float ImGuiIntegration::menubar_menu_width(const char* label) const
 //   • auto-close on mouse leave
 //   • hover-switch between adjacent menus
 //   • popup anchored to button's bottom-left corner
+void ImGuiIntegration::resolve_menu_move()
+{
+    menu_to_open_.clear();
+    if (menu_move_ == MenuMove::Close && is_menu_open())
+        return;   // its popup does it
+    const MenuMove move = std::exchange(menu_move_, MenuMove::None);
+    const size_t   n    = menu_button_rects_.size();
+    if (n == 0 || move == MenuMove::None || move == MenuMove::Close)
+        return;
+    size_t at = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (move != MenuMove::First && menu_button_rects_[i].first == open_menu_label_)
+            at = (move == MenuMove::Next ? i + 1 : i + n - 1) % n;
+    }
+    menu_to_open_ = menu_button_rects_[at].first;
+}
+
 void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& items)
 {
+    if (menu_button_rects_frame_ != ImGui::GetFrameCount())
+        resolve_menu_move();
     const auto& colors       = theme_colors();
     const float ui_s         = ui::overlay_scale();
     bool        menu_is_open = open_menu_label_ == label;
@@ -361,10 +382,11 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& i
     }
     menu_button_rects_.emplace_back(label, Rect{btn_pos.x, btn_pos.y, btn_size.x, btn_size.y});
 
-    // Click opens this menu
-    if (clicked)
+    // Click opens this menu, and so do Alt, F10 and the arrows from the menu next to it
+    const bool by_key = menu_to_open_ == label;
+    if (clicked || by_key)
     {
-        SPECTRA_LOG_DEBUG("menu", "Click open: " + std::string(label));
+        SPECTRA_LOG_DEBUG("menu", (by_key ? "Key open: " : "Click open: ") + std::string(label));
         ImGui::OpenPopup(label);
         open_menu_label_ = label;
         open_submenu_label_.clear();
@@ -413,9 +435,15 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& i
         const ImVec2 popup_pos  = ImGui::GetWindowPos();
         const ImVec2 popup_size = ImGui::GetWindowSize();
 
-        // Esc closes the menu; Ctrl+K closes it and opens the command
-        // palette (an open popup otherwise keeps the keyboard).
-        const bool esc_pressed  = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        if (by_key)
+            ui::show_keyboard_choice();
+
+        // Esc, F10 and Alt close the menu; Ctrl+K closes it and opens the
+        // command palette (an open popup otherwise keeps the keyboard).
+        const bool opened_now   = ImGui::IsWindowAppearing();   // by the same F10
+        const bool close_asked  = std::exchange(menu_move_, MenuMove::None) == MenuMove::Close;
+        const bool esc_pressed  = close_asked || ImGui::IsKeyPressed(ImGuiKey_Escape, false)
+                                 || (!opened_now && ImGui::IsKeyPressed(ImGuiKey_F10, false));
         const bool palette_keys = ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift
                                   && !ImGui::GetIO().KeyAlt
                                   && ImGui::IsKeyPressed(ImGuiKey_K, false);
@@ -443,7 +471,17 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& i
                 ui::tokens::RADIUS_LG * ui_s + soff * 0.5f);
         }
 
+        menu_arrow_used_ = false;
         draw_menu_rows(items(), 0);
+
+        // Left and Right go to the menu next to this one.
+        if (!menu_arrow_used_ && !opened_now && is_menu_open())
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false))
+                menu_move_ = MenuMove::Previous;
+            else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, false))
+                menu_move_ = MenuMove::Next;
+        }
 
         ImGui::EndPopup();
     }
@@ -592,8 +630,14 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
             ImGui::Selectable("##menu_item", sub_open, sel_flags, ImVec2(row_w, item_h));
         // The open cascade is a popup above this one: still track hover here so
         // moving to another row switches or closes it.
-        const bool row_hovered = ImGui::IsItemHovered(
-            depth == 0 ? ImGuiHoveredFlags_AllowWhenBlockedByPopup : ImGuiHoveredFlags_None);
+        // With the arrows the choice only passes over a cascade: Right or Enter opens it.
+        const bool row_hovered =
+            !ui::choosing_with_keyboard()
+            && ImGui::IsItemHovered(depth == 0 ? ImGuiHoveredFlags_AllowWhenBlockedByPopup
+                                               : ImGuiHoveredFlags_None);
+        const bool right_pressed = is_submenu && depth == 0 && ImGui::IsItemFocused()
+                                   && ImGui::IsKeyPressed(ImGuiKey_RightArrow, false);
+        menu_arrow_used_ = menu_arrow_used_ || right_pressed;
         const bool tip_hovered =
             item.tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
         ImGui::PopStyleColor(3);
@@ -656,7 +700,7 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
         // hovering another row of this menu closes it.
         if (depth == 0)
         {
-            if (row_hovered || (is_submenu && clicked))
+            if (row_hovered || right_pressed || (is_submenu && clicked))
                 open_submenu_label_ = is_submenu ? item.label : std::string();
             if (is_submenu)
             {
@@ -668,6 +712,13 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
                     ImGui::SetNextWindowPos(ImVec2(rmax.x + gap, rmin.y - gap));
                     if (ImGui::BeginPopup(sub_id))
                     {
+                        if (ImGui::IsWindowFocused()
+                            && ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false))
+                        {
+                            ImGui::CloseCurrentPopup();
+                            open_submenu_label_.clear();
+                            menu_arrow_used_ = true;
+                        }
                         if (draw_menu_rows(item.children, depth + 1))
                         {
                             ImGui::CloseCurrentPopup();

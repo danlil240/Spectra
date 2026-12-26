@@ -164,7 +164,10 @@ void WindowManager::glfw_window_focus_callback(GLFWwindow* window, int focused)
     if (focused)
         wctx->z_order = mgr->next_z_order_++;
     else if (wctx->ui_ctx)
+    {
         wctx->ui_ctx->input_handler.on_focus_lost();
+        wctx->ui_ctx->alt_tap.cancel();
+    }
     mgr->request_redraw("focus");
     #ifdef SPECTRA_USE_IMGUI
     // Forward focus event to ImGui for this window's context
@@ -323,6 +326,7 @@ void WindowManager::glfw_mouse_button_callback(GLFWwindow* window, int button, i
     if (wctx->imgui_context)
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
     ImGui_ImplGlfw_MouseButtonCallback(window, button, action, mods);
+    ui.alt_tap.cancel();
     mgr->request_redraw("mouse_button");
 
     auto& input_handler = ui.input_handler;
@@ -416,6 +420,7 @@ void WindowManager::glfw_scroll_callback(GLFWwindow* window, double x_offset, do
     if (wctx->imgui_context)
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
     ImGui_ImplGlfw_ScrollCallback(window, x_offset, y_offset);
+    ui.alt_tap.cancel();
     mgr->request_redraw("scroll", *wctx);
 
     auto& input_handler = ui.input_handler;
@@ -530,6 +535,12 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
         return;
     }
 
+        #ifndef __APPLE__   // there Alt is Option, which types
+    if (ui.alt_tap.on_key(key, action, mods, glfwGetTime()) && imgui_ui
+        && !input_handler.is_any_drag_active())
+        imgui_ui->on_alt_tapped();
+        #endif
+
     // Never hijack text-editing keys (Delete, Ctrl+C/X/V/Z, etc.) while an
     // ImGui text input has focus: only the shortcuts that no text field uses, and
     // for that of the command palette only Escape.
@@ -554,6 +565,14 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
         layout_key =
             layout_shortcut_key(key, glfwGetKeyName(key, scancode), glfwGetKeyName(GLFW_KEY_A, 0));
         #endif
+    // A panel got the keyboard with F6: Delete or G is not for the plot then.
+    if (imgui_ui && action != GLFW_RELEASE && imgui_ui->panel_has_keys()
+        && !is_shortcut_in_panel(layout_key, mods))
+    {
+        if (prev_ctx)
+            ImGui::SetCurrentContext(prev_ctx);
+        return;
+    }
     bool is_app_shortcut = false;
     if (action == GLFW_PRESS_VAL_)
     {
@@ -563,7 +582,8 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
                 || (!ui.cmd_palette.is_open() && is_shortcut_in_text_field(layout_key, mods));
         else
             is_app_shortcut =
-                ((mods & GLFW_MOD_CTRL_) != 0 || key == GLFW_KEY_DELETE_ || key == GLFW_KEY_ESC_);
+                ((mods & GLFW_MOD_CTRL_) != 0 || key == GLFW_KEY_DELETE_ || key == GLFW_KEY_ESC_
+                 || is_function_key(key));
     }
     if (is_app_shortcut && shortcut_mgr.on_key(layout_key, action, mods))
     {

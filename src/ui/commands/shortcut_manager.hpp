@@ -177,9 +177,16 @@ class ShortcutManager
 // and characters without a US key keep the position.
 int layout_shortcut_key(int key, const char* printed, const char* printed_by_a);
 
+// F1 to F12.
+bool is_function_key(int key);
+
+// Whether a key press is the application's while a panel has the keyboard (F6): Escape, the
+// function keys, and Ctrl (Cmd on macOS) with another key.
+bool is_shortcut_in_panel(int key, int glfw_mods, bool mac = Shortcut::is_mac_platform());
+
 // Whether a key press is an application shortcut while a text field has the
-// focus: Escape, and Ctrl (Cmd on macOS) with a key that no field uses.  Ctrl+Alt
-// is AltGr on Windows, which types.
+// focus: Escape, the function keys, and Ctrl (Cmd on macOS) with a key that no
+// field uses.  Ctrl+Alt is AltGr on Windows, which types.
 bool is_shortcut_in_text_field(int key, int glfw_mods, bool mac = Shortcut::is_mac_platform());
 
 // Shortcut text to show next to a command in a menu, e.g. "Ctrl+Shift+T".

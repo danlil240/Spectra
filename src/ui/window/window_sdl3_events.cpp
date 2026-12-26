@@ -120,7 +120,10 @@ void WindowManager::process_sdl3_events()
                         if (wctx->is_focused)
                             wctx->z_order = next_z_order_++;
                         else if (wctx->ui_ctx)
+                        {
                             wctx->ui_ctx->input_handler.on_focus_lost();
+                            wctx->ui_ctx->alt_tap.cancel();
+                        }
                         request_redraw("focus");
                         break;
                     }
@@ -279,6 +282,7 @@ void WindowManager::process_sdl3_events()
                             auto& input_handler = ui.input_handler;
                             auto& imgui_ui      = ui.imgui_ui;
                             auto& dock_system   = ui.dock_system;
+                            ui.alt_tap.cancel();
 
                             // A release still ends the drag that was running
                             // when the palette opened.
@@ -370,6 +374,7 @@ void WindowManager::process_sdl3_events()
                             auto& input_handler = ui.input_handler;
                             auto& imgui_ui      = ui.imgui_ui;
                             auto& cmd_palette   = ui.cmd_palette;
+                            ui.alt_tap.cancel();
 
                             ImGuiContext* prev_ctx = ImGui::GetCurrentContext();
                             if (wctx->imgui_context)
@@ -480,6 +485,15 @@ void WindowManager::process_sdl3_events()
                                 break;
                             }
 
+        #ifndef __APPLE__   // there Alt is Option, which types
+                            if (ui.alt_tap.on_key(key,
+                                                  action,
+                                                  mods,
+                                                  static_cast<double>(event.key.timestamp) * 1e-9)
+                                && imgui_ui && !input_handler.is_any_drag_active())
+                                imgui_ui->on_alt_tapped();
+        #endif
+
                             // A modal dialog owns the keyboard: no shortcut may
                             // act on the plot behind it.  So does an open list or
                             // menu; a key that was down before it opened is still
@@ -488,6 +502,17 @@ void WindowManager::process_sdl3_events()
                                 && (imgui_ui->modal_open()
                                     || (imgui_ui->popup_open()
                                         && event.type == SDL_EVENT_KEY_DOWN)))
+                            {
+                                if (prev_ctx)
+                                    ImGui::SetCurrentContext(prev_ctx);
+                                request_redraw("sdl_key");
+                                break;
+                            }
+
+                            // A panel got the keyboard with F6: Delete or G is
+                            // not for the plot then.
+                            if (imgui_ui && event.type == SDL_EVENT_KEY_DOWN
+                                && imgui_ui->panel_has_keys() && !is_shortcut_in_panel(key, mods))
                             {
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);
@@ -511,7 +536,7 @@ void WindowManager::process_sdl3_events()
                                 else
                                     is_app_shortcut =
                                         ((mods & SDL_MOD_CTRL_) != 0 || key == SDL_KEY_DELETE_
-                                         || key == SDL_KEY_ESC_);
+                                         || key == SDL_KEY_ESC_ || is_function_key(key));
                             }
                             if (is_app_shortcut && shortcut_mgr.on_key(key, action, mods))
                             {

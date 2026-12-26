@@ -242,6 +242,17 @@ class ImGuiIntegration
     bool               is_tab_interacting() const;
     bool               is_menu_open() const { return !open_menu_label_.empty(); }
     const std::string& open_menu_label() const { return open_menu_label_; }
+    // Opens the first menu of the menu bar with the next frame (F10), or closes the open one.
+    void toggle_menu_bar();
+    // The same for a tap of Alt, unless a text field, a dialog or another list has the keyboard.
+    void on_alt_tapped();
+    // Gives the keyboard to the next panel (F6) or the one before (-1) with the next frame.
+    // After the last panel comes the plot.
+    void focus_panel(int step);
+    // A panel got the keyboard with F6: Tab, the arrows, Enter and the letters are its own.
+    bool panel_has_keys() const { return panel_keys_ != 0; }
+    // Gives the keyboard back to the plot.  False when no panel had it.
+    bool leave_panel();
     // Screen rect of a command-bar menu button as drawn last frame (automation
     // uses it to point at and click a menu).  Returns false when not drawn.
     bool menu_button_rect(std::string_view label, Rect& out) const;
@@ -1678,6 +1689,24 @@ class ImGuiIntegration
     // Command-bar menu button rects drawn last frame (label -> screen rect).
     std::vector<std::pair<std::string, Rect>> menu_button_rects_;
     int                                       menu_button_rects_frame_ = -1;
+    // What a key asked of the menu bar, done when its first button is drawn: by then the
+    // buttons of the last frame are all known.
+    enum class MenuMove : uint8_t
+    {
+        None,
+        First,
+        Previous,
+        Next,
+        Close,
+    };
+    void        resolve_menu_move();
+    MenuMove    menu_move_ = MenuMove::None;
+    std::string menu_to_open_;               // the menu a key opens this frame
+    bool        menu_arrow_used_ = false;    // Left or Right acted on a submenu
+
+    void         update_panel_keys();
+    unsigned int panel_keys_ = 0;   // ImGuiID of the panel that got the keyboard with F6
+    int          panel_step_ = 0;   // see focus_panel()
 
     // Deferred tooltip rendering to ensure tooltips appear above all UI elements
     const char* deferred_tooltip_ = nullptr;

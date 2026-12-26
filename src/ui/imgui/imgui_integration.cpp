@@ -9,6 +9,7 @@
     #include <cstdio>
     #include <format>
     #include <span>
+    #include <utility>
 
     #define GLFW_INCLUDE_NONE
     #define GLFW_INCLUDE_VULKAN
@@ -39,6 +40,7 @@
     #include "ui/figures/subplot_ops.hpp"
     #include "ui/data/csv_runs.hpp"
     #include "ui/imgui/nav_request.hpp"
+    #include "ui/imgui/panel_focus.hpp"
     #include "ui/imgui/platform_windows.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
@@ -694,12 +696,13 @@ void ImGuiIntegration::new_frame()
     #endif
     restyle_if_theme_changed();
     enable_docking_for_panels();
-    ui::update_popup_navigation();
+    ui::update_popup_navigation(panel_keys_ != 0 && panel_keys_ != ImHashStr("##data_sidebar"));
     ui::platform_windows_new_frame();
     {
         const ui::shell::PanelDocking::HostStyle panel_headers;
         ImGui::NewFrame();
     }
+    update_panel_keys();
     ui::keep_windows_in_main();
     frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
     if (export_dialog_)
@@ -870,8 +873,9 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     ImGui_ImplVulkan_NewFrame();
     restyle_if_theme_changed();
     enable_docking_for_panels();
-    ui::update_popup_navigation();
+    ui::update_popup_navigation(panel_keys_ != 0 && panel_keys_ != ImHashStr("##data_sidebar"));
     ImGui::NewFrame();
+    update_panel_keys();
     frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
     if (export_dialog_)
         export_dialog_->poll_exports();
@@ -949,6 +953,8 @@ void ImGuiIntegration::add_headless_key_event(int key, bool down, int mods)
                 ik = ImGuiKey_Space;
                 break;
             default:
+                if (key >= 290 && key <= 301)   // F1 to F12
+                    ik = static_cast<ImGuiKey>(ImGuiKey_F1 + (key - 290));
                 break;
         }
     }
@@ -3169,6 +3175,52 @@ bool ImGuiIntegration::modal_open() const
 bool ImGuiIntegration::popup_open() const
 {
     return initialized_ && (ui::list_or_menu_open() || ui::dialog_has_keys());
+}
+
+void ImGuiIntegration::toggle_menu_bar()
+{
+    // Not while the command bar is hidden: nothing would draw the menu.
+    if (!initialized_ || ImGui::GetFrameCount() - menu_button_rects_frame_ > 1)
+        return;
+    menu_move_ = is_menu_open() ? MenuMove::Close : MenuMove::First;
+}
+
+void ImGuiIntegration::on_alt_tapped()
+{
+    // Not in a text field or a dialog, and not over another list.
+    if (!initialized_ || modal_open() || ImGui::GetIO().WantTextInput
+        || (popup_open() && !is_menu_open()))
+        return;
+    toggle_menu_bar();
+}
+
+void ImGuiIntegration::focus_panel(int step)
+{
+    panel_step_ = step;
+}
+
+bool ImGuiIntegration::leave_panel()
+{
+    if (!initialized_ || panel_keys_ == 0)
+        return false;
+    panel_keys_ = 0;
+    ImGui::FocusWindow(nullptr);
+    return true;
+}
+
+void ImGuiIntegration::update_panel_keys()
+{
+    const int step = std::exchange(panel_step_, 0);
+    if (step == 0)
+    {
+        if (panel_keys_ != 0 && !ui::panel_keeps_keyboard(panel_keys_))
+            panel_keys_ = 0;
+        return;
+    }
+    panel_keys_ = ui::focus_next_panel(panel_keys_, step);
+    // Its list has keys of its own, which work from the search field.
+    if (data_sidebar_ && panel_keys_ == ImHashStr("##data_sidebar"))
+        data_sidebar_->focus_search();
 }
 
 bool ImGuiIntegration::wants_capture_keyboard() const

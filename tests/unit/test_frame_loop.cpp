@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <string>
 #include <utility>
 #include <filesystem>
 #include <iterator>
@@ -37,6 +38,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include <imgui_internal.h>
 #endif
 
 using namespace spectra;
@@ -79,6 +81,33 @@ class FrameLoop : public ::testing::Test
     }
 
     WindowContext& window() { return *app_->window_manager()->windows().front(); }
+
+    // One event of the real key callback, then enough frames for what it opens.
+    void key_event(int key, int action, int mods)
+    {
+        auto*      glfw = static_cast<GLFWwindow*>(window().glfw_window);
+        const auto cb   = glfwSetKeyCallback(glfw, nullptr);
+        glfwSetKeyCallback(glfw, cb);
+        ASSERT_NE(cb, nullptr);
+        cb(glfw, key, glfwGetKeyScancode(key), action, mods);
+    }
+    void press(int key, int mods = 0)
+    {
+        key_event(key, GLFW_PRESS, mods);
+        key_event(key, GLFW_RELEASE, mods);
+        for (int i = 0; i < 12; ++i)
+        {
+            app_->session()->redraw_tracker().mark_dirty("test");
+            app_->step();
+        }
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(window().imgui_context));
+    }
+    // Name of the window with the keyboard; "" = the plot.
+    static std::string focused()
+    {
+        const ImGuiWindow* w = ImGui::GetCurrentContext()->NavWindow;
+        return w ? w->RootWindow->Name : "";
+    }
 
     // Until nothing is left to draw.
     void settle()
@@ -305,6 +334,143 @@ TEST_F(FrameLoop, ShortcutsWorkWhileATextFieldHasTheFocus)
     EXPECT_EQ(ui.fig_mgr->count(), figures + 1);
     press(GLFW_KEY_B);
     EXPECT_FALSE(sidebar());
+}
+
+// ─── The keyboard alone: menus and panels ────────────────────────────────────
+
+TEST_F(FrameLoop, F10AndAltOpenTheMenusAndTheArrowsWalkThroughThem)
+{
+    const auto& imgui = *window().ui_ctx->imgui_ui;
+    const auto  menu  = [&] { return imgui.open_menu_label(); };
+    press(GLFW_KEY_F10);
+    ASSERT_EQ(menu(), "File");
+    EXPECT_NE(ImGui::GetCurrentContext()->NavId, 0u) << "no row is chosen";
+    EXPECT_TRUE(ImGui::GetCurrentContext()->NavCursorVisible);
+    press(GLFW_KEY_RIGHT);
+    EXPECT_EQ(menu(), "Edit");
+    press(GLFW_KEY_LEFT);
+    press(GLFW_KEY_LEFT);   // round to the last one
+    EXPECT_FALSE(menu().empty());
+    EXPECT_NE(menu(), "File");
+    press(GLFW_KEY_RIGHT);
+    EXPECT_EQ(menu(), "File");
+    press(GLFW_KEY_F10);
+    EXPECT_EQ(menu(), "");
+
+    press(GLFW_KEY_LEFT_ALT);
+    EXPECT_EQ(menu(), "File");
+    press(GLFW_KEY_LEFT_ALT);
+    EXPECT_EQ(menu(), "");
+    press(GLFW_KEY_LEFT_ALT);
+    press(GLFW_KEY_ESCAPE);
+    EXPECT_EQ(menu(), "");
+
+    // The shortcuts of the plot work again.
+    const bool grid = app_->figure_registry().get(window().active_figure_id)->axes()[0]
+                          ->grid_enabled();
+    press(GLFW_KEY_G);
+    EXPECT_NE(
+        app_->figure_registry().get(window().active_figure_id)->axes()[0]->grid_enabled(),
+        grid);
+}
+
+TEST_F(FrameLoop, AltWithAnythingElseOpensNoMenu)
+{
+    const auto& imgui = *window().ui_ctx->imgui_ui;
+    key_event(GLFW_KEY_LEFT_ALT, GLFW_PRESS, 0);
+    press(GLFW_KEY_LEFT_SHIFT, GLFW_MOD_ALT);
+    key_event(GLFW_KEY_LEFT_ALT, GLFW_RELEASE, GLFW_MOD_ALT);
+    press(GLFW_KEY_LEFT_CONTROL);
+    EXPECT_FALSE(imgui.is_menu_open());
+
+    // In the palette's search field Alt is no command either.
+    press(GLFW_KEY_K, GLFW_MOD_CONTROL);
+    ASSERT_TRUE(ImGui::GetIO().WantTextInput);
+    press(GLFW_KEY_LEFT_ALT);
+    EXPECT_FALSE(imgui.is_menu_open());
+    EXPECT_TRUE(window().ui_ctx->cmd_palette.is_open());
+}
+
+// The choice went into the submenu on the way and never came past it.
+TEST_F(FrameLoop, ArrowsPassASubmenuAndRightOpensIt)
+{
+    const auto& imgui = *window().ui_ctx->imgui_ui;
+    const auto  depth = [] { return ImGui::GetCurrentContext()->OpenPopupStack.Size; };
+    press(GLFW_KEY_F10);
+    while (imgui.open_menu_label() != "View")
+    {
+        ASSERT_TRUE(imgui.is_menu_open());
+        press(GLFW_KEY_RIGHT);
+        ASSERT_NE(imgui.open_menu_label(), "File") << "no View menu";
+    }
+    int opened = 0;
+    for (int row = 0; row < 40 && opened == 0; ++row)
+    {
+        ASSERT_EQ(depth(), 1) << "row " << row;
+        press(GLFW_KEY_RIGHT);
+        if (depth() == 2)
+            ++opened;
+        else   // that went to the next menu: back, and one row further
+        {
+            press(GLFW_KEY_LEFT);
+            ASSERT_EQ(imgui.open_menu_label(), "View");
+            for (int i = 0; i <= row; ++i)
+                press(GLFW_KEY_DOWN);
+        }
+    }
+    ASSERT_EQ(opened, 1) << "no submenu in View";
+    press(GLFW_KEY_LEFT);
+    EXPECT_EQ(depth(), 1);
+    EXPECT_EQ(imgui.open_menu_label(), "View");
+    press(GLFW_KEY_DOWN);
+    EXPECT_EQ(depth(), 1);
+    press(GLFW_KEY_ESCAPE);
+    EXPECT_FALSE(imgui.is_menu_open());
+}
+
+TEST_F(FrameLoop, F6GoesThroughThePanelsAndBackToThePlot)
+{
+    auto&       ui    = *window().ui_ctx;
+    const auto& imgui = *ui.imgui_ui;
+    ASSERT_TRUE(ui.cmd_registry.execute("panel.toggle_inspector"));
+    ASSERT_TRUE(ui.cmd_registry.execute("panel.toggle_data_sidebar"));
+    ASSERT_TRUE(ui.cmd_registry.execute("panel.toggle_timeline"));
+    settle();
+    ImGui::SetCurrentContext(static_cast<ImGuiContext*>(window().imgui_context));
+    ImGui::FocusWindow(nullptr);
+
+    press(GLFW_KEY_F6);
+    EXPECT_EQ(focused(), "##data_sidebar");
+    EXPECT_TRUE(ImGui::GetIO().WantTextInput) << "the search field has the caret";
+    press(GLFW_KEY_F6);
+    EXPECT_EQ(focused(), "##timeline_panel");
+    press(GLFW_KEY_F6);
+    EXPECT_EQ(focused(), "##inspector");
+    EXPECT_TRUE(ImGui::GetCurrentContext()->NavCursorVisible);
+    const ImGuiID first = ImGui::GetCurrentContext()->NavId;
+    EXPECT_NE(first, 0u);
+    press(GLFW_KEY_TAB);
+    EXPECT_NE(ImGui::GetCurrentContext()->NavId, first);
+
+    // The letters are the panel's now, and so is Delete.
+    Axes&      ax   = *app_->figure_registry().get(window().active_figure_id)->axes()[0];
+    const bool grid = ax.grid_enabled();
+    press(GLFW_KEY_G);
+    press(GLFW_KEY_DELETE);
+    EXPECT_EQ(ax.grid_enabled(), grid);
+    EXPECT_EQ(ax.series().size(), 1u);
+
+    press(GLFW_KEY_F6);
+    EXPECT_FALSE(imgui.panel_has_keys());
+    EXPECT_EQ(focused(), "");
+    press(GLFW_KEY_G);
+    EXPECT_NE(ax.grid_enabled(), grid);
+
+    press(GLFW_KEY_F6, GLFW_MOD_SHIFT);
+    EXPECT_EQ(focused(), "##inspector");
+    press(GLFW_KEY_ESCAPE);
+    EXPECT_FALSE(imgui.panel_has_keys());
+    EXPECT_EQ(focused(), "");
 }
 
 // Dragging the only tab out made a new window without the open panels and

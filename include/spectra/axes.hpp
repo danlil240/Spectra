@@ -841,6 +841,7 @@ class Axes : public AxesBase
         int                        style    = 0;   // of the labels: tick_label_style()
         bool                       valid    = false;
         TickResult                 ticks;
+        std::vector<std::uint64_t> whole;   // samples known to be whole numbers
     };
     TickResult ticks_of(bool x_axis) const;
 

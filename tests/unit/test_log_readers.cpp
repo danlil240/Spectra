@@ -523,6 +523,14 @@ TEST(ULogLogReader, CharArraysAreTextsWithFewValues)
     std::filesystem::remove(path);
 }
 
+TEST(ULogLogReader, WholeNumberTypes)
+{
+    for (const char* type : {"bool", "int8_t", "uint8_t", "int32_t", "uint64_t"})
+        EXPECT_TRUE(is_whole_number_type(type)) << type;
+    for (const char* type : {"float", "double", "char", "", "int", "point_t", "print_t"})
+        EXPECT_FALSE(is_whole_number_type(type)) << type;
+}
+
 // Positions and counters have more digits than a float: 47.3977419 degrees
 // would move in steps of 0.4 m, and microseconds since 1970 in steps of minutes.
 // Formats that no record can have: damage, not a reason to fill the memory.

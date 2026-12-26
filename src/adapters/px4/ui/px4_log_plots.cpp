@@ -12,9 +12,11 @@
 
 #include "adapters/px4/logs/px4_derived.hpp"
 #include "adapters/px4/logs/px4_instances.hpp"
+#include "adapters/px4/logs/px4_log_helpers.hpp"
 #include "adapters/px4/logs/px4_plot_kinds.hpp"
 #include "adapters/px4/logs/px4_presets.hpp"
 #include "core/axis_text_style.hpp"
+#include "io/logs/log_reader.hpp"
 #include "math/spectrum_view.hpp"
 #include "ui/figures/subplot_ops.hpp"
 
@@ -207,6 +209,9 @@ LineSeries* plot_px4_field(Axes&               ax,
                       std::move(values),
                       scale * angle_full_turn(topic, path));
     line.label(label.empty() ? px4_default_field_label(topic, path, multi_id) : label);
+    // A mode, a flag or a count has no values in between.
+    if (logs::is_whole_number_type(log_field_type(log.reader(), topic, path)))
+        line.draw_style(DrawStyle::StepsPost);
     return &line;
 }
 

@@ -124,7 +124,7 @@ TEST(LogBrowserPanel, DroppedULogOpensAndPlotsIntoAxes)
     EXPECT_EQ(field_count(ax), 2u);
 }
 
-// A text of a log is a strip of states.
+// A text of a log is a strip of states; a mode number is drawn as steps.
 TEST(LogBrowserPanel, ATextFieldIsPlottedAsStates)
 {
     ULogBuilder b;
@@ -170,9 +170,13 @@ TEST(LogBrowserPanel, ATextFieldIsPlottedAsStates)
         // Numbers in a strip.
         const auto* mode = panel.plot_field(file.id, field("mode"), &ax);
         ASSERT_NE(mode, nullptr);
+        EXPECT_EQ(mode->draw_style(), spectra::DrawStyle::StepsPost);
         const auto number = *spectra::parse_data_binding(mode->data_binding());
         EXPECT_EQ(panel.fill_series(number, later, strip), "");
         EXPECT_EQ(strip.name_at(3), "1");
+        const auto* v = panel.plot_field(file.id, field("v"), &ax);
+        ASSERT_NE(v, nullptr);
+        EXPECT_EQ(v->draw_style(), spectra::DrawStyle::Default);
 
         // The table of numbers has no words.
         EXPECT_EQ(panel.plot_field(file.id, field("word"), &ax), nullptr);

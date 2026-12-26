@@ -601,6 +601,9 @@ Series* LogBrowserPanel::plot_signal(uint32_t file_id, size_t field_index, Axes*
     if (line)
     {
         set_log_samples(*ax, *line, data);
+        // As the PX4 add-on draws them: a mode or a flag has no values in between.
+        if (file->reader->format_name() == ULOG_FORMAT && sl::is_whole_number_type(field.type))
+            line->draw_style(DrawStyle::StepsPost);
     }
     else
         set_log_states(*ax, static_cast<StateSeries&>(made), field, data);

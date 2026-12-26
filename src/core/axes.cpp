@@ -35,6 +35,7 @@
 #include "data/float_scan.hpp"
 #include "data/line_decimation.hpp"
 #include "core/text_metrics.hpp"
+#include "core/whole_values.hpp"
 
 namespace spectra
 {
@@ -2582,20 +2583,32 @@ static TickResult make_ticks(const std::vector<std::unique_ptr<Series>>& series,
                              AxisLimits                                  lim,
                              double                                      axis_px,
                              ScaleType                                   scale,
-                             bool                                        datetime)
+                             bool                                        datetime,
+                             std::vector<std::uint64_t>&                 whole)
 {
     if (scale == ScaleType::Linear)
     {
         if (auto named = named_category_ticks(series, along_x, lim, axis_px))
             return std::move(*named);
     }
-    const auto opt = tick_options(series, along_x, axis_px);
+    auto opt = tick_options(series, along_x, axis_px);
     if (is_log_scale(scale))
         return generate_log_ticks(lim.min, lim.max, log_scale_base(scale), opt);
     if (is_sqrt_scale(scale))
         return generate_sqrt_ticks(lim.min, lim.max, opt);
     if (datetime)
         return generate_datetime_ticks(lim.min, lim.max, opt);
+    // Values that are all whole numbers have no ticks between them.  Between the points
+    // of a line there are such values: 0, 1 and 2 alone are too few ticks for one.
+    const double px   = axis_px > 1.0 ? axis_px : DEFAULT_TICK_AXIS_PX;
+    const double step = std::abs(lim.max - lim.min) * opt.target_px / px;   // the preferred one
+    if (!along_x && !opt.integer_steps && step < 4.0)
+    {
+        const auto values = detail::whole_values(series, whole);
+        opt.whole_numbers = values == detail::WholeValues::None   ? 0
+                            : values == detail::WholeValues::Only ? 2
+                                                                  : 4;
+    }
     return generate_linear_ticks(lim.min, lim.max, opt);
 }
 
@@ -2642,7 +2655,7 @@ TickResult Axes::ticks_of(bool x_axis) const
     c.scale    = scale;
     c.datetime = datetime;
     c.style    = style;
-    c.ticks    = make_ticks(series_, x_axis, lim, axis_px, scale, datetime);
+    c.ticks    = make_ticks(series_, x_axis, lim, axis_px, scale, datetime, c.whole);
     c.valid    = true;
     return c.ticks;
 }

@@ -129,6 +129,9 @@ class LogReader
     LoadHooks                 hooks_;
 };
 
+// Whether LogField::type is an integer or bool type of a ULog ("uint8_t", "bool").
+bool is_whole_number_type(std::string_view type);
+
 // ─── Field tree (for browsers) ──────────────────────────────────────────────
 
 // A node of the topic → path-segment tree built from LogReader::fields().

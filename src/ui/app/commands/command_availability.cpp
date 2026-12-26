@@ -91,6 +91,7 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
          "series.cycle_selection_back",
          "data.copy_to_clipboard",
          "data.export_html_table",
+         "data.fit",
          "figure.add_subplot_below",
          "figure.add_subplot_right",
          "figure.next_tab",

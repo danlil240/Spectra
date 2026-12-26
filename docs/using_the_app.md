@@ -242,6 +242,23 @@ interpolated.
 **Gaps:** if a curve that is read stops for more than 10 times its usual sample spacing, Combine and formulas leave a gap
 there instead of drawing a line through missing data.
 
+## Fit a curve
+
+Right-click a line or a scatter > **Fit...**, or pick **Tools > Fit Curve...**. The window shows the curve over the samples
+while you choose, and its numbers:
+
+- **Curve:** a line, a polynomial of degree 2 to 5, an exponential `a·e^(b·x) + c`, a power `a·x^b`, a sine, or your own
+  formula. In a formula of `x` every other name is a number to find: `a * exp(-x / tau) + c`. If the search does not find
+  them, type values that are near under **Start at**.
+- **Samples:** all, those in view, or those between the two cursors.
+- **The numbers** have their standard errors (±). **R²** is the part of the variation that the curve explains, and **RMSE**
+  how far the samples are from it, in the unit of y. **Copy** copies the equation and the numbers with all digits.
+- **Residuals in a new subplot** plots each sample minus the curve.
+
+**Add Curve** puts the curve in the plot, named after its equation. When x is a date, or far from 0, the equation counts from
+the start of the samples, as `t`. Samples without a value are left out. If no curve of the kind fits, the window says so and adds
+nothing. The curve does not change when the samples do: fit again.
+
 ## Export
 
 | Key | What it does |

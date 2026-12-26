@@ -186,7 +186,7 @@ A topic published by any process shows up in the running app:
 | Axes | `axes.edit_properties`, `axes.toggle_x_log`, `axes.toggle_y_log`, `axes.toggle_x_datetime`, `axes.link_x`, `axes.link_y`, `axes.link_z`, `axes.link_all`, `axes.link_x_all_figures`, `axes.unlink_all` |
 | Plot | `plot.as_line`, `plot.as_scatter`, `plot.as_bar`, `plot.as_histogram`, `plot.function`, `plot.hline`, `plot.vline`, `plot.hline_zero`, `plot.vline_zero` |
 | Series | `series.cycle_selection`, `series.cycle_selection_back`, `series.deselect`, `series.edit_style`, `series.limits` (opens the Limits window), `series.copy`, `series.cut`, `series.paste`, `series.delete` |
-| Analysis | `data.statistics`, `data.show_spectrum`, `data.show_spectrogram`, `data.spectrum_options`, `data.refresh_spectrum` |
+| Analysis | `data.statistics`, `data.fit` (opens the Fit window), `data.show_spectrum`, `data.show_spectrogram`, `data.spectrum_options`, `data.refresh_spectrum` |
 | Mouse tools | `tool.pan`, `tool.box_zoom`, `tool.select`, `tool.measure`, `tool.cursors`, `tool.annotate`, `tool.roi` |
 | Look | `theme.night`, `theme.dark`, `theme.light`, `theme.high_contrast`, `theme.toggle`, `style.default`, `style.paper`, `style.talk`, `style.minimal`, `style.dark-paper` |
 | Palettes | `palette.default`, `palette.colorblind`, `palette.ibm`, `palette.wong`, `palette.tol_bright`, `palette.tol_muted`, `palette.viridis`, `palette.monochrome` |

@@ -31,6 +31,7 @@
     #include "ui/commands/series_combine.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
     #include "ui/overlay/filter_dialog.hpp"
+    #include "ui/overlay/fit_dialog.hpp"
     #include "ui/overlay/plot_overlay_dialog.hpp"
     #include "ui/overlay/cursor_panel.hpp"
     #include "ui/overlay/limits_panel.hpp"
@@ -892,6 +893,8 @@ class ImGuiIntegration
     // The Limits window, on @p series or, when null, on one with limits.
     void                   open_limits(Series* series) { limits_panel_.open(series); }
     const limits::Monitor& limit_monitor() const { return limit_monitor_; }
+    // The Fit window, on this series or, when null, on the selected or first one.
+    void open_fit(Series* series);
     // Closes the Statistics or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
     // The next window opens at the top left of the plot area for the first time.
@@ -1167,6 +1170,7 @@ class ImGuiIntegration
     ui::CustomTransformDialog custom_transform_dialog_;
     ui::PlotOverlayDialog     plot_overlay_dialog_;
     FilterDialog              filter_dialog_;
+    FitDialog                 fit_dialog_;
 
     // Lightweight parameter dialog for Scale / Offset / Clamp / FFT transforms
     bool        xform_param_open_ = false;

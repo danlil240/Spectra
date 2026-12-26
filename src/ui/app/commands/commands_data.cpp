@@ -112,6 +112,20 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                             imgui_ui->open_statistics();
                     }});
 
+    cmds.push_back({"data.fit",
+                    "Fit Curve...",
+                    "",
+                    "Data",
+                    static_cast<uint16_t>(ui::Icon::Function),
+                    [&]()
+                    {
+                        if (!imgui_ui)
+                            return;
+                        const auto live = series_ops::live_selection(imgui_ui->series_ops_host(),
+                                                                     imgui_ui->selection_context());
+                        imgui_ui->open_fit(live.empty() ? nullptr : live.front().series);
+                    }});
+
     // Spectrum / spectrogram of the selected series, in a new figure.
     auto& ui_ctx = ctx.ui_ctx;
     // The samples of every spectrum tab, so Spectrum Options can redraw it.

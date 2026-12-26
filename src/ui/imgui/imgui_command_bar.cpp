@@ -1278,6 +1278,24 @@ std::string ImGuiIntegration::apply_filter(const std::vector<SeriesTransformTarg
     return name.empty() ? refusal->why : name + ": " + refusal->why;
 }
 
+void ImGuiIntegration::open_fit(Series* series)
+{
+    FitDialog::Host host;
+    host.figure       = [this]() { return current_figure_; };
+    host.cursor_range = [this](const Figure& figure)
+    { return data_interaction_ ? data_interaction_->cursor_range(figure) : std::nullopt; };
+    host.added = [this](const std::string& equation, const std::string& text)
+    {
+        if (!toasts_)
+            return;
+        const auto id = toasts_->success("Curve added", equation);
+        toasts_->set_action(id, "Copy", [text]() { ImGui::SetClipboardText(text.c_str()); });
+    };
+    host.undo = undo_manager_;
+    fit_dialog_.set_host(std::move(host));
+    fit_dialog_.open(series);
+}
+
 void ImGuiIntegration::select_transform_targets(const std::vector<SeriesTransformTarget>& targets)
 {
     selection_ctx_.clear();

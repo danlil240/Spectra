@@ -26,6 +26,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "core/live_objects.hpp"
 #include "io/logs/log_reader.hpp"
 #include "io/logs/log_reader_registry.hpp"
 #include "ui/logs/log_file_view.hpp"
@@ -125,7 +126,12 @@ class LogBrowserPanel
     // Open (or re-open, replacing the old entry) a log file and show the
     // panel.  Returns false and sets status() on failure.
     bool open_file(const std::string& path);
+    // True, with status() set, when there is no such file.
+    bool report_missing(const std::string& path);
     void close_file(uint32_t file_id);
+    // Reads a log that close_file() closed again, under the id it had (undo of Close).  False
+    // when it was not closed, cannot be read, or has been opened again since.
+    bool reopen_file(uint32_t file_id);
 
     enum class OpenState
     {
@@ -252,8 +258,22 @@ class LogBrowserPanel
 
     // A file being read on a worker thread, or waiting for its turn.
     struct LoadJob;
+    // What is kept of a closed log (see reopen_file()).
+    struct ClosedFile;
 
-    void add_file(const std::string& path, std::unique_ptr<spectra::logs::LogReader> reader);
+    // open_file(), open() and adding what was read; with `closed`, the log is that one again.
+    // `closed` is left as it is when opening fails.
+    bool      open_file(const std::string& path, ClosedFile* closed);
+    OpenState open(const std::string& path, LoadedFn done, ClosedFile* closed);
+    void      add_file(const std::string&                        path,
+                       std::unique_ptr<spectra::logs::LogReader> reader,
+                       ClosedFile*                               closed);
+    // Names `line`, `field` of the log `path`, by its file when `ax` shows the same field of
+    // another log; that one too, unless the user named it.
+    void name_by_file(Axes&              ax,
+                      LineSeries&        line,
+                      const std::string& path,
+                      const std::string& field);
     void start_next_load();
     // Asks the factories, in order, for a view of `file` (one without a view).
     void make_view(OpenFile& file);
@@ -271,6 +291,22 @@ class LogBrowserPanel
 
     std::vector<OpenFile> files_;
     uint32_t              next_file_id_ = 1;
+    struct ClosedFile
+    {
+        uint32_t                                id = 0;
+        std::string                             path;
+        uint64_t                                view_factory = 0;   // that made `plots`
+        std::unique_ptr<LogFileView::PlotState> plots;
+    };
+    std::vector<ClosedFile> closed_;   // lately, the newest last
+    // The lines plotted here, to tell the fields of two logs apart.
+    struct PlottedField
+    {
+        LivePtr<Series> line;
+        std::string     path;
+        std::string     field;
+    };
+    std::vector<PlottedField> plotted_;
 
     std::deque<std::unique_ptr<LoadJob>> loads_;   // the first one is being read
     uint64_t                             background_bytes_ = 1024u * 1024u;

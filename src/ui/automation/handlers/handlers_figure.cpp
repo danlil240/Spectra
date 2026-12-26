@@ -126,7 +126,11 @@ void append_series_json(std::ostringstream& oss, const AxesBase& axes)
         const auto [kind, count] = kind_and_count(*s);
         oss << R"({"label":")" << json_escape(s->label()) << R"(","type":")" << json_escape(kind)
             << R"(","visible":)" << (s->visible() ? "true" : "false")
-            << ",\"point_count\":" << count << "}";
+            << ",\"point_count\":" << count;
+        // An event line or a band: on the plot, but no data and not in its legend.
+        if (s->is_reference_line())
+            oss << ",\"reference_line\":true";
+        oss << "}";
     }
     oss << "]";
 }

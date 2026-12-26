@@ -227,15 +227,17 @@ class FigureInstanceId
 /// app's spectrum code gives the numbers their meaning.
 struct FigureSpectrum
 {
-    uint8_t     view    = 0;       ///< 0 spectrum, 1 spectrogram
-    uint8_t     window  = 0;       ///< 0 Hann, 1 Hamming, 2 Rectangular
-    uint64_t    nperseg = 0;       ///< samples per segment; 0 = automatic
-    double      overlap = 0.5;     ///< fraction of a segment
-    bool        linear  = false;   ///< PSD in units^2/Hz instead of dB
-    uint8_t     unit    = 1;       ///< the source's x unit: 1 s, 2 ms, 3 us, 4 ns
-    std::string source;            ///< the source series' name
-    bool        live = false;      ///< read from a live series: a snapshot
-    std::string taken;             ///< clock time the snapshot was taken
+    uint8_t     view    = 0;         ///< 0 spectrum, 1 spectrogram
+    uint8_t     window  = 0;         ///< 0 Hann, 1 Hamming, 2 Rectangular
+    uint64_t    nperseg = 0;         ///< samples per segment; 0 = automatic
+    double      overlap = 0.5;       ///< fraction of a segment
+    bool        linear  = false;     ///< PSD in units^2/Hz instead of dB
+    uint8_t     unit    = 1;         ///< the source's x unit: 1 s, 2 ms, 3 us, 4 ns
+    std::string source;              ///< the source series' name
+    bool        live = false;        ///< read from a live series: a snapshot
+    std::string taken;               ///< clock time the snapshot was taken
+    bool        amplitude = false;   ///< amplitude of a sine, in units, instead of a PSD
+    uint8_t     detrend   = 0;       ///< taken off a segment: 0 mean, 1 straight line, 2 nothing
 
     bool operator==(const FigureSpectrum&) const = default;
 };

@@ -27,8 +27,9 @@ struct SpectrumOptions
 {
     size_t nperseg{0};   // 0 = pick from the series length (see default_spectrum_segment),
                          // shorter when pauses leave no room for that
-    double         overlap{0.5};
-    SpectralWindow window{SpectralWindow::Hann};
+    double          overlap{0.5};
+    SpectralWindow  window{SpectralWindow::Hann};
+    SpectralDetrend detrend{SpectralDetrend::Mean};
 };
 
 // Segment length for `n` samples: the largest power of two not above n / 4
@@ -62,6 +63,7 @@ struct SpectrumSeries
     std::vector<double> frequency_hz;
     std::vector<float>  db;           // 10 * log10(PSD), floored at kSpectrumFloorDb
     std::vector<double> psd;          // the PSD itself, units^2/Hz
+    std::vector<double> amplitude;    // of the sine that has this PSD in its bin, units
     size_t              nperseg{0};   // segment length used
     std::string         error;        // empty on success
     SpectralSampling    sampling;

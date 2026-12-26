@@ -441,8 +441,38 @@ void resolve_auto_series_colors(Figure&               figure,
                                     &canvas);
 }
 
+namespace
+{
+// The shades of a palette: the colour itself, then those of palette_pass_shade().
+constexpr size_t PASSES_PER_HUE = 4;
+
+// `c` in the hues of round `round` through the shades: turned by a part of the step between
+// two of ten colours (1/2, 1/4, 3/4, 1/8, ...), and never so pale that the turn is not seen.
+// Dark and light colours have little room for a hue: their lightness moves too, to the middle.
+spectra::Color turned_hue(const spectra::Color& c, size_t round)
+{
+    constexpr double STEP       = 2.0 * 3.14159265358979323846 / 10.0;
+    constexpr double MIN_CHROMA = 0.08;
+    constexpr double LIGHTNESS  = 0.08;
+    constexpr double MIDDLE     = 0.6;
+    double           part       = 0.0;
+    double           digit      = 0.5;
+    for (size_t r = round; r > 0; r /= 2, digit *= 0.5)
+        if (r % 2 != 0)
+            part += digit;
+    const OkLab  lab    = srgb_to_oklab({c.r, c.g, c.b});
+    const double chroma = std::max(std::hypot(lab.a, lab.b), MIN_CHROMA);
+    const double light  = lab.L + part * (lab.L < MIDDLE ? LIGHTNESS : -LIGHTNESS);
+    const Rgb rgb = oklch_to_srgb_in_gamut(light, chroma, std::atan2(lab.b, lab.a) + part * STEP);
+    return {static_cast<float>(rgb.r), static_cast<float>(rgb.g), static_cast<float>(rgb.b), c.a};
+}
+}   // namespace
+
 spectra::Color palette_pass_shade(const spectra::Color& base, size_t pass, bool light_background)
 {
+    if (pass >= PASSES_PER_HUE)
+        return turned_hue(palette_pass_shade(base, pass % PASSES_PER_HUE, light_background),
+                          pass / PASSES_PER_HUE);
     if (pass == 0)
         return base;
     // Each pass mixes away from the canvas (toward white on a dark canvas,
@@ -453,9 +483,8 @@ spectra::Color palette_pass_shade(const spectra::Color& base, size_t pass, bool 
     // for the third pass made series 31-40 near-white pastels that were hard
     // to tell apart (X5).  Light-theme palettes are already near the contrast
     // floor, so a shade toward a light canvas would be pushed back onto the
-    // palette colour; there every pass goes darker.  Repeats after the last
-    // shade.  A colour already near the target end (the light grey of the
-    // dark palette) has no room there and goes the other way, by less.
+    // palette colour; there every pass goes darker.  A colour already near the target end (the
+    // light grey of the dark palette) has no room there and goes the other way, by less.
     static constexpr float DARK_SHADES[]  = {0.30f, -0.35f, 0.55f};
     static constexpr float LIGHT_SHADES[] = {0.30f, 0.55f, 0.80f};
     float                  t = light_background ? LIGHT_SHADES[(pass - 1) % std::size(LIGHT_SHADES)]

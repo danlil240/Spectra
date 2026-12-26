@@ -1673,6 +1673,7 @@ struct SpectralPlan
     size_t               step{1};
     size_t               count{0};   // segments, at most
     std::vector<double>  window;
+    SpectralDetrend      detrend{SpectralDetrend::Mean};
     std::string          error;
 };
 
@@ -1802,6 +1803,7 @@ bool segment_periodogram(const SpectralPlan&                plan,
                          std::vector<double>&               out)
 {
     double mean         = 0.0;
+    double slope        = 0.0;   // per sample
     double window_power = 0.0;   // sum(w^2) of what was measured
     size_t count        = 0;
     for (size_t i = 0; i < plan.seg; ++i)
@@ -1814,11 +1816,22 @@ bool segment_periodogram(const SpectralPlan&                plan,
     }
     if (2 * count < plan.seg || !(window_power > 0.0))
         return false;
-    mean /= static_cast<double>(plan.seg);
+    const auto   n   = static_cast<double>(plan.seg);
+    const double mid = 0.5 * (n - 1.0);
+    mean             = plan.detrend == SpectralDetrend::None ? 0.0 : mean / n;
+    if (plan.detrend == SpectralDetrend::Linear)
+    {
+        for (size_t i = 0; i < plan.seg; ++i)
+            slope += (static_cast<double>(i) - mid) * (values[first + i] - mean);
+        slope /= n * (n * n - 1.0) / 12.0;   // the sum of (i - mid)^2
+    }
 
     buf.assign(plan.nfft, std::complex<double>(0.0, 0.0));
     for (size_t i = 0; i < plan.seg; ++i)
-        buf[i] = std::complex<double>((values[first + i] - mean) * plan.window[i], 0.0);
+    {
+        const double trend = mean + slope * (static_cast<double>(i) - mid);
+        buf[i] = std::complex<double>((values[first + i] - trend) * plan.window[i], 0.0);
+    }
     fft_radix2(buf);
 
     const size_t half  = plan.nfft / 2;
@@ -1880,10 +1893,12 @@ PsdResult welch_psd(std::span<const double> t,
                     size_t                  nperseg,
                     double                  overlap,
                     SpectralWindow          window,
-                    bool                    may_shorten)
+                    bool                    may_shorten,
+                    SpectralDetrend         detrend)
 {
-    PsdResult          res;
-    const SpectralPlan plan = make_spectral_plan(t, y, nperseg, overlap, window, may_shorten);
+    PsdResult    res;
+    SpectralPlan plan = make_spectral_plan(t, y, nperseg, overlap, window, may_shorten);
+    plan.detrend      = detrend;
     if (!plan.error.empty())
     {
         res.error = plan.error;
@@ -1910,6 +1925,14 @@ PsdResult welch_psd(std::span<const double> t,
         return res;
     }
     res.segments = used;
+    double sum   = 0.0;
+    double power = 0.0;
+    for (const double w : plan.window)
+    {
+        sum += w;
+        power += w * w;
+    }
+    res.enbw_hz = plan.fs * power / (sum * sum);
     res.psd.resize(bins);
     res.frequency_hz.resize(bins);
     for (size_t k = 0; k < bins; ++k)
@@ -1925,10 +1948,12 @@ SpectrogramResult spectrogram(std::span<const double> t,
                               size_t                  nperseg,
                               double                  overlap,
                               SpectralWindow          window,
-                              bool                    may_shorten)
+                              bool                    may_shorten,
+                              SpectralDetrend         detrend)
 {
-    SpectrogramResult  res;
-    const SpectralPlan plan = make_spectral_plan(t, y, nperseg, overlap, window, may_shorten);
+    SpectrogramResult res;
+    SpectralPlan      plan = make_spectral_plan(t, y, nperseg, overlap, window, may_shorten);
+    plan.detrend           = detrend;
     if (!plan.error.empty())
     {
         res.error = plan.error;

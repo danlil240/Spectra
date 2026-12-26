@@ -1509,9 +1509,24 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
     const std::string overlap_label = std::format("Overlap: {} %###overlap", overlap_pct);
     if (ImGui::SliderInt(overlap_label.c_str(), &overlap_pct, 0, 90, ""))
         e.overlap = static_cast<double>(overlap_pct) / 100.0;
-    int scale = e.linear ? 1 : 0;
-    ImGui::Combo("Spectrum scale", &scale, "PSD in dB\0PSD linear (unit\xC2\xB2/Hz)\0");
-    e.linear = scale == 1;
+    static constexpr SpectralDetrend TRENDS[] = {SpectralDetrend::Mean,
+                                                 SpectralDetrend::Linear,
+                                                 SpectralDetrend::None};
+    if (ImGui::BeginCombo("Remove first", spectral_detrend_name(e.detrend)))
+    {
+        for (SpectralDetrend d : TRENDS)
+            if (ImGui::Selectable(spectral_detrend_name(d), d == e.detrend))
+                e.detrend = d;
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("What is taken off every segment: a drift hides the lowest frequencies");
+    int scale = e.amplitude ? 2 : (e.linear ? 1 : 0);
+    ImGui::Combo("Spectrum scale",
+                 &scale,
+                 "PSD in dB\0PSD linear (unit\xC2\xB2/Hz)\0Amplitude (unit)\0");
+    e.linear    = scale == 1;
+    e.amplitude = scale == 2;
     ImGui::PopItemWidth();
 
     // Always one line, so the dialog keeps its size when the status appears.

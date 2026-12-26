@@ -70,9 +70,13 @@ class Px4LogView
         double      scale{1.0};
         // False: another log's flight modes are on the axes already.
         bool decorate{true};
+        // The time on screen stays: that of the other log on these axes, or linked to them.
+        bool keep_time{false};
+        // Not `decorate`: the line of the other log that shows the same field, or null.
+        const Series* pair{nullptr};
     };
-    // Adds one field (or derived signal) to `ax`, decorates `ax`, and fits it.
-    // Null with `error` set when the field cannot be read.
+    // Adds one field (or derived signal) to `ax`, decorates `ax`, and fits it: an axis the
+    // user has zoomed keeps its range.  Null with `error` set when the field cannot be read.
     LineSeries* plot_field(Axes&              ax,
                            const std::string& topic,
                            const std::string& path,
@@ -108,6 +112,10 @@ class Px4LogView
                                            Px4LogView*         comparison);
     std::shared_ptr<Px4LogLease> lease() const { return lease_; }
 
+    // The plots of `figure` with lines of `comparison` show the time of this log, which
+    // may be far from that of the other one.
+    void show_own_time(Figure& figure, const Px4LogView& comparison);
+
     // One group of a preset into `ax`, an empty subplot.
     Px4PresetPlot plot_group(Axes& ax, SubplotGroup group);
 
@@ -126,6 +134,12 @@ class Px4LogView
     // A layout filled `s` with a field of this log, or of another one (`mine` false): the next
     // update() of its figure adopts it, or takes the marks of this log off its plot.
     void filled(const Series& s, bool mine, std::string topic, std::string path, uint8_t multi_id);
+
+    // What this view knows about the plots, without the log: taken from it when the log is
+    // closed, and given to the view of the same log when that is undone.
+    struct Plots;
+    std::shared_ptr<Plots> take_plots();
+    void                   give_plots(Plots& plots);
 
     // The field a series of this log shows, when `s` is one this view plotted.
     struct PlottedField

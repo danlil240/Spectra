@@ -746,29 +746,60 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 });
             // Plotted fields carry their series colour; activating one again
             // removes the series (deferred, like every other removal).
-            ui->data_sidebar.model().set_series_hooks(
-                [fm = ui->fig_mgr](const Series* series)
+            using SeriesPlace   = ui::data_sidebar::DataSidebarModel::SeriesPlace;
+            const auto place_of = [fm = ui->fig_mgr](const Series* series)
+            {
+                SeriesPlace place;
+                for (FigureId id : fm->figure_ids())
                 {
-                    for (FigureId id : fm->figure_ids())
-                    {
-                        const Figure* fig = fm->registry().get(id);
-                        if (!fig)
-                            continue;
-                        for (const auto& ax : fig->axes())
-                        {
-                            if (!ax)
-                                continue;
-                            for (const auto& s : ax->series())
+                    if (const Figure* fig = fm->registry().get(id))
+                        fig->for_each_axes(
+                            [&](AxesBase* ax)
                             {
-                                if (s.get() == series)
-                                    return true;
-                            }
-                        }
-                    }
-                    return false;
-                },
-                [imgui = ui->imgui_ui.get()](AxesBase* owner, Series* series)
-                { imgui->defer_series_removal(owner, series); });
+                                if (series_ops::axes_owns_series(*ax, series))
+                                    place = {id, series->node_id()};
+                            });
+                    if (place.figure != INVALID_FIGURE_ID)
+                        break;
+                }
+                return place;
+            };
+            ui->data_sidebar.model().set_series_hooks(
+                [place_of](const Series* series)
+                { return place_of(series).figure != INVALID_FIGURE_ID; },
+                [imgui = ui->imgui_ui.get(), place_of](AxesBase* owner, Series* series)
+                {
+                    // Where it is now: it may have been moved to another plot.
+                    const auto&    host = imgui->series_ops_host();
+                    const FigureId id   = place_of(series).figure;
+                    if (const Figure* fig = host.figure(id))
+                        fig->for_each_axes(
+                            [&](AxesBase* ax)
+                            {
+                                if (series_ops::axes_owns_series(*ax, series))
+                                    owner = ax;
+                            });
+                    series_ops::remove_series(host,
+                                              {{series_ops::find_axes(host, owner), series}},
+                                              "Remove " + series->label());
+                });
+            // The other figures have their own curves of the same fields.
+            ui->data_sidebar.model().set_figure_hooks(
+                [fm = ui->fig_mgr] { return fm->active_index(); },
+                place_of,
+                [fm = ui->fig_mgr](const SeriesPlace& place) -> std::pair<AxesBase*, Series*>
+                {
+                    std::pair<AxesBase*, Series*> found{nullptr, nullptr};
+                    if (const Figure* fig = fm->registry().get(place.figure))
+                        fig->for_each_axes(
+                            [&](AxesBase* ax)
+                            {
+                                for (const auto& s : ax->series())
+                                    if (s && s->node_id() == place.node)
+                                        found = {ax, s.get()};
+                            });
+                    return found;
+                });
             // Fields plotted by the Column Picker are found by their binding
             // on the active figure, so they are marked and toggled too.
             ui->data_sidebar.model().set_series_finder(

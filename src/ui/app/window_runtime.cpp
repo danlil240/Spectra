@@ -730,41 +730,25 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                     ui_ctx.input_handler.fit_axes(ax.get(),
                                                   home_after,
                                                   active_vm.home_limits_for(ax.get()));
-    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-            // One Back / Forward entry and undo step, one group with the 3D
-            // reset below.
+            // One Back / Forward entry and undo step for the 2D and 3D axes.
             ui_ctx.undo_mgr.begin_group("Restore original view");
-            ui_ctx.input_handler.record_view_change(active_figure,
-                                                    "Restore original view",
-                                                    std::move(home_before),
-                                                    std::move(home_after));
-    #endif
-            // 3D axes (subplot3d populates all_axes only): their framing and
-            // camera are document state, so the reset is an edit step.
-            bool has_3d = false;
-            for (const auto& ax_base : active_figure->all_axes())
-                if (ax_base && dynamic_cast<const Axes3D*>(ax_base.get()))
-                    has_3d = true;
-            const ViewState before3d = input_handler.capture_figure_view_3d(*active_figure);
-            if (has_3d)
-                edit(&ui_ctx.undo_mgr,
-                     *active_figure,
-                     "Restore original view",
-                     [active_figure, &active_vm]()
-                     {
-                         for (auto& ax_base : active_figure->all_axes_mut())
-                         {
-                             if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
-                             {
-                                 ax3d->auto_fit();
-                                 active_vm.restore_home_camera(*ax3d);
-                             }
-                         }
-                     });
-    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+            input_handler.record_figure_view_change(
+                *active_figure,
+                "Restore original view",
+                std::move(home_before),
+                std::move(home_after),
+                [active_figure, &active_vm]()
+                {
+                    for (auto& ax_base : active_figure->all_axes_mut())
+                    {
+                        if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
+                        {
+                            ax3d->auto_fit();
+                            active_vm.restore_home_camera(*ax3d);
+                        }
+                    }
+                });
             ui_ctx.undo_mgr.end_group();
-    #endif
-            input_handler.ease_3d_views_from(before3d);
             imgui_ui->clear_reset_view();
         }
 

@@ -62,6 +62,8 @@ impl Value<'_> {
                     source: Some(fbb.create_string(&s.source)),
                     live: s.live,
                     taken: Some(fbb.create_string(&s.taken)),
+                    amplitude: s.amplitude,
+                    detrend: s.detrend,
                 };
                 doc::SpectrumState::create(fbb, &args).as_union_value()
             }

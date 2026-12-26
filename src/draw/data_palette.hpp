@@ -72,9 +72,9 @@ void resolve_auto_series_colors(Figure&               figure,
 // Colour of palette slot `slot % n` on its pass `slot / n` through a
 // categorical palette of n colours: pass 0 is the palette colour, later
 // passes are shades of it further from the canvas (lighter on a dark canvas,
-// darker on a light one), so series 1, 11, 21 and 31 differ; the shades
-// repeat from series 41.  The canvas overload above also keeps a shade at
-// AUTO_SERIES_MIN_CONTRAST against the canvas.
+// darker on a light one), so series 1, 11, 21 and 31 differ; from series 41
+// they come again in hues between those of the palette.  The canvas overload above also keeps a
+// shade at AUTO_SERIES_MIN_CONTRAST against the canvas.
 spectra::Color palette_pass_shade(const spectra::Color& base, size_t pass, bool light_background);
 
 // Part of a sequential palette that auto-coloured series are spread over.

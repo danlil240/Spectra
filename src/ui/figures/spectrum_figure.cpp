@@ -247,6 +247,20 @@ const char* spectral_window_name(SpectralWindow window)
     return "Hann";
 }
 
+const char* spectral_detrend_name(SpectralDetrend detrend)
+{
+    switch (detrend)
+    {
+        case SpectralDetrend::Mean:
+            return "Mean";
+        case SpectralDetrend::Linear:
+            return "Linear trend";
+        case SpectralDetrend::None:
+            return "Nothing";
+    }
+    return "Mean";
+}
+
 bool spectrum_source(const Series&    series,
                      SpectrumView     view,
                      SpectrumTimeUnit unit,
@@ -278,25 +292,29 @@ bool spectrum_source(const Series&    series,
 FigureSpectrum figure_spectrum(const SpectrumSource& source, const SpectrumSettings& settings)
 {
     FigureSpectrum sp;
-    sp.view    = static_cast<std::uint8_t>(source.view);
-    sp.window  = static_cast<std::uint8_t>(settings.window);
-    sp.nperseg = settings.nperseg;
-    sp.overlap = settings.overlap;
-    sp.linear  = settings.linear;
-    sp.unit    = static_cast<std::uint8_t>(source.unit);
-    sp.source  = source.name;
-    sp.live    = source.live;
-    sp.taken   = source.taken;
+    sp.view      = static_cast<std::uint8_t>(source.view);
+    sp.window    = static_cast<std::uint8_t>(settings.window);
+    sp.nperseg   = settings.nperseg;
+    sp.overlap   = settings.overlap;
+    sp.linear    = settings.linear;
+    sp.amplitude = settings.amplitude;
+    sp.detrend   = static_cast<std::uint8_t>(settings.detrend);
+    sp.unit      = static_cast<std::uint8_t>(source.unit);
+    sp.source    = source.name;
+    sp.live      = source.live;
+    sp.taken     = source.taken;
     return sp;
 }
 
 SpectrumSettings spectrum_settings_of(const FigureSpectrum& spectrum)
 {
     SpectrumSettings settings;
-    settings.window  = static_cast<SpectralWindow>(spectrum.window);
-    settings.nperseg = spectrum.nperseg;
-    settings.overlap = spectrum.overlap;
-    settings.linear  = spectrum.linear;
+    settings.window    = static_cast<SpectralWindow>(spectrum.window);
+    settings.nperseg   = spectrum.nperseg;
+    settings.overlap   = spectrum.overlap;
+    settings.linear    = spectrum.linear;
+    settings.amplitude = spectrum.amplitude;
+    settings.detrend   = static_cast<SpectralDetrend>(spectrum.detrend);
     return settings;
 }
 
@@ -321,6 +339,7 @@ bool build_spectrum_figure(Figure&                 figure,
     opts.window  = settings.window;
     opts.overlap = std::clamp(settings.overlap, 0.0, 0.9);
     opts.nperseg = settings.nperseg;
+    opts.detrend = settings.detrend;
     // A segment longer than the series: the longest power of two that fits.
     if (opts.nperseg > source.v.size())
     {
@@ -337,8 +356,11 @@ bool build_spectrum_figure(Figure&                 figure,
             return std::string();
         return std::string(" (") + spectral_window_name(opts.window) + ", "
                + std::to_string(nperseg) + "-sample segments, "
-               + std::to_string(static_cast<int>(std::lround(opts.overlap * 100.0)))
-               + " % overlap)";
+               + std::to_string(static_cast<int>(std::lround(opts.overlap * 100.0))) + " % overlap"
+               + (settings.detrend == SpectralDetrend::Linear ? ", linear trend removed"
+                  : settings.detrend == SpectralDetrend::None ? ", mean kept"
+                                                              : "")
+               + ")";
     };
 
     const std::string& name = source.name;
@@ -354,7 +376,9 @@ bool build_spectrum_figure(Figure&                 figure,
         ax.clear_series();
         auto& line = ax.line();
         line.set_x(std::span<const double>(sp.frequency_hz));
-        if (settings.linear)
+        if (settings.amplitude)
+            line.set_y(std::span<const double>(sp.amplitude));
+        else if (settings.linear)
             line.set_y(std::span<const double>(sp.psd));
         else
             line.set_y(std::span<const float>(sp.db));
@@ -362,10 +386,15 @@ bool build_spectrum_figure(Figure&                 figure,
         ax.title("Spectrum of " + name + unit_note(source.unit) + settings_note(sp.nperseg)
                  + in_brackets(sampling_note(sp.sampling)) + spectrum_snapshot_note(source));
         ax.xlabel("Frequency [Hz]");
-        ax.ylabel(settings.linear ? std::string("PSD [") + PSD_UNIT + "]" : psd_db_label());
+        ax.ylabel(settings.amplitude ? std::string("Amplitude [unit]")
+                  : settings.linear  ? std::string("PSD [") + PSD_UNIT + "]"
+                                     : psd_db_label());
         // Hover and data tips: "f [Hz]" / "PSD [dB]", no dy/dx (S5-15).
-        ax.readout(
-            {"f [Hz]", settings.linear ? std::string("PSD") : std::string("PSD [dB]"), false});
+        ax.readout({"f [Hz]",
+                    settings.amplitude ? "Amplitude"
+                    : settings.linear  ? "PSD"
+                                       : "PSD [dB]",
+                    false});
         ax.auto_fit();
         figure.set_tab_title("Spectrum: " + name);
         figure.set_spectrum(figure_spectrum(source, settings));

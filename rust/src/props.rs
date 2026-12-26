@@ -66,6 +66,10 @@ pub struct Spectrum {
     pub live: bool,
     /// Clock time the snapshot was taken.
     pub taken: String,
+    /// Amplitude of a sine, in units, instead of a power density.
+    pub amplitude: bool,
+    /// Taken off every segment: 0 its mean, 1 a straight line, 2 nothing.
+    pub detrend: u8,
 }
 
 impl Default for Spectrum {
@@ -80,6 +84,8 @@ impl Default for Spectrum {
             source: String::new(),
             live: false,
             taken: String::new(),
+            amplitude: false,
+            detrend: 0,
         }
     }
 }

@@ -3907,6 +3907,17 @@ TEST_F(FileModelFixture, OpenPathAndOpenRecentShareTheFileModel)
     const auto& files = store.data().recent_files;
     EXPECT_EQ(std::find(files.begin(), files.end(), (dir / "gone.csv").string()), files.end());
 
+    // A log given by a relative path: the toast and the Log Browser name the full one.
+    const std::string full = fs::absolute("no_such_folder/missing.ulg").string();
+    ui.toasts.clear();
+    EXPECT_FALSE(ui.imgui_ui->open_path("no_such_folder/missing.ulg"));
+    ASSERT_FALSE(ui.toasts.empty());
+    EXPECT_NE(ui.toasts.toasts().back().detail.find(full), std::string::npos)
+        << ui.toasts.toasts().back().detail;
+    EXPECT_TRUE(ui.log_browser_panel.status_is_error());
+    EXPECT_NE(ui.log_browser_panel.status().find(full), std::string::npos)
+        << ui.log_browser_panel.status();
+
     ui.imgui_ui->set_settings_store(nullptr);
     fs::remove_all(dir);
 }

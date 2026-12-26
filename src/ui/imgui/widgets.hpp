@@ -126,6 +126,10 @@ void item_tooltip_above(const char* text);
 // shown greyed while it is empty ("Add a title").
 bool text_field(const char* label, std::string& value, const char* hint = nullptr);
 
+// The title of a page that can be typed over: plain text in the current font and colour
+// until the pointer is on it.  @p hint is shown greyed while it is empty.
+bool title_field(const char* id, std::string& value, const char* hint);
+
 // Button spanning full width
 bool button_field(const char* label);
 

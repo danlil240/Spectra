@@ -37,6 +37,7 @@ class ViewCommandsUndo : public ::testing::Test
     {
         ui_.fig_mgr_owned = std::make_unique<FigureManager>(registry_);
         ui_.fig_mgr       = ui_.fig_mgr_owned.get();
+        ui_.input_handler.set_undo_manager(&ui_.undo_mgr);   // as in a window
         CommandContext ctx{ui_, registry_, &active_fig_, &active_id_};
         commands_ = make_view_commands(ctx);
         for (CommandDescriptor& c : make_axes_style_commands(ctx))

@@ -63,12 +63,18 @@ struct SpectrumSettings
     size_t         nperseg{0};      // samples per segment; 0 = automatic
     double         overlap{0.5};    // fraction of a segment, 0 .. 0.9
     bool           linear{false};   // Spectrum: PSD in units^2/Hz instead of dB
+    // Spectrum: the amplitude of a sine in units, instead of a PSD.
+    bool            amplitude{false};
+    SpectralDetrend detrend{SpectralDetrend::Mean};
 
     bool operator==(const SpectrumSettings&) const = default;
 };
 
 // "Hann", "Hamming", "Rectangular".
 const char* spectral_window_name(SpectralWindow window);
+
+// "Mean", "Linear trend", "Nothing".
+const char* spectral_detrend_name(SpectralDetrend detrend);
 
 // The samples a spectrum is made from: time in seconds and values.
 struct SpectrumSource
@@ -107,7 +113,7 @@ bool spectrum_source(const Series&    series,
 FigureSpectrum figure_spectrum(const SpectrumSource& source, const SpectrumSettings& settings);
 
 // The settings a figure's spectrum record was made with: its window, nperseg,
-// overlap and linear (the inverse of figure_spectrum() for those).
+// overlap, scale and detrending (the inverse of figure_spectrum() for those).
 SpectrumSettings spectrum_settings_of(const FigureSpectrum& spectrum);
 
 // Draws the spectrum or spectrogram of `source` into `figure`, replacing what

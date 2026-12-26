@@ -135,6 +135,18 @@ void name_by_file_on_clash(Axes& ax, LineSeries& line, const std::string& source
 
 }   // namespace
 
+std::string file_label(const std::string&              name,
+                       const std::string&              source,
+                       const std::vector<std::string>& sources)
+{
+    return label_with_file(name, source, sources);
+}
+
+bool is_file_label(std::string_view label, std::string_view name, std::string_view source)
+{
+    return is_label_with_file(label, name, source);
+}
+
 std::string csv_short_name(std::string_view source, const std::vector<std::string>& sources)
 {
     const auto is_slash = [](char c) { return c == '/' || c == '\\'; };

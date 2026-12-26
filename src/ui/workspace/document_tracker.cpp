@@ -300,7 +300,7 @@ uint64_t figure_fingerprint(const Figure& figure)
     if (sp)
     {
         h.values(sp->view, sp->window, sp->nperseg, sp->overlap, sp->linear, sp->unit);
-        h.values(sp->source, sp->live, sp->taken);
+        h.values(sp->source, sp->live, sp->taken, sp->amplitude, sp->detrend);
     }
     h.value(figure.axes().size());
     h.value(figure.all_axes().size());

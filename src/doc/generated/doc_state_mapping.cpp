@@ -27,12 +27,12 @@ namespace spectra::doc
 
 void capture_generated(const spectra::TextAnnotation& obj, spectra::doc::fb::AnnotationStateT& s)
 {
-    s.font_size = obj.font_size();
-    s.halign = static_cast<spectra::doc::fb::HAlign>(obj.halign());
-    s.valign = static_cast<spectra::doc::fb::VAlign>(obj.valign());
-    s.visible = obj.visible();
+    s.font_size  = obj.font_size();
+    s.halign     = static_cast<spectra::doc::fb::HAlign>(obj.halign());
+    s.valign     = static_cast<spectra::doc::fb::VAlign>(obj.valign());
+    s.visible    = obj.visible();
     s.halo_width = obj.halo_width();
-    s.rotation = obj.rotation();
+    s.rotation   = obj.rotation();
 }
 
 void apply_generated(const spectra::doc::fb::AnnotationStateT& s, spectra::TextAnnotation& obj)
@@ -49,39 +49,39 @@ void apply_generated(const spectra::doc::fb::AnnotationStateT& s, spectra::TextA
 
 void capture_generated(const spectra::Axes3D& obj, spectra::doc::fb::Axes3DStateT& s)
 {
-    s.title = obj.title();
-    s.xlabel = obj.xlabel();
-    s.ylabel = obj.ylabel();
-    s.zlabel = obj.zlabel();
-    s.x_limits = detail::limits_state(obj.explicit_xlim());
-    s.y_limits = detail::limits_state(obj.explicit_ylim());
-    s.z_limits = detail::limits_state(obj.explicit_zlim());
-    s.equal_aspect = obj.equal_aspect();
-    s.grid = obj.grid_enabled();
-    s.grid_planes = static_cast<uint8_t>(obj.grid_planes());
-    s.box_style = static_cast<spectra::doc::fb::BoxStyle>(obj.box_style());
-    s.colorbar_visible = obj.colorbar_visible();
-    s.colorbar_label = obj.colorbar_label();
-    s.lighting = obj.lighting_enabled();
-    s.light_mode = static_cast<spectra::doc::fb::LightMode>(obj.light_mode());
-    s.fog = obj.fog();
+    s.title             = obj.title();
+    s.xlabel            = obj.xlabel();
+    s.ylabel            = obj.ylabel();
+    s.zlabel            = obj.zlabel();
+    s.x_limits          = detail::limits_state(obj.explicit_xlim());
+    s.y_limits          = detail::limits_state(obj.explicit_ylim());
+    s.z_limits          = detail::limits_state(obj.explicit_zlim());
+    s.equal_aspect      = obj.equal_aspect();
+    s.grid              = obj.grid_enabled();
+    s.grid_planes       = static_cast<uint8_t>(obj.grid_planes());
+    s.box_style         = static_cast<spectra::doc::fb::BoxStyle>(obj.box_style());
+    s.colorbar_visible  = obj.colorbar_visible();
+    s.colorbar_label    = obj.colorbar_label();
+    s.lighting          = obj.lighting_enabled();
+    s.light_mode        = static_cast<spectra::doc::fb::LightMode>(obj.light_mode());
+    s.fog               = obj.fog();
     s.camera_projection = static_cast<spectra::doc::fb::Projection>(obj.camera().projection_mode);
-    s.camera_up_axis = static_cast<spectra::doc::fb::UpAxis>(obj.camera().up_axis);
-    s.camera_target = detail::vec3_state(obj.camera().target);
-    s.camera_azimuth = obj.camera().azimuth;
-    s.camera_elevation = obj.camera().elevation;
-    s.camera_distance = obj.camera().distance;
-    s.camera_fov = obj.camera().fov;
-    s.camera_near_clip = obj.camera().near_clip;
-    s.camera_far_clip = obj.camera().far_clip;
+    s.camera_up_axis    = static_cast<spectra::doc::fb::UpAxis>(obj.camera().up_axis);
+    s.camera_target     = detail::vec3_state(obj.camera().target);
+    s.camera_azimuth    = obj.camera().azimuth;
+    s.camera_elevation  = obj.camera().elevation;
+    s.camera_distance   = obj.camera().distance;
+    s.camera_fov        = obj.camera().fov;
+    s.camera_near_clip  = obj.camera().near_clip;
+    s.camera_far_clip   = obj.camera().far_clip;
     s.camera_ortho_size = obj.camera().ortho_size;
-    s.tick_color = detail::color_state(obj.axis_style().tick_color);
-    s.label_color = detail::color_state(obj.axis_style().label_color);
-    s.grid_color = detail::color_state(obj.axis_style().grid_color);
-    s.label_size = obj.axis_style().label_size;
-    s.title_size = obj.axis_style().title_size;
-    s.tick_size = obj.axis_style().tick_size;
-    s.axes_visible = obj.axes_visible();
+    s.tick_color        = detail::color_state(obj.axis_style().tick_color);
+    s.label_color       = detail::color_state(obj.axis_style().label_color);
+    s.grid_color        = detail::color_state(obj.axis_style().grid_color);
+    s.label_size        = obj.axis_style().label_size;
+    s.title_size        = obj.axis_style().title_size;
+    s.tick_size         = obj.axis_style().tick_size;
+    s.axes_visible      = obj.axes_visible();
 }
 
 void apply_generated(const spectra::doc::fb::Axes3DStateT& s, spectra::Axes3D& obj)
@@ -113,20 +113,20 @@ void apply_generated(const spectra::doc::fb::Axes3DStateT& s, spectra::Axes3D& o
     obj.fog(s.fog);
     obj.camera().set_projection(static_cast<spectra::Camera::ProjectionMode>(s.camera_projection));
     obj.camera().set_up_axis(static_cast<spectra::Camera::UpAxis>(s.camera_up_axis));
-    obj.camera().target = detail::vec3_of(s.camera_target);
-    obj.camera().azimuth = s.camera_azimuth;
-    obj.camera().elevation = s.camera_elevation;
-    obj.camera().distance = s.camera_distance;
-    obj.camera().fov = s.camera_fov;
-    obj.camera().near_clip = s.camera_near_clip;
-    obj.camera().far_clip = s.camera_far_clip;
-    obj.camera().ortho_size = s.camera_ortho_size;
-    obj.axis_style().tick_color = detail::color_of(s.tick_color);
+    obj.camera().target          = detail::vec3_of(s.camera_target);
+    obj.camera().azimuth         = s.camera_azimuth;
+    obj.camera().elevation       = s.camera_elevation;
+    obj.camera().distance        = s.camera_distance;
+    obj.camera().fov             = s.camera_fov;
+    obj.camera().near_clip       = s.camera_near_clip;
+    obj.camera().far_clip        = s.camera_far_clip;
+    obj.camera().ortho_size      = s.camera_ortho_size;
+    obj.axis_style().tick_color  = detail::color_of(s.tick_color);
     obj.axis_style().label_color = detail::color_of(s.label_color);
-    obj.axis_style().grid_color = detail::color_of(s.grid_color);
-    obj.axis_style().label_size = s.label_size;
-    obj.axis_style().title_size = s.title_size;
-    obj.axis_style().tick_size = s.tick_size;
+    obj.axis_style().grid_color  = detail::color_of(s.grid_color);
+    obj.axis_style().label_size  = s.label_size;
+    obj.axis_style().title_size  = s.title_size;
+    obj.axis_style().tick_size   = s.tick_size;
     obj.show_axes(s.axes_visible);
 }
 
@@ -134,33 +134,33 @@ void apply_generated(const spectra::doc::fb::Axes3DStateT& s, spectra::Axes3D& o
 
 void capture_generated(const spectra::Axes& obj, spectra::doc::fb::AxesStateT& s)
 {
-    s.title = obj.title();
-    s.xlabel = obj.xlabel();
-    s.ylabel = obj.ylabel();
-    s.xscale = static_cast<spectra::doc::fb::ScaleType>(obj.xscale());
-    s.yscale = static_cast<spectra::doc::fb::ScaleType>(obj.yscale());
-    s.x_datetime = obj.xaxis_datetime();
-    s.y_datetime = obj.yaxis_datetime();
-    s.x_time_origin = obj.xaxis_time_origin();
-    s.grid = obj.grid_enabled();
-    s.minor_grid = obj.minor_grid_enabled();
-    s.minor_ticks = obj.minor_ticks_enabled();
-    s.border = obj.border_enabled();
-    s.despine = obj.despined();
-    s.tick_direction = static_cast<spectra::doc::fb::TickDirection>(obj.tick_direction());
-    s.bar_mode = static_cast<spectra::doc::fb::BarMode>(obj.bar_mode());
-    s.colorbar_visible = obj.colorbar_visible();
-    s.colorbar_label = obj.colorbar_label();
-    s.tick_color = detail::color_state(obj.axis_style().tick_color);
-    s.label_color = detail::color_state(obj.axis_style().label_color);
-    s.grid_color = detail::color_state(obj.axis_style().grid_color);
-    s.tick_length = obj.axis_style().tick_length;
-    s.label_size = obj.axis_style().label_size;
-    s.title_size = obj.axis_style().title_size;
-    s.grid_width = obj.axis_style().grid_width;
-    s.tick_size = obj.axis_style().tick_size;
-    s.axes_visible = obj.axes_visible();
-    s.keep_y_fitted = obj.keep_y_fitted();
+    s.title             = obj.title();
+    s.xlabel            = obj.xlabel();
+    s.ylabel            = obj.ylabel();
+    s.xscale            = static_cast<spectra::doc::fb::ScaleType>(obj.xscale());
+    s.yscale            = static_cast<spectra::doc::fb::ScaleType>(obj.yscale());
+    s.x_datetime        = obj.xaxis_datetime();
+    s.y_datetime        = obj.yaxis_datetime();
+    s.x_time_origin     = obj.xaxis_time_origin();
+    s.grid              = obj.grid_enabled();
+    s.minor_grid        = obj.minor_grid_enabled();
+    s.minor_ticks       = obj.minor_ticks_enabled();
+    s.border            = obj.border_enabled();
+    s.despine           = obj.despined();
+    s.tick_direction    = static_cast<spectra::doc::fb::TickDirection>(obj.tick_direction());
+    s.bar_mode          = static_cast<spectra::doc::fb::BarMode>(obj.bar_mode());
+    s.colorbar_visible  = obj.colorbar_visible();
+    s.colorbar_label    = obj.colorbar_label();
+    s.tick_color        = detail::color_state(obj.axis_style().tick_color);
+    s.label_color       = detail::color_state(obj.axis_style().label_color);
+    s.grid_color        = detail::color_state(obj.axis_style().grid_color);
+    s.tick_length       = obj.axis_style().tick_length;
+    s.label_size        = obj.axis_style().label_size;
+    s.title_size        = obj.axis_style().title_size;
+    s.grid_width        = obj.axis_style().grid_width;
+    s.tick_size         = obj.axis_style().tick_size;
+    s.axes_visible      = obj.axes_visible();
+    s.keep_y_fitted     = obj.keep_y_fitted();
     s.fitted_y_reversed = obj.fitted_y_reversed();
 }
 
@@ -183,14 +183,14 @@ void apply_generated(const spectra::doc::fb::AxesStateT& s, spectra::Axes& obj)
     obj.bar_mode(static_cast<spectra::BarMode>(s.bar_mode));
     obj.show_colorbar(s.colorbar_visible);
     obj.set_colorbar_label(s.colorbar_label);
-    obj.axis_style().tick_color = detail::color_of(s.tick_color);
+    obj.axis_style().tick_color  = detail::color_of(s.tick_color);
     obj.axis_style().label_color = detail::color_of(s.label_color);
-    obj.axis_style().grid_color = detail::color_of(s.grid_color);
+    obj.axis_style().grid_color  = detail::color_of(s.grid_color);
     obj.axis_style().tick_length = s.tick_length;
-    obj.axis_style().label_size = s.label_size;
-    obj.axis_style().title_size = s.title_size;
-    obj.axis_style().grid_width = s.grid_width;
-    obj.axis_style().tick_size = s.tick_size;
+    obj.axis_style().label_size  = s.label_size;
+    obj.axis_style().title_size  = s.title_size;
+    obj.axis_style().grid_width  = s.grid_width;
+    obj.axis_style().tick_size   = s.tick_size;
     obj.show_axes(s.axes_visible);
     obj.keep_y_fitted(s.keep_y_fitted);
     obj.fitted_y_reversed(s.fitted_y_reversed);
@@ -202,8 +202,8 @@ spectra::doc::fb::BandStateT capture(const spectra::BandSeries& obj)
 {
     spectra::doc::fb::BandStateT s;
     s.fill_opacity = obj.fill_opacity();
-    s.edge_width = obj.edge_width();
-    s.show_edges = obj.show_edges();
+    s.edge_width   = obj.edge_width();
+    s.show_edges   = obj.show_edges();
     return s;
 }
 
@@ -219,15 +219,15 @@ void apply(const spectra::doc::fb::BandStateT& s, spectra::BandSeries& obj)
 spectra::doc::fb::BarStateT capture(const spectra::BarSeries& obj)
 {
     spectra::doc::fb::BarStateT s;
-    s.bar_width = obj.bar_width();
-    s.baseline = obj.baseline();
+    s.bar_width   = obj.bar_width();
+    s.baseline    = obj.baseline();
     s.orientation = static_cast<spectra::doc::fb::BarOrientation>(obj.orientation());
-    s.gradient = obj.gradient();
-    s.fill_alpha = obj.fill_alpha();
-    s.edge_width = obj.edge_width();
-    s.edge_color = detail::color_state(obj.edge_color());
-    s.categories = obj.categories();
-    s.bottoms = obj.bottoms();
+    s.gradient    = obj.gradient();
+    s.fill_alpha  = obj.fill_alpha();
+    s.edge_width  = obj.edge_width();
+    s.edge_color  = detail::color_state(obj.edge_color());
+    s.categories  = obj.categories();
+    s.bottoms     = obj.bottoms();
     return s;
 }
 
@@ -249,13 +249,13 @@ void apply(const spectra::doc::fb::BarStateT& s, spectra::BarSeries& obj)
 spectra::doc::fb::BoxPlotStateT capture(const spectra::BoxPlotSeries& obj)
 {
     spectra::doc::fb::BoxPlotStateT s;
-    s.box_width = obj.box_width();
+    s.box_width     = obj.box_width();
     s.show_outliers = obj.show_outliers();
-    s.notched = obj.notched();
-    s.gradient = obj.gradient();
-    s.fill_alpha = obj.fill_alpha();
-    s.edge_width = obj.edge_width();
-    s.edge_color = detail::color_state(obj.edge_color());
+    s.notched       = obj.notched();
+    s.gradient      = obj.gradient();
+    s.fill_alpha    = obj.fill_alpha();
+    s.edge_width    = obj.edge_width();
+    s.edge_color    = detail::color_state(obj.edge_color());
     return s;
 }
 
@@ -275,12 +275,12 @@ void apply(const spectra::doc::fb::BoxPlotStateT& s, spectra::BoxPlotSeries& obj
 spectra::doc::fb::ChunkedLineStateT capture(const spectra::ChunkedLineSeries& obj)
 {
     spectra::doc::fb::ChunkedLineStateT s;
-    s.width = obj.width();
-    s.lod = obj.lod_enabled();
-    s.memory_budget = static_cast<uint64_t>(obj.memory_budget());
-    s.chunk_size = static_cast<uint64_t>(obj.chunk_size());
+    s.width              = obj.width();
+    s.lod                = obj.lod_enabled();
+    s.memory_budget      = static_cast<uint64_t>(obj.memory_budget());
+    s.chunk_size         = static_cast<uint64_t>(obj.chunk_size());
     s.max_visible_points = static_cast<uint64_t>(obj.max_visible_points());
-    s.prefetch_margin = obj.prefetch_margin();
+    s.prefetch_margin    = obj.prefetch_margin();
     return s;
 }
 
@@ -319,41 +319,41 @@ void apply(const spectra::doc::fb::CustomStateT&, spectra::CustomSeries&) {}
 
 void capture_generated(const spectra::Figure& obj, spectra::doc::fb::FigureStateT& s)
 {
-    s.tab_title = obj.tab_title();
-    s.suptitle = obj.suptitle();
-    s.palette = obj.style().palette;
-    s.margin_top = obj.style().margin_top;
-    s.margin_bottom = obj.style().margin_bottom;
-    s.margin_left = obj.style().margin_left;
-    s.margin_right = obj.style().margin_right;
-    s.subplot_hgap = obj.style().subplot_hgap;
-    s.subplot_vgap = obj.style().subplot_vgap;
+    s.tab_title          = obj.tab_title();
+    s.suptitle           = obj.suptitle();
+    s.palette            = obj.style().palette;
+    s.margin_top         = obj.style().margin_top;
+    s.margin_bottom      = obj.style().margin_bottom;
+    s.margin_left        = obj.style().margin_left;
+    s.margin_right       = obj.style().margin_right;
+    s.subplot_hgap       = obj.style().subplot_hgap;
+    s.subplot_vgap       = obj.style().subplot_vgap;
     s.min_subplot_height = obj.style().min_subplot_height;
     s.constrained_layout = obj.style().constrained_layout;
-    s.legend_position = static_cast<spectra::doc::fb::LegendPosition>(obj.legend().position);
-    s.legend_visible = obj.legend().visible;
-    s.legend_font_size = obj.legend().font_size;
-    s.legend_padding = obj.legend().padding;
-    s.time_zone = obj.time_zone();
+    s.legend_position    = static_cast<spectra::doc::fb::LegendPosition>(obj.legend().position);
+    s.legend_visible     = obj.legend().visible;
+    s.legend_font_size   = obj.legend().font_size;
+    s.legend_padding     = obj.legend().padding;
+    s.time_zone          = obj.time_zone();
 }
 
 void apply_generated(const spectra::doc::fb::FigureStateT& s, spectra::Figure& obj)
 {
     obj.set_tab_title(s.tab_title);
     obj.suptitle(s.suptitle);
-    obj.style().palette = s.palette;
-    obj.style().margin_top = s.margin_top;
-    obj.style().margin_bottom = s.margin_bottom;
-    obj.style().margin_left = s.margin_left;
-    obj.style().margin_right = s.margin_right;
-    obj.style().subplot_hgap = s.subplot_hgap;
-    obj.style().subplot_vgap = s.subplot_vgap;
+    obj.style().palette            = s.palette;
+    obj.style().margin_top         = s.margin_top;
+    obj.style().margin_bottom      = s.margin_bottom;
+    obj.style().margin_left        = s.margin_left;
+    obj.style().margin_right       = s.margin_right;
+    obj.style().subplot_hgap       = s.subplot_hgap;
+    obj.style().subplot_vgap       = s.subplot_vgap;
     obj.style().min_subplot_height = s.min_subplot_height;
     obj.style().constrained_layout = s.constrained_layout;
-    obj.legend().position = static_cast<spectra::LegendPosition>(s.legend_position);
-    obj.legend().visible = s.legend_visible;
-    obj.legend().font_size = s.legend_font_size;
-    obj.legend().padding = s.legend_padding;
+    obj.legend().position          = static_cast<spectra::LegendPosition>(s.legend_position);
+    obj.legend().visible           = s.legend_visible;
+    obj.legend().font_size         = s.legend_font_size;
+    obj.legend().padding           = s.legend_padding;
     obj.time_zone(s.time_zone);
 }
 
@@ -362,14 +362,14 @@ void apply_generated(const spectra::doc::fb::FigureStateT& s, spectra::Figure& o
 spectra::doc::fb::HistogramStateT capture(const spectra::HistogramSeries& obj)
 {
     spectra::doc::fb::HistogramStateT s;
-    s.bins = static_cast<int32_t>(obj.bins());
+    s.bins       = static_cast<int32_t>(obj.bins());
     s.cumulative = obj.cumulative();
-    s.density = obj.density();
-    s.gradient = obj.gradient();
+    s.density    = obj.density();
+    s.gradient   = obj.gradient();
     s.fill_alpha = obj.fill_alpha();
     s.edge_width = obj.edge_width();
     s.edge_color = detail::color_state(obj.edge_color());
-    s.bin_range = detail::limits_state(obj.bin_range());
+    s.bin_range  = detail::limits_state(obj.bin_range());
     return s;
 }
 
@@ -393,11 +393,11 @@ void apply(const spectra::doc::fb::HistogramStateT& s, spectra::HistogramSeries&
 void capture_generated(const spectra::ImageSeries& obj, spectra::doc::fb::ImageStateT& s)
 {
     s.interpolation = static_cast<spectra::doc::fb::Interpolation>(obj.interpolation());
-    s.origin = static_cast<spectra::doc::fb::ImageOrigin>(obj.origin());
-    s.node_aligned = obj.node_aligned();
-    s.levels = obj.levels();
-    s.x_categories = obj.x_categories();
-    s.y_categories = obj.y_categories();
+    s.origin        = static_cast<spectra::doc::fb::ImageOrigin>(obj.origin());
+    s.node_aligned  = obj.node_aligned();
+    s.levels        = obj.levels();
+    s.x_categories  = obj.x_categories();
+    s.y_categories  = obj.y_categories();
 }
 
 void apply_generated(const spectra::doc::fb::ImageStateT& s, spectra::ImageSeries& obj)
@@ -415,8 +415,8 @@ void apply_generated(const spectra::doc::fb::ImageStateT& s, spectra::ImageSerie
 spectra::doc::fb::Line3DStateT capture(const spectra::LineSeries3D& obj)
 {
     spectra::doc::fb::Line3DStateT s;
-    s.width = obj.width();
-    s.blend_mode = static_cast<spectra::doc::fb::BlendMode>(obj.blend_mode());
+    s.width       = obj.width();
+    s.blend_mode  = static_cast<spectra::doc::fb::BlendMode>(obj.blend_mode());
     s.depth_shade = obj.depth_shade();
     return s;
 }
@@ -433,7 +433,7 @@ void apply(const spectra::doc::fb::Line3DStateT& s, spectra::LineSeries3D& obj)
 spectra::doc::fb::LineStateT capture(const spectra::LineSeries& obj)
 {
     spectra::doc::fb::LineStateT s;
-    s.width = obj.width();
+    s.width      = obj.width();
     s.draw_style = static_cast<spectra::doc::fb::DrawStyle>(obj.draw_style());
     s.dense_mode = static_cast<spectra::doc::fb::DenseLineMode>(obj.dense_mode());
     return s;
@@ -451,12 +451,12 @@ void apply(const spectra::doc::fb::LineStateT& s, spectra::LineSeries& obj)
 spectra::doc::fb::MeshStateT capture(const spectra::MeshSeries& obj)
 {
     spectra::doc::fb::MeshStateT s;
-    s.ambient = obj.ambient();
-    s.specular = obj.specular();
-    s.shininess = obj.shininess();
-    s.blend_mode = static_cast<spectra::doc::fb::BlendMode>(obj.blend_mode());
+    s.ambient      = obj.ambient();
+    s.specular     = obj.specular();
+    s.shininess    = obj.shininess();
+    s.blend_mode   = static_cast<spectra::doc::fb::BlendMode>(obj.blend_mode());
     s.double_sided = obj.double_sided();
-    s.wireframe = obj.wireframe();
+    s.wireframe    = obj.wireframe();
     return s;
 }
 
@@ -474,8 +474,8 @@ void apply(const spectra::doc::fb::MeshStateT& s, spectra::MeshSeries& obj)
 
 void capture_generated(const spectra::ScatterSeries3D& obj, spectra::doc::fb::Scatter3DStateT& s)
 {
-    s.size = obj.size();
-    s.blend_mode = static_cast<spectra::doc::fb::BlendMode>(obj.blend_mode());
+    s.size        = obj.size();
+    s.blend_mode  = static_cast<spectra::doc::fb::BlendMode>(obj.blend_mode());
     s.depth_shade = obj.depth_shade();
 }
 
@@ -502,16 +502,17 @@ void apply_generated(const spectra::doc::fb::ScatterStateT& s, spectra::ScatterS
 
 void capture_generated(const spectra::Series& obj, spectra::doc::fb::SeriesStateT& s)
 {
-    s.label = obj.label();
-    s.visible = obj.visible();
-    s.line_style = static_cast<spectra::doc::fb::LineStyle>(obj.line_style());
-    s.marker_style = static_cast<spectra::doc::fb::MarkerStyle>(obj.marker_style());
-    s.marker_size = obj.marker_size();
-    s.opacity = obj.opacity();
+    s.label                   = obj.label();
+    s.visible                 = obj.visible();
+    s.line_style              = static_cast<spectra::doc::fb::LineStyle>(obj.line_style());
+    s.marker_style            = static_cast<spectra::doc::fb::MarkerStyle>(obj.marker_style());
+    s.marker_size             = obj.marker_size();
+    s.opacity                 = obj.opacity();
     s.excluded_from_autoscale = obj.excluded_from_autoscale();
-    s.show_in_legend = obj.show_in_legend();
-    s.reference_line = obj.is_reference_line();
-    s.data_binding = obj.data_binding();
+    s.show_in_legend          = obj.show_in_legend();
+    s.reference_line          = obj.is_reference_line();
+    s.data_binding            = obj.data_binding();
+    s.time_shift              = obj.time_shift();
 }
 
 void apply_generated(const spectra::doc::fb::SeriesStateT& s, spectra::Series& obj)
@@ -526,14 +527,15 @@ void apply_generated(const spectra::doc::fb::SeriesStateT& s, spectra::Series& o
     obj.set_show_in_legend(s.show_in_legend);
     obj.set_reference_line(s.reference_line);
     obj.set_data_binding(s.data_binding);
+    obj.time_shift(s.time_shift);
 }
 
 // ─── Shapes3DState (spectra::ShapeSeries3D) ─────────────────────────
 
 void capture_generated(const spectra::ShapeSeries3D& obj, spectra::doc::fb::Shapes3DStateT& s)
 {
-    s.ambient = obj.ambient();
-    s.specular = obj.specular();
+    s.ambient   = obj.ambient();
+    s.specular  = obj.specular();
     s.shininess = obj.shininess();
 }
 
@@ -558,7 +560,7 @@ void apply(const spectra::doc::fb::StatesStateT&, spectra::StateSeries&) {}
 spectra::doc::fb::StemStateT capture(const spectra::StemSeries& obj)
 {
     spectra::doc::fb::StemStateT s;
-    s.baseline = obj.baseline();
+    s.baseline   = obj.baseline();
     s.stem_width = obj.stem_width();
     s.show_heads = obj.show_heads();
     return s;
@@ -575,16 +577,16 @@ void apply(const spectra::doc::fb::StemStateT& s, spectra::StemSeries& obj)
 
 void capture_generated(const spectra::SurfaceSeries& obj, spectra::doc::fb::SurfaceStateT& s)
 {
-    s.ambient = obj.ambient();
-    s.specular = obj.specular();
-    s.shininess = obj.shininess();
-    s.blend_mode = static_cast<spectra::doc::fb::BlendMode>(obj.blend_mode());
-    s.double_sided = obj.double_sided();
-    s.wireframe = obj.wireframe();
-    s.colormap_alpha = obj.colormap_alpha();
-    s.show_edges = obj.show_edges();
+    s.ambient            = obj.ambient();
+    s.specular           = obj.specular();
+    s.shininess          = obj.shininess();
+    s.blend_mode         = static_cast<spectra::doc::fb::BlendMode>(obj.blend_mode());
+    s.double_sided       = obj.double_sided();
+    s.wireframe          = obj.wireframe();
+    s.colormap_alpha     = obj.colormap_alpha();
+    s.show_edges         = obj.show_edges();
     s.contour_projection = obj.contour_projection();
-    s.contour_levels = static_cast<int32_t>(obj.contour_levels());
+    s.contour_levels     = static_cast<int32_t>(obj.contour_levels());
 }
 
 void apply_generated(const spectra::doc::fb::SurfaceStateT& s, spectra::SurfaceSeries& obj)
@@ -607,12 +609,12 @@ spectra::doc::fb::ViolinStateT capture(const spectra::ViolinSeries& obj)
 {
     spectra::doc::fb::ViolinStateT s;
     s.violin_width = obj.violin_width();
-    s.resolution = static_cast<int32_t>(obj.resolution());
-    s.show_box = obj.show_box();
-    s.gradient = obj.gradient();
-    s.fill_alpha = obj.fill_alpha();
-    s.edge_width = obj.edge_width();
-    s.edge_color = detail::color_state(obj.edge_color());
+    s.resolution   = static_cast<int32_t>(obj.resolution());
+    s.show_box     = obj.show_box();
+    s.gradient     = obj.gradient();
+    s.fill_alpha   = obj.fill_alpha();
+    s.edge_width   = obj.edge_width();
+    s.edge_color   = detail::color_state(obj.edge_color());
     return s;
 }
 

@@ -80,7 +80,7 @@ size_t Series::erase_after_f64(double x_threshold)
 Series::Series(const Series& other)
     : label_(other.label_), color_(other.color_), auto_color_index_(other.auto_color_index_),
       color_letter_(other.color_letter_), style_(other.style_), visible_(other.visible_),
-      x_offset_(other.x_offset_), y_offset_(other.y_offset_),
+      x_offset_(other.x_offset_), y_offset_(other.y_offset_), time_shift_(other.time_shift_),
       excluded_from_autoscale_(other.excluded_from_autoscale_),
       show_in_legend_(other.show_in_legend_), is_reference_line_(other.is_reference_line_),
       data_binding_(other.data_binding_), value_limits_(other.value_limits_),
@@ -101,6 +101,7 @@ Series& Series::operator=(const Series& other)
         visible_                 = other.visible_;
         x_offset_                = other.x_offset_;
         y_offset_                = other.y_offset_;
+        time_shift_              = other.time_shift_;
         excluded_from_autoscale_ = other.excluded_from_autoscale_;
         show_in_legend_          = other.show_in_legend_;
         is_reference_line_       = other.is_reference_line_;
@@ -111,6 +112,16 @@ Series& Series::operator=(const Series& other)
         event_system_ = other.event_system_;
         owning_axes_  = other.owning_axes_;
         // Thread-safe state is NOT copied — must be re-enabled explicitly.
+    }
+    return *this;
+}
+
+Series& Series::time_shift(double shift)
+{
+    if (std::isfinite(shift) && shift != time_shift_)
+    {
+        time_shift_ = shift;
+        dirty_.restyle();
     }
     return *this;
 }

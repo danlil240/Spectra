@@ -9,6 +9,7 @@
 #include <string>
 
 #include "command_context.hpp"
+#include "core/figure_layout.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/camera/view_presets.hpp"
 #include "ui/commands/command_registry.hpp"
@@ -21,6 +22,7 @@
     #include "ui/app/csv_follow_host.hpp"
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/commands/time_shift.hpp"
     #include "ui/imgui/imgui_integration.hpp"
 #endif
 
@@ -240,6 +242,19 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
         {
             const bool file = ui->imgui_ui && !ui->imgui_ui->table_panel().file().empty();
             return file || figure() ? Reason() : Reason("No figure is open");
+        });
+
+    set({"series.shift_in_time"},
+        [figure]() -> Reason
+        {
+            const Figure* fig = figure();
+            if (!fig)
+                return "No figure is open";
+            for (const Axes* axes : axes_with_twins(*fig))
+                for (const auto& series : axes->series())
+                    if (series && can_shift_in_time(*series))
+                        return {};
+            return "No line or scatter is plotted";
         });
 
     set({"edit.undo"},

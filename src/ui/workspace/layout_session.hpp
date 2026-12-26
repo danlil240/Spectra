@@ -40,7 +40,8 @@ class LayoutSession
     FileCsvBindingProvider& csv_provider() { return csv_; }
     // Resolves ulog:// bindings (the PX4 viewer registers its open log).  Not
     // owned; clear it before the provider goes away.
-    void set_ulog_provider(UlogBindingProvider* provider) { ulog_ = provider; }
+    void                 set_ulog_provider(UlogBindingProvider* provider) { ulog_ = provider; }
+    UlogBindingProvider* ulog_provider() const { return ulog_; }
     // Resolves log:// bindings, and ulog:// ones without a ULog provider.
     void set_log_provider(LogBindingFn fn) { log_fn_ = std::move(fn); }
     // Asks for a log, starting in @p folder ("": anywhere), and opens it once
@@ -65,15 +66,18 @@ class LayoutSession
     // Called with what fills series in poll(): it is not an edit of the user.
     void set_fill_guard(FillGuard fn) { fill_guard_ = std::move(fn); }
     // Open @p path at the next poll() (startup --layout, menu clicks).  The open
-    // handler finds @p csv_files with match_given_files(); those that it leaves go
-    // to the spare file handler.
-    void request_open(std::string path, std::vector<std::string> csv_files = {})
+    // handler finds @p files, CSV files and logs, with match_given_files() and
+    // match_given_logs(); those that it leaves go to the spare file handler.
+    void request_open(std::string path, std::vector<std::string> files = {})
     {
-        pending_opens_.push_back({std::move(path), std::move(csv_files)});
+        pending_opens_.push_back({std::move(path), std::move(files)});
     }
     // The CSV files given with the layout that take the place of files that
     // @p bindings name.
     std::vector<CsvMatch> match_given_files(const std::vector<std::string>& bindings);
+    // The same for the logs.  @p take: the caller opens them; else they stay for the spare
+    // file handler, which does.
+    std::vector<CsvMatch> match_given_logs(const std::vector<std::string>& bindings, bool take);
     using FileFn = std::function<void(const std::string& path)>;
     void set_spare_file_handler(FileFn fn) { spare_file_fn_ = std::move(fn); }
     bool has_pending_open() const { return !pending_opens_.empty(); }
@@ -99,11 +103,20 @@ class LayoutSession
     // Their bindings name the new file from then on.  Returns how many became
     // bound.
     size_t use_csv_file(const std::string& file_name, const std::string& path);
-    // Reads every slot bound to a log from the one at @p path once that is open.
-    void use_log(const std::string& path) { replacing_log_ = path; }
+    // Reads the slots bound to a log from the one at @p path once that is open: all of them,
+    // or in a layout of several logs those that name the log @p instead_of.
+    void use_log(const std::string& path, const std::string& instead_of = {})
+    {
+        replacing_log_ = path;
+        replaced_log_  = instead_of;
+    }
+    // The log @p to took the place of @p from on the plots: the slots that wait for @p from
+    // wait for it.
+    void log_replaced(const std::string& from, const std::string& to);
     // Asks for the CSV file that takes the place of the one at @p path in every
-    // plot (Replace file... of a file that was found).
+    // plot (Replace file... of a file that was found), and the same for a log.
     void set_replace_handler(FileFn fn) { replace_fn_ = std::move(fn); }
+    void set_replace_log_handler(FileFn fn) { replace_log_fn_ = std::move(fn); }
     // Forget slots whose series no longer exists.
     void prune();
     // Brings the slots up to date with the figures: a series whose binding was
@@ -151,6 +164,8 @@ class LayoutSession
     PickLogFn                pick_log_;
     std::vector<std::string> logs_;   // those the open layouts were made from
     std::string              replacing_log_;
+    std::string              replaced_log_;   // of those that the slots name
+    std::string              picked_log_;     // is open now: replacing_log_
     bool                     retry_logs_   = false;
     bool                     replace_logs_ = false;
     RecentLayouts            recent_;
@@ -158,10 +173,11 @@ class LayoutSession
     FillGuard                fill_guard_;
     FileFn                   spare_file_fn_;
     FileFn                   replace_fn_;
+    FileFn                   replace_log_fn_;
     struct PendingOpen
     {
         std::string              path;
-        std::vector<std::string> csv_files;
+        std::vector<std::string> files;
     };
     std::vector<PendingOpen>       pending_opens_;
     std::vector<std::string>       given_files_;   // with the layout that is being opened

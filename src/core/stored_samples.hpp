@@ -48,6 +48,10 @@ struct StoredSamples
     // one of the two series changes them.
     static void share_x(LineSeries& s, const LineSeries& from);
 
+    // Series::x_offset() without the time shift, which this leaves as it is.
+    static double source_x_offset(const Series& s) { return s.x_offset_; }
+    static void   source_x_offset(Series& s, double offset);
+
     // Append points.  x and y must be of the same length.
     static void append(LineSeries& s, const Values& x, const Values& y);
     static void append(ScatterSeries& s, const Values& x, const Values& y);

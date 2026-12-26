@@ -724,6 +724,44 @@ PlotResult DataSidebarModel::plot_row_in(size_t row, PlotPlace place)
     return plot_in(place, [this, row](const PlotTarget& t) { return plot_row(row, t); });
 }
 
+PlotResult DataSidebarModel::plot_same_fields(size_t row, PlotPlace place)
+{
+    if (row >= rows_.size() || rows_[row].kind != RowKind::Field)
+        return {false, "Not a field"};
+    const size_t      provider = rows_[row].provider;
+    const DataSource& src      = sources_[provider][rows_[row].source];
+    const DataField&  field    = src.fields[rows_[row].field];
+    const std::string name     = field.name;
+    const auto        same     = providers_[provider]->same_fields(src.key, field.key);
+    return plot_in(
+        place,
+        [&](const PlotTarget& target)
+        {
+            if (before_plot_)
+                before_plot_();
+            PlotResult all{false, "Could not plot " + name};
+            size_t     count = 0;
+            for (const auto& [source_key, field_key] : same)
+            {
+                const PlotResult one =
+                    providers_[provider]->plot_field(source_key, field_key, target);
+                if (!one.ok)
+                    continue;
+                ++count;
+                all = one;
+                if (one.series && series_alive_)
+                    plotted_.push_back(
+                        {provider, source_key, field_key, one.series, target.axes, {}, 0});
+            }
+            if (after_plot_)
+                after_plot_(all);
+            if (all.ok)
+                all.message = "Plotted " + name + " of " + std::to_string(count) + " files";
+            set_status(all.message, !all.ok);
+            return all;
+        });
+}
+
 PlotResult DataSidebarModel::plot_field(size_t            provider,
                                         uint64_t          source_key,
                                         uint64_t          field_key,

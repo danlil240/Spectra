@@ -182,12 +182,12 @@ void set_all(Series&                  series,
     strip->set_data(x, now, std::move(used));
 }
 
-// The samples of a series as it shows them.
+// The samples of a series, x without its time shift: as the file has them.
 struct Shown
 {
     explicit Shown(const Series& s)
-        : x(detail::stored_x(s)), y(detail::stored_y(s)), x_offset(s.x_offset()),
-          y_offset(s.y_offset())
+        : x(detail::stored_x(s)), y(detail::stored_y(s)),
+          x_offset(detail::StoredSamples::source_x_offset(s)), y_offset(s.y_offset())
     {
         if (const auto* strip = dynamic_cast<const StateSeries*>(&s))
         {
@@ -886,7 +886,7 @@ void CsvFollow::add(Curve&                          curve,
     {
         // The row is complete now.
         const size_t last = Shown(series).size() - 1;
-        const double sx   = x[0] - series.x_offset();
+        const double sx   = x[0] - detail::StoredSamples::source_x_offset(series);
         const double sy   = y[0] - series.y_offset();
         if (auto* line = dynamic_cast<LineSeries*>(&series))
             detail::StoredSamples::set_point(*line, last, sx, sy);

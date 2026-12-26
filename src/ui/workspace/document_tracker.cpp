@@ -269,7 +269,7 @@ uint64_t series_properties_fingerprint(const Series& s)
 {
     Hasher h;
     h.values(s.label(), s.visible(), s.excluded_from_autoscale(), s.show_in_legend());
-    h.values(s.is_reference_line(), s.data_binding());
+    h.values(s.is_reference_line(), s.data_binding(), s.time_shift());
     const ValueLimits& limits = s.value_limits();
     for (const auto& level :
          {limits.warning_low, limits.warning_high, limits.alarm_low, limits.alarm_high})

@@ -412,7 +412,7 @@ std::span<const StateRun> StateSeries::runs() const
 const StateRun* StateSeries::run_at(double x) const
 {
     const auto   all = runs();
-    const double at  = x - x_offset_;
+    const double at  = x - x_offset();
     auto         it  = std::ranges::upper_bound(all, at, {}, &StateRun::begin);
     if (it == all.begin())
         return nullptr;

@@ -1262,8 +1262,8 @@ void App::init_runtime()
     }
 
     // `spectra --layout file.spectra`: opened on the first frame, once the
-    // topic server is up so topic bindings can subscribe.  The CSV files given with
-    // it (`--layout file.spectra today.csv`) are its data.
+    // topic server is up so topic bindings can subscribe.  The CSV files and logs given
+    // with it (`--layout file.spectra today.csv`) are its data.
     std::vector<std::string>                     open_files = config_.open_files;
     std::shared_ptr<StdinSpool>                  input;   // `tail -f log.csv | spectra -`
     std::function<void(const std::string& path)> open_input = [this](const std::string& path)
@@ -1280,21 +1280,25 @@ void App::init_runtime()
     }
     if (!config_.open_layout.empty() && rt.ui_ctx_ptr)
     {
-        const auto csv = std::ranges::stable_partition(
+        const auto data = std::ranges::stable_partition(
             open_files,
-            [](const std::string& f) { return classify_open_file(f) != OpenFileKind::Csv; });
-        std::vector<std::string> data(csv.begin(), csv.end());
-        open_files.erase(csv.begin(), csv.end());
-        if (input)
-            open_input = [this, data](const std::string& path)
+            [](const std::string& f)
             {
-                std::vector<std::string> files = data;
+                const OpenFileKind kind = classify_open_file(f);
+                return kind != OpenFileKind::Csv && kind != OpenFileKind::Log;
+            });
+        std::vector<std::string> given(data.begin(), data.end());
+        open_files.erase(data.begin(), data.end());
+        if (input)
+            open_input = [this, given](const std::string& path)
+            {
+                std::vector<std::string> files = given;
                 files.push_back(path);
                 if (WindowUIContext* ui = ui_context())
                     ui->layout_session.request_open(config_.open_layout, files);
             };
         else
-            rt.ui_ctx_ptr->layout_session.request_open(config_.open_layout, std::move(data));
+            rt.ui_ctx_ptr->layout_session.request_open(config_.open_layout, std::move(given));
     }
     if (input)
         rt.csv_follow->read_input(std::move(input), std::move(open_input));

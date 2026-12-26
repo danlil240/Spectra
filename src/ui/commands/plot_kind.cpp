@@ -471,6 +471,7 @@ std::optional<SeriesSnapshot> snapshot_as(const Series& s, PlotKind kind)
             snap.x_doubles.clear();
             snap.y_doubles.clear();
             snap.x_offset        = origin;
+            snap.time_shift      = 0.0;
             snap.y_offset        = 0.0;
             snap.hist_bins       = histogram_auto_bins(snap.y_data);
             snap.hist_cumulative = false;

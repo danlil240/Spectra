@@ -23,6 +23,7 @@
 
   ```bash
   spectra --layout dashboard.spectra
+  spectra --layout dashboard.spectra today.ulg   # from this CSV file, ULog or MCAP recording
   ```
 
 A layout is JSON. Each entry in `figures[].series[]` has a `binding`, which you can add or edit to

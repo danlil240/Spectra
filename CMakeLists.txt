@@ -433,6 +433,7 @@ foreach(_ui_src
     src/ui/data/xlsx_reader.cpp
     src/ui/data/data_table.cpp
     src/ui/data/series_statistics.cpp
+    src/ui/data/time_align.cpp
     src/ui/data/time_axis.cpp
     src/ui/figures/subplot_ops.cpp
     src/ui/data/clipboard_export.cpp
@@ -450,6 +451,7 @@ foreach(_ui_src
     src/ui/commands/series_fit.cpp
     src/ui/commands/series_clipboard.cpp
     src/ui/commands/series_ops.cpp
+    src/ui/commands/time_shift.cpp
     src/ui/commands/y_axis_ops.cpp
     src/ui/commands/plot_kind.cpp
     src/ui/overlay/data_editor.cpp
@@ -934,6 +936,8 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/fit_dialog.cpp
         src/ui/overlay/events_panel.cpp
         src/ui/overlay/table_panel.cpp
+        src/ui/overlay/time_shift_finder.cpp
+        src/ui/overlay/time_shift_panel.cpp
         src/ui/overlay/data_marker.cpp
         src/ui/overlay/marker_actions.cpp
         src/ui/overlay/marker_table.cpp
@@ -1004,6 +1008,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/topics/topics_panel.cpp
         src/ui/topics/topic_window.cpp
         src/ui/logs/log_browser_panel.cpp
+        src/ui/logs/log_plots.cpp
         src/ui/data_sidebar/data_sidebar_model.cpp
         src/ui/data_sidebar/builtin_providers.cpp
         src/ui/data_sidebar/palette_signals.cpp

@@ -151,6 +151,12 @@ void StoredSamples::share_x(LineSeries& s, const LineSeries& from)
     s.mark_dirty();
 }
 
+void StoredSamples::source_x_offset(Series& s, double offset)
+{
+    s.x_offset_ = offset;
+    s.dirty_    = true;
+}
+
 void StoredSamples::append(LineSeries& s, const Values& x, const Values& y)
 {
     append_columns(s, x, y);

@@ -45,6 +45,7 @@ struct Px4Session
     bool             show_events{true};
     double           history_window_s{60.0};
     TimeOrigin       time_origin{TimeOrigin::Boot};   // X = 0 of the log plots
+    double           manual_offset_s{0.0};            // the log's shift in time, to the left
     // MAVLink connection string last used, and what the link may send.  Empty in
     // a preset.
     std::string link;

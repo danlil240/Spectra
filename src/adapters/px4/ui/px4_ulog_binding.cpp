@@ -4,6 +4,7 @@
 
 #include "adapters/px4/logs/px4_derived.hpp"
 #include "adapters/px4/ui/px4_log_plots.hpp"
+#include "core/data_binding.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -44,6 +45,14 @@ spectra::BindingResult Px4UlogBindingProvider::bind_ulog(const std::string& topi
                                                          const std::string& field,
                                                          spectra::Series&   series)
 {
+    return bind_ulog_of({}, topic_text, field, series);
+}
+
+spectra::BindingResult Px4UlogBindingProvider::bind_ulog_of(const std::string& file,
+                                                            const std::string& topic_text,
+                                                            const std::string& field,
+                                                            spectra::Series&   series)
+{
     const auto fail = [](std::string why)
     { return spectra::BindingResult{spectra::BindingStatus::Unresolved, std::move(why)}; };
 
@@ -56,17 +65,21 @@ spectra::BindingResult Px4UlogBindingProvider::bind_ulog(const std::string& topi
     if (!line)
         return fail("only line series can take ULog data");
 
-    const Px4LogFields log = source_ ? source_() : Px4LogFields{};
+    const Log           from = log_ ? log_(file) : source_ ? Log{source_(), {}} : Log{};
+    const Px4LogFields& log  = from.fields;
     if (!log.valid())
-        return fail("no ULog is open");
+        return fail(file.empty() ? "no ULog is open"
+                                 : std::string(csv_file_name(file)) + " is not open");
 
     std::vector<double> times;
     std::vector<double> values;
     if (!log.read(topic, field, -1, multi_id, times, values))
     {
         const bool has_topic = !log.topic_fields(topic, multi_id).empty();
-        return fail(has_topic ? "no field '" + field + "' in ULog topic " + topic_text
-                              : "no topic " + topic_text + " in the open ULog");
+        auto       none = fail(has_topic ? "no field '" + field + "' in ULog topic " + topic_text
+                                   : "no topic " + topic_text + " in the open ULog");
+        none.no_field   = true;
+        return none;
     }
     const size_t samples = values.size();
     set_field_samples(*line,
@@ -77,7 +90,8 @@ spectra::BindingResult Px4UlogBindingProvider::bind_ulog(const std::string& topi
     if (bound_)
         bound_(series, topic, field, multi_id);
     return {spectra::BindingStatus::Bound,
-            std::to_string(samples) + " samples from " + topic_text + "." + field};
+            std::to_string(samples) + " samples from " + topic_text + "." + field,
+            from.file};
 }
 
 }   // namespace spectra::px4

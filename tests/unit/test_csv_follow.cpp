@@ -903,6 +903,33 @@ TEST(CsvFollow, AStripOfStatesGrows)
     EXPECT_EQ(app.axes().presented_buffer_head(), 6.0);
 }
 
+// Rows come with the times of the file, whatever the shift that lines it up.
+TEST(CsvFollow, WhatWasShiftedInTimeGrowsThere)
+{
+    LogFile file;
+    file.write("t,v,state\n0,10,OK\n1,11,OK\n2,12,FAU");
+    Plots        app;
+    LineSeries&  line  = app.plot(file);
+    StateSeries& strip = plot_states(app, file);
+    line.time_shift(100.0);
+    strip.time_shift(100.0);
+    app.axes().auto_fit();
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.append("LT\n3,13,OK\n4,14,OK\n");
+    ASSERT_TRUE(app.settle([&] { return line.point_count() == 5 && strip.point_count() == 5; }));
+    for (size_t i = 0; i < 5; ++i)
+    {
+        EXPECT_DOUBLE_EQ(line.x_offset() + line.x_at(i), 100.0 + static_cast<double>(i));
+        EXPECT_DOUBLE_EQ(strip.x_offset() + strip.x_at(i), 100.0 + static_cast<double>(i));
+    }
+    EXPECT_EQ(states_of(strip), (Names{"OK", "OK", "FAULT", "OK", "OK"}));
+    EXPECT_EQ(line.time_shift(), 100.0);
+    EXPECT_EQ(strip.time_shift(), 100.0);
+    EXPECT_EQ(app.axes().presented_buffer_head(), 104.0);
+    EXPECT_EQ(app.count(What::Reloaded), 0u);
+}
+
 TEST(CsvFollow, AStripThatEndsInHalfAWordIsCompleted)
 {
     LogFile file;

@@ -34,6 +34,7 @@
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/csv_x_formula.hpp"
 #include "ui/data/time_axis.hpp"
+#include "ui/logs/log_browser_panel.hpp"
 #include "ui/workspace/binding_resolver.hpp"
 #include "ui/workspace/csv_match.hpp"
 #include "core/data_binding.hpp"
@@ -281,6 +282,31 @@ TEST(DataBindingUri, LogRoundTrip)
     EXPECT_EQ(*b, (DataBinding{BindingScheme::Log, "/imu", "angular_velocity.x", "", ""}));
     EXPECT_EQ(format_data_binding(*b), "log:///imu.angular_velocity.x");
     EXPECT_FALSE(parse_data_binding("log:///imu"));
+}
+
+// Which of several logs it is.
+TEST(DataBindingUri, TheFileOfALogRoundTrips)
+{
+    const auto b = parse_data_binding("ulog://gps/1.alt?file=/logs/run 1.ulg");
+    ASSERT_TRUE(b);
+    EXPECT_EQ(b->source, "gps/1");
+    EXPECT_EQ(b->field, "alt");
+    EXPECT_EQ(b->file, "/logs/run 1.ulg");
+    EXPECT_EQ(format_data_binding(*b), "ulog://gps/1.alt?file=/logs/run 1.ulg");
+
+    for (const char* file : {"C:/a&file=b/100%?steps=c#d.ulg", "../x.mcap", ""})
+        for (const char* steps : {"", "Scale:2;Abs"})
+            for (const BindingScheme scheme : {BindingScheme::Ulog, BindingScheme::Log})
+            {
+                DataBinding named;
+                named.scheme = scheme;
+                named.source = "gps";
+                named.field  = "a?file=b";
+                named.steps  = steps;
+                named.file   = file;
+                EXPECT_EQ(parse_data_binding(format_data_binding(named)), named)
+                    << format_data_binding(named);
+            }
 }
 
 TEST(DataBindingUri, TransformStepsRoundTrip)
@@ -1015,6 +1041,7 @@ struct OpenedLayout
     {
         WorkspaceData data;
         EXPECT_TRUE(Workspace::load(layout, data));
+        find_log_files(data, layout);
         session.csv_provider().search_first(
             Workspace::layout_search_dirs(data, layout, other_dirs));
         auto result = instantiate_layout(data, registry, session.resolver());
@@ -1557,6 +1584,121 @@ TEST(LayoutSession, ALogOpenedAfterTheLayoutFillsIt)
     asks.session.logs_changed("/logs/a.ulg");
     asks.session.poll();
     EXPECT_FALSE(asks.session.is_visible());
+    fs::remove_all(root);
+}
+
+// A layout of one log opens with any other; one that compares logs says which is which.
+TEST(LayoutFile, ALogIsNamedOnlyWhereSeveralAre)
+{
+    const fs::path root   = temp_path("logs_of_layout");
+    const fs::path layout = root / "dash/l.spectra";
+    const auto source = [&](const char* name) { return (root / "logs" / name).generic_string(); };
+    const auto saved  = [&](const std::vector<std::string>& bindings)
+    {
+        WorkspaceData data;
+        data.figures.emplace_back();
+        for (const std::string& binding : bindings)
+            data.figures[0].series.emplace_back().binding = binding;
+        keep_log_files(data, layout.string());
+        return data;
+    };
+    const auto bindings = [](const WorkspaceData& data)
+    {
+        std::vector<std::string> out;
+        for (const auto& series : data.figures[0].series)
+            out.push_back(series.binding);
+        return out;
+    };
+    const std::string one = "ulog://gps.alt?file=" + source("run1.ulg");
+    const std::string two = "log:///imu.x?steps=Abs&file=" + source("run2.mcap");
+
+    EXPECT_EQ(bindings(saved({one, one, "csv://a.csv#x"})),
+              (std::vector<std::string>{"ulog://gps.alt", "ulog://gps.alt", "csv://a.csv#x"}));
+
+    WorkspaceData both = saved({one, two, "ulog://gps.lat"});
+    EXPECT_EQ(bindings(both),
+              (std::vector<std::string>{"ulog://gps.alt?file=../logs/run1.ulg",
+                                        "log:///imu.x?steps=Abs&file=../logs/run2.mcap",
+                                        "ulog://gps.lat"}));
+    find_log_files(both, layout.string());
+    EXPECT_EQ(bindings(both), (std::vector<std::string>{one, two, "ulog://gps.lat"}));
+}
+
+// The time shift of a saved curve belongs to the log it was saved with.
+TEST(LayoutSession, AnotherLogDoesNotGetTheTimeShift)
+{
+    const fs::path root = temp_path("log_shift");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path layout = root / "l.spectra";
+    write_layout(layout, {"ulog://gps.alt"});
+    WorkspaceData data;
+    ASSERT_TRUE(Workspace::load(layout.string(), data));
+    Workspace::set_layout_logs(data, {(root / "run1.ulg").string()}, layout.string());
+    data.figures[0].series[0].time_shift = 1.7;
+    ASSERT_TRUE(Workspace::save(layout.string(), data));
+
+    for (const auto& [name, shift] : {std::pair{"run1.ulg", 1.7}, std::pair{"run2.ulg", 0.0}})
+    {
+        OpenedLayout window;
+        window.session.set_log_provider(
+            [&,
+             file =
+                 (root / name).generic_string()](const DataBinding&, Series& s, FigureId, uint32_t)
+            {
+                dynamic_cast<LineSeries&>(s)
+                    .set_x(std::vector<double>{0.0, 1.0})
+                    .set_y(std::vector<double>{5.0, 7.0});
+                BindingResult result{BindingStatus::Bound, "read"};
+                result.file = file;
+                return result;
+            });
+        window.open(layout.string());
+        EXPECT_EQ(window.session.unresolved_count(), 0u);
+        EXPECT_EQ(window.series(0).time_shift(), shift) << name;
+        EXPECT_EQ(window.line(0).x_offset() + window.line(0).x_at(0), shift) << name;
+    }
+    fs::remove_all(root);
+}
+
+// A layout that compares two logs: another one takes the place of the one that is picked.
+TEST(LayoutSession, OneOfSeveralLogsIsReplaced)
+{
+    const fs::path root = temp_path("replace_one");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const auto source = [&](const char* name)
+    { return ui::logs::log_source((root / name).string()); };
+    write_layout(root / "l.spectra",
+                 {"ulog://gps.alt?file=run1.ulg", "ulog://gps.alt?file=run2.ulg"});
+
+    std::map<std::string, double> open;   // the open logs, and what their values start with
+    OpenedLayout                  window;
+    window.session.set_log_provider(
+        [&](const DataBinding& b, Series& s, FigureId, uint32_t)
+        {
+            const auto it = open.find(b.file);
+            if (it == open.end())
+                return BindingResult{BindingStatus::Unresolved, b.file + " is not open"};
+            dynamic_cast<LineSeries&>(s)
+                .set_x(std::vector<double>{0.0, 1.0})
+                .set_y(std::vector<double>{it->second, 7.0});
+            return BindingResult{BindingStatus::Bound, "read", it->first};
+        });
+    open = {{source("run1.ulg"), 1.0}};
+    window.open((root / "l.spectra").string());
+    EXPECT_EQ(window.first_y(0), 1.0);
+    EXPECT_EQ(window.session.unresolved_count(), 1u);
+
+    // Another file for the one that is missing.
+    open[source("run3.ulg")] = 3.0;
+    window.session.use_log((root / "run3.ulg").string(), source("run2.ulg"));
+    window.session.logs_changed((root / "run3.ulg").string());
+    window.session.poll();
+    EXPECT_EQ(window.session.unresolved_count(), 0u);
+    EXPECT_EQ(window.first_y(0), 1.0);
+    EXPECT_EQ(window.first_y(1), 3.0);
+    EXPECT_EQ(window.series(1).data_binding(), "ulog://gps.alt?file=" + source("run3.ulg"));
     fs::remove_all(root);
 }
 
@@ -2233,6 +2375,49 @@ TEST(ReplaceCsv, ACurveWhoseColumnIsMissingStaysAsItIs)
     fs::remove_all(root);
 }
 
+// The shift lined the old run up with others.  The same file read again keeps it.
+TEST(ReplaceCsv, AnotherFileDoesNotGetTheTimeShift)
+{
+    const fs::path root = temp_path("replace_shift");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path one   = root / "run1.csv";
+    const fs::path two   = root / "run2.csv";
+    const fs::path three = root / "run3.csv";
+    for (const fs::path& file : {one, two, three})
+        write_text(file, "t,u\n0,1\n1,2\n");
+    OpenedLayout plotted;
+    plotted.plot(one);
+    plotted.plot(three);
+    plotted.figure->axes()[0]->xlabel("Time (s)");
+    plotted.series(0).time_shift(1.7);
+    plotted.series(1).time_shift(-4.0);
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        {[] { return std::vector<FigureId>{1}; }, [&](FigureId) { return plotted.figure; }});
+    Figure* const figures[] = {plotted.figure};
+    const auto    read      = [](const fs::path& file)
+    { return std::make_shared<const CsvData>(parse_csv(file.string())); };
+
+    EXPECT_EQ(reload_csv(&undo, figures, one.string(), read(one)).shift, "");
+    EXPECT_EQ(plotted.series(0).time_shift(), 1.7);
+    EXPECT_DOUBLE_EQ(plotted.line(0).x_offset() + plotted.line(0).x_at(0), 1.7);
+
+    const CsvReload done = replace_csv(&undo, figures, one.string(), two.string(), read(two));
+    EXPECT_EQ(done.shift, "+1.70 s");
+    EXPECT_EQ(plotted.series(0).time_shift(), 0.0);
+    EXPECT_EQ(plotted.line(0).x_offset() + plotted.line(0).x_at(0), 0.0);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(plotted.series(0).time_shift(), 1.7);
+    EXPECT_DOUBLE_EQ(plotted.line(0).x_offset() + plotted.line(0).x_at(0), 1.7);
+
+    // One that is on a plot already has its own.
+    replace_csv(&undo, figures, one.string(), three.string(), read(three));
+    EXPECT_EQ(plotted.series(0).time_shift(), -4.0);
+    fs::remove_all(root);
+}
+
 TEST(ReplaceCsv, AZoomedViewStaysOnlyWhereItShowsTheNewData)
 {
     const fs::path root = temp_path("replace_view");
@@ -2497,6 +2682,27 @@ TEST(CsvMatch, TheLayoutNamesTheNewFiles)
     EXPECT_EQ(figure.series[2].binding, "csv:///data/run2.csv?x=t#alt");
 }
 
+// The curves of logs are named otherwise than their fields: "gps/alt", "/imu/x", "roll".
+TEST(CsvMatch, TheLayoutNamesTheNewLogs)
+{
+    WorkspaceData data;
+    auto&         figure = data.figures.emplace_back();
+    const auto    add    = [&](const char* name, const char* binding)
+    {
+        auto& s   = figure.series.emplace_back();
+        s.name    = name;
+        s.binding = binding;
+    };
+    add("/imu/x (one)", "log:///imu.x?file=/d/one.mcap");
+    add("/imu/x (two)", "log:///imu.x?file=/d/two.mcap");
+    add("Shaking (g)", "log:///imu.y?file=/d/one.mcap");
+    use_csv_matches(data, {{"/d/one.mcap", "/n/today.mcap"}});
+    EXPECT_EQ(figure.series[0].name, "/imu/x (today)");
+    EXPECT_EQ(figure.series[0].binding, "log:///imu.x?file=/n/today.mcap");
+    EXPECT_EQ(figure.series[1].name, "/imu/x (two)");
+    EXPECT_EQ(figure.series[2].name, "Shaking (g)") << "a name of the user's";
+}
+
 TEST(LayoutSession, FilesThatTheLayoutDoesNotTakeAreOpenedAfterIt)
 {
     const fs::path root = temp_path("given");
@@ -2554,5 +2760,41 @@ TEST(LayoutFile, AStripOfStatesComesBackFromTheLayout)
     const auto      r = resolver.resolve(strip->data_binding(), *strip, 1, 0);
     ASSERT_EQ(r.status, BindingStatus::Bound) << r.message;
     EXPECT_EQ(strip->name_at(1), "WARN");
+    fs::remove_all(root);
+}
+
+// spectra --layout flight.spectra today.ulg today.csv
+TEST(LayoutSession, GivenLogsAreFoundForTheLayout)
+{
+    const fs::path root = temp_path("given_logs");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const std::string        log = (root / "today.ulg").string();
+    LayoutSession            session;
+    FigureRegistry           registry;
+    std::vector<std::string> spare;
+    session.set_figure_registry(&registry);
+    session.set_open_handler(
+        [&](const std::string&)
+        {
+            EXPECT_TRUE(session.match_given_files({"csv://old.csv#u"}).empty());
+            const std::vector<std::string> old{"ulog://gps.alt?file=/d/old.ulg"};
+            for (const bool take : {false, true})
+            {
+                const auto found = session.match_given_logs(old, take);
+                EXPECT_EQ(found.size(), 1u);
+                if (!found.empty())
+                {
+                    EXPECT_EQ(found[0].source, "/d/old.ulg");
+                    EXPECT_EQ(found[0].file, ui::logs::log_source(log));
+                }
+            }
+            EXPECT_TRUE(session.match_given_logs(old, true).empty()) << "taken";
+            return true;
+        });
+    session.set_spare_file_handler([&](const std::string& path) { spare.push_back(path); });
+    session.request_open("dash.spectra", {log});
+    session.poll();
+    EXPECT_TRUE(spare.empty());
     fs::remove_all(root);
 }

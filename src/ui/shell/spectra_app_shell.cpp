@@ -1827,6 +1827,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     tools.add(command("Statistics...", "data.statistics"));
     tools.add(command("Fit Curve...", "data.fit"));
     tools.add(command("Limits and Alarms...", "series.limits"));
+    tools.add(command("Shift in Time...", "series.shift_in_time"));
     tools.add(command("Find Events...", "events.find"));
     tools.add(command("Marked Events", "events.marked"));
     tools.add(command("Keep Range as Event...", "events.keep_range"));

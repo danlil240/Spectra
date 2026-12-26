@@ -178,6 +178,7 @@ These, and the ones of the series' type below.
 | `warning_high` | number or None | `None` | Absent = no level. |
 | `alarm_low` | number or None | `None` | Absent = no level.  Parts of a line or scatter beyond it are drawn as an alarm. |
 | `alarm_high` | number or None | `None` | Absent = no level. |
+| `time_shift` | number | `0.0` | How far the data is moved along x, in x units, to line it up with other data.  0 shows it where it was. |
 
 ## `line` series
 

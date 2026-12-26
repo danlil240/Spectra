@@ -61,6 +61,8 @@ class Px4LogView
 
     const Px4LogFields& fields() const { return fields_; }
     const Px4Timeline&  timeline() const { return timeline_; }
+    // What the bindings of its lines call the log (DataBinding::file).
+    void set_file(std::string file) { file_ = std::move(file); }
 
     // ─── Plotting ─────────────────────────────────────────────────────────
 
@@ -124,15 +126,18 @@ class Px4LogView
     void compare_group(Axes& ax, Px4LogView* comparison);
 
     // A series of this log plotted elsewhere (the data sidebar reads fields
-    // through the generic reader): decorates `ax` and counts `s` as a field.
+    // through the generic reader): decorates `ax` and counts `s` as a field.  `origin`: the
+    // time origin it is drawn with.
     void adopt(Axes&         ax,
                const Series& s,
                std::string   topic,
                std::string   path,
                uint8_t       multi_id,
-               double        scale = 1.0);
+               double        scale  = 1.0,
+               double        origin = 0.0);
     // A layout filled `s` with a field of this log, or of another one (`mine` false): the next
-    // update() of its figure adopts it, or takes the marks of this log off its plot.
+    // update() of its figure adopts it, or takes the marks of this log off its plot.  The marks
+    // are those of the first log on a plot.
     void filled(const Series& s, bool mine, std::string topic, std::string path, uint8_t multi_id);
 
     // What this view knows about the plots, without the log: taken from it when the log is
@@ -148,13 +153,15 @@ class Px4LogView
         std::string path;
         uint8_t     multi_id{0};
         double      scale{1.0};
-        double      offset{0.0};   // the time offset it is drawn with
+        double      origin{0.0};   // the time origin it is drawn with
+        double      shift{0.0};    // the part of its Series::time_shift() that is the log's
         bool        decorates{false};
         // To know the line again when undo or redo made it anew: its first log time, and its
         // Series::node_id() in the figure it was last seen in (compared, never followed).
         double        first_t{0.0};
         std::uint64_t node{0};
         const Figure* figure{nullptr};
+        std::string   binding{};   // Series::data_binding(), to see that it shows another log
     };
     const PlottedField* plotted_field(const Series* s) const;
     // The Spectrum, Spectrogram or Trajectory group `ax` shows, or null.
@@ -162,11 +169,17 @@ class Px4LogView
 
     // ─── Time origin ─────────────────────────────────────────────────────
 
-    // Plotted X = log time - `offset`, on every plot of this log; `label` is
-    // the X label that says so.  Applied to each figure by update(), which
+    // Plotted X = log time - `origin` + time_shift(), on every plot of this log; `label`
+    // is the X label that says so.  Applied to each figure by update(), which
     // keeps the part of the flight in view.
     // `time_of_day`: X is then seconds of the day, shown as hours, minutes and seconds.
-    void   set_time_offset(double offset, std::string label, bool time_of_day = false);
+    void set_time_origin(double origin, std::string label, bool time_of_day = false);
+    // The log moved against the others on its plots: Series::time_shift() of all of its
+    // lines.  update() takes over what one of them got otherwise (Shift in Time, undo, a
+    // saved layout).
+    void   set_time_shift(double shift);
+    double time_shift() const { return shift_; }
+    // Plotted X = log time - time_offset().
     double time_offset() const { return offset_; }
 
     // ─── Flight modes and events ─────────────────────────────────────────
@@ -264,6 +277,7 @@ class Px4LogView
         bool                       events{false};
         bool                       has_modes{false};   // made, shown or not
         bool                       has_events{false};
+        double                     origin{0.0};
         double                     offset{0.0};
         std::optional<double>      mark;
         std::optional<std::string> xlabel;               // the time label as last set by the view
@@ -273,6 +287,7 @@ class Px4LogView
     struct Spectrogram
     {
         double t0{0.0}, t1{0.0}, f0{0.0}, f1{0.0};
+        double origin{0.0};
         double offset{0.0};
     };
     struct Filled
@@ -281,8 +296,13 @@ class Px4LogView
         std::string topic;
         std::string path;
         uint8_t     multi_id{0};
+        double      origin{0.0};   // that it was moved to already
     };
 
+    // Whether the binding of `s` names this log; nothing when it names none.
+    std::optional<bool> is_named(const Series& s) const;
+    // Whether the marks on `ax` are for another log to draw: the first one there.
+    bool marks_of_other(const Axes& ax) const;
     // Makes the marks of `ax` anew.
     void redecorate(Axes& ax, AxesDecor& d);
     // Shows, hides and moves the marks that are there.  A flight has hundreds, and to make or
@@ -298,13 +318,14 @@ class Px4LogView
     void undecorate(Axes& ax);
     // Records what a preset drew from the log `log_id` as plots of this view.
     void take(const Px4PresetPlot& out, uint8_t log_id);
-    // Moves the series of this log on `ax` to the time offset.
+    // Moves the series of this log on `ax` to the time origin and the time shift.
     bool shift_series(Axes& ax);
+    bool shift_line(Series& s, PlottedField& field) const;
     void label_image(Axes& ax);
     void apply_time_offset(Figure& figure);
     void label_time_axes(Figure& figure);
-    // The time offset the spectrogram on `ax` is drawn with.
-    double image_offset(const Axes& ax) const;
+    // The time origin the spectrogram on `ax` is drawn with.
+    double image_origin(const Axes& ax) const;
 
     const logs::ULogLogReader&                      index_;
     Px4LogFields                                    fields_;
@@ -312,6 +333,7 @@ class Px4LogView
     std::shared_ptr<Px4LogLease>                    lease_;
     std::unordered_map<std::uint64_t, AxesDecor>    decor_;     // Axes::instance_id()
     std::unordered_map<std::uint64_t, PlottedField> plotted_;   // Series::instance_id()
+    std::unordered_map<std::uint64_t, PlottedField> gone_;      // that show another log now
     std::unordered_map<std::uint64_t, Spectrogram>  images_;    // Series::instance_id()
     std::unordered_map<std::uint64_t, SubplotGroup> derived_;   // Axes::instance_id()
     std::unordered_map<std::uint64_t, Filled>       filled_;    // Series::instance_id()
@@ -321,7 +343,10 @@ class Px4LogView
     std::unordered_set<std::uint64_t> unmarked_;   // to decorate: Axes::instance_id()
     bool                              hold_marks_{false};
     std::optional<double>             mark_;   // the time asked for last
-    double                            offset_{0.0};
+    std::string                       file_;
+    double                            origin_{0.0};
+    double                            shift_{0.0};
+    double                            offset_{0.0};   // origin_ - shift_
     std::string                       time_label_{"Time (s)"};
     bool                              time_of_day_{false};
     bool                              show_modes_{true};

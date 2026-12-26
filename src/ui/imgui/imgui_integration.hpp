@@ -38,6 +38,7 @@
     #include "ui/overlay/limits_panel.hpp"
     #include "ui/overlay/table_panel.hpp"
     #include "ui/overlay/statistics_panel.hpp"
+    #include "ui/overlay/time_shift_panel.hpp"
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/inspector.hpp"
@@ -831,6 +832,10 @@ class ImGuiIntegration
     {
         csv_read_cb_ = std::move(cb);
     }
+    // The same for the log at `from`, which other logs of its kind can take the place of:
+    // ui::logs::replace_log().  "" as `from`: the curves that name no log.
+    void ask_log_replacement(const std::string& path);
+    void replace_log_file(const std::string& from, const std::string& to);
     // Called inside that undo step once curves show the file `to`.
     using CsvReplacedCallback = std::function<void(const std::string& from, const std::string& to)>;
     void set_csv_replaced_callback(CsvReplacedCallback cb) { csv_replaced_cb_ = std::move(cb); }
@@ -912,6 +917,12 @@ class ImGuiIntegration
     // The panel with the keyboard acts on this key itself: Ctrl+C in the cells of the
     // Data Table copies those, and Delete does not take a series away from there.
     bool panel_uses_key(int key, int glfw_mods) const;
+    // The Shift in Time window, on @p series or, when null, on a curve it chooses.
+    void                open_time_shift(Series* series) { time_shift_panel_.open(series); }
+    void                open_time_shift_of_file(const std::string& path);
+    ui::TimeShiftPanel& time_shift_panel() { return time_shift_panel_; }
+    // A curve of the file at @p path, the first of the figure shown if it has one.
+    Series* curve_of_file(const std::string& path) const;
     // Closes the Statistics, the Events or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
     // The next window opens at the top left of the plot area for the first time.
@@ -1242,6 +1253,11 @@ class ImGuiIntegration
     void            draw_table_panel();
     // The cursors are in use: a row of the table moves cursor A.
     bool row_moves_cursor() const;
+
+    ui::TimeShiftPanel time_shift_panel_;
+    void               draw_time_shift_panel();
+    // Every figure, the one shown before the others.
+    std::vector<Figure*> figures_shown_first() const;
 
     std::function<bool(const SpectrumSettings&)>     spectrum_redraw_;
     std::function<bool()>                            spectrum_is_active_;
@@ -1661,8 +1677,10 @@ class ImGuiIntegration
         std::shared_ptr<const CsvData> was;      // null when the Data panel has not read it
         CsvOptions                     options;
     };
-    std::deque<CsvReplacement>                     pending_csv_replacements_;
-    CsvReplacement                                 csv_replacement_;   // the one being read
+    std::deque<CsvReplacement> pending_csv_replacements_;
+    CsvReplacement             csv_replacement_;   // the one being read
+    // The log at `to` is open now.
+    void finish_log_replacement(const std::string& from, const std::string& to, bool was_open);
     std::map<std::string, std::pair<float, float>> csv_drop_points_;
 
     // Extra draw callback (see set_extra_draw_callback)

@@ -1482,15 +1482,19 @@ TEST(DataSidebar, CloseIsTheLastSourceMenuItemAfterASeparator)
     // There is nothing to show of a file that is not read yet.
     with_table.state = DataSource::State::NotLoaded;
     EXPECT_FALSE(std::ranges::count(row_menu_items(with_table), RowMenuItem::Table));
-    RowMenuState changing = replaceable;
-    changing.can_follow   = true;
-    changing.can_reload   = true;
+    RowMenuState changing     = replaceable;
+    changing.can_follow       = true;
+    changing.can_reload       = true;
+    changing.can_shift        = true;
+    changing.can_add_to_plots = true;
     EXPECT_EQ(row_menu_items(changing),
               (std::vector<RowMenuItem>{RowMenuItem::ExpandOrCollapse,
                                         RowMenuItem::Open,
                                         RowMenuItem::Follow,
                                         RowMenuItem::Reload,
                                         RowMenuItem::Replace,
+                                        RowMenuItem::AddToPlots,
+                                        RowMenuItem::Shift,
                                         RowMenuItem::Separator,
                                         RowMenuItem::Close}));
 

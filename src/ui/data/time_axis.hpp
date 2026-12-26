@@ -13,11 +13,16 @@
 #include <vector>
 
 #include "core/datetime_ticks.hpp"
+#include "core/stored_samples.hpp"
 
 namespace spectra
 {
 
 class Axes;
+class Series;
+
+// The x of a line, a scatter or a strip of states, as stored; empty for other types.
+data::SampleView times_of(const Series& series);
 
 // Seconds per unit of the Unix time `t`, told by its size: pandas, ROS and most
 // loggers write milli-, micro- or nanoseconds.  1 for seconds and anything smaller.

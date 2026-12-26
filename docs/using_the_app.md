@@ -329,7 +329,47 @@ were computed from several others do not grow with the file; **Reload** is for t
 Strips of states do. Excel, NumPy and MATLAB files cannot be followed, only reloaded, as their new rows are not at the end.
 
 To load a *different* file into the same plots, right-click the file in the Data panel and choose
-**Replace File...** ([more about it](layouts.md)).
+**Replace File...** ([more about it](layouts.md#the-same-plots-with-new-data)). This works for CSV files, ULog
+flight logs and MCAP recordings.
+
+## Compare several recordings
+
+- **CSV files with the same columns:** open them together (`spectra run1.csv run2.csv`, or drop them on the window).
+  Each column gets a subplot with a curve per file.
+- **Flight logs and MCAP recordings:** plot what you want to see of the first one and open the others. Then right-click
+  each of those in the Data panel > **Add to These Plots**: every plot gets the same field of that log beside the curve
+  that it has. For a single field, right-click it > **Plot of All Files in New Subplot**.
+
+Each file has one color in all plots. When a plot shows several fields of a log, each added log gets one line style
+instead: dashed, then dotted.
+Right-click a curve > **Hide run2.ulg in all plots** hides a whole file.
+
+## Line up two recordings
+
+Each recording starts its clock when it was switched on, so the same maneuver is at 6.7 s in one file and at
+8.4 s in the next. Right-click a curve > **Shift in Time...**, or the file in the Data panel, and move it. All
+curves and strips of states of the file move, in every plot and figure; a curve that is from no file moves alone.
+
+Type the shift into **Shift**, or let Spectra find it with **Line up by**:
+
+| Choice | It puts at the same time |
+|---|---|
+| **First rise through a value**, **First fall through a value** | the first time that each curve passes the number under **Value** |
+| **Best match of the shapes** | the shapes of the two curves. **Match** says how alike they are then: 100 % is the same shape. The curves may have different sample rates |
+| **First sample** | the starts of the two files |
+| **Cursors A and B** | what you put the [two cursors](#two-cursors-across-the-plots) on: A on one curve, B on the other |
+| **Data tips** | what the last two data tips are on |
+
+**With** is the curve that stays where it is. **0 s** in that list puts the found point at 0. The window shows the
+shift before you press **Apply**.
+
+- The legend says it: `speed (run2), +1.70 s`.
+- Data tips, cursors, statistics, computed curves and exported data use the shifted times.
+- The file and the samples stay as they are. **Reset** brings back the original times exactly, and undo works.
+- The shift is saved with the figure and in [layouts](layouts.md). When the file changed and you load it again,
+  it stays. **Replace File...** drops it, because another recording starts at another time.
+
+In the PX4 add-on this is the same shift that **Align both at arming** sets, and the flight modes move along.
 
 ## Compute new curves
 
@@ -484,6 +524,7 @@ spectra data.csv flight.ulg                       # open files
 spectra run1.csv run2.csv                         # compare files with the same columns
 spectra --layout dashboard.spectra today.csv      # a saved layout with new data
 tail -f -n +1 log.csv | spectra -                 # plot what a program writes, while it does
+spectra --layout flight.spectra today.ulg         # also for flight logs and MCAP recordings
 spectra --addon PX4 flight.ulg                    # the same as spectra-px4 flight.ulg
 spectra --addon "ROS 2" --topics /cmd_vel:linear.x   # the same as spectra-ros --topics ...
 ```

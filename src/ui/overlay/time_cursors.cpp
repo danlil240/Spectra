@@ -8,7 +8,6 @@
 #include <spectra/series_stats.hpp>
 
 #include <bit>
-#include <cctype>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -17,6 +16,7 @@
 #include <string_view>
 
 #include "core/mathtext.hpp"
+#include "core/x_unit.hpp"
 #include "ui/data/axis_link.hpp"
 #include "ui/overlay/measure_math.hpp"
 
@@ -25,54 +25,6 @@ namespace spectra::cursors
 
 namespace
 {
-
-// The unit of a time in seconds; nothing for another unit.
-std::optional<double> seconds_per(std::string_view unit)
-{
-    constexpr std::pair<std::string_view, double> UNITS[] = {{"s", 1.0},
-                                                             {"sec", 1.0},
-                                                             {"ms", 1.0e-3},
-                                                             {"us", 1.0e-6},
-                                                             {"\xC2\xB5s", 1.0e-6},
-                                                             {"\xCE\xBCs", 1.0e-6},
-                                                             {"ns", 1.0e-9},
-                                                             {"min", 60.0},
-                                                             {"h", 3600.0}};
-    for (const auto& [name, seconds] : UNITS)
-        if (unit == name)
-            return seconds;
-    return std::nullopt;
-}
-
-struct XLabel
-{
-    std::string name;   // in lower case, without spaces: "Time (s)" -> "time"
-    std::string unit;
-};
-
-XLabel x_label(const Axes& axes)
-{
-    const std::string text = mathtext::to_plain_text(axes.xlabel());
-    XLabel            label;
-    for (const char c : text)
-        if (!std::isspace(static_cast<unsigned char>(c)))
-            label.name += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    label.unit = measure::axis_unit(text);
-    if (!label.unit.empty())
-        label.name.erase(label.name.find_last_of("(["));
-    else if (const size_t at = label.name.rfind('_'); at != std::string::npos)
-    {
-        // A column of a file: "time_s", "t_ms", "elapsed_time_us".
-        const std::string before = label.name.substr(0, at);
-        const std::string after  = label.name.substr(at + 1);
-        if (seconds_per(after) && (before == "t" || before.find("time") != std::string::npos))
-        {
-            label.name = before;
-            label.unit = after;
-        }
-    }
-    return label;
-}
 
 const Axes& host_of(const Axes& axes)
 {

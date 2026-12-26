@@ -269,7 +269,8 @@ std::vector<FigureSamples> newest_samples(const Series& s,
     return appended_samples(s, index, xs.subview(from, points), ys.subview(from, points), keep);
 }
 
-SentSamples::SentSamples(const Series& s) : x_offset(s.x_offset()), y_offset(s.y_offset())
+SentSamples::SentSamples(const Series& s)
+    : x_offset(detail::StoredSamples::source_x_offset(s)), y_offset(s.y_offset())
 {
     StreamPosition at;
     size_t         points = 0;

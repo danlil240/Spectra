@@ -56,10 +56,18 @@ class LogFileView
     // the figure on screen.
     virtual bool shows(const Figure& /*figure*/) const { return false; }
 
+    // Whether `figure` has curves or plots that the view computed from this file: they have no
+    // binding, so another file cannot take its place there.
+    virtual bool shows_computed(const Figure& /*figure*/) const { return false; }
+
     // An undo step that plotted fields into `figure` is about to be undone: takes away what
     // the view put on the plots by itself (a subplot goes only when it is empty).  Later
     // update_figure() calls put it back where lines are left.
     virtual void before_undo(Figure& /*figure*/) {}
+
+    // This file is about to take the place of that of `old`, a view of the same factory, on
+    // the plots: they go on as they are, with the same time origin.
+    virtual void take_place_of(LogFileView& /*old*/) {}
 
     // What ties the plots on screen to the file, without its data.
     struct PlotState

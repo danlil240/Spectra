@@ -180,6 +180,12 @@ bool is_file_label(std::string_view label, std::string_view name, std::string_vi
     return is_label_with_file(label, name, source);
 }
 
+std::string label_without_file(const std::string& label, std::string_view source)
+{
+    const std::string name = label.substr(0, label.rfind(" ("));
+    return is_label_with_file(label, name, source) ? name : label;
+}
+
 std::string csv_short_name(std::string_view source, const std::vector<std::string>& sources)
 {
     const auto is_slash = [](char c) { return c == '/' || c == '\\'; };
@@ -550,7 +556,7 @@ std::vector<Axes*> csv_axes_with_columns(Figure& fig, const CsvPlotRequest& requ
 std::vector<Series*> csv_curves_of_file(const Figure& fig, const Series& series, std::string* name)
 {
     const auto of = parse_data_binding(series.data_binding());
-    if (!of || of->scheme != BindingScheme::Csv)
+    if (!of || binding_file(*of).empty())
         return {};
     std::vector<Series*>     out;
     std::vector<std::string> others;
@@ -561,18 +567,18 @@ std::vector<Series*> csv_curves_of_file(const Figure& fig, const Series& series,
             {
                 const auto binding =
                     s ? parse_data_binding(s->data_binding()) : std::optional<DataBinding>{};
-                if (!binding || binding->scheme != BindingScheme::Csv)
+                if (!binding || binding_file(*binding).empty())
                     continue;
-                if (same_csv_source(binding->source, of->source))
+                if (reads_file(*binding, binding_file(*of)))
                     out.push_back(s.get());
                 else
-                    others.push_back(binding->source);
+                    others.push_back(binding_file(*binding));
             }
         });
     if (others.empty())
         return {};
     if (name)
-        *name = csv_short_name(of->source, others);
+        *name = csv_short_name(binding_file(*of), others);
     return out;
 }
 

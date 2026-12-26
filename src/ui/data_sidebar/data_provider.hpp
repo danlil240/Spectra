@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "ui/theme/icons.hpp"
@@ -147,6 +148,8 @@ class DataProvider
     // Start / stop a live source.  Returns false if unsupported.
     virtual bool set_source_running(uint64_t /*source_key*/, bool /*run*/) { return false; }
 
+    // The file behind a source that is read, "" when it is none.
+    virtual std::string source_path(uint64_t /*source_key*/) const { return {}; }
     // Files behind the sources, NotLoaded ones too: a workspace keeps them.
     virtual void list_files(std::vector<std::string>& /*out*/) const {}
     // List @p path as NotLoaded; set_source_running(key, true) opens it.
@@ -171,6 +174,19 @@ class DataProvider
     virtual bool supports_follow(uint64_t /*source_key*/) const { return false; }
     virtual bool is_followed(uint64_t /*source_key*/) const { return false; }
     virtual void follow_source(uint64_t /*source_key*/, bool /*on*/) {}
+
+    // Draws the fields of a source next to those of the same names of other sources, in the
+    // plots on screen.  can_...: whether they show any that it has too.
+    virtual bool        supports_add_to_plots() const { return false; }
+    virtual bool        can_add_to_plots(uint64_t /*source_key*/) const { return false; }
+    virtual std::string add_to_plots(uint64_t /*source_key*/) { return {}; }   // what it did
+
+    // The field and those of the same name of the other sources, as (source key, field key).
+    virtual std::vector<std::pair<uint64_t, uint64_t>> same_fields(uint64_t source_key,
+                                                                   uint64_t field_key) const
+    {
+        return {{source_key, field_key}};
+    }
 
     // Optional "open more" action shown on the provider row and in its empty
     // state (e.g. "Open Log..."), and the floating window with more detail.

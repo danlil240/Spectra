@@ -129,6 +129,8 @@ class DataSidebarModel
     // For the placer: the plot the fields were dropped on, whose figure gets the new
     // subplot.  Without axes the active figure does.
     const PlotTarget& place_near() const { return place_near_; }
+    // The field of the row and those of the same name of the other sources, in one plot.
+    PlotResult plot_same_fields(size_t row, PlotPlace place);
 
     // Re-list every provider's sources and rebuild the rows.
     void                           refresh();

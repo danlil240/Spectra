@@ -19,13 +19,7 @@ namespace spectra
 namespace
 {
 
-// The x of a series that a time axis moves with; empty for other types.
-data::SampleView times_of(const Series& s)
-{
-    if (const auto* states = dynamic_cast<const StateSeries*>(&s))
-        return states->columns().x();
-    return detail::stored_x(s);
-}
+using Stored = detail::StoredSamples;
 
 // Smallest absolute x of the series on `ax`; NaN when there is no data.
 double min_x(const Axes& ax)
@@ -55,7 +49,7 @@ void shift_series(Axes& ax, double delta)
     for (auto& s : ax.series_mut())
     {
         if (s)
-            s->x_offset(s->x_offset() + delta);
+            Stored::source_x_offset(*s, Stored::source_x_offset(*s) + delta);
     }
 }
 
@@ -84,10 +78,11 @@ template <typename S>
 void scale_x(S& s, double unit)
 {
     const data::SampleView stored = detail::stored_x(s);
-    const double           offset = s.x_offset();
+    const double           offset = Stored::source_x_offset(s);
     if (s.is_reference_line() && stored.size() > 1 && stored[0] != stored[stored.size() - 1])
         return;   // horizontal
     s.set_x(std::span<const double>(scaled(stored, offset, unit)));
+    s.time_shift(s.time_shift() * unit);
 }
 
 // Unix times in ms, us or ns on `ax` become seconds.  Returns the factor.
@@ -103,14 +98,24 @@ double use_seconds(Axes& ax)
         else if (auto* scatter = dynamic_cast<ScatterSeries*>(s.get()))
             scale_x(*scatter, unit);
         else if (auto* states = dynamic_cast<StateSeries*>(s.get()))
-            states->set_data(scaled(times_of(*states), states->x_offset(), unit),
+        {
+            states->set_data(scaled(times_of(*states), Stored::source_x_offset(*states), unit),
                              scaled(states->columns().y(), 0.0, 1.0),
                              states->state_names());
+            states->time_shift(states->time_shift() * unit);
+        }
     }
     return unit;
 }
 
 }   // namespace
+
+data::SampleView times_of(const Series& series)
+{
+    if (const auto* states = dynamic_cast<const StateSeries*>(&series))
+        return states->columns().x();
+    return detail::stored_x(series);
+}
 
 double epoch_unit(double t)
 {

@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include <spectra/fwd.hpp>
+
 #include "core/live_objects.hpp"
 #include "ui/commands/plot_kind.hpp"
 #include "ui/data_sidebar/data_provider.hpp"
@@ -197,14 +199,28 @@ class DataSidebarModel
     using SeriesAliveFn  = std::function<bool(const Series*)>;
     using SeriesRemoveFn = std::function<void(AxesBase* owner, Series* series)>;
     void set_series_hooks(SeriesAliveFn alive, SeriesRemoveFn remove);
+    // Where a series is: its figure and its Series::node_id() in it.
+    struct SeriesPlace
+    {
+        FigureId figure                               = INVALID_FIGURE_ID;
+        uint64_t node                                 = 0;
+        bool     operator==(const SeriesPlace&) const = default;
+    };
+    // Optional: only the curves of the figure on screen are marked and removed.  `shown` is
+    // that figure, `place` says where a series is, and `at` gives the series (and its axes) at
+    // a place: undo brings a removed one back as another object at the same place.
+    using ShownFigureFn = std::function<FigureId()>;
+    using SeriesPlaceFn = std::function<SeriesPlace(const Series*)>;
+    using SeriesAtFn    = std::function<std::pair<AxesBase*, Series*>(const SeriesPlace&)>;
+    void set_figure_hooks(ShownFigureFn shown, SeriesPlaceFn place, SeriesAtFn at);
     // Optional: the series (and its axes) on the current plot that carries
     // data binding `binding`, {nullptr, nullptr} when none.  With it a field
     // plotted another way (the CSV Column Picker) is marked and toggled like
     // one the sidebar plotted (DataProvider::field_binding()).
     using SeriesFindFn = std::function<std::pair<AxesBase*, Series*>(const std::string& binding)>;
     void set_series_finder(SeriesFindFn find) { series_find_ = std::move(find); }
-    // The series this sidebar last plotted for a field, null when none is
-    // left.  Call drop_dead_series() first (refresh() does).
+    // The series this sidebar last plotted for a field in the figure on screen, null when
+    // none is left there.  Call drop_dead_series() first (refresh() does).
     const Series* plotted_series(size_t provider, uint64_t source_key, uint64_t field_key) const;
     const Series* plotted_series(size_t row) const;
     void          drop_dead_series();
@@ -262,12 +278,21 @@ class DataSidebarModel
         uint64_t          field_key  = 0;
         LivePtr<Series>   series;
         LivePtr<AxesBase> owner;
+        SeriesPlace       place;
+        uint64_t          leaving = 0;   // instance_id() of the series being removed
     };
-    std::vector<Plotted> plotted_;
-    SeriesAliveFn        series_alive_;
-    SeriesRemoveFn       series_remove_;
-    SeriesFindFn         series_find_;
+    // Also the series that are gone and may come back with undo (`place`): the newest ones.
+    static constexpr size_t KEEP_AWAY = 64;
+    std::vector<Plotted>    plotted_;
+    SeriesAliveFn           series_alive_;
+    SeriesRemoveFn          series_remove_;
+    SeriesFindFn            series_find_;
+    ShownFigureFn           shown_figure_;
+    SeriesPlaceFn           series_place_;
+    SeriesAtFn              series_at_;
 
+    // `p` has a curve, in the figure on screen.
+    bool is_shown(const Plotted& p) const;
     bool is_tracked(const Series* series) const;
     void adopt_found_series(size_t provider, uint64_t source_key, uint64_t field_key);
 };

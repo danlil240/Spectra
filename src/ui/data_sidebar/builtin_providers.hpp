@@ -89,6 +89,9 @@ class LogFileProvider final : public DataProvider
     DragPayload drag_payload(uint64_t source_key, uint64_t field_key) const override;
     bool        supports_close() const override { return true; }
     bool        close_source(uint64_t source_key) override;
+    // Reads the file again.
+    bool supports_reopen() const override { return true; }
+    bool reopen_source(uint64_t source_key) override;
 
     std::string open_label() const override { return open_dialog_ ? "Open Log..." : ""; }
     void        open() override;
@@ -186,7 +189,8 @@ class CsvProvider final : public DataProvider
     // Bring back a file close_source() closed, with its id and x column
     // (undo of Close).  False when it was not closed, or when the same path
     // has been opened again since.
-    bool reopen_source(uint64_t source_key);
+    bool supports_reopen() const override { return true; }
+    bool reopen_source(uint64_t source_key) override;
 
     std::string open_label() const override { return open_dialog_ ? "Open CSV..." : ""; }
     void        open() override;

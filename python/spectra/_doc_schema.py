@@ -473,6 +473,8 @@ OBJECTS = {
         ("source", 6, 16, "String", None, None),
         ("live", 7, 18, "Bool", None, None),
         ("taken", 8, 20, "String", None, None),
+        ("amplitude", 9, 22, "Bool", None, None),
+        ("detrend", 10, 24, "UByte", None, None),
     )),
     "StemData": (False, 1, 0, (
         ("x", 0, 4, "Vector", 'Float', None),
@@ -783,7 +785,7 @@ PROPERTIES = {
         "legend_padding": ('number', 8.0, None, ''),
         "legend_fill": ('colour or None', None, None, "Absent = the theme's."),
         "legend_border": ('colour or None', None, None, "Absent = the theme's."),
-        "spectrum": ('dict of view, window, nperseg, overlap, linear, unit, source, live, taken or None', None, None, 'How a spectrum figure was made. Absent = not a spectrum figure.'),
+        "spectrum": ('dict of view, window, nperseg, overlap, linear, unit, source, live, taken, amplitude, detrend or None', None, None, 'How a spectrum figure was made. Absent = not a spectrum figure.'),
     },
     "HistogramState": {
         "bins": ('int', 30, (1, 1000000), ''),

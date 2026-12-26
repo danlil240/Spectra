@@ -2076,6 +2076,41 @@ TEST_F(ViewUiFixture, ResetAndAutofitAreRecorded)
     EXPECT_NE(ax()->x_limits().min, 3.0);
 }
 
+// Home and R of a 3D plot are steps of the view history too, and one undo step.
+TEST_F(ViewUiFixture, HomeAndResetOfA3DPlotAreRecorded)
+{
+    auto&                    ax3 = figure_->subplot3d(1, 2, 2);
+    const std::vector<float> v{0.0f, 1.0f, 2.0f};
+    ax3.line3d(v, v, v);
+    ax3.auto_fit();
+    figure_->compute_layout();
+    const AxisLimits fit = ax3.x_limits();
+    for (const char* command : {"view.home", "view.reset"})
+    {
+        SCOPED_TRACE(command);
+        ax()->xlim(3.0, 4.0);
+        ax3.xlim(0.5, 0.6);
+        ui_->undo_mgr.clear();
+        ASSERT_TRUE(ui_->cmd_registry.execute(command));
+        for (int i = 0; i < 60; ++i)
+            ui_->input_handler.update(1.0f / 60.0f);
+        ui_->anim_controller.update(1.0f);
+        ASSERT_DOUBLE_EQ(ax3.x_limits().min, fit.min);
+        EXPECT_EQ(ui_->undo_mgr.undo_count(), 1u);
+
+        // One step back for both plots.
+        ASSERT_TRUE(press(kKeyLeft, kAlt));
+        EXPECT_DOUBLE_EQ(ax3.x_limits().min, 0.5);
+        EXPECT_DOUBLE_EQ(ax3.x_limits().max, 0.6);
+        EXPECT_DOUBLE_EQ(ax()->x_limits().min, 3.0);
+        ASSERT_TRUE(press(kKeyRight, kAlt));
+        EXPECT_DOUBLE_EQ(ax3.x_limits().min, fit.min);
+        ASSERT_TRUE(ui_->undo_mgr.undo());
+        EXPECT_DOUBLE_EQ(ax3.x_limits().min, 0.5);
+        EXPECT_DOUBLE_EQ(ax()->x_limits().min, 3.0);
+    }
+}
+
 // The - key stops where the wheel does.
 TEST_F(ViewUiFixture, KeyboardZoomOutStopsAtTheWidestView)
 {

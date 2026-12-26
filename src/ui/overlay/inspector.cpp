@@ -2424,8 +2424,17 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
 
     // The series' name; its type is on the swatch row below, so the header
     // does not say it twice (QA S4-30).
-    const char* name = s.label().empty() ? "Unnamed" : s.label().c_str();
-    ImGui::TextUnformatted(name);
+    // It is renamed there.
+    const SeriesStyleState style_before = capture_series_style(s);
+    const auto             rename       = [&](const std::string& label)
+    {
+        if (figure_vm_)
+            figure_vm_->get_or_create_series_vm(&s).set_label(label);
+        else
+            s.label(label);
+    };
+    if (std::string name = s.label(); widgets::title_field("series_name", name, "Unnamed"))
+        rename(name);
     ImGui::PopStyleColor();
     if (font_title_)
         ImGui::PopFont();
@@ -2449,7 +2458,6 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
     widgets::separator();
     widgets::section_spacing();
 
-    const SeriesStyleState style_before = capture_series_style(s);
     // The type-specific helpers below are free functions: they record their
     // writes through the Inspector's document gesture.
     const DocWriteFn doc_write_fn = [this](const char* label, const std::function<void()>& write)
@@ -2467,12 +2475,7 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
             // The name first: renaming is the most common edit (QA S2-29).
             std::string lbl = s.label();
             if (widgets::text_field("Label", lbl, "Add a label"))
-            {
-                if (figure_vm_)
-                    figure_vm_->get_or_create_series_vm(&s).set_label(lbl);
-                else
-                    s.label(lbl);
-            }
+                rename(lbl);
             draw_series_y_axis_field(s);
 
             // Coloured by value: the series' own colour is drawn nowhere.  (A

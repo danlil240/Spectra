@@ -121,6 +121,14 @@ std::string csv_column_binding(const CsvData&     data,
 // it from the other files of that name in `sources`: "run1/imu.csv".
 std::string csv_short_name(std::string_view source, const std::vector<std::string>& sources);
 
+// `name` with the file it is from, as short as tells it apart from the other files in
+// `sources`: "alt (run1)".  Also for the fields of logs.
+std::string file_label(const std::string&              name,
+                       const std::string&              source,
+                       const std::vector<std::string>& sources);
+// True for a label that file_label() made, whatever the other files were.
+bool is_file_label(std::string_view label, std::string_view name, std::string_view source);
+
 // The label of a curve of column `column` that is read from the file `to` instead
 // of `from`: another one when it names the file ("alt (run1)"), else `label`.
 // `sources`: the files on its axes.

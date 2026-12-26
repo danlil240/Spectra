@@ -147,6 +147,10 @@ class DataProvider
     // Close / forget a source (e.g. a log file).  Returns false if unsupported.
     virtual bool supports_close() const { return false; }
     virtual bool close_source(uint64_t /*source_key*/) { return false; }
+    // Brings back a source close_source() closed, under the same key (undo of Close).  False
+    // when it was not closed, or when it has been opened again since.
+    virtual bool supports_reopen() const { return false; }
+    virtual bool reopen_source(uint64_t /*source_key*/) { return false; }
 
     // Asks for another file that takes the place of a source in every plot.
     virtual bool supports_replace() const { return false; }

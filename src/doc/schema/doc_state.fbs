@@ -292,7 +292,7 @@ table TextBox
 
 // How a spectrum figure was made (Data > Show Spectrum / Show Spectrogram):
 // what Spectrum Options and Refresh Spectrum start from.  The numbers mirror
-// SpectrumView, SpectralWindow and SpectrumTimeUnit
+// SpectrumView, SpectralWindow, SpectralDetrend and SpectrumTimeUnit
 // (src/ui/figures/spectrum_figure.hpp).
 table SpectrumState
 {
@@ -305,6 +305,8 @@ table SpectrumState
     source: string;          // the source series' name
     live: bool = false;      // read from a live series: a snapshot
     taken: string;           // clock time the snapshot was taken
+    amplitude: bool = false; // amplitude of a sine, in units, instead of a PSD
+    detrend: ubyte = 0;      // taken off a segment: 0 mean, 1 straight line, 2 nothing
 }
 
 // A figure (spectra::Figure).  Its axes and series are in FigureDoc.

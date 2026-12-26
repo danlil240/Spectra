@@ -252,6 +252,11 @@ bool LogFileProvider::close_source(uint64_t source_key)
     return true;
 }
 
+bool LogFileProvider::reopen_source(uint64_t source_key)
+{
+    return panel_ && panel_->reopen_file(static_cast<uint32_t>(source_key));
+}
+
 void LogFileProvider::open()
 {
     if (open_dialog_)

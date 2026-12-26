@@ -20,13 +20,16 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "core/data_binding.hpp"
 #include "io/logs/log_reader_registry.hpp"
 #include "io/logs/mcap_log_reader.hpp"
 #include "io/logs/ulog_log_reader.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/data_sidebar/builtin_providers.hpp"
+#include "ui/data_sidebar/data_sidebar.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/theme/theme.hpp"
 #include "ulog_builder.hpp"
@@ -196,6 +199,103 @@ TEST(LogBrowserPanel, GpsPositionsArePlottedExactly)
     std::filesystem::remove(path);
 }
 
+// The same field of two logs on one plot: the legend tells them apart by the file.
+TEST(LogBrowserPanel, TheSameFieldOfTwoLogsIsNamedByItsFile)
+{
+    const auto log = [](const char* name, float first)
+    {
+        ULogBuilder b;
+        b.add_format("gps:uint64_t timestamp;float alt;float lat;");
+        b.add_subscription(0, 1, "gps");
+        for (size_t i = 0; i < 3; ++i)
+        {
+            const float v[2] = {first + static_cast<float>(i), 1.0f};
+            b.add_data(1, 1'000'000 * (i + 1), reinterpret_cast<const uint8_t*>(v), sizeof(v));
+        }
+        return b.write_to_file(temp_path(name));
+    };
+    const std::string a = log("first.ulg", 1.0f);
+    const std::string b = log("second.ulg", 5.0f);
+    const std::string c = log("third.ulg", 9.0f);
+    LogBrowserPanel   panel;
+    ASSERT_TRUE(panel.open_file(a)) << panel.status();
+    ASSERT_TRUE(panel.open_file(b)) << panel.status();
+    ASSERT_TRUE(panel.open_file(c)) << panel.status();
+    Figure     fig({.width = 640, .height = 480});
+    Axes&      ax   = fig.subplot(1, 1, 1);
+    const auto plot = [&](size_t file, const char* field)
+    {
+        const auto i = panel.files()[file].reader->find_field("gps", field);
+        return panel.plot_field(panel.files()[file].id, *i, &ax);
+    };
+    LineSeries* first = plot(0, "alt");
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(first->label(), "gps/alt");
+    LineSeries* other = plot(0, "lat");
+    ASSERT_NE(other, nullptr);
+
+    LineSeries* second = plot(1, "alt");
+    ASSERT_NE(second, nullptr);
+    EXPECT_EQ(first->label(), "gps/alt (spectra_log_panel_first)");
+    EXPECT_EQ(second->label(), "gps/alt (spectra_log_panel_second)");
+    EXPECT_EQ(other->label(), "gps/lat") << "only one log has it here";
+
+    // A name the user gave stays.
+    first->label("reference");
+    LineSeries* third = plot(2, "alt");
+    ASSERT_NE(third, nullptr);
+    EXPECT_EQ(first->label(), "reference");
+    EXPECT_EQ(second->label(), "gps/alt (spectra_log_panel_second)");
+    EXPECT_EQ(third->label(), "gps/alt (spectra_log_panel_third)");
+    for (const auto& p : {a, b, c})
+        std::filesystem::remove(p);
+}
+
+// Closing a log in the Data sidebar is an undo step, as closing a CSV file is.
+TEST(LogFileProvider, ClosingALogCanBeUndone)
+{
+    using namespace spectra::ui::data_sidebar;
+    LogBrowserPanel panel;
+    ASSERT_TRUE(panel.open_file(fixture_ulog())) << panel.status();
+    const uint32_t       id = panel.files()[0].id;
+    DataSidebar          sidebar;
+    BuiltinProviderHooks hooks;
+    hooks.log_panel = &panel;
+    sidebar.set_csv_provider(install_builtin_providers(sidebar.model(), hooks));
+    spectra::UndoManager undo;
+    sidebar.set_undo_manager(&undo);
+    sidebar.model().refresh();
+    const auto source_row = [&]
+    {
+        const auto& rows = sidebar.model().rows();
+        size_t      i    = 0;
+        while (i < rows.size() && rows[i].kind != RowKind::Source)
+            ++i;
+        return i;
+    };
+
+    ASSERT_TRUE(sidebar.close_source_row(source_row()));
+    EXPECT_TRUE(panel.files().empty());
+    EXPECT_NE(sidebar.model().status().find("Ctrl+Z"), std::string::npos)
+        << sidebar.model().status();
+    ASSERT_TRUE(undo.can_undo());
+    EXPECT_EQ(undo.undo_description(), "Close px4_fixture.ulg");
+
+    // The same log: fields dragged or marked before still belong to it.
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(panel.files().size(), 1u);
+    EXPECT_EQ(panel.files()[0].id, id);
+    EXPECT_FALSE(panel.files()[0].reader->fields().empty());
+    EXPECT_EQ(sidebar.model().source_count(), 1u);
+    ASSERT_TRUE(undo.redo());
+    EXPECT_TRUE(panel.files().empty());
+
+    // Opened again meanwhile: undo adds no second copy.
+    ASSERT_TRUE(panel.open_file(fixture_ulog()));
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(panel.files().size(), 1u);
+}
+
 TEST(LogBrowserPanel, UsesAxesProviderWithoutTarget)
 {
     LogBrowserPanel panel;   // no registry wired: built-in readers
@@ -253,6 +353,18 @@ TEST(LogBrowserPanel, OpenFailureIsReported)
     EXPECT_TRUE(panel.files().empty());
     EXPECT_TRUE(panel.is_visible());   // so the error is seen
     std::filesystem::remove(bad);
+}
+
+// A log that is not there: the panel says so, with the whole path that was tried.
+TEST(LogBrowserPanel, AMissingLogIsNamedByItsFullPath)
+{
+    const std::string full = std::filesystem::absolute("no_such_folder/missing.ulg").string();
+    LogBrowserPanel   panel;
+    EXPECT_FALSE(panel.open_file("no_such_folder/missing.ulg"));
+    EXPECT_TRUE(panel.status_is_error());
+    EXPECT_NE(panel.status().find(full), std::string::npos) << panel.status();
+    EXPECT_EQ(panel.open("no_such_folder/missing.ulg"), LogBrowserPanel::OpenState::Failed);
+    EXPECT_NE(panel.status().find(full), std::string::npos) << panel.status();
 }
 
 // ─── Reading on a worker thread ──────────────────────────────────────────────
@@ -384,6 +496,81 @@ TEST_F(LogBrowserLoading, ALargeLogIsAddedWhenItHasBeenRead)
     EXPECT_EQ(panel_.files()[0].reader->fields().size(),
               at_once.files()[0].reader->fields().size());
     EXPECT_EQ(panel_.status(), at_once.status());
+}
+
+// Undo of closing two logs, while the first is still being read: each has its own id and plots.
+TEST_F(LogBrowserLoading, ClosedLogsAreReopenedWhileOthersAreLoading)
+{
+    using spectra::ui::logs::LogFileInfo;
+    using spectra::ui::logs::LogFileView;
+    struct View final : LogFileView
+    {
+        struct Plots final : PlotState
+        {
+            std::string of;
+        };
+        std::string                of, given;
+        void                       draw(spectra::Figure*) override {}
+        std::unique_ptr<PlotState> take_plot_state() override
+        {
+            auto plots = std::make_unique<Plots>();
+            plots->of  = of;
+            return plots;
+        }
+        void give_plot_state(std::unique_ptr<PlotState> state) override
+        {
+            if (state)
+                given = static_cast<Plots&>(*state).of;
+        }
+    };
+    panel_.add_file_view(
+        [](LogBrowserPanel&, const LogFileInfo& info)
+        {
+            auto view = std::make_unique<View>();
+            view->of  = info.path;
+            return view;
+        });
+    const std::string a = file("a.slow"), b = file("b.slow");
+    for (const bool b_at_once : {false, true})
+    {
+        SCOPED_TRACE(b_at_once ? "b is read at once" : "b waits for a");
+        slow_.finish = true;
+        panel_.set_background_bytes(11);
+        ASSERT_EQ(open(a), State::Opened);
+        ASSERT_EQ(open(b), State::Opened);
+        const uint32_t id_a = panel_.files()[0].id, id_b = panel_.files()[1].id;
+        panel_.close_file(id_a);
+        panel_.close_file(id_b);
+
+        slow_.finish = false;
+        panel_.set_background_bytes(0);
+        ASSERT_TRUE(panel_.reopen_file(id_a));
+        ASSERT_TRUE(panel_.is_loading(a));
+        if (b_at_once)
+        {
+            slow_.finish = true;
+            panel_.set_background_bytes(11);
+        }
+        ASSERT_TRUE(panel_.reopen_file(id_b));
+        EXPECT_EQ(panel_.is_loading(b), !b_at_once);
+        slow_.finish = true;
+        for (int i = 0; i < 10000 && panel_.loading(); ++i)
+        {
+            panel_.poll_loading();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        ASSERT_EQ(panel_.files().size(), 2u);
+        for (const auto& [id, path] : {std::pair{id_a, a}, std::pair{id_b, b}})
+        {
+            const auto* view = static_cast<const View*>(panel_.file_view(id));
+            ASSERT_NE(view, nullptr) << path;
+            EXPECT_EQ(view->of, path);
+            EXPECT_EQ(view->given, path);
+        }
+        panel_.close_file(id_a);
+        panel_.close_file(id_b);
+    }
 }
 
 TEST_F(LogBrowserLoading, SmallFilesAndPluginFormatsAreReadAtOnce)

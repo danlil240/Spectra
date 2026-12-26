@@ -1282,8 +1282,9 @@ inline float outside_reserved_width(const AxesBase& axes, const LegendConfig& cf
 // A Best legend whose compact (inside) layout would cover more than
 // AUTO_OUTSIDE_COVERAGE of its plot area, or would cover data in every
 // corner, moves to the OutsideRight strip when
-// the cell has room for it: the plot keeps at least AUTO_OUTSIDE_MIN_PLOT_W
-// pixels and the strip can show a swatch and a label.  Otherwise the compact (possibly "+N more")
+// the cell has room for it: the plot keeps AUTO_OUTSIDE_MIN_PLOT_W pixels (at
+// least AUTO_OUTSIDE_TIGHT_PLOT_W) and the strip can show a swatch and a label.
+// Otherwise the compact (possibly "+N more")
 // inside legend is kept. Explicitly placed legends are never moved.
 inline constexpr float AUTO_OUTSIDE_COVERAGE   = 0.4f;
 inline constexpr float AUTO_OUTSIDE_MIN_PLOT_W = 200.0f;
@@ -1298,20 +1299,39 @@ inline constexpr size_t AUTO_OUTSIDE_CROWDED = 20;
 // keeps the wider caps (OUTSIDE_MAX_FRACTION / OUTSIDE_LONG_MAX_FRACTION).
 inline constexpr float AUTO_OUTSIDE_MAX_FRACTION = 0.25f;
 inline constexpr float AUTO_OUTSIDE_KEEP_LABEL_W = 96.0f;
+// Names up to this width are shown in full where the plot keeps
+// AUTO_OUTSIDE_ROOMY_PLOT_W pixels beside them.
+inline constexpr float AUTO_OUTSIDE_FULL_LABEL_W = 150.0f;
+inline constexpr float AUTO_OUTSIDE_ROOMY_PLOT_W = 320.0f;
+// In a cell too narrow for both, the names are cut down to this width first,
+// then the plot gets down to AUTO_OUTSIDE_TIGHT_PLOT_W: a legend that jumped
+// onto the curves would hide them.
+inline constexpr float AUTO_OUTSIDE_TIGHT_LABEL_W = 48.0f;
+inline constexpr float AUTO_OUTSIDE_TIGHT_PLOT_W  = 140.0f;
 
 namespace detail
 {
-// Widest strip Best may reserve for labels up to @p label_w wide in a cell
-// @p cell_w wide: AUTO_OUTSIDE_MAX_FRACTION of it, but never less than a
-// swatch plus AUTO_OUTSIDE_KEEP_LABEL_W of label.
-inline float auto_strip_cap(const LegendConfig& cfg,
-                            float               label_w,
-                            float               cell_w,
-                            float               scale = 1.0f)
+// Strip that Best reserves for labels up to @p label_w wide in a cell
+// @p cell_w wide: all they need, but at most AUTO_OUTSIDE_MAX_FRACTION of the
+// cell or a swatch plus AUTO_OUTSIDE_KEEP_LABEL_W (AUTO_OUTSIDE_FULL_LABEL_W
+// in a roomy cell) of label, and less in a narrow cell.
+inline float auto_strip_width(const LegendConfig& cfg,
+                              float               label_w,
+                              float               cell_w,
+                              float               scale = 1.0f)
 {
-    const float min_strip =
-        outside_strip_width(cfg, std::min(label_w, AUTO_OUTSIDE_KEEP_LABEL_W * scale), scale);
-    return std::max(cell_w * AUTO_OUTSIDE_MAX_FRACTION, min_strip);
+    const auto strip_for = [&](float w)
+    { return outside_strip_width(cfg, std::min(label_w, w * scale), scale); };
+    const float keep = strip_for(AUTO_OUTSIDE_KEEP_LABEL_W);
+    const float full =
+        std::min(strip_for(AUTO_OUTSIDE_FULL_LABEL_W), cell_w - AUTO_OUTSIDE_ROOMY_PLOT_W);
+    const float strip = std::min(outside_strip_width(cfg, label_w, scale),
+                                 std::max({cell_w * AUTO_OUTSIDE_MAX_FRACTION, keep, full}));
+    if (cell_w - strip >= AUTO_OUTSIDE_MIN_PLOT_W)
+        return strip;
+    return std::min(
+        strip,
+        std::max(cell_w - AUTO_OUTSIDE_MIN_PLOT_W, strip_for(AUTO_OUTSIDE_TIGHT_LABEL_W)));
 }
 }   // namespace detail
 
@@ -1432,10 +1452,9 @@ inline bool auto_outside(const AxesBase&     axes,
         return false;
     const float scale   = axes.text_scale();
     const float label_w = max_label_width(entries, layout_font_px(cfg, &axes), &axes);
-    const float strip   = std::min(detail::outside_strip_width(cfg, label_w, scale),
-                                 detail::auto_strip_cap(cfg, label_w, cell.w, scale));
+    const float strip   = detail::auto_strip_width(cfg, label_w, cell.w, scale);
     const float row_h   = layout_font_px(cfg, &axes) + 2.0f + 2.0f * cfg.padding * scale;
-    return cell.w - strip >= AUTO_OUTSIDE_MIN_PLOT_W && cell.h >= row_h;
+    return cell.w - strip >= AUTO_OUTSIDE_TIGHT_PLOT_W && cell.h >= row_h;
 }
 
 // Width the figure layout reserves right of layout cell @p cell for the
@@ -1456,7 +1475,7 @@ inline float reserved_width(const AxesBase&     axes,
     outside.position     = LegendPosition::OutsideRight;
     const float label_w  = max_label_width(legend_entries(axes), layout_font_px(cfg, &axes), &axes);
     return std::min(outside_reserved_width(axes, outside, cell.w),
-                    detail::auto_strip_cap(cfg, label_w, cell.w, axes.text_scale()));
+                    detail::auto_strip_width(cfg, label_w, cell.w, axes.text_scale()));
 }
 
 // In a plot too narrow for a strip beside it, an automatic legend that covers

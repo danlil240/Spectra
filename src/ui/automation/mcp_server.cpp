@@ -148,7 +148,8 @@ constexpr std::array<ToolSpec, 28> kTools = {{
      R"json({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"button":{"type":"integer","default":0,"minimum":0,"maximum":4,"description":"0 left, 1 right, 2 middle."},"modifiers":{"type":"integer","default":0}},"required":["x","y"],"additionalProperties":false})json",
      "double_click"},
     {"get_figure_info",
-     "Get detailed information about a specific figure including axes, series, and limits.",
+     "Get detailed information about a specific figure including axes, series, and limits. "
+     "Event lines and bands are among the series, marked \"reference_line\": true.",
      R"json({"type":"object","properties":{"figure_id":{"type":"integer","description":"The figure ID to query."}},"required":["figure_id"],"additionalProperties":false})json",
      "get_figure_info"},
     {"get_window_size",

@@ -9,10 +9,13 @@
 #include <cmath>
 #include <format>
 #include <fstream>
+#include <initializer_list>
+#include <limits>
 #include <locale>
 #include <numbers>
 #include <sstream>
 #include <unordered_set>
+#include <utility>
 
 #include "adapters/px4/logs/px4_csv_export.hpp"
 #include "adapters/px4/logs/px4_derived.hpp"
@@ -106,6 +109,24 @@ void bind_to_log(Series&            line,
     line.set_data_binding(format_data_binding(b));
 }
 
+bool has_samples(const Axes& ax)
+{
+    for (const Axes* holder : std::initializer_list<const Axes*>{&ax, ax.twin()})
+        if (holder)
+            for (const auto& s : holder->series())
+                if (s && !s->is_reference_line())
+                    return true;
+    return false;
+}
+
+std::pair<AxisLimits, AxisLimits> fit_of(const Axes& ax)
+{
+    AxisLimits x;
+    AxisLimits y;
+    ax.fitted_limits(x, y);
+    return {x, y};
+}
+
 // The factor of a field that bind_to_log() named; 1 for one that was changed otherwise.
 double scale_of(const DataBinding& b)
 {
@@ -140,11 +161,28 @@ LineSeries* Px4LogView::plot_field(Axes&              ax,
                                    std::string&       error,
                                    const FieldStyle&  style)
 {
-    const bool  first = ax.series().empty();
+    const bool first = ax.series().empty();
+    // Linked plots have one time range: also that of a plot without lines yet.
+    // A right Y axis has the time axis of its plot.
+    Axes&                    host   = ax.is_twin() && ax.twin_host() ? *ax.twin_host() : ax;
+    const std::vector<Axes*> linked = host.shared_x_axes();
+    const bool               timed =
+        has_samples(host)
+        || std::any_of(linked.begin(), linked.end(), [](const Axes* a) { return has_samples(*a); });
+    const AxisLimits x      = host.x_limits();
+    const bool       keep_x = timed && (style.keep_time || !same_limits(x, fit_of(host).first));
+    // auto_fit() fits the right Y axis too.
+    std::vector<std::pair<Axes*, AxisLimits>> keep_y;
+    for (Axes* holder : {&ax, ax.twin()})
+        if (holder && has_samples(*holder)
+            && !same_limits(holder->y_limits(), fit_of(*holder).second))
+            keep_y.emplace_back(holder, holder->y_limits());
     LineSeries* line =
         plot_px4_field(ax, fields_, topic, path, multi_id, error, style.label, style.scale);
     if (!line)
         return nullptr;
+    if (!style.decorate)
+        draw_as_second_log(*line, style.pair);
     remember(*line, {topic, path, multi_id, style.scale, 0.0, style.decorate});
     if (style.decorate)   // not the second log of a comparison
         bind_to_log(*line, topic, path, multi_id, style.scale);
@@ -154,7 +192,49 @@ LineSeries* Px4LogView::plot_field(Axes&              ax,
     if (style.decorate)
         decorate(ax);
     ax.auto_fit();
+    if (keep_x)
+        host.xlim(x.min, x.max);
+    for (const auto& [holder, y] : keep_y)
+        holder->ylim(y.min, y.max);
     return line;
+}
+
+void Px4LogView::show_own_time(Figure& figure, const Px4LogView& comparison)
+{
+    const auto of = [](const Axes& ax, const Px4LogView& view, auto&& fn)
+    {
+        for (const Axes* holder : std::initializer_list<const Axes*>{&ax, ax.twin()})
+            if (holder)
+                for (const auto& s : holder->series())
+                    if (view.plotted_field(s.get()))
+                        fn(*s);
+    };
+    // Linked plots have one range: that of all of them.
+    AxisLimits         range{std::numeric_limits<double>::infinity(),
+                     -std::numeric_limits<double>::infinity()};
+    std::vector<Axes*> mixed;
+    for (Axes* ax : time_axes(figure))
+    {
+        of(*ax,
+           *this,
+           [&](const Series& s)
+           {
+               const auto* line = dynamic_cast<const LineSeries*>(&s);
+               if (!line || line->x_data().empty())
+                   return;
+               range.min = std::min(range.min, line->x_offset() + line->x_data().front());
+               range.max = std::max(range.max, line->x_offset() + line->x_data().back());
+           });
+        bool other = false;
+        of(*ax, comparison, [&](const Series&) { other = true; });
+        if (other && !ax->explicit_xlim())
+            mixed.push_back(ax);
+    }
+    if (mixed.empty() || !(range.max > range.min))
+        return;
+    const double pad = 0.05 * (range.max - range.min);
+    for (Axes* ax : mixed)
+        ax->xlim(range.min - pad, range.max + pad);
 }
 
 void Px4LogView::take(const Px4PresetPlot& out, uint8_t log_id)
@@ -199,6 +279,8 @@ Px4PresetPlot Px4LogView::plot_preset(Figure&                   figure,
         decorate(*ax);
     }
     label_time_axes(figure);
+    if (comparison)
+        show_own_time(figure, *comparison);
     return out;
 }
 
@@ -287,6 +369,48 @@ void Px4LogView::compare_group(Axes& ax, Px4LogView* comparison)
     remove_series_from(ax, old);
     add_group(ax, groups.front(), std::move(data), comparison);
     ax.auto_fit();
+}
+
+struct Px4LogView::Plots
+{
+    decltype(Px4LogView::decor_)        decor;
+    decltype(Px4LogView::plotted_)      plotted;
+    decltype(Px4LogView::images_)       images;
+    decltype(Px4LogView::derived_)      derived;
+    decltype(Px4LogView::derived_seen_) derived_seen;
+    decltype(Px4LogView::foreign_)      foreign;
+    decltype(Px4LogView::unmarked_)     unmarked;
+    decltype(Px4LogView::mark_)         mark;
+    bool                                show_modes{true};
+    bool                                show_events{true};
+};
+
+std::shared_ptr<Px4LogView::Plots> Px4LogView::take_plots()
+{
+    return std::make_shared<Plots>(Plots{std::exchange(decor_, {}),
+                                         std::exchange(plotted_, {}),
+                                         std::exchange(images_, {}),
+                                         std::exchange(derived_, {}),
+                                         std::exchange(derived_seen_, {}),
+                                         std::exchange(foreign_, {}),
+                                         std::exchange(unmarked_, {}),
+                                         mark_,
+                                         show_modes_,
+                                         show_events_});
+}
+
+void Px4LogView::give_plots(Plots& plots)
+{
+    decor_        = std::move(plots.decor);
+    plotted_      = std::move(plots.plotted);
+    images_       = std::move(plots.images);
+    derived_      = std::move(plots.derived);
+    derived_seen_ = std::move(plots.derived_seen);
+    foreign_      = std::move(plots.foreign);
+    unmarked_     = std::move(plots.unmarked);
+    mark_         = plots.mark;
+    show_modes_   = plots.show_modes;
+    show_events_  = plots.show_events;
 }
 
 void Px4LogView::adopt(Axes&         ax,

@@ -46,7 +46,7 @@ ax.properties()    # {name: type}, for the object at hand
 | `legend_padding` | number | `8.0` |  |
 | `legend_fill` | colour or None | `None` | Absent = the theme's. |
 | `legend_border` | colour or None | `None` | Absent = the theme's. |
-| `spectrum` | dict of view, window, nperseg, overlap, linear, unit, source, live, taken or None | `None` | How a spectrum figure was made. Absent = not a spectrum figure. |
+| `spectrum` | dict of view, window, nperseg, overlap, linear, unit, source, live, taken, amplitude, detrend or None | `None` | How a spectrum figure was made. Absent = not a spectrum figure. |
 
 ## 2D axes
 

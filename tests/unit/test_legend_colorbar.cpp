@@ -1225,6 +1225,63 @@ TEST(LegendAutoOutside, LineGrazingACornerStaysInside)
     EXPECT_EQ(ax.outside_legend_area().w, 0.0f);
 }
 
+namespace
+{
+// Curves under every corner: an automatic legend belongs beside the plot.
+void add_dense_curves(Axes& ax, const std::vector<std::string>& names)
+{
+    std::vector<float> x(2000);
+    std::vector<float> y(2000);
+    for (size_t k = 0; k < names.size(); ++k)
+    {
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            x[i] = static_cast<float>(i);
+            y[i] = std::sin(static_cast<float>(i) * (0.37f + 0.01f * static_cast<float>(k)));
+        }
+        ax.line(x, y).label(names[k]);
+    }
+}
+}   // namespace
+
+// Names of about twenty characters are read in full where the plot has room beside them: two
+// columns of plots in a 1345 px window.
+TEST(LegendAutoOutside, LongerNamesAreShownWhereThePlotHasRoom)
+{
+    Figure fig({.width = 1345, .height = 800});
+    auto&  ax = fig.subplot(2, 2, 1);
+    fig.subplot(2, 2, 2);
+    add_dense_curves(ax, {"altitude (-z)", "altitude setpoint (-z)"});
+    fig.compute_layout();
+    const float label_w =
+        legend_layout::max_label_width(legend_layout::legend_entries(ax),
+                                       legend_layout::layout_font_px(fig.legend()),
+                                       &ax);
+    ASSERT_GT(label_w, 120.0f);
+    EXPECT_GE(ax.outside_legend_area().w,
+              legend_layout::detail::outside_strip_width(fig.legend(), label_w) - 0.5f);
+    EXPECT_GE(ax.viewport().w, 320.0f);
+}
+
+// A third column of plots leaves the legends beside the curves, with shorter names, instead of
+// putting them on the curves.
+TEST(LegendAutoOutside, AThirdColumnKeepsTheLegendsOutside)
+{
+    for (const std::vector<std::string>& names :
+         {std::vector<std::string>{"roll", "roll sp"},
+          std::vector<std::string>{"altitude (-z)", "altitude sp (-z)"}})
+    {
+        Figure fig({.width = 1105, .height = 800});
+        auto&  ax = fig.subplot(2, 3, 1);
+        for (int i = 2; i <= 6; ++i)
+            fig.subplot(2, 3, i);
+        add_dense_curves(ax, names);
+        fig.compute_layout();
+        EXPECT_GT(ax.outside_legend_area().w, 0.0f) << names.back();
+        EXPECT_GE(ax.viewport().w, 150.0f) << names.back();
+    }
+}
+
 TEST(LegendAutoOutside, NoRoomKeepsCompactSummary)
 {
     // Too narrow to give up a strip: the plot would drop below the minimum width.

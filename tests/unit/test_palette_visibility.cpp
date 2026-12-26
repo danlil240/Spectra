@@ -355,6 +355,48 @@ TEST_F(PaletteVisibilityTest, SeriesPastThePaletteGetTheirOwnShade)
     }
 }
 
+// More curves than shades of the palette: series 41 is not drawn like series 11.
+TEST_F(PaletteVisibilityTest, ColoursDoNotRepeatAfterTheLastShade)
+{
+    const std::vector<float> x = {0.0f, 1.0f, 2.0f};
+    for (const char* theme : kThemes)
+    {
+        for (const char* palette : {"default", "colorblind", "tol_bright"})
+        {
+            SCOPED_TRACE(std::string(theme) + " / " + palette);
+            tm_.set_theme(theme);
+            tm_.set_data_palette(palette);
+            const UiColor                 c = tm_.colors().bg_canvas;
+            spectra::Figure               fig;
+            auto&                         ax = fig.subplot(1, 1, 1);
+            std::vector<spectra::Series*> series;
+            for (int i = 0; i < 100; ++i)
+                series.push_back(&ax.line(x, x));
+            spectra::ui::resolve_auto_series_colors(fig,
+                                                    tm_.current_data_palette(),
+                                                    luminance(c) > 0.4,
+                                                    spectra::Color(c.r, c.g, c.b));
+            const size_t         n = tm_.current_data_palette().colors.size();
+            std::vector<UiColor> got;
+            for (const auto* s : series)
+                got.emplace_back(s->color().r, s->color().g, s->color().b, s->color().a);
+            for (size_t i = 0; i < got.size(); ++i)
+            {
+                if (ink_slot(got[i], c))
+                    continue;
+                EXPECT_GE(contrast(got[i], c), 3.0 - 1e-3) << "series " << i;
+                for (size_t j = i + n; j < std::min(got.size(), 8 * n); j += n)
+                {
+                    const Lab a = oklab(got[i]);
+                    const Lab b = oklab(got[j]);
+                    EXPECT_GE(std::hypot(a.L - b.L, a.a - b.a, a.b - b.b), 0.02)
+                        << "series " << i << " and " << j;
+                }
+            }
+        }
+    }
+}
+
 TEST_F(PaletteVisibilityTest, UsesEffectiveSurfaceNotThemeCanvas)
 {
     // Dark theme, but the figure paints a light background: yellow must darken.

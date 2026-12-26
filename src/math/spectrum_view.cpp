@@ -43,7 +43,13 @@ PsdResult series_psd(std::span<const double> t_s,
                   + std::to_string(values.size()) + ")";
         return r;
     }
-    return welch_psd(t_s, values, nperseg, opts.overlap, opts.window, opts.nperseg == 0);
+    return welch_psd(t_s,
+                     values,
+                     nperseg,
+                     opts.overlap,
+                     opts.window,
+                     opts.nperseg == 0,
+                     opts.detrend);
 }
 
 SpectrogramResult series_spectrogram(std::span<const double> t_s,
@@ -58,7 +64,13 @@ SpectrogramResult series_spectrogram(std::span<const double> t_s,
                   + std::to_string(values.size()) + ")";
         return r;
     }
-    return spectrogram(t_s, values, nperseg, opts.overlap, opts.window, opts.nperseg == 0);
+    return spectrogram(t_s,
+                       values,
+                       nperseg,
+                       opts.overlap,
+                       opts.window,
+                       opts.nperseg == 0,
+                       opts.detrend);
 }
 
 std::string sampling_note(const SpectralSampling& sampling)
@@ -97,10 +109,14 @@ SpectrumSeries spectrum_series(std::span<const double> t_seconds,
     out.psd          = psd.psd;
     out.nperseg      = psd.nperseg;
     out.db.resize(psd.psd.size());
+    out.amplitude.resize(psd.psd.size());
     for (size_t i = 0; i < psd.psd.size(); ++i)
     {
         const double p = psd.psd[i];
-        const double d = p > 0.0 ? 10.0 * std::log10(p) : static_cast<double>(kSpectrumFloorDb);
+        // A sine has half its power there: not at 0 Hz and Nyquist, which have no mirror image.
+        const bool edge  = i == 0 || i + 1 == psd.psd.size();
+        out.amplitude[i] = std::sqrt((edge ? 1.0 : 2.0) * p * psd.enbw_hz);
+        const double d   = p > 0.0 ? 10.0 * std::log10(p) : static_cast<double>(kSpectrumFloorDb);
         out.db[i] =
             std::isfinite(d) ? std::max(static_cast<float>(d), kSpectrumFloorDb) : kSpectrumFloorDb;
     }
@@ -137,7 +153,8 @@ SpectrogramImage spectrogram_image(std::span<const double> t_seconds,
                                         opts.nperseg,
                                         opts.overlap,
                                         opts.window,
-                                        options.nperseg == 0);
+                                        options.nperseg == 0,
+                                        opts.detrend);
     if (!r.ok())
     {
         out.error = r.error.empty() ? std::string("no spectrogram") : r.error;

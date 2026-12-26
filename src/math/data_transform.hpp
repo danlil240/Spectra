@@ -418,9 +418,17 @@ enum class SpectralWindow
     Rectangular,
 };
 
+// What is taken off every segment first.
+enum class SpectralDetrend
+{
+    Mean,
+    Linear,   // the best straight line
+    None,
+};
+
 // Welch power spectral density estimate.
 //
-// One-sided, in units^2/Hz.  Every segment has its mean removed, is multiplied
+// One-sided, in units^2/Hz.  Every segment has `detrend` removed, is multiplied
 // by the window and scaled by 1 / (fs * sum(w^2)), so integrating the PSD over
 // frequency gives the signal variance (Parseval).  Segments of `nperseg`
 // samples overlap by `overlap` (a fraction, clamped to [0, 0.95]).  Each
@@ -458,8 +466,11 @@ struct PsdResult
     size_t              nperseg{0};    // window length used
     size_t              nfft{0};       // FFT length (next power of two >= nperseg)
     size_t              segments{0};   // segments averaged
-    SpectralSampling    sampling;
-    std::string         error;   // empty on success
+    // Equivalent noise bandwidth of the window: a sine of amplitude A has its
+    // peak at A^2 / (2 * enbw_hz) (A^2 / enbw_hz at 0 Hz and Nyquist).
+    double           enbw_hz{0.0};
+    SpectralSampling sampling;
+    std::string      error;   // empty on success
 
     bool ok() const noexcept { return error.empty() && !psd.empty(); }
 };
@@ -472,7 +483,8 @@ inline constexpr size_t kMinSpectralSegment = 8;
                                   size_t                  nperseg,
                                   double                  overlap     = 0.5,
                                   SpectralWindow          window      = SpectralWindow::Hann,
-                                  bool                    may_shorten = false);
+                                  bool                    may_shorten = false,
+                                  SpectralDetrend         detrend     = SpectralDetrend::Mean);
 
 // Short-time PSD in dB (10 log10(PSD), floored at -300 dB) laid out for
 // Axes::imshow(db, cols, rows): row-major, `cols` = time_s.size() segments,
@@ -502,6 +514,7 @@ struct SpectrogramResult
                                             size_t                  nperseg,
                                             double                  overlap = 0.5,
                                             SpectralWindow          window  = SpectralWindow::Hann,
-                                            bool                    may_shorten = false);
+                                            bool                    may_shorten = false,
+                                            SpectralDetrend detrend = SpectralDetrend::Mean);
 
 }   // namespace spectra

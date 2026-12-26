@@ -42,6 +42,7 @@ struct LogBrowserPanel::LoadJob
     std::string                    path;
     std::unique_ptr<sl::LogReader> reader;   // the worker's until `result` is ready
     LoadedFn                       done;
+    std::optional<ClosedFile>      closed;   // set by reopen_file()
     uint64_t                       size = 0;
     std::atomic<uint64_t>          bytes_read{0};
     std::atomic<bool>              cancel{false};
@@ -141,9 +142,27 @@ bool LogBrowserPanel::can_open(const std::string& path) const
     return registry().can_open(path);
 }
 
+bool LogBrowserPanel::report_missing(const std::string& path)
+{
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec))
+        return false;
+    // In full: a relative path starts at a folder the user does not see.
+    const auto full = std::filesystem::absolute(path, ec);
+    set_status("File not found: " + (ec ? path : full.string()), true);
+    return true;
+}
+
 bool LogBrowserPanel::open_file(const std::string& path)
 {
+    return open_file(path, nullptr);
+}
+
+bool LogBrowserPanel::open_file(const std::string& path, ClosedFile* closed)
+{
     visible_ = true;
+    if (report_missing(path))
+        return false;
 
     std::string error;
     auto        reader = registry().open(path, &error);
@@ -152,16 +171,23 @@ bool LogBrowserPanel::open_file(const std::string& path)
         set_status(error, true);
         return false;
     }
-    add_file(path, std::move(reader));
+    add_file(path, std::move(reader), closed);
     return true;
 }
 
 LogBrowserPanel::OpenState LogBrowserPanel::open(const std::string& path, LoadedFn done)
 {
+    return open(path, std::move(done), nullptr);
+}
+
+LogBrowserPanel::OpenState LogBrowserPanel::open(const std::string& path,
+                                                 LoadedFn           done,
+                                                 ClosedFile*        closed)
+{
     std::error_code ec;
     const auto      size = std::filesystem::file_size(path, ec);
     if (ec || size < background_bytes_ || !registry().opens_in_background(path))
-        return open_file(path) ? OpenState::Opened : OpenState::Failed;
+        return open_file(path, closed) ? OpenState::Opened : OpenState::Failed;
 
     visible_ = true;
     for (const auto& job : loads_)
@@ -178,6 +204,8 @@ LogBrowserPanel::OpenState LogBrowserPanel::open(const std::string& path, Loaded
     job->path = path;
     job->done = std::move(done);
     job->size = size;
+    if (closed)
+        job->closed = std::move(*closed);
     loads_.push_back(std::move(job));
     start_next_load();
     return OpenState::Loading;
@@ -246,23 +274,25 @@ void LogBrowserPanel::poll_loading()
     else
     {
         job->reader->set_load_hooks({});
-        add_file(job->path, std::move(job->reader));
+        add_file(job->path, std::move(job->reader), job->closed ? &*job->closed : nullptr);
     }
     if (job->done)
         job->done(state);
 }
 
-void LogBrowserPanel::add_file(const std::string& path, std::unique_ptr<sl::LogReader> reader)
+void LogBrowserPanel::add_file(const std::string&             path,
+                               std::unique_ptr<sl::LogReader> reader,
+                               ClosedFile*                    closed)
 {
     // Re-opening a file replaces its entry (fresh contents, new id so stale
-    // drag payloads cannot address the new field list).
+    // drag payloads cannot address the new field list).  Undo of Close keeps the id.
     files_.erase(std::remove_if(files_.begin(),
                                 files_.end(),
                                 [&](const OpenFile& f) { return f.path == path; }),
                  files_.end());
 
     OpenFile f;
-    f.id     = next_file_id_++;
+    f.id     = closed ? closed->id : next_file_id_++;
     f.path   = path;
     f.name   = std::filesystem::path(path).filename().string();
     f.tree   = sl::build_field_tree(reader->fields());
@@ -276,6 +306,9 @@ void LogBrowserPanel::add_file(const std::string& path, std::unique_ptr<sl::LogR
 
     files_.push_back(std::move(f));
     make_view(files_.back());
+    if (OpenFile& added = files_.back();
+        closed && added.view && added.view_factory == closed->view_factory)
+        added.view->give_plot_state(std::move(closed->plots));
     std::string hint;
     if (const auto text = addon_hint(path); !files_.back().view && !text.empty())
         hint.append(". ").append(text);
@@ -322,6 +355,13 @@ uint64_t LogBrowserPanel::add_file_view(LogFileViewFactory factory)
 void LogBrowserPanel::remove_file_view(uint64_t id)
 {
     std::erase_if(view_factories_, [id](const ViewFactory& f) { return f.id == id; });
+    // The code of the add-on may be unloaded next.
+    for (auto& f : closed_)
+        if (f.view_factory == id)
+            f.plots.reset();
+    for (auto& job : loads_)
+        if (job->closed && job->closed->view_factory == id)
+            job->closed->plots.reset();
     for (auto& f : files_)
     {
         if (f.view_factory == id)
@@ -380,12 +420,41 @@ void LogBrowserPanel::ask_save_path(const std::string&                      defa
 
 void LogBrowserPanel::close_file(uint32_t file_id)
 {
+    if (OpenFile* f = find_file(file_id))
+    {
+        // Only the most recent closes can be undone.
+        static constexpr size_t KEEP_CLOSED = 8;
+        if (closed_.size() >= KEEP_CLOSED)
+            closed_.erase(closed_.begin());
+        closed_.push_back(
+            {f->id, f->path, f->view_factory, f->view ? f->view->take_plot_state() : nullptr});
+    }
     files_.erase(std::remove_if(files_.begin(),
                                 files_.end(),
                                 [&](const OpenFile& f) { return f.id == file_id; }),
                  files_.end());
     if (files_changed_)
         files_changed_("");
+}
+
+bool LogBrowserPanel::reopen_file(uint32_t file_id)
+{
+    const auto it =
+        std::ranges::find_if(closed_, [&](const ClosedFile& f) { return f.id == file_id; });
+    if (it == closed_.end())
+        return false;
+    ClosedFile file = std::move(*it);
+    closed_.erase(it);
+    if (is_loading(file.path)
+        || std::ranges::any_of(files_, [&](const OpenFile& f) { return f.path == file.path; }))
+        return false;
+    const std::string path    = file.path;
+    const bool        visible = visible_;
+    const OpenState   state   = open(path, {}, &file);
+    visible_                  = visible;
+    if (state == OpenState::Failed)
+        closed_.push_back(std::move(file));   // it may be back later
+    return state != OpenState::Failed;
 }
 
 const LogBrowserPanel::OpenFile* LogBrowserPanel::find_file(uint32_t file_id) const
@@ -401,6 +470,45 @@ const LogBrowserPanel::OpenFile* LogBrowserPanel::find_file(uint32_t file_id) co
 LogBrowserPanel::OpenFile* LogBrowserPanel::find_file(uint32_t file_id)
 {
     return const_cast<OpenFile*>(std::as_const(*this).find_file(file_id));
+}
+
+void LogBrowserPanel::name_by_file(Axes&              ax,
+                                   LineSeries&        line,
+                                   const std::string& path,
+                                   const std::string& field)
+{
+    std::erase_if(plotted_, [](const PlottedField& p) { return !p.line; });
+    bool                     clashes = false;
+    std::vector<Series*>     renamed;
+    std::vector<std::string> sources;
+    for (const auto& s : ax.series())
+    {
+        if (!s || s.get() == &line)
+            continue;
+        const auto from =
+            std::ranges::find_if(plotted_,
+                                 [&](const PlottedField& p) { return p.line == s.get(); });
+        if (from == plotted_.end())
+        {
+            clashes = clashes || s->label() == field;   // from where is not known
+            continue;
+        }
+        if (from->field != field || from->path == path)
+            continue;
+        clashes = true;
+        sources.push_back(from->path);
+        renamed.push_back(s->label() == field || is_file_label(s->label(), field, from->path)
+                              ? s.get()
+                              : nullptr);   // a name the user gave
+    }
+    plotted_.push_back({&line, path, field});
+    if (!clashes)
+        return;
+    sources.push_back(path);
+    renamed.push_back(&line);
+    for (size_t i = 0; i < renamed.size(); ++i)
+        if (renamed[i])
+            renamed[i]->label(file_label(field, sources[i], sources));
 }
 
 LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Axes* target)
@@ -449,11 +557,12 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
         ax->xlabel("Time (s)");
     if (file->view)
         file->view->field_plotted(*ax, line, field);
+    name_by_file(*ax, line, file->path, field.full_name());
     if (!keep_view)
         ax->auto_fit();
 
-    set_status("Plotted " + field.full_name() + " (" + std::to_string(data.time.size())
-                   + " samples)" + (ax->title().empty() ? std::string() : " in " + ax->title()),
+    set_status("Plotted " + line.label() + " (" + std::to_string(data.time.size()) + " samples)"
+                   + (ax->title().empty() ? std::string() : " in " + ax->title()),
                false);
     return &line;
 }

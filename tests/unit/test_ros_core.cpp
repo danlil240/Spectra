@@ -514,6 +514,44 @@ TEST(RosPanels, ReleaseGpuFreesTheSceneImages)
     EXPECT_EQ(backend.destroyed_textures.size(), 1u);
 }
 
+#ifdef SPECTRA_ROS2_BAG
+// Playing a bag brings Bag Playback in front of Topic Echo: the messages played meanwhile are
+// in the list when it is looked at again.
+TEST(RosPanels, AnOpenEchoPanelBehindAnotherTabStillGetsTheBagsMessages)
+{
+    RunningCore rc("ros_panels_echo_hidden");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    RosPanels        panels(rc.core, actions);
+    TopicEchoPanel*  echo = panels.topic_echo_.get();
+    ASSERT_NE(echo, nullptr);
+    echo->set_topic("/odom", "nav_msgs/msg/Odometry");
+    echo->set_bag_echo_mode(true);
+
+    panels.set_echo_open(true);
+    echo->shown_ = true;
+    panels.poll(100.0, 0.016f);
+    ASSERT_EQ(panels.bag_topics_wanted().size(), 1u);
+    panels.poll(200.0, 0.016f);   // not drawn for a long time
+    ASSERT_EQ(panels.bag_topics_wanted().size(), 1u);
+    EXPECT_EQ(panels.bag_topics_wanted()[0].name, "/odom");
+
+    // Closed, it needs none.
+    panels.set_echo_open(false);
+    panels.poll(300.0, 0.016f);
+    EXPECT_TRUE(panels.bag_topics_wanted().empty());
+
+    // A live topic is not subscribed for a panel that nobody sees.
+    echo->set_bag_echo_mode(false);
+    panels.set_echo_open(true);
+    echo->shown_ = true;
+    panels.poll(400.0, 0.016f);
+    EXPECT_TRUE(echo->wanted());
+    panels.poll(500.0, 0.016f);
+    EXPECT_FALSE(echo->wanted());
+}
+#endif
+
 // The canvas painted its rough preview over the scene that render_scene() draws.
 TEST(RosPanels, TheCanvasLeavesTheSceneToTheRenderer)
 {

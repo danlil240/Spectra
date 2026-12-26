@@ -29,11 +29,26 @@ summarise the main changes rather than listing every commit.
 - Limits on a signal: right-click it > **Limits...** and set a low and high warning and alarm. The curve has the
   warning or alarm colour beyond them, the legend and the Topics panel mark a signal that is out of its limits,
   and the **Limits** window lists each violation with its time, duration and peak. Layouts keep the limits.
+- **Spectrum Options** has the scale **Amplitude (unit)**, on which the peak of a sine is its amplitude, and
+  **Remove first** takes the mean, a linear trend or nothing off every segment.
+- A series is renamed by typing over its name at the top of the inspector.
+- Closing a log in the Data sidebar can be undone with Ctrl+Z, as closing a CSV file can. A ULog gets
+  its plots back, with their flight modes and time origin.
+- `get_figure_info` of the automation server marks event lines and flight-mode bands with
+  `"reference_line": true`.
 
 ### Changed
 
 - With the arrow keys the choice in a menu passes over a submenu; Right or Enter opens it and Left closes it.
 - F1 to F12 work while a text field has the caret.
+- With two ULogs compared, the lines of the second log are dashed and have the colours of the lines they are
+  compared with.
+- The same field of two logs in one plot is named by its file: `gps/alt (flight1)`, `gps/alt (flight2)`. In
+  the Log Browser of the PX4 add-on, that of the second log starts with `B:` as before.
+- From the 41st series on, the colours are new hues instead of those of series 11 to 40 again.
+- Legends beside a plot show longer names where there is room, and in narrow plots shorten the names instead
+  of moving onto the curves.
+- `Spectrum` in the Rust client has the new fields `amplitude` and `detrend`.
 
 ### Fixed
 
@@ -44,6 +59,13 @@ summarise the main changes rather than listing every commit.
   0.5.1 again: 10 million points with `EmbedSurface` in Python, set and drawn, take 7 ms instead of 23 ms.
   Python no longer makes `float64` arrays of `float32` ones (since 0.8.1), the new samples go into the
   memory of the old ones, and the renderer prepares a line for panning only when it is drawn again.
+- Clicking a plotted field in the Data sidebar removes its curve only from the figure on screen, not from a
+  hidden one, and Ctrl+Z brings it back.
+- Adding a ULog field keeps the zoom, and one of the compared log no longer makes the linked plots jump to
+  the time range of both logs.
+- Topic Echo gets every message of a bag that is played while the panel is behind another tab.
+- Alt+Left returns to the 3D view before **Original View** or **Fit All Axes**.
+- The Log Browser says when a log is not there, with its full path.
 
 ### Removed
 

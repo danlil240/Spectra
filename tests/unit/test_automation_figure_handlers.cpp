@@ -176,6 +176,30 @@ TEST(AutomationFigureInfo, EverySeriesHasItsKindAndSize)
     EXPECT_NE(state.find("\"total_series\":11"), std::string::npos) << state;
 }
 
+// Mode bands and events of a log are drawn as series: a client can tell them from the data.
+TEST(AutomationFigureInfo, ReferenceLinesAreMarked)
+{
+    App                      app({.headless = true, .socket_path = ""});
+    Figure&                  fig = app.figure({.width = 320, .height = 240});
+    Axes&                    ax  = fig.subplot(1, 1, 1);
+    const std::vector<float> v{1.0f, 2.0f};
+    ax.line(v, v).label("vx");
+    ax.line(v, v).label("Armed").set_reference_line(true);
+    const std::string info =
+        call(make_figure_handlers(),
+             "get_figure_info",
+             "{\"figure_id\":" + std::to_string(app.figure_registry().find_id(&fig)) + "}",
+             app);
+    EXPECT_NE(info.find(R"({"label":"vx","type":"line","visible":true,"point_count":2})"),
+              std::string::npos)
+        << info;
+    EXPECT_NE(
+        info.find(
+            R"({"label":"Armed","type":"line","visible":true,"point_count":2,"reference_line":true})"),
+        std::string::npos)
+        << info;
+}
+
 // A headless app has no window that writes the image after its next frame.
 TEST(AutomationCapture, AHeadlessAppWritesTheScreenshotAtOnce)
 {

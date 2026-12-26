@@ -382,7 +382,8 @@ void RosPanels::ingest_bag_message(const BagMessage& msg, int64_t bag_start_ns)
 std::vector<BagFeedTopic> RosPanels::bag_topics_wanted() const
 {
     std::vector<BagFeedTopic> topics;
-    if (topic_echo_ && topic_echo_->bag_echo_mode() && topic_echo_->wanted()
+    // Also behind another tab: the messages played meanwhile would be missing in its list.
+    if (topic_echo_ && topic_echo_->bag_echo_mode() && (echo_open_ || topic_echo_->wanted())
         && !topic_echo_->topic_name().empty())
         topics.push_back({topic_echo_->topic_name()});
     if (diagnostics_->bag_mode() && diagnostics_wanted_)

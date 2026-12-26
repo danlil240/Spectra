@@ -1669,6 +1669,21 @@ void InputHandler::record_view_change_3d(Axes3D*                             ax,
                        coalesce_window);
 }
 
+void InputHandler::record_figure_view_change(Figure&                      fig,
+                                             std::string                  label,
+                                             ViewState                    before,
+                                             ViewState                    after,
+                                             const std::function<void()>& fit_3d)
+{
+    const ViewState before3d = capture_figure_view_3d(fig);
+    fit_3d();
+    const ViewState after3d = capture_figure_view_3d(fig);
+    before.insert(before.end(), before3d.begin(), before3d.end());
+    after.insert(after.end(), after3d.begin(), after3d.end());
+    ease_3d_views_from(before3d);
+    record_view_change(&fig, std::move(label), std::move(before), std::move(after));
+}
+
 void InputHandler::cancel_view_animations(Axes* ax)
 {
     if (!ax)

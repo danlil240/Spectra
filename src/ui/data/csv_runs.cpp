@@ -9,10 +9,7 @@ namespace spectra
 
 std::vector<std::string> csv_file_columns(const std::string& path, const CsvOptions& options)
 {
-    const std::string text = read_csv_head(path);
-    if (text.empty())
-        return {};
-    CsvData head = parse_csv_text(text, nullptr, nullptr, options);
+    CsvData head = parse_csv_head(path, options);
     return head.error.empty() ? std::move(head.headers) : std::vector<std::string>{};
 }
 

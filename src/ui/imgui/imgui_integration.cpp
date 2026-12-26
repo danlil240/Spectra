@@ -41,6 +41,7 @@
 
     #include "ui/figures/subplot_ops.hpp"
     #include "ui/data/csv_runs.hpp"
+    #include "ui/data/table_file.hpp"
     #include "ui/imgui/nav_request.hpp"
     #include "ui/imgui/panel_focus.hpp"
     #include "ui/imgui/platform_windows.hpp"
@@ -2298,9 +2299,9 @@ std::string ImGuiIntegration::data_folder() const
 
 void ImGuiIntegration::open_csv_with_dialog()
 {
-    ask_open_path_async("Open CSV File",
-                        {"*.csv", "*.tsv", "*.txt"},
-                        "CSV files",
+    ask_open_path_async("Open Table",
+                        table_file_patterns(),
+                        "Tables",
                         data_folder(),
                         [this](const std::string& path) { load_csv_into_dialog(path); });
 }
@@ -2378,7 +2379,7 @@ void ImGuiIntegration::finish_log_open(const std::string& path, bool in_sidebar)
 
 void ImGuiIntegration::open_file_with_dialog()
 {
-    std::vector<std::string> patterns = {"*.csv", "*.tsv", "*.txt"};
+    std::vector<std::string> patterns = table_file_patterns();
     if (log_browser_panel_)
     {
         for (const auto& ext : log_browser_panel_->registry().extensions())
@@ -2427,10 +2428,7 @@ bool ImGuiIntegration::open_path(const std::string& path)
         case OpenFileKind::Unsupported:
             break;
     }
-    SPECTRA_LOG_WARN("app",
-                     "Cannot open {}: unsupported file type (CSV, TSV, ULog, MCAP or "
-                     ".spectra layout expected)",
-                     path);
+    SPECTRA_LOG_WARN("app", "Cannot open {}: {}", path, why_not_opened(path));
     return false;
 }
 
@@ -2635,7 +2633,7 @@ void ImGuiIntegration::add_csv_run(const std::string& path, std::shared_ptr<cons
     {
         csv->add_file(path, data);
         csv->replace_data(path, data);
-        csv->set_x_column(csv->file_id(path), plot.request.x_col);
+        csv->set_x_column(csv->file_id(path, &data->options.table), plot.request.x_col);
     }
 }
 
@@ -2679,6 +2677,7 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& file)
     csv_data_loaded_    = false;
     csv_import_options_ = false;
     csv_reload_count_   = 0;
+    csv_listed_         = 0;
     csv_apply_to_all_   = true;
     csv_error_.clear();
     start_csv_load(path, {});
@@ -2701,9 +2700,7 @@ void ImGuiIntegration::start_csv_load(const std::string& path,
                                       const std::string& replaces,
                                       bool               on_worker)
 {
-    std::error_code      ec;
-    const std::uintmax_t size = std::filesystem::file_size(path, ec);
-    if (ec || (size < CSV_ASYNC_BYTES && !on_worker))
+    if (table_work_bytes(path) < CSV_ASYNC_BYTES && !on_worker)
     {
         csv_loaded(path,
                    replaces,
@@ -2724,8 +2721,12 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
     if (csv_data_loaded_ && data && !data->error.empty())
     {
         // Read again with other options, which do not fit: back to the picker.
+        const std::string& table = data->options.table;
         if (toasts_)
-            toasts_->error("These import options do not fit the file", data->error);
+            toasts_->error(table != csv_data().options.table
+                               ? "Could not load " + table
+                               : "These import options do not fit the file",
+                           data->error);
         csv_dialog_open_ = true;
         return;
     }
@@ -2758,11 +2759,20 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
     csv_dialog_open_      = true;
     csv_dialog_appearing_ = true;
     // Not read as a plain table: the choices are at hand.
-    if (!csv_problems(*data).empty() || data->header_line > data->first_lines.front().first)
+    if (!csv_problems(*data).empty()
+        || (!data->first_lines.empty() && data->header_line > data->first_lines.front().first
+            && !data->names_in_comment))
         csv_import_options_ = true;
     // Loaded files stay browsable in the Data sidebar (same data, not a copy).
-    if (data_sidebar_ && data_sidebar_->csv_provider())
-        data_sidebar_->csv_provider()->add_file(csv_file_path_, std::move(data));
+    if (auto* csv = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr)
+    {
+        // Another table of the file was chosen: one that was only looked at goes.
+        const uint64_t was = csv->file_id(csv_file_path_, &data->options.table);
+        const uint64_t now = csv->add_file(csv_file_path_, std::move(data));
+        if (csv_listed_ != 0 && csv_listed_ != was)
+            csv->remove_file(csv_listed_);
+        csv_listed_ = was == 0 || was == csv_listed_ ? now : 0;
+    }
 }
 
 std::string ImGuiIntegration::csv_match_problem() const
@@ -3120,13 +3130,13 @@ void ImGuiIntegration::draw_welcome_screen(const spectra::Rect& area)
     }
 
     // ── Footer: drop hint (+ command palette shortcut) and version ──
-    std::string       hint = "Drop CSV, ULog or MCAP files anywhere";
+    std::string       hint = "Drop CSV, Excel, NumPy, ULog or MCAP files anywhere";
     const std::string palette =
         welcome_command_shortcut(command_registry_, shortcut_manager_, "app.command_palette");
     if (!palette.empty())
         hint += "  \xC2\xB7  " + palette + "  Command palette";
     if (body_font->CalcTextSizeA(small_size, FLT_MAX, 0.0f, hint.c_str()).x > area.w - 2.0f * side)
-        hint = "Drop CSV, ULog or MCAP files anywhere";
+        hint = "Drop CSV, Excel, NumPy, ULog or MCAP files anywhere";
     centered_text(body_font,
                   small_size,
                   area.y + area.h - 52.0f * scale,

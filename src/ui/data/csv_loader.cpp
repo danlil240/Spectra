@@ -1,6 +1,7 @@
 #include "csv_loader.hpp"
 
 #include "core/utf8.hpp"
+#include "ui/data/table_file.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1573,6 +1574,13 @@ std::string csv_options_text(const CsvOptions& options)
             add("separator", name);
     if (options.decimal != 0)
         add("decimal", options.decimal == ',' ? "comma" : "point");
+    if (!options.table.empty())
+    {
+        std::string name;
+        for (const char c : options.table)
+            name += c == '%' ? "%25" : c == ';' ? "%3B" : std::string(1, c);
+        add("table", name);
+    }
     return out;
 }
 
@@ -1593,6 +1601,13 @@ CsvOptions csv_options_from_text(std::string_view text)
             options.header_line = line;
         if (key == "decimal" && (value == "comma" || value == "point"))
             options.decimal = value == "comma" ? ',' : '.';
+        if (key == "table")
+            for (size_t i = 0; i < value.size(); ++i)
+            {
+                const std::string_view code = value.substr(i, 3);
+                options.table += code == "%25" ? '%' : code == "%3B" ? ';' : value[i];
+                i += code == "%25" || code == "%3B" ? 2 : 0;
+            }
         for (const auto& [sign, name] : SEPARATOR_NAMES)
             if (key == "separator" && value == name)
                 options.separator = sign;
@@ -1625,7 +1640,7 @@ size_t CsvData::column_before_names(std::string_view name) const
     return static_cast<size_t>(number) - 1;
 }
 
-static void disambiguate_headers(std::vector<std::string>& headers)
+void disambiguate_headers(std::vector<std::string>& headers)
 {
     // "t,value,value" -> "t", "value", "value (2)": the picker, legend and
     // Data sidebar can tell the columns apart.  Empty names stay empty
@@ -1719,7 +1734,34 @@ CsvData parse_csv(const std::string&       path,
                   const std::atomic<bool>* cancel,
                   const CsvOptions&        options)
 {
-    return within_memory([&] { return parse_file(path, progress, cancel, options); });
+    return within_memory(
+        [&]
+        {
+            std::string why;
+            if (const TableReader read = find_table_reader(path, why))
+            {
+                CsvData result =
+                    read(path, {.options = options, .progress = progress, .cancel = cancel});
+                if (!result.error.empty())
+                    result.options = options;   // which table it is about
+                return result;
+            }
+            return why.empty() ? parse_file(path, progress, cancel, options) : table_error(why);
+        });
+}
+
+CsvData parse_csv_head(const std::string& path, const CsvOptions& options)
+{
+    static constexpr size_t HEAD_ROWS = 1000;
+    return within_memory(
+        [&]
+        {
+            std::string why;
+            if (const TableReader read = find_table_reader(path, why))
+                return read(path, {.options = options, .max_rows = HEAD_ROWS});
+            return why.empty() ? parse_table(read_csv_head(path), nullptr, nullptr, options)
+                               : table_error(why);
+        });
 }
 
 CsvData parse_csv_text(std::string_view         text,
@@ -2067,14 +2109,15 @@ std::string read_csv_head(const std::string& path)
 
 std::string csv_problems(const CsvData& data)
 {
-    std::string out;
+    const std::string line = data.source == CsvSource::Sheet ? "row " : "line ";
+    std::string       out;
     if (const size_t n = data.unreadable_cells; n > 0)
         out = std::to_string(n) + (n == 1 ? " cell is" : " cells are")
-              + " not a number and left as " + (n == 1 ? "a gap (line " : "gaps (first in line ")
+              + " not a number and left as " + (n == 1 ? "a gap (" : "gaps (first in ") + line
               + std::to_string(data.first_unreadable_line) + ").";
     if (const size_t n = data.long_rows; n > 0)
         out += (out.empty() ? "" : " ") + std::to_string(n) + (n == 1 ? " row has" : " rows have")
-               + " more cells than there are columns (" + (n == 1 ? "line " : "first in line ")
+               + " more cells than there are columns (" + (n == 1 ? "" : "first in ") + line
                + std::to_string(data.first_long_line) + "): the rest is ignored.";
     return out;
 }

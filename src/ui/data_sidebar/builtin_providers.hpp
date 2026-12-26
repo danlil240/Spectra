@@ -140,7 +140,7 @@ class TopicProvider final : public DataProvider
     std::unordered_map<uint64_t, std::string>         source_names_;
 };
 
-// ─── CSV files ──────────────────────────────────────────────────────────────
+// ─── Table files ────────────────────────────────────────────────────────────
 
 class CsvProvider final : public DataProvider
 {
@@ -171,7 +171,7 @@ class CsvProvider final : public DataProvider
     }
 
     std::string_view id() const override { return "csv"; }
-    std::string_view title() const override { return "CSV files"; }
+    std::string_view title() const override { return "Table files"; }
     Icon             icon() const override { return Icon::FileText; }
 
     void        list_sources(std::vector<DataSource>& out) override;
@@ -192,12 +192,12 @@ class CsvProvider final : public DataProvider
     bool supports_reopen() const override { return true; }
     bool reopen_source(uint64_t source_key) override;
 
-    std::string open_label() const override { return open_dialog_ ? "Open CSV..." : ""; }
+    std::string open_label() const override { return open_dialog_ ? "Open Table..." : ""; }
     void        open() override;
     std::string empty_hint() const override;
 
-    // Add (or replace, by path) a parsed file.  Files with a parse error are
-    // ignored.  Returns the file id, 0 if ignored.
+    // Add (or replace, by path and table) a parsed file.  Files with a parse error
+    // are ignored.  Returns the file id, 0 if ignored.
     uint64_t add_file(const std::string& path, CsvData data);
     // Same, sharing the parsed data with the caller (the Column Picker) so a
     // large file is held in memory once.
@@ -216,11 +216,14 @@ class CsvProvider final : public DataProvider
     // unless it is the only one.
     static int x_column(const CsvData& data);
 
+    // Unlike close_source() without a way back: nothing was done with it.
+    void remove_file(uint64_t id);
     // The same file read another way (csv_with_date_order()): its entry stays.
     void replace_data(const std::string& path, std::shared_ptr<const CsvData> data);
 
-    // Id of the loaded file at `path`, 0 when it is not loaded.
-    uint64_t file_id(const std::string& path) const;
+    // Id of the loaded file at `path`, 0 when it is not loaded.  Each table of a file
+    // with several (CsvOptions::table) has its own; without `table` the first is meant.
+    uint64_t file_id(const std::string& path, const std::string* table = nullptr) const;
     // The contents of the loaded file at `path`, null when it is not loaded.
     std::shared_ptr<const CsvData> file_data(const std::string& path) const;
     // True when the file at `path` was loaded and has changed since, or was
@@ -236,6 +239,8 @@ class CsvProvider final : public DataProvider
 
    private:
     static bool changed_on_disk(const File& file);
+    // The entry of the same table of the file.
+    std::vector<File>::iterator find_table(const std::string& path, const CsvData& data);
 
     std::vector<File>     files_;
     std::vector<File>     closed_;   // kept for reopen_source()

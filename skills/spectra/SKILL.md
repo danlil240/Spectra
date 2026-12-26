@@ -168,11 +168,13 @@ The API mirrors the Python session API. See [references/rust.md](references/rust
 
 ## Open data files
 
-The app opens CSV/TSV, MCAP (JSON and ROS 2 CDR, no ROS install needed) and PX4 ULog files.
+The app opens tables (CSV and other text, `.xlsx`, `.npy`/`.npz`), MCAP
+(JSON and ROS 2 CDR, no ROS install needed) and PX4 ULog files.
 This is for a person to explore by hand, not for scripted plots:
 
 ```bash
 spectra flight.csv            # opens the column picker; drag columns onto plots
+spectra run.npz               # the same for the arrays of numpy.savez
 spectra run.mcap              # opens the log browser
 spectra --layout dash.spectra # reopens a saved dashboard against fresh data
 ```

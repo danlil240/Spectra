@@ -39,7 +39,7 @@ enum class RowMenuItem
     Stop,
     Load,   // a file that is not read yet
     ExpandOrCollapse,
-    Open,      // the provider's open_label(), e.g. "Open CSV..."
+    Open,      // the provider's open_label(), e.g. "Open Table..."
     Details,   // the provider's details_label()
     Replace,   // another file in place of this one
     Separator,

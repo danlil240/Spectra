@@ -79,7 +79,9 @@ void DataSidebar::replace_csv_file(const std::string&             from,
 {
     if (!csv_)
         return;
-    const uint64_t old_id   = csv_->file_id(from);
+    // The table that was read like this one, else any of the file.
+    const uint64_t same     = data ? csv_->file_id(from, &data->options.table) : 0;
+    const uint64_t old_id   = same != 0 ? same : csv_->file_id(from);
     const bool     was_open = csv_->file_id(to) != 0;
     const uint64_t new_id   = csv_->add_file_like(old_id, to, std::move(data));
     // Curves that it had before may still be of an earlier version.

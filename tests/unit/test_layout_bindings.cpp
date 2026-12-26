@@ -22,6 +22,7 @@
     #include <unistd.h>
 #endif
 
+#include "table_file_makers.hpp"
 #include "daemon/topic_registry.hpp"
 #include "env_guard.hpp"
 #include "math/data_transform.hpp"
@@ -2024,6 +2025,57 @@ TEST(ReloadCsv, ColumnNumbersFindTheColumnsOfAFileWithNamesInAComment)
     fs::remove(file);
 }
 
+// A curve from a sheet of a workbook comes from that sheet again, whichever is
+// read first, and so does one from an array file.
+TEST(ReloadCsv, EachCurveComesFromItsTable)
+{
+    const auto rows = [](int v)
+    {
+        std::string out;
+        for (int r = 1; r <= 2; ++r)
+            out += "<row><c><v>" + std::to_string(r) + "</v></c><c><v>" + std::to_string(v * r)
+                   + "</v></c></row>";
+        return out;
+    };
+    const test::TableFile file("book.xlsx",
+                               test::xlsx({{"Run 1", rows(10)}, {"Run; 100%", rows(100)}}));
+    const std::string     path = file.path();
+    Figure                fig({.width = 640, .height = 480});
+    Axes&                 ax     = fig.subplot(1, 1, 1);
+    const CsvData         first  = parse_csv(path);
+    const CsvData         second = parse_csv(path, nullptr, nullptr, {.table = "Run; 100%"});
+    LineSeries*           a      = plot_csv_column(ax, first, path, 0, 1);
+    LineSeries*           b      = plot_csv_column(ax, second, path, 0, 1);
+    ASSERT_NE(a, nullptr) << first.error;
+    ASSERT_NE(b, nullptr) << second.error;
+
+    file.write(test::xlsx({{"Run 1", rows(11)}, {"Run; 100%", rows(110)}}));
+    Figure* const   figures[] = {&fig};
+    const CsvReload done =
+        reload_csv(nullptr, figures, path, std::make_shared<const CsvData>(parse_csv(path)));
+    EXPECT_EQ(done.series, 2u) << done.failed;
+    EXPECT_EQ(a->y_offset() + a->y_at(1), 22.0);
+    EXPECT_EQ(b->y_offset() + b->y_at(1), 220.0);
+    ASSERT_EQ(done.other_tables.size(), 1u) << "for its entry in the Data panel";
+    EXPECT_EQ(done.other_tables[0]->options.table, "Run; 100%");
+
+    // A layout that is opened reads them through its bindings.
+    FileCsvBindingProvider provider;
+    const BindingResolver  resolver(nullptr, &provider);
+    LineSeries             line;
+    const BindingResult    bound = resolver.resolve(b->data_binding(), line, 0, 0);
+    EXPECT_EQ(bound.status, BindingStatus::Bound) << bound.message;
+    EXPECT_EQ(line.y_offset() + line.y_at(1), 220.0);
+
+    // Not in the file any more: said, not taken from another sheet.
+    file.write(test::xlsx({{"Run 1", rows(12)}, {"Run 2", rows(120)}}));
+    const CsvReload gone =
+        reload_csv(nullptr, figures, path, std::make_shared<const CsvData>(parse_csv(path)));
+    EXPECT_EQ(gone.series, 1u);
+    EXPECT_NE(gone.failed.find("no sheet \"Run; 100%\""), std::string::npos) << gone.failed;
+    EXPECT_EQ(b->y_offset() + b->y_at(1), 220.0);
+}
+
 // Replace File...: today's log in the plots of yesterday's.
 TEST(ReplaceCsv, EveryCurveOfTheFileShowsTheNewOneAsOneStep)
 {
@@ -2284,6 +2336,23 @@ TEST(CsvMatch, FilesAreMatchedByTheColumnsTheLayoutReads)
     EXPECT_EQ(pairs({in("volts.csv")}), (Pairs{{"old_b.csv", "volts.csvno column 'amps'"}}));
     EXPECT_EQ(pairs({in("text.csv"), in("not_there.csv")}), Pairs{});
     fs::remove_all(root);
+}
+
+// `spectra --layout dash.spectra today.xlsx`: the sheets that the layout reads.
+TEST(CsvMatch, TheTableOfTheLayoutHasToFit)
+{
+    const auto sheet = [](const std::string& name)
+    {
+        return "<row><c t=\"inlineStr\"><is><t>t</t></is></c><c t=\"inlineStr\"><is><t>" + name
+               + "</t></is></c></row><row><c><v>1</v></c><c><v>2</v></c></row>";
+    };
+    const test::TableFile book("new.xlsx",
+                               test::xlsx({{"Run 1", sheet("volts")}, {"Run 2", sheet("speed")}}));
+    const auto            fits = [&](const char* binding)
+    { return match_csv_files({binding}, {book.path()}).size() == 1; };
+    EXPECT_TRUE(fits("csv://old.xlsx?x=t&read=table:Run 2#speed"));
+    EXPECT_TRUE(fits("csv://old.xlsx?x=t&read=table:Run 1#volts"));
+    EXPECT_FALSE(fits("csv://old.xlsx?read=table:Run 1#speed"));
 }
 
 TEST(CsvMatch, AFileOfTheSameNameComesFirst)

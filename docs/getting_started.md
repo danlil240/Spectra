@@ -304,8 +304,8 @@ In the Spectra app the **File** menu works on the window's `.spectra` file:
 
 | Action | Shortcut | What it does |
 |--------|----------|--------------|
-| Open... | Ctrl+O | Opens a `.spectra` workspace, figure or layout, or a data file (CSV/TSV, ULog, MCAP). Dropping a file on the window does the same. |
-| Open Recent | | Recently opened or saved files: `.spectra` workspaces and data files (CSV/TSV, ULog, MCAP). |
+| Open... | Ctrl+O | Opens a `.spectra` workspace, figure or layout, or a data file (CSV and other text, Excel, NumPy, ULog, MCAP). Dropping a file on the window does the same. |
+| Open Recent | | Recently opened or saved files: `.spectra` workspaces and data files. |
 | Save | Ctrl+S | Saves every figure tab of the window, with its data, to the window's `.spectra` file (asks for a name the first time). |
 | Save As... | Ctrl+Shift+S | Saves under a new name. |
 | Export > Export Figure... | Ctrl+Shift+E | PNG, SVG or PDF of the active figure, with size, DPI, theme and a preview. |

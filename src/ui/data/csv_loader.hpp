@@ -46,14 +46,31 @@ struct CsvOptions
     // 0: a point, or also a comma when it does not separate the columns.  '.' or
     // ',': only this one; the other may stand between groups of three digits.
     char decimal = 0;
+    // Which table of a file with several (CsvData::tables).  "": the first with numbers.
+    std::string table{};
 
     bool operator==(const CsvOptions&) const = default;
 };
 
-// "header:6;separator:tab;decimal:comma" for the options that are not
-// automatic, and back (what cannot be read stays automatic).
+// "header:6;separator:tab;decimal:comma;table:Sheet2" for the options that are
+// not automatic, and back (what cannot be read stays automatic).
 std::string csv_options_text(const CsvOptions& options);
 CsvOptions  csv_options_from_text(std::string_view text);
+
+// What a table was read from.
+enum class CsvSource : uint8_t
+{
+    Text,
+    Sheet,    // of an Excel workbook
+    Arrays,   // NumPy
+};
+
+// One of the tables of a file: a sheet, or the arrays of one length.
+struct CsvTable
+{
+    std::string name;    // as in CsvOptions::table
+    std::string label;   // for the user: "Sheet2", "t, x, y  (1000 rows, 3 columns)"
+};
 
 struct CsvData
 {
@@ -77,9 +94,14 @@ struct CsvData
     size_t                                num_rows  = 0;
     size_t                                num_cols  = 0;
     char                                  delimiter = ',';
-    CsvOptions                            options;           // the data was read with these
-    size_t                                header_line = 0;   // of the names, 0 without them
-    bool names_in_comment = false;   // header_line is a comment ("# time,a,b")
+    CsvOptions                            options;   // the data was read with these
+    CsvSource                             source = CsvSource::Text;
+    std::vector<CsvTable>                 tables{};   // when the file has several
+    // What else is in the file and cannot be plotted, for the user: "fs = 100, cube
+    // (3 dimensions)".
+    std::string left_out{};
+    size_t      header_line      = 0;       // of the names, 0 without them
+    bool        names_in_comment = false;   // header_line is a comment ("# time,a,b")
     // The first lines of the file that are not empty, with their numbers, to
     // choose the header from.
     std::vector<std::pair<size_t, std::string>> first_lines;
@@ -117,9 +139,10 @@ struct CsvData
     size_t column_before_names(std::string_view name) const;
 };
 
-// Parse a CSV file from disk.  `progress` (optional) is updated from 0 to 1
-// while parsing, so a worker thread can report "Loading... N%".  Once `*cancel`
-// is set, parsing stops soon with the error "Cancelled" and no data.
+// Parse a file with a table from disk: text, or one of the formats of
+// table_file.hpp.  `progress` (optional) is updated from 0 to 1 while parsing,
+// so a worker thread can report "Loading... N%".  Once `*cancel` is set,
+// parsing stops soon with the error "Cancelled" and no data.
 CsvData parse_csv(const std::string&       path,
                   std::atomic<float>*      progress = nullptr,
                   const std::atomic<bool>* cancel   = nullptr,
@@ -133,6 +156,11 @@ CsvData parse_csv_text(std::string_view         text,
 
 // The first rows of a CSV file (whole ones), enough for its columns.
 std::string read_csv_head(const std::string& path);
+// Parse only the first rows of a file with a table, for its columns.
+CsvData parse_csv_head(const std::string& path, const CsvOptions& options = {});
+
+// "t,value,value" -> "t", "value", "value (2)".  Empty names stay empty.
+void disambiguate_headers(std::vector<std::string>& headers);
 
 // What of the file did not make it into the data, for the user; "" when all did.
 std::string csv_problems(const CsvData& data);

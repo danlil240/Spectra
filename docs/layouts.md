@@ -79,6 +79,11 @@ Import options chosen when the CSV file was opened are in the binding too:
 column names stand in line 6 (`header:0`: the file has none), and the separator is
 `comma`, `semicolon`, `tab`, `pipe` or `space`.
 
+Excel and NumPy files have `csv://` bindings too, with the names that the
+column picker shows: `csv://run.npz?x=t#pos[:,0]`. The sheet of a workbook with
+several, or the table of a file with arrays of several lengths, is one of these options:
+`csv://tests.xlsx?x=time&read=table:Run 2#speed`.
+
 A layout is not a saved document: **File > Save** (`Ctrl+S`) writes a
 workspace that contains the data; a layout only says where the data comes
 from. Exporting a layout warns when a figure has no data source and would

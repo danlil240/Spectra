@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "env_guard.hpp"
+#include "table_file_makers.hpp"
 #include "ui/app/launch_files.hpp"
 #include "ui/app/run_mode.hpp"
 #include "ui/workspace/native_plugin_manifest.hpp"
@@ -166,8 +167,53 @@ TEST(OpenFileRouting, LogReaderRegistryDecidesLogs)
               OpenFileKind::Csv);
 }
 
+// The first bytes tell what a file is, whatever its name says, and any text with
+// columns of numbers is a table.
+TEST(OpenFileRouting, ByContent)
+{
+    const auto kind = [](const char* name, const std::string& content)
+    { return classify_open_file(test::TableFile(name, content).path()); };
+    const std::string ulog("ULog\x01\x12\x35\x01", 8);
+    EXPECT_EQ(kind("flight", ulog), OpenFileKind::Log);
+    EXPECT_EQ(kind("flight.csv", ulog), OpenFileKind::Log);
+    EXPECT_EQ(kind("bag.0", "\x89MCAP0\r\n"), OpenFileKind::Log);
+    EXPECT_EQ(kind("work.bak", std::string("SPWS\0\1", 6)), OpenFileKind::Layout);
+    EXPECT_EQ(kind("old.txt", "{\"version\": 3, \"layout_only\": true}"), OpenFileKind::Layout);
+    EXPECT_EQ(kind("a", test::npy("'<f8'", "(1,)", std::string(8, '\0'))), OpenFileKind::Csv);
+    EXPECT_EQ(kind("s.bin", test::xlsx({{"S", ""}})), OpenFileKind::Csv);
+    EXPECT_EQ(kind("run.log", "0 1\n1 2\n"), OpenFileKind::Csv);
+    EXPECT_EQ(kind("run.7", "t;v\n0;1\n1;2\n"), OpenFileKind::Csv);
+    EXPECT_EQ(kind("run", "t;v\n0;1\n1;2\n"), OpenFileKind::Csv);
+
+    // The name of a table stands for itself: the message about a bad one is the
+    // loader's.
+    EXPECT_EQ(kind("a.csv", "\x89PNG\r\n\x1a\n"), OpenFileKind::Csv);
+    EXPECT_EQ(classify_open_file("gone.xlsx"), OpenFileKind::Csv);
+
+    EXPECT_EQ(kind("a.png", "\x89PNG\r\n\x1a\n"), OpenFileKind::Unsupported);
+    EXPECT_EQ(kind("a.zip", test::zip({{"a.csv", "1,2\n"}})), OpenFileKind::Unsupported);
+    EXPECT_EQ(kind("notes.md", "# Notes\n\nCall him at 5.\nBuy 3 of them.\n"),
+              OpenFileKind::Unsupported);
+    EXPECT_EQ(kind("empty", ""), OpenFileKind::Unsupported);
+
+    // What the log browser opens stays with it.
+    EXPECT_EQ(classify_open_file(test::TableFile("run.x", "0 1\n1 2\n").path(),
+                                 [](const std::string&) { return true; }),
+              OpenFileKind::Log);
+
+    const test::TableFile png("a.png", "\x89PNG\r\n\x1a\n");
+    EXPECT_TRUE(why_not_opened(png.path()).starts_with("It is a PNG image. Spectra opens"))
+        << why_not_opened(png.path());
+    EXPECT_NE(route_launch_files({png.path()}, {}).warnings.at(0).find("It is a PNG image."),
+              std::string::npos);
+}
+
 TEST(OpenFileRouting, KindLabels)
 {
+    EXPECT_EQ(open_file_kind_label("a.npz"), "NumPy");
+    EXPECT_EQ(open_file_kind_label("a.xlsx"), "Excel");
+    EXPECT_EQ(open_file_kind_label("a.dat"), "DAT");
+    EXPECT_EQ(open_file_kind_label("run7"), "File");
     EXPECT_EQ(open_file_kind_label("a.csv"), "CSV");
     EXPECT_EQ(open_file_kind_label("a.tsv"), "TSV");
     EXPECT_EQ(open_file_kind_label("f.ulg"), "ULog");

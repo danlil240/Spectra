@@ -14,6 +14,7 @@
 #include "core/data_binding.hpp"
 #include "core/figure_layout.hpp"
 #include "../dialogs/file_dialog.hpp"
+#include "ui/data/table_file.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include "imgui.h"
@@ -406,8 +407,8 @@ void LayoutSession::pick_csv_for_selected()
         start = (home && *home) ? home : "/";
     }
     ask_open_path_async("Locate " + source,
-                        {"*.csv", "*.tsv", "*.txt"},
-                        "CSV files",
+                        table_file_patterns(),
+                        "Tables",
                         start,
                         [this, source](const std::string& path)
                         {

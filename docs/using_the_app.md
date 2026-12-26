@@ -150,6 +150,22 @@ Editing changes the curve in Spectra, not the file it came from.
 
 ### Files with a table
 
+Tables open in the column picker, whatever they are written in:
+
+| File | What becomes a column |
+|---|---|
+| CSV, TSV and other text | A column of the text. The name of the file does not matter: `.dat`, `.log`, `.asc`, `.out` or none is fine when there are rows of numbers in it |
+| Excel (`.xlsx`, `.xlsm`) | A column of a sheet. Formulas have the value that Excel saved, cells with an error are gaps, and cells that Excel shows as dates are dates |
+| NumPy (`.npy`, `.npz`) | An array, a column of a matrix (`pos[:,0]`) or a field of a structured array. `datetime64` is a date, complex numbers are two columns |
+
+A workbook with several sheets has a **Sheet** list at the top of the picker. Arrays of one length are one table; when a file
+has arrays of several lengths, choose which under **Table**. Each sheet or table that you open gets its own entry in the
+Data panel, and a layout remembers which one a curve is from. What cannot be plotted, such as a single number (`fs = 1000`) or an array with
+three dimensions, is named below the name of the file.
+
+If a file does not open, the message says what it is. MATLAB files, HDF5 and Parquet are not read: save them
+with `numpy.savez` in Python.
+
 Spectra finds out how a CSV file is written: the separator, the decimal sign, dates, and where the names of the
 columns are. They are in the row above the numbers, or in a comment above them, as `numpy.savetxt(header="time,a,b")`
 writes it: `# time,a,b`. The text can be UTF-8, UTF-16 with a byte order mark (**Unicode Text** in Excel, `>` in

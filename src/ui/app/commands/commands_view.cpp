@@ -559,6 +559,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                                                           "core.timeline",
                                                                           "core.topics",
                                                                           "core.logs",
+                                                                          "core.table",
                                                                           "core.plugins"};
                             auto*                        shell         = ui_ctx.app_shell.get();
                             Fullscreen&                  fs            = *state;

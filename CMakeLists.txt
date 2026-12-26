@@ -422,6 +422,7 @@ foreach(_ui_src
     src/ui/data/csv_runs.cpp
     src/ui/data/csv_x_formula.cpp
     src/ui/data/csv_picker_model.cpp
+    src/ui/data/data_table.cpp
     src/ui/data/series_statistics.cpp
     src/ui/data/time_axis.cpp
     src/ui/figures/subplot_ops.cpp
@@ -913,6 +914,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/cursor_overlay.cpp
         src/ui/overlay/cursor_panel.cpp
         src/ui/overlay/limits_panel.cpp
+        src/ui/overlay/table_panel.cpp
         src/ui/overlay/data_marker.cpp
         src/ui/overlay/marker_actions.cpp
         src/ui/overlay/annotation.cpp

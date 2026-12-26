@@ -1399,6 +1399,19 @@ TEST(DataSidebar, CloseIsTheLastSourceMenuItemAfterASeparator)
                                         RowMenuItem::Separator,
                                         RowMenuItem::Close}));
 
+    RowMenuState with_table   = replaceable;
+    with_table.can_show_table = true;
+    EXPECT_EQ(row_menu_items(with_table),
+              (std::vector<RowMenuItem>{RowMenuItem::ExpandOrCollapse,
+                                        RowMenuItem::Open,
+                                        RowMenuItem::Table,
+                                        RowMenuItem::Replace,
+                                        RowMenuItem::Separator,
+                                        RowMenuItem::Close}));
+    // There is nothing to show of a file that is not read yet.
+    with_table.state = DataSource::State::NotLoaded;
+    EXPECT_FALSE(std::ranges::count(row_menu_items(with_table), RowMenuItem::Table));
+
     RowMenuState live = csv_file;
     live.state        = DataSource::State::Running;
     live.has_details  = true;

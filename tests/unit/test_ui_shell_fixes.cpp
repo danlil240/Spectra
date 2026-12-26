@@ -421,6 +421,27 @@ TEST_F(UiShellFixture, ShowingOnePanelLeavesTheInspectorAsItWas)
     EXPECT_FALSE(lm.is_inspector_visible());
 }
 
+TEST_F(UiShellFixture, TheDataTableIsAPanel)
+{
+    auto& ui = build(true);
+    ui.app_shell->ensure_initialized();
+    ui::TablePanel& table = ui.imgui_ui->table_panel();
+    EXPECT_FALSE(table.is_visible());
+    ASSERT_TRUE(ui.cmd_registry.execute("panel.toggle_table"));
+    EXPECT_TRUE(table.is_visible());
+    EXPECT_TRUE(ui.app_shell->panel_visible("core.table"));
+    ASSERT_TRUE(ui.cmd_registry.execute("panel.toggle_table"));
+    EXPECT_FALSE(table.is_visible());
+
+    // Ctrl+G opens it, and does not close it when it is open.
+    table.show_file("flight.csv");
+    EXPECT_EQ(ui.shortcut_mgr.command_for_shortcut(Shortcut::from_string("Ctrl+G")), "table.go_to");
+    ASSERT_TRUE(ui.cmd_registry.execute("table.go_to"));
+    EXPECT_TRUE(table.is_visible());
+    ASSERT_TRUE(ui.cmd_registry.execute("table.go_to"));
+    EXPECT_TRUE(table.is_visible());
+}
+
 // A log's fields are listed in one place: the Data sidebar, or the Log Browser
 // when that is on screen.
 TEST_F(UiShellFixture, OpeningALogShowsOneBrowser)

@@ -103,6 +103,36 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
                                 !ui_ctx.log_browser_panel.is_visible());
                     }});
 
+    // Also opens it: the panel draws in the frame after.
+    auto show_table = [&app_shell, &imgui_ui](bool show)
+    {
+        if (!imgui_ui)
+            return;
+        if (app_shell)
+            app_shell->set_panel_visible("core.table", show);
+        else
+            imgui_ui->table_panel().set_visible(show);
+    };
+    cmds.push_back({"panel.toggle_table",
+                    "Toggle Data Table",
+                    "",
+                    "Panel",
+                    static_cast<uint16_t>(ui::Icon::Table),
+                    [&, show_table]()
+                    { show_table(!(imgui_ui && imgui_ui->table_panel().is_visible())); }});
+
+    cmds.push_back({"table.go_to",
+                    "Go to Time in Data Table",
+                    "Ctrl+G",
+                    "Panel",
+                    static_cast<uint16_t>(ui::Icon::Table),
+                    [&, show_table]()
+                    {
+                        show_table(true);
+                        if (imgui_ui)
+                            imgui_ui->table_panel().focus_go_to();
+                    }});
+
     cmds.push_back({"panel.open_settings", "Settings", "", "Panel", 0, [&]() {
                         ui_ctx.settings_panel.open();
                     }});

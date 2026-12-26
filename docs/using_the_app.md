@@ -59,9 +59,9 @@ Closing a window closes its figures. Unsaved changes are asked about first.
 ## Panels
 
 The buttons at the left of the window and **View > Panels** open the panels: Data, Inspector, Timeline, Topics,
-Log Browser, Plugins and Settings, and those of the add-ons.
+Log Browser, Plugins, [Data Table](#data-table) and Settings, and those of the add-ons.
 
-Topics, Log Browser, Plugins and the panels of add-ons can be moved:
+Topics, Log Browser, Plugins, Data Table and the panels of add-ons can be moved:
 
 - **Drag the header** of a panel out of the Spectra window, also to another monitor. Drag it back to dock it:
   a side of the window lights up where the panel would go.
@@ -96,6 +96,7 @@ One **Ctrl+Z** takes all of it back. **Esc** ends the selection.
 - **Measure:** **M**, then drag between two points.
 - **Two cursors across the plots:** **X**, see [below](#two-cursors-across-the-plots).
 - **Statistics:** **Tools > Statistics...**
+- **All numbers:** the [Data Table](#data-table).
 
 ### Two cursors across the plots
 
@@ -118,6 +119,30 @@ minimum, maximum and mean between them.
 The cursors stay when you pick another tool. **Tools > Statistics...** and **File > Export > CSV Data** have a
 choice for the samples between them. A plot over something else, such as the spectrum of a signal, has no
 cursors unless you link its x axis. They are not saved with the figure and are not in exported images.
+
+### Data Table
+
+**View > Panels > Data Table** lists the samples of the figure on screen, with a column for each curve. For a CSV
+file right-click it in the Data panel and choose **Show as Table**; it need not be plotted. The table only shows values:
+change them in the [Data Editor](#edit-data).
+
+- **Rows:** a row is a sample of the first curve. Curves with the same timestamps show their own samples. A curve with
+  other timestamps shows its value at the time of the row, in grey, read the way the cursors read it. **Rows** at the top
+  takes the timestamps of another curve. Curves over something else, such as a spectrum, are left out.
+- **Go to a time:** **Ctrl+G**, then a number, a time of day or a date and time.
+- **Click a row** to mark its time in the plots. While the two cursors are in use, the row moves cursor **A** instead.
+  **Double-click** it, or press **Enter**, to move the plot there when that time is out of view.
+- **Crosshair:** with the crosshair on (**C**), the table follows the pointer in the plot.
+- **Sort:** click a header; click again for the other direction, and once more for the order of the samples.
+- **Filter:** type a condition, such as `current > 8` or `abs(roll) > 0.5`. The names are those of the columns; `t` is the
+  time and `i` the number of the sample. The end of a long name is enough when no other column ends the same.
+  `(a > 8) * (b < 2)` means that both are true.
+- **Select cells** by dragging, or with **Shift** and the arrow keys. Below the table you see their count, sum, mean,
+  minimum and maximum. **Ctrl+C** copies them for a spreadsheet; the right-click menu can add the names of the columns.
+- **Columns:** drag the edge of a header to change the width and the header itself to move the column. Right-click a
+  header to hide columns.
+
+Filter the rows, click one of them and clear the filter again to see what was before and after it.
 
 ### Limits and alarms
 

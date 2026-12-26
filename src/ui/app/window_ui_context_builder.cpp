@@ -677,6 +677,15 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             { imgui->ask_csv_replacement(path); };
             ui->data_sidebar.set_csv_provider(
                 ui::data_sidebar::install_builtin_providers(ui->data_sidebar.model(), hooks));
+            ui->data_sidebar.set_table_opener(
+                [context = ui.get()](const std::string& path)
+                {
+                    context->imgui_ui->table_panel().show_file(path);
+                    if (context->app_shell)
+                        context->app_shell->set_panel_visible("core.table", true);
+                    else
+                        context->imgui_ui->table_panel().set_visible(true);
+                });
             // Every window (inproc, detached, multiproc agent) plots into its
             // own active figure.
             ui->data_sidebar.model().set_target_provider(
@@ -912,6 +921,8 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     if (options.window_manager && !options.headless)
         ui->data_interaction->set_background_search(options.window_manager->waker());
+    if (ui->imgui_ui && options.window_manager && !options.headless)
+        ui->imgui_ui->table_panel().set_background(options.window_manager->waker());
     #endif
     ui->data_interaction->set_fit_key(
         [keys = &ui->shortcut_mgr]()

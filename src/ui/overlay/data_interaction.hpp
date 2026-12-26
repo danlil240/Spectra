@@ -289,10 +289,16 @@ class DataInteraction
     // Move the cursor used last @p steps samples along its curve (with Shift ten times as
     // far), or to the next peak or trough.  False when @p figure has no cursors.
     bool step_cursor(const Figure& figure, int steps, bool to_extremum = false);
+    // Put cursor A at @p x of @p axes; with @p series, on that curve.  Keys move it then.
+    void put_cursor_a(const Figure& figure, const Axes& axes, double x, const Series* series);
     // Which one keys move is shown while the Cursors tool is on.
     void set_cursors_editing(bool on) { cursors_editing_ = on; }
     // True once after a new cursor was put down.
     bool take_cursor_placed() { return std::exchange(cursor_placed_, false); }
+
+    // A line at @p x in the plots with the x axis of @p axes, for a row of the Data
+    // Table; nullptr takes it away.
+    void mark_x(const Axes* axes, double x);
 
     // Boxed multi-line readout (measure tool, tip deltas) centred above @p x, @p y.
     static void draw_measurement_label(ImDrawList*                     dl,
@@ -571,6 +577,12 @@ class DataInteraction
         CursorPair    pair;
     };
     std::vector<FigureCursors> cursors_;
+    // Those that cross @p axes, else the own ones of @p figure (made when there are none).
+    FigureCursors& cursors_for(const Figure& figure, const Axes& axes);
+    // Whether @p pair can get a cursor in @p axes: it has none yet, or has them there.
+    bool       fits(const Figure& figure, const CursorPair& pair, const Axes& axes) const;
+    CursorPair mark_;   // of mark_x(): its a
+    void       draw_mark(const Figure& figure, ImDrawList* dl) const;
     struct CursorDrag
     {
         const Figure*       owner = nullptr;   // of the pair

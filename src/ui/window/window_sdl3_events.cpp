@@ -538,6 +538,8 @@ void WindowManager::process_sdl3_events()
                                         ((mods & SDL_MOD_CTRL_) != 0 || key == SDL_KEY_DELETE_
                                          || key == SDL_KEY_ESC_ || is_function_key(key));
                             }
+                            if (imgui_ui && imgui_ui->panel_uses_key(key, mods))
+                                is_app_shortcut = false;
                             if (is_app_shortcut && shortcut_mgr.on_key(key, action, mods))
                             {
                                 if (prev_ctx)

@@ -436,6 +436,34 @@ TEST_F(CursorTool, KeysStepTheLastOne)
     EXPECT_DOUBLE_EQ(pair().a->x, 2.0);
 }
 
+// A click on a row of the Data Table.
+TEST_F(CursorTool, ARowOfTheTableMovesA)
+{
+    const Series* curve = low().series()[0].get();
+    di_.put_cursor_a(*fig_, low(), 3.0, curve);
+    ASSERT_TRUE(pair().a);
+    EXPECT_DOUBLE_EQ(pair().a->x, 3.0);
+    EXPECT_FALSE(pair().b);
+
+    click(sx(6.0), sy(top(), 6.0));
+    ASSERT_TRUE(pair().both());
+    di_.put_cursor_a(*fig_, low(), 4.0, curve);
+    EXPECT_DOUBLE_EQ(pair().a->x, 4.0);
+    EXPECT_DOUBLE_EQ(pair().b->x, 6.0);
+    // The arrow keys go on from there, sample by sample.
+    EXPECT_TRUE(di_.step_cursor(*fig_, 1));
+    EXPECT_DOUBLE_EQ(pair().a->x, 5.0);
+
+    // In a plot over something else they start again.
+    Figure other;
+    Axes&  dates = other.subplot(1, 1, 1);
+    dates.line(ramp(11), ramp(11));
+    di_.put_cursor_a(other, dates, 1.0, nullptr);
+    ASSERT_NE(di_.cursors_of(other), nullptr);
+    EXPECT_DOUBLE_EQ(di_.cursors_of(other)->a->x, 1.0);
+    EXPECT_DOUBLE_EQ(pair().a->x, 5.0);
+}
+
 TEST_F(CursorTool, ZoomToThemIsOneStepOfTheViewHistory)
 {
     handler_.zoom_x({&top(), &low()}, 2.0, 6.0, "Zoom to cursors");

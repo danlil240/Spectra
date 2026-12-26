@@ -33,6 +33,7 @@
     #include "ui/overlay/plot_overlay_dialog.hpp"
     #include "ui/overlay/cursor_panel.hpp"
     #include "ui/overlay/limits_panel.hpp"
+    #include "ui/overlay/table_panel.hpp"
     #include "ui/overlay/statistics_panel.hpp"
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -888,6 +889,12 @@ class ImGuiIntegration
     // The Limits window, on @p series or, when null, on one with limits.
     void                   open_limits(Series* series) { limits_panel_.open(series); }
     const limits::Monitor& limit_monitor() const { return limit_monitor_; }
+    // The Data Table panel.
+    ui::TablePanel&       table_panel() { return table_panel_; }
+    const ui::TablePanel& table_panel() const { return table_panel_; }
+    // The panel with the keyboard acts on this key itself: Ctrl+C in the cells of the
+    // Data Table copies those, and Delete does not take a series away from there.
+    bool panel_uses_key(int key, int glfw_mods) const;
     // Closes the Statistics or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
     // The next window opens at the top left of the plot area for the first time.
@@ -1204,6 +1211,10 @@ class ImGuiIntegration
     ui::LimitsPanel limits_panel_;
     void            update_limits(const Figure& shown);
     void            draw_limits_panel();
+    ui::TablePanel  table_panel_;
+    void            draw_table_panel();
+    // The cursors are in use: a row of the table moves cursor A.
+    bool row_moves_cursor() const;
 
     std::function<bool(const SpectrumSettings&)>     spectrum_redraw_;
     std::function<bool()>                            spectrum_is_active_;

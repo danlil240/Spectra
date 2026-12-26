@@ -1,0 +1,645 @@
+// The Data Table: which columns and rows it has for a figure or a file, what its cells
+// say, and sorting, filtering, summing and copying them.
+
+#include <chrono>
+#include <cmath>
+#include <functional>
+#include <gtest/gtest.h>
+#include <limits>
+#include <memory>
+#include <spectra/axes.hpp>
+#include <spectra/chunked_series.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "ui/data/csv_loader.hpp"
+#include "ui/data/data_table.hpp"
+
+using namespace spectra;
+using ui::CellKind;
+using ui::DataTable;
+
+namespace
+{
+
+constexpr double NONE = std::numeric_limits<double>::quiet_NaN();
+
+LineSeries& line(Axes&                      ax,
+                 const std::string&         label,
+                 const std::vector<double>& x,
+                 const std::vector<double>& y)
+{
+    LineSeries& s = ax.line();
+    s.set_x(std::span<const double>(x));
+    s.set_y(std::span<const double>(y));
+    s.label(label);
+    return s;
+}
+
+std::vector<double> numbers(std::size_t n, const std::function<double(double)>& f)
+{
+    std::vector<double> v;
+    v.reserve(n);
+    for (std::size_t i = 0; i < n; ++i)
+        v.push_back(f(static_cast<double>(i)));
+    return v;
+}
+
+// The cells of a column as text, top to bottom.
+std::vector<std::string> texts(const DataTable& table, std::size_t column)
+{
+    std::vector<std::string> out;
+    for (std::size_t r = 0; r < table.rows(); ++r)
+        out.push_back(table.text(r, column));
+    return out;
+}
+
+std::vector<std::string> titles(const DataTable& table)
+{
+    std::vector<std::string> out;
+    for (const auto& c : table.columns())
+        out.push_back(c.title);
+    return out;
+}
+
+using Strings = std::vector<std::string>;
+
+std::shared_ptr<const CsvData> csv(const std::string& text)
+{
+    return std::make_shared<const CsvData>(parse_csv_text(text));
+}
+
+ui::CellRange cells(std::size_t first, std::size_t last, std::vector<std::size_t> columns)
+{
+    return {first, last, std::move(columns)};
+}
+
+}   // namespace
+
+// ─── Columns ─────────────────────────────────────────────────────────────────
+
+TEST(DataTableColumns, OneForXAndOneForEachCurveOnTheSameX)
+{
+    Figure figure;
+    Axes&  top    = figure.subplot(3, 1, 1);
+    Axes&  bottom = figure.subplot(3, 1, 2);
+    Axes&  other  = figure.subplot(3, 1, 3);
+    bottom.xlabel("Time (s)");
+    other.xlabel("Frequency (Hz)");
+    const std::vector<double> t{0, 1, 2};
+    line(top, "volts", t, {1, 2, 3});
+    line(top, "hidden", t, {1, 2, 3}).visible(false);
+    line(top.twinx(), "amps", t, {4, 5, 6});
+    line(bottom, "volts", t, {7, 8, 9});
+    line(other, "power", {10, 20}, {1, 1});
+    top.hline(2.0);
+
+    DataTable table;
+    table.show_figure(&figure);
+    EXPECT_EQ(titles(table), (Strings{"Time (s)", "volts", "amps", "volts"}));
+    EXPECT_EQ(table.other_x(), 1u);
+    EXPECT_TRUE(table.columns()[2].right_axis);
+    // In a filter two curves of one name are told apart.
+    EXPECT_EQ(table.columns()[0].name, "t");
+    EXPECT_EQ(table.columns()[1].name, "volts");
+    EXPECT_EQ(table.columns()[3].name, "volts_2");
+    EXPECT_EQ(table.rows(), 3u);
+    EXPECT_EQ(texts(table, 2), (Strings{"4", "5", "6"}));
+    EXPECT_EQ(table.axes(), &top);
+}
+
+TEST(DataTableColumns, NothingToShow)
+{
+    DataTable table;
+    table.show_figure(nullptr);
+    EXPECT_TRUE(table.columns().empty());
+    EXPECT_EQ(table.rows(), 0u);
+    EXPECT_FALSE(table.row_at(1.0));
+    EXPECT_FALSE(table.parse_x("1"));
+
+    Figure figure;
+    table.show_figure(&figure);
+    EXPECT_TRUE(table.columns().empty());
+
+    Axes& ax = figure.subplot(1, 1, 1);
+    line(ax, "empty", {}, {});
+    table.set_filter("empty > 1");
+    table.show_figure(&figure);
+    EXPECT_EQ(table.columns().size(), 2u);
+    EXPECT_EQ(table.rows(), 0u);
+    EXPECT_FALSE(table.nearest_row(0.0));
+    EXPECT_TRUE(table.summarize(cells(0, 0, {1})).complete());
+}
+
+TEST(DataTableColumns, TheFigureAndItsCurvesMayGo)
+{
+    DataTable table;
+    {
+        Figure figure;
+        line(figure.subplot(1, 1, 1), "a", {0, 1}, {1, 2});
+        table.sort_by(DataTable::Sort{.key = 12345});
+        table.set_filter("a > 1");
+        table.show_figure(&figure);
+        EXPECT_EQ(table.rows(), 1u);
+        figure.axes()[0]->clear_series();
+        table.show_figure(&figure);
+        EXPECT_EQ(table.rows(), 0u);
+    }
+    table.show_figure(nullptr);
+    EXPECT_EQ(table.rows(), 0u);
+}
+
+// ─── Values ──────────────────────────────────────────────────────────────────
+
+TEST(DataTableCells, CurvesWithOtherTimesAreReadAtTheTimeOfTheRow)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    line(ax, "fast", {0, 1, 2, 3, 4}, {0, 1, 2, 3, 4});
+    line(ax, "slow", {0, 2, 3.5}, {0, 20, 35});
+
+    DataTable table;
+    table.show_figure(&figure);
+    ASSERT_EQ(table.rows(), 5u);
+    EXPECT_FALSE(table.columns()[2].same_x);
+    EXPECT_EQ(table.cell(0, 2).kind, CellKind::Sample);
+    EXPECT_EQ(table.cell(1, 2).kind, CellKind::Interpolated);
+    EXPECT_DOUBLE_EQ(table.cell(1, 2).value, 10.0);
+    EXPECT_EQ(table.cell(2, 2).kind, CellKind::Sample);
+    // Behind the last sample there is no value.
+    EXPECT_EQ(table.cell(4, 2).kind, CellKind::Blank);
+    EXPECT_EQ(texts(table, 2), (Strings{"0", "10", "20", "30", ""}));
+
+    // As the crosshair is set to read them.
+    table.show_figure(&figure, nullptr, probe::ProbeMode::Nearest);
+    EXPECT_EQ(table.cell(3, 2).kind, CellKind::Nearest);
+    EXPECT_DOUBLE_EQ(table.cell(3, 2).value, 35.0);
+    EXPECT_EQ(table.cell(2, 2).kind, CellKind::Sample);
+}
+
+TEST(DataTableCells, AValueBetweenSamplesHasNoNeedlessDigits)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    line(ax, "rows", {0, 1, 2, 3, 4, 5}, {0, 0, 0, 0, 0, 0});
+    line(ax, "small steps", {0, 3, 5}, {10.02, 10.01, 10.01});
+    line(ax, "large steps", {0, 3, 5}, {0, 100, -500});
+    line(ax, "large values", {0, 3, 5}, {1700000000, 1700000001, 1700000000000});
+    line(ax, "tiny values", {0, 3, 5}, {1e-12, 2e-12, 0});
+
+    DataTable table;
+    table.show_figure(&figure);
+    EXPECT_EQ(texts(table, 2),
+              (Strings{"10.02", "10.01667", "10.01333", "10.01", "10.01", "10.01"}));
+    EXPECT_EQ(texts(table, 3), (Strings{"0", "33.33", "66.67", "100", "-200", "-500"}));
+    EXPECT_EQ(texts(table, 4),
+              (Strings{"1700000000",
+                       "1700000000.333",
+                       "1700000000.667",
+                       "1700000001",
+                       "850850000000",
+                       "1700000000000"}));
+    EXPECT_EQ(table.text(1, 5), "1.333e-12");
+}
+
+TEST(DataTableCells, TheRowsCanBeThoseOfAnotherCurve)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    line(ax, "fast", {0, 1, 2, 3, 4}, {0, 1, 2, 3, 4});
+    line(ax, "fast too", {0, 1, 2, 3, 4}, {0, 1, 2, 3, 4});
+    const LineSeries* slow = &line(ax, "slow", {0, 2, 3.5}, {0, 20, 35});
+
+    DataTable table;
+    table.show_figure(&figure);
+    EXPECT_EQ(table.row_choices(), (std::vector<std::size_t>{1, 3}));
+    table.set_row_curve(slow->instance_id());
+    table.show_figure(&figure);
+    EXPECT_EQ(table.row_curve(), slow->instance_id());
+    EXPECT_EQ(texts(table, 0), (Strings{"0", "2", "3.5"}));
+    EXPECT_EQ(texts(table, 1), (Strings{"0", "2", "3.5"}));
+
+    Figure same;
+    line(same.subplot(1, 1, 1), "a", {0, 1}, {0, 1});
+    line(same.subplot(1, 1, 1), "b", {0, 1}, {0, 1});
+    table.show_figure(&same);
+    EXPECT_TRUE(table.row_choices().empty());
+}
+
+TEST(DataTableCells, ShowTheSampleItself)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    // 1.8e9 with fractions, and what a float cannot hold.
+    line(ax, "count", {1800000000.0, 1800000000.125, 1800000000.25}, {123456789.25, NONE, 0.1});
+    LineSeries& floats = ax.line(std::vector<float>{0.0f, 0.125f, 0.25f},
+                                 std::vector<float>{0.1f, 102.9989f, -3.0f});
+    floats.x_offset(1800000000.0);
+    floats.label("floats");
+
+    DataTable table;
+    table.show_figure(&figure);
+    EXPECT_EQ(texts(table, 0), (Strings{"1800000000", "1800000000.125", "1800000000.25"}));
+    EXPECT_EQ(texts(table, 1), (Strings{"123456789.25", "", "0.1"}));
+    EXPECT_EQ(texts(table, 2), (Strings{"0.1", "102.9989", "-3"}));
+    EXPECT_EQ(table.cell(1, 2).kind, CellKind::Sample);
+}
+
+TEST(DataTableCells, DatesAreDates)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    ax.xaxis_datetime(true);
+    // 2024-03-10 09:30:00 and later.
+    line(ax, "v", {1710063000.0, 1710063000.25, 1710063001.0}, {1, 2, 3});
+
+    DataTable table;
+    table.show_figure(&figure);
+    EXPECT_TRUE(table.columns()[0].dates);
+    EXPECT_EQ(
+        texts(table, 0),
+        (Strings{"2024-03-10 09:30:00.00", "2024-03-10 09:30:00.25", "2024-03-10 09:30:01.00"}));
+
+    Figure days;
+    Axes&  daily = days.subplot(1, 1, 1);
+    daily.xaxis_datetime(true);
+    line(daily, "v", {1710028800.0, 1710115200.0}, {1, 2});
+    table.show_figure(&days);
+    EXPECT_EQ(texts(table, 0), (Strings{"2024-03-10", "2024-03-11"}));
+}
+
+TEST(DataTableCells, OfAFile)
+{
+    const auto file = csv("time,current_a,state,when\n"
+                          "0,1.5,idle,2024-03-10\n"
+                          "0.5,,run,2024-03-11\n"
+                          "1,9.25,run,2024-03-12\n");
+    DataTable  table;
+    table.show_file(file, 0);
+    EXPECT_EQ(titles(table), (Strings{"time", "current_a", "when"}));
+    EXPECT_EQ(table.texts(), 1u);
+    EXPECT_EQ(texts(table, 0), (Strings{"0", "0.5", "1"}));
+    EXPECT_EQ(texts(table, 1), (Strings{"1.5", "", "9.25"}));
+    EXPECT_EQ(texts(table, 2), (Strings{"2024-03-10", "2024-03-11", "2024-03-12"}));
+
+    // Against the row number.
+    table.show_file(file, -1);
+    EXPECT_EQ(titles(table), (Strings{"Row", "time", "current_a", "when"}));
+    EXPECT_EQ(texts(table, 0), (Strings{"0", "1", "2"}));
+    table.set_filter("current_a > 2 ");
+    table.show_file(file, -1);
+    EXPECT_EQ(texts(table, 0), (Strings{"2"}));
+}
+
+// ─── Rows ────────────────────────────────────────────────────────────────────
+
+TEST(DataTableRows, AreFoundByTheirX)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    line(ax, "a", {0, 1, 2, 3}, {5, 1, 7, 3});
+
+    DataTable table;
+    table.show_figure(&figure);
+    EXPECT_EQ(table.row_at(1.4), 1u);
+    EXPECT_EQ(table.row_at(1.6), 2u);
+    EXPECT_FALSE(table.row_at(3.5));   // no row there
+    EXPECT_EQ(table.nearest_row(99.0), 3u);
+
+    table.sort_by(DataTable::Sort{table.columns()[1].key, true});
+    table.show_figure(&figure);
+    EXPECT_EQ(texts(table, 0), (Strings{"2", "0", "3", "1"}));
+    EXPECT_EQ(table.row_at(1.4), 3u);
+    EXPECT_EQ(table.nearest_row(99.0), 2u);
+
+    table.set_filter("a > 2");
+    table.show_figure(&figure);
+    EXPECT_EQ(texts(table, 0), (Strings{"2", "0", "3"}));
+    EXPECT_FALSE(table.row_at(1.0));   // filtered out
+    EXPECT_EQ(table.nearest_row(1.1), 0u);
+}
+
+TEST(DataTableRows, OfXInNoOrder)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    line(ax, "a", {3, 1, NONE, 2}, {30, 10, 0, 20});
+
+    DataTable table;
+    table.show_figure(&figure);
+    EXPECT_EQ(texts(table, 0), (Strings{"3", "1", "", "2"}));
+    EXPECT_EQ(table.row_at(1.9), 3u);
+    table.sort_by(DataTable::Sort{table.columns()[0].key, false});
+    table.show_figure(&figure);
+    EXPECT_EQ(texts(table, 1), (Strings{"10", "20", "30", "0"}));
+}
+
+TEST(DataTableRows, GoToATime)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    ax.xaxis_datetime(true);
+    line(ax, "v", {1710063000.0, 1710120000.0}, {1, 2});   // 2024-03-10 09:30 to 03-11 01:20
+
+    DataTable table;
+    table.show_figure(&figure);
+    EXPECT_EQ(table.parse_x(" 1710063000.5 "), 1710063000.5);
+    EXPECT_EQ(table.parse_x("2024-03-10 09:31"), 1710063060.0);
+    EXPECT_EQ(table.parse_x("09:31"), 1710063060.0);
+    EXPECT_EQ(table.parse_x("01:00"), 1710118800.0);   // the next day
+    EXPECT_FALSE(table.parse_x("soon"));
+    EXPECT_FALSE(table.parse_x(""));
+
+    // Seconds from the start of a log.
+    ax.xaxis_datetime(false);
+    ax.xaxis_time_origin(1710063000.0);
+    ax.clear_series();
+    line(ax, "v", {0, 100}, {1, 2});
+    table.show_figure(&figure);
+    EXPECT_EQ(table.parse_x("12.5"), 12.5);
+    EXPECT_EQ(table.parse_x("2024-03-10 09:31:00"), 60.0);
+}
+
+// ─── Sort and filter ─────────────────────────────────────────────────────────
+
+TEST(DataTableOrder, SortsByAColumn)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    line(ax, "a", {0, 1, 2, 3, 4}, {2, NONE, 1, 2, 3});
+
+    DataTable  table;
+    const auto sorted = [&](std::size_t column, bool descending)
+    {
+        table.show_figure(&figure);
+        table.sort_by(DataTable::Sort{table.columns()[column].key, descending});
+        table.show_figure(&figure);
+        return texts(table, 0);
+    };
+    // Equal ones stay as they were, and those without a value come last.
+    EXPECT_EQ(sorted(1, false), (Strings{"2", "0", "3", "4", "1"}));
+    EXPECT_EQ(sorted(1, true), (Strings{"4", "0", "3", "2", "1"}));
+    EXPECT_EQ(sorted(0, true), (Strings{"4", "3", "2", "1", "0"}));
+    EXPECT_EQ(table.row_of(4), 0u);
+    EXPECT_EQ(table.nearest_row(3.1), 1u);
+    table.sort_by(std::nullopt);
+    table.show_figure(&figure);
+    EXPECT_EQ(texts(table, 0), (Strings{"0", "1", "2", "3", "4"}));
+}
+
+TEST(DataTableOrder, SortsLongColumns)
+{
+    constexpr std::size_t N = 400'000;
+    Figure                figure;
+    Axes&                 ax = figure.subplot(1, 1, 1);
+    line(ax,
+         "a",
+         numbers(N, [](double i) { return i; }),
+         numbers(N, [](double i) { return std::fmod(i * 7919.0, 100'003.0); }));
+
+    DataTable table;
+    table.show_figure(&figure);
+    table.sort_by(DataTable::Sort{table.columns()[1].key, false});
+    table.show_figure(&figure);
+    ASSERT_EQ(table.rows(), N);
+    std::size_t wrong = 0;
+    for (std::size_t r = 1; r < N; ++r)
+    {
+        const double a = table.cell(r - 1, 1).value;
+        const double b = table.cell(r, 1).value;
+        wrong += a < b || (a == b && table.sample_of(r - 1) < table.sample_of(r)) ? 0 : 1;
+    }
+    EXPECT_EQ(wrong, 0u);
+}
+
+TEST(DataTableOrder, FiltersByAFormula)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    line(ax, "battery.current_a", {0, 1, 2, 3}, {7, 9, NONE, 10});
+    line(ax, "speed", {0, 2, 3}, {0, 20, 30});
+
+    DataTable  table;
+    const auto rows = [&](const std::string& filter)
+    {
+        table.set_filter(filter);
+        table.show_figure(&figure);
+        return texts(table, 0);
+    };
+    EXPECT_EQ(rows("battery_current_a > 8"), (Strings{"1", "3"}));
+    // The end of the name is enough, and so is the label.
+    EXPECT_EQ(rows("current_a > 8"), (Strings{"1", "3"}));
+    EXPECT_EQ(rows("$battery.current_a > 8"), (Strings{"1", "3"}));
+    // A curve with other times counts with its value there.
+    EXPECT_EQ(rows("speed == 10"), (Strings{"1"}));
+    EXPECT_EQ(rows("t >= 2"), (Strings{"2", "3"}));
+    EXPECT_EQ(rows("i == 2"), (Strings{"2"}));
+    EXPECT_EQ(rows("deriv(speed) > 9 ? 1 : 0"), (Strings{"1", "2", "3"}));
+    EXPECT_EQ(rows("  "), (Strings{"0", "1", "2", "3"}));
+    EXPECT_EQ(table.filter_error(), "");
+
+    EXPECT_EQ(rows("speed >"), (Strings{"0", "1", "2", "3"}));
+    EXPECT_NE(table.filter_error(), "");
+    EXPECT_EQ(rows("sped > 1"), (Strings{"0", "1", "2", "3"}));
+    EXPECT_EQ(table.filter_error(),
+              "There is no column sped. The columns are t, battery_current_a, speed");
+    line(ax, "motor.current_a", {0, 1}, {1, 1});
+    rows("current_a > 1");
+    EXPECT_EQ(table.filter_error(), "current_a can be battery_current_a or motor_current_a");
+}
+
+TEST(DataTableOrder, ReadsCurvesInNoOrderAsTheCellsDo)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    line(ax, "rows", {0, 1, 2, 3, 4}, {0, 0, 0, 0, 0});
+    line(ax, "down", {4, 2.5, 0}, {40, 25, 0});
+    line(ax, "gap", {4, NONE, 2.5, 0}, {40, 3, 25, 0});
+    line(ax, "random", {3, 0.1, 4, 2}, {30, 1, 40, 20});
+
+    DataTable table;
+    table.show_figure(&figure);
+    for (std::size_t c = 2; c < 5; ++c)
+    {
+        SCOPED_TRACE(table.columns()[c].title);
+        std::vector<double> shown;
+        table.sort_by(std::nullopt);
+        table.show_figure(&figure);
+        for (std::size_t r = 0; r < 5; ++r)
+            if (table.cell(r, c).value >= 10.0)
+                shown.push_back(table.x_of(r));
+        table.set_filter(table.columns()[c].name + " >= 10");
+        table.show_figure(&figure);
+        std::vector<double> kept;
+        for (std::size_t r = 0; r < table.rows(); ++r)
+            kept.push_back(table.x_of(r));
+        EXPECT_EQ(kept, shown);
+        EXPECT_FALSE(kept.empty());
+        table.set_filter("");
+        table.show_figure(&figure);
+    }
+}
+
+TEST(DataTableOrder, NewSamplesOfALiveCurveCome)
+{
+    Figure      figure;
+    Axes&       ax   = figure.subplot(1, 1, 1);
+    LineSeries& a    = line(ax, "a", {0, 1, 2}, {1, 5, 6});
+    LineSeries& slow = line(ax, "slow", {0, 1}, {1, 1});
+
+    DataTable  table;
+    auto       now  = DataTable::Clock::now();
+    const auto show = [&](std::chrono::milliseconds later)
+    {
+        now += later;
+        table.show_figure(&figure, nullptr, probe::ProbeMode::Interpolate, now);
+        return texts(table, 0);
+    };
+    using std::chrono::milliseconds;
+    table.set_filter("a > 4");
+    EXPECT_EQ(show(milliseconds(0)), (Strings{"1", "2"}));
+    const auto version = table.order_version();
+    a.append(3.0, 7.0);
+    a.append(4.0, 2.0);
+    EXPECT_EQ(show(milliseconds(1)), (Strings{"1", "2", "3"}));
+    EXPECT_EQ(table.order_version(), version);   // nothing moved
+
+    // A curve that is behind: the row comes once it has a value there.
+    table.set_filter("slow > 0");
+    EXPECT_EQ(show(milliseconds(1)), (Strings{"0", "1"}));
+    slow.append(3.0, 1.0);
+    EXPECT_EQ(show(milliseconds(1)), (Strings{"0", "1", "2", "3"}));
+
+    // Old samples go.
+    table.set_filter("a > 4");
+    show(milliseconds(1));
+    a.trim_to_max_points(3);
+    EXPECT_EQ(show(milliseconds(1)), (Strings{"2", "3"}));
+    EXPECT_EQ(table.id_of(0), 2u);
+    EXPECT_EQ(table.row_of(3), 1u);
+    EXPECT_FALSE(table.row_of(1));
+
+    // Newest first.
+    table.set_filter("");
+    table.sort_by(DataTable::Sort{table.columns()[0].key, true});
+    EXPECT_EQ(show(milliseconds(1)), (Strings{"4", "3", "2"}));
+    a.append(5.0, 0.0);
+    EXPECT_EQ(show(milliseconds(1)), (Strings{"5", "4", "3", "2"}));
+
+    // Sorting all of them again waits a moment.
+    table.sort_by(DataTable::Sort{table.columns()[1].key, false});
+    EXPECT_EQ(show(milliseconds(1)), (Strings{"5", "4", "2", "3"}));
+    a.append(6.0, 1.0);
+    EXPECT_EQ(show(milliseconds(1)), (Strings{"5", "4", "2", "3"}));
+    EXPECT_TRUE(table.wants_frame());
+    EXPECT_EQ(show(milliseconds(2000)), (Strings{"5", "6", "4", "2", "3"}));
+
+    // Other samples altogether.
+    a.set_x(std::vector<double>{0, 1});
+    a.set_y(std::vector<double>{4, 3});
+    EXPECT_EQ(show(milliseconds(1)), (Strings{"1", "0"}));
+}
+
+TEST(DataTableOrder, LongTablesAreSortedOnAnotherThread)
+{
+    constexpr std::size_t N = 200'000;
+    Figure                figure;
+    Axes&                 ax = figure.subplot(1, 1, 1);
+    LineSeries&           a  = line(ax,
+                         "a",
+                         numbers(N, [](double i) { return i; }),
+                         numbers(N, [](double i) { return -i; }));
+
+    std::atomic<int> woken{0};
+    DataTable        table;
+    table.set_background([&] { ++woken; });
+    table.show_figure(&figure);
+    table.sort_by(DataTable::Sort{table.columns()[1].key, false});
+    table.show_figure(&figure);
+    // The rows stay as they are until then, and the samples may change.
+    EXPECT_TRUE(table.working());
+    EXPECT_EQ(table.rows(), N);
+    EXPECT_EQ(table.text(0, 0), "0");
+    a.append(static_cast<double>(N), 1.0);
+
+    // The one asked for before is not waited for.
+    table.set_filter("a <= -10");
+    table.show_figure(&figure);
+    EXPECT_TRUE(table.working());
+    for (int i = 0; i < 2000 && table.working(); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        table.show_figure(&figure);
+    }
+    EXPECT_FALSE(table.working());
+    EXPECT_GE(woken.load(), 1);
+    EXPECT_EQ(table.rows(), N - 10);
+    EXPECT_EQ(table.text(0, 0), std::to_string(N - 1));
+
+    // Closed while one runs.
+    table.sort_by(DataTable::Sort{table.columns()[1].key, true});
+    table.show_figure(&figure);
+}
+
+// ─── Of some cells ───────────────────────────────────────────────────────────
+
+TEST(DataTableSummary, OfTheSelectedCells)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    line(ax, "a", {10, 20, 30, 40}, {1, NONE, 3, 100});
+    line(ax, "b", {10, 20, 30, 40}, {-2, 5, 0.5, 100});
+
+    DataTable table;
+    table.show_figure(&figure);
+    const auto& s = table.summarize(cells(0, 2, {0, 1, 2}));
+    ASSERT_TRUE(s.complete());
+    EXPECT_EQ(s.count, 5u);   // x does not count, nor does the gap
+    EXPECT_DOUBLE_EQ(s.sum, 7.5);
+    EXPECT_DOUBLE_EQ(s.mean(), 1.5);
+    EXPECT_DOUBLE_EQ(s.min, -2.0);
+    EXPECT_DOUBLE_EQ(s.max, 5.0);
+    EXPECT_EQ(table.summarize(cells(1, 3, {0})).count, 3u);
+    EXPECT_DOUBLE_EQ(table.summarize(cells(1, 3, {0})).min, 20.0);
+    EXPECT_EQ(table.summarize(cells(1, 1, {1})).count, 0u);
+    EXPECT_EQ(table.summarize(cells(3, 99, {1})).count, 1u);
+}
+
+TEST(DataTableSummary, OfManyCellsTakesSeveralFrames)
+{
+    constexpr std::size_t N = 1'000'000;
+    Figure                figure;
+    Axes&                 ax = figure.subplot(1, 1, 1);
+    line(ax, "a", numbers(N, [](double i) { return i; }), numbers(N, [](double) { return 0.1; }));
+    DataTable table;
+    table.show_figure(&figure);
+    const auto range = cells(0, N - 1, {1});
+    EXPECT_FALSE(table.summarize(range, std::chrono::microseconds(0)).complete());
+    int frames = 1;
+    while (!table.summarize(range, std::chrono::microseconds(0)).complete())
+    {
+        table.show_figure(&figure);
+        ++frames;
+    }
+    EXPECT_GT(frames, 100);
+    EXPECT_EQ(table.summarize(range).count, N);
+    EXPECT_DOUBLE_EQ(table.summarize(range).sum, 100'000.0);
+}
+
+TEST(DataTableCopy, IsTabSeparated)
+{
+    Figure figure;
+    Axes&  ax = figure.subplot(1, 1, 1);
+    ax.xlabel("t");
+    line(ax, "a", {0, 1, 2}, {1.5, NONE, 3});
+    line(ax, "b\tc", {0, 1, 2}, {1, 2, 3});
+
+    DataTable table;
+    table.show_figure(&figure);
+    EXPECT_EQ(table.tsv(cells(0, 1, {0, 1, 2}), false, 1000), "0\t1.5\t1\n1\t\t2\n");
+    EXPECT_EQ(table.tsv(cells(2, 2, {2, 1}), true, 1000), "b c\ta\n3\t3\n");
+    EXPECT_FALSE(table.tsv(cells(0, 2, {0, 1, 2}), false, 10));
+}

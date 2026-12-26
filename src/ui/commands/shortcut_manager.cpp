@@ -691,6 +691,9 @@ void ShortcutManager::register_defaults()
     // Topics panel
     bind({KEY_T, KeyMod::Control | KeyMod::Shift}, "panel.toggle_topics");
 
+    // Data table
+    bind({KEY_G, KeyMod::Control}, "table.go_to");
+
     // Escape
     bind({KEY_ESCAPE, KeyMod::None}, "app.cancel");
     bind({KEY_ESCAPE, KeyMod::Shift}, "view.clear_data_tips");

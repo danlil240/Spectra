@@ -43,6 +43,7 @@
     #include "ui/imgui/panel_focus.hpp"
     #include "ui/imgui/platform_windows.hpp"
     #include "ui/imgui/popup_keys.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/measure_math.hpp"
     #include "ui/overlay/submenu_placement.hpp"
@@ -562,11 +563,46 @@ bool ImGuiIntegration::close_focused_tool_window()
     const std::string_view name = g->NavWindow->RootWindow->Name;
     if (statistics_panel_.is_open() && name == ui::StatisticsPanel::TITLE)
         statistics_panel_.set_open(false);
+    else if (cursor_panel_.is_open() && name == ui::CursorPanel::TITLE)
+        cursor_panel_.close_by_user();
     else if (layout_session_ && layout_session_->is_visible() && name == LayoutSession::TITLE)
         layout_session_->set_visible(false);
     else
         return false;
     return true;
+}
+
+void ImGuiIntegration::draw_cursor_panel()
+{
+    if (!data_interaction_ || !current_figure_ || !layout_manager_)
+        return;
+    if (data_interaction_->take_cursor_placed())
+        cursor_panel_.cursor_placed();
+    const Rect canvas = layout_manager_->canvas_rect();
+    const auto action = cursor_panel_.draw(current_figure_,
+                                           data_interaction_->cursors_of(*current_figure_),
+                                           data_interaction_->axis_link_manager(),
+                                           data_interaction_->compare_mode(),
+                                           canvas.x + canvas.w - ui::tokens::SPACE_3,
+                                           canvas.y + canvas.h - ui::tokens::SPACE_3);
+    switch (action)
+    {
+        case ui::CursorPanel::Action::None:
+            break;
+        case ui::CursorPanel::Action::ZoomTo:
+            if (command_registry_)
+                command_registry_->execute("view.zoom_to_cursors");
+            break;
+        case ui::CursorPanel::Action::Clear:
+            data_interaction_->clear_cursors(*current_figure_);
+            break;
+        case ui::CursorPanel::Action::Copied:
+            if (toasts_)
+                toasts_->success(
+                    "Copied the cursors",
+                    std::to_string(cursor_panel_.table().rows().size()) + " series, tab-separated");
+            break;
+    }
 }
 
 void ImGuiIntegration::place_tool_window() const
@@ -629,6 +665,8 @@ bool ImGuiIntegration::has_active_chrome_animations() const
         return true;
     // Its numbers follow once the view rests.
     if (statistics_panel_.is_open() && statistics_panel_.waiting())
+        return true;
+    if (cursor_panel_.wants_frame())
         return true;
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
@@ -1338,6 +1376,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         // Measure turns the crosshair on for its own readout: no compare tooltip.
         data_interaction_->set_compare_suppressed(
             input_handler_ && input_handler_->tool_mode() == ToolMode::Measure);
+        data_interaction_->set_cursors_editing(input_handler_
+                                               && input_handler_->tool_mode() == ToolMode::Cursors);
         // The legend marks the rows of the series selected on the canvas.
         std::vector<const Series*> selected;
         if (selection_ctx_.type == ui::SelectionType::Series)
@@ -1452,6 +1492,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     if (spectrum_options_open_)
         draw_spectrum_options_dialog();
 
+    draw_cursor_panel();
+
     // Statistics of the selection (when it is in this figure) or of every
     // visible series (S5-27).
     if (statistics_panel_.is_open())
@@ -1470,7 +1512,11 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                 selected.push_back(selection_ctx_.series);
         }
         place_tool_window();
-        if (statistics_panel_.draw(current_figure_, selected) && toasts_)
+        const auto between = data_interaction_ && current_figure_
+                                 ? data_interaction_->cursor_range(*current_figure_)
+                                 : std::nullopt;
+        if (statistics_panel_.draw(current_figure_, selected, between ? &*between : nullptr)
+            && toasts_)
         {
             const size_t rows = statistics_panel_.rows().size();
             toasts_->success(
@@ -1743,6 +1789,8 @@ void ImGuiIntegration::set_interaction_mode(ToolMode mode)
         *shared_tool_mode_ = mode;
     if (input_handler_)
         input_handler_->set_tool_mode(mode);
+    if (mode == ToolMode::Cursors)
+        cursor_panel_.tool_picked();
 }
 
 void ImGuiIntegration::set_shared_tool_mode(std::shared_ptr<ToolMode> cell)
@@ -1813,6 +1861,22 @@ void ImGuiIntegration::update_plot_cursor()
         && !wants_capture_mouse() && ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow)
     {
         gutter = input_handler_->hit_test_gutter(mouse.x, mouse.y);
+    }
+    if (input_handler_->tool_mode() == ToolMode::Cursors && data_interaction_ && current_figure_)
+    {
+        // Over a line, or with one in hand.
+        const auto* plot =
+            over ? dynamic_cast<const Axes*>(input_handler_->hit_test_all_axes(mouse.x, mouse.y))
+                 : nullptr;
+        const double reach =
+            InputHandler::MEASURE_SNAP_PX * 0.5 * std::max(1.0f, ui::overlay_scale());
+        if (data_interaction_->is_cursor_dragging()
+            || (plot && data_interaction_->cursor_at(*current_figure_, *plot, mouse.x, reach)))
+        {
+            plot_cursor_ = PlotCursor::Default;
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            return;
+        }
     }
     if (gutter != AxisGutter::None)
     {
@@ -3253,10 +3317,11 @@ void ImGuiIntegration::load_fonts()
     ImGuiIO& io = ImGui::GetIO();
 
     // Font Awesome 6 Free Solid — only the codepoints we actually use.
-    // Two coalesced ranges covering our Icon enum values:
+    // Ranges covering our Icon enum values:
     //   U+E473–U+E522  (supplemental: chart-simple, magnifying-glass-chart)
-    //   U+F002–U+F698  (main FA6 block — covers all our icons)
-    static const ImWchar icon_ranges[] = {0xE473, 0xE522, 0xF002, 0xF698, 0};
+    //   U+F002–U+F698  (main FA6 block — covers nearly all our icons)
+    //   U+F7A5         (grip-lines-vertical, the Cursors tool)
+    static const ImWchar icon_ranges[] = {0xE473, 0xE522, 0xF002, 0xF698, 0xF7A5, 0xF7A5, 0};
 
     // Text glyphs baked from Inter: Latin + Latin-1, Greek, General
     // Punctuation (en/em dash, curly quotes, ellipsis, bullet), super/

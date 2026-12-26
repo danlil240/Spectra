@@ -335,6 +335,12 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             }
             return out;
         };
+        host.cursor_range = [&data_interaction, &active_figure]() -> std::optional<CursorRange>
+        {
+            return data_interaction && active_figure
+                       ? data_interaction->cursor_range(*active_figure)
+                       : std::nullopt;
+        };
         ui_ctx.csv_export_dialog.set_host(std::move(host));
         ui_ctx.csv_export_dialog.set_toasts(&toasts);
     }

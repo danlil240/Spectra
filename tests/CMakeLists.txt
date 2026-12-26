@@ -119,6 +119,7 @@ set(SPECTRA_UNIT_TESTS
     test_float_scan
     test_crosshair_mapping
     test_series_probe
+    test_time_cursors
     test_nearest_search
     test_offview_hint
     test_log_overlays

@@ -41,6 +41,7 @@ enum class ToolMode
     Measure,    // Measure tool - left click and drag to measure distance between two points
     Annotate,   // Annotate tool - place text annotations on the plot
     ROI,        // ROI tool - draw a region of interest rectangle
+    Cursors,    // Cursors tool - click to place the cursors A and B, drag to move them
 };
 
 // Interaction state for the input handler (dragging state)
@@ -307,6 +308,9 @@ class InputHandler
     void ease_3d_views_from(const ViewState& before);
     // Zoom to these limits as one history entry, animated; linked axes follow.
     void zoom_view(Axes* ax, AxisLimits x, AxisLimits y, const char* label);
+    // Show from @p lo to @p hi on the x axis of @p plots and those linked to them, as one
+    // history entry.
+    void zoom_x(const std::vector<Axes*>& plots, double lo, double hi, const char* label);
 
     // True if any interaction animation is running (zoom, pan inertia, auto-fit)
     bool has_active_animations() const;
@@ -510,6 +514,10 @@ class InputHandler
     void handle_mouse_move_measure(double x, double y);
     void set_measure_end(double x, double y, bool now);
     void clear_measure_axes();
+    // Cursors tool (the cursors are DataInteraction's)
+    void handle_mouse_button_cursors(int action, double x, double y);
+    void handle_mouse_move_cursors(double x, double y);
+    bool cursor_dragging() const;
 
     // ─── Annotate helpers (input_annotate.cpp) ───────────────────────────
     void handle_mouse_button_annotate(int button, int action, double x, double y);
@@ -679,6 +687,8 @@ class InputHandler
     double        measure_end_data_y_     = 0.0;
     double        measure_screen_x_       = 0.0;   // the pointer at the end point
     double        measure_screen_y_       = 0.0;
+    double        cursor_screen_x_        = 0.0;   // the pointer that drags a cursor
+    double        cursor_screen_y_        = 0.0;
     bool crosshair_was_active_  = false;   // to restore crosshair state when leaving Measure
     bool measure_start_snapped_ = false;   // endpoints snapped to a data sample
     bool measure_end_snapped_   = false;

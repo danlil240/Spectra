@@ -22,6 +22,10 @@ summarise the main changes rather than listing every commit.
   next to the open one, and F6 / Shift+F6 give the keyboard to the next or previous panel. Esc gives it back
   to the plot. The switches, section headers and colour fields of the Inspector and of dialogs can be
   reached with Tab.
+- Two cursors, A and B, through every plot over the same x axis (**X**, or **Cursors** in the toolbar). They show the
+  time between them and its frequency, and for each visible curve the value at both, the change, and the
+  minimum, maximum and mean between them. The arrow keys step a cursor by a sample or to the next peak.
+  Statistics and the CSV export can take only the samples between the cursors.
 
 ### Changed
 

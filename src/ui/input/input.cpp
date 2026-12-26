@@ -120,7 +120,7 @@ bool InputHandler::is_any_drag_active() const
     return mode_ == InteractionMode::Dragging || is_3d_orbit_drag_ || is_3d_pan_drag_
            || rclick_zoom_dragging_ || middle_pan_dragging_ || gutter_drag_ != AxisGutter::None
            || select_rect_active_ || region_dragging_ || measure_dragging_ || annotate_dragging_
-           || tip_dragging_;
+           || tip_dragging_ || cursor_dragging();
 }
 
 void InputHandler::on_focus_lost()
@@ -157,7 +157,7 @@ bool InputHandler::has_active_gesture() const
         return true;
     if (measure_dragging_ || measure_click_state_ == 1)
         return true;
-    if (annotate_dragging_ || annotate_press_active_ || tip_dragging_)
+    if (annotate_dragging_ || annotate_press_active_ || tip_dragging_ || cursor_dragging())
         return true;
     if (view_drag_active())
         return true;
@@ -256,6 +256,15 @@ bool InputHandler::cancel_active_gesture()
         cancelled = true;
     }
 
+    // Cursor drag: the cursors are back where they were before the press.
+    if (cursor_dragging())
+    {
+        data_interaction_->cancel_cursor_drag();
+        if (mode_ == InteractionMode::Dragging)
+            mode_ = InteractionMode::Idle;
+        cancelled = true;
+    }
+
     // Data tip drag: put the tip back on the sample it started on.
     if (tip_dragging_)
     {
@@ -306,6 +315,10 @@ bool InputHandler::dismiss_tool_results()
         clear_measure_axes();
         dismissed = true;
     }
+    // The cursors stay with every other tool.
+    if (tool_mode_ == ToolMode::Cursors && data_interaction_ && figure_
+        && data_interaction_->clear_cursors(*figure_))
+        dismissed = true;
     if (data_interaction_ && data_interaction_->has_region_selection())
     {
         data_interaction_->dismiss_region_select();
@@ -791,6 +804,11 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
         handle_mouse_button_measure(action, x, y);
         return;
     }
+    if (button == MOUSE_BUTTON_LEFT && tool_mode_ == ToolMode::Cursors)
+    {
+        handle_mouse_button_cursors(action, x, y);
+        return;
+    }
 
     if (button == MOUSE_BUTTON_LEFT)
     {
@@ -994,6 +1012,12 @@ void InputHandler::on_mouse_move(double x, double y)
     if (measure_dragging_ && tool_mode_ == ToolMode::Measure)
     {
         handle_mouse_move_measure(x, y);
+        return;
+    }
+
+    if (cursor_dragging())
+    {
+        handle_mouse_move_cursors(x, y);
         return;
     }
 
@@ -1417,6 +1441,8 @@ void InputHandler::update(float dt)
     if ((measure_dragging_ || measure_click_state_ == 1) && data_interaction_
         && data_interaction_->snap_pending())
         handle_mouse_move_measure(measure_screen_x_, measure_screen_y_);
+    if (cursor_dragging() && data_interaction_->snap_pending())
+        handle_mouse_move_cursors(cursor_screen_x_, cursor_screen_y_);
     animating_ = has_active_animations();
     for (const Lead& lead : leads)
     {

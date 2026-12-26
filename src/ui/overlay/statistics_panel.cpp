@@ -56,11 +56,23 @@ void add_axes_keys(Keys& keys, const Axes& ax, bool visible_range)
     }
 }
 
-Keys make_keys(const Figure* fig, std::span<const Series* const> selection, bool visible_range)
+Keys make_keys(const Figure*                  fig,
+               std::span<const Series* const> selection,
+               StatisticsPanel::Range         range,
+               const CursorRange*             between)
 {
-    Keys keys;
+    const bool visible_range = range == StatisticsPanel::Range::Visible;
+    Keys       keys;
     keys.asked.push_back(ptr_key(fig));
-    keys.asked.push_back(visible_range ? 1u : 0u);
+    keys.asked.push_back(static_cast<uint64_t>(range));
+    if (range == StatisticsPanel::Range::Cursors && between)
+    {
+        keys.asked.push_back(between->axes.size());
+        for (const Axes* ax : between->axes)
+            keys.asked.push_back(ptr_key(ax));
+        keys.views.push_back(std::bit_cast<uint64_t>(between->x.lo));
+        keys.views.push_back(std::bit_cast<uint64_t>(between->x.hi));
+    }
     keys.asked.push_back(selection.size());
     for (const Series* s : selection)
         keys.asked.push_back(ptr_key(s));
@@ -81,14 +93,15 @@ Keys make_keys(const Figure* fig, std::span<const Series* const> selection, bool
 
 bool StatisticsPanel::refresh(const Figure*                  fig,
                               std::span<const Series* const> selection,
-                              Clock::time_point              now)
+                              Clock::time_point              now,
+                              const CursorRange*             between)
 {
     using namespace std::chrono_literals;
     constexpr size_t MANY_SAMPLES = 200'000;   // some milliseconds
     constexpr auto   VIEW_RESTS   = 100ms;
     constexpr auto   NEXT_DATA    = 500ms;   // a stream has new samples in every frame
 
-    Keys keys = make_keys(fig, selection, visible_range_);
+    Keys keys = make_keys(fig, selection, range_, between);
     if (keys.views != seen_views_)
     {
         seen_views_ = keys.views;
@@ -114,22 +127,26 @@ bool StatisticsPanel::refresh(const Figure*                  fig,
     computed_at_ = now;
     rows_.clear();
     from_selection_ = false;
-    if (!fig)
+    if (!fig || (range_ == Range::Cursors && !between))
         return true;
-    rows_ = statistics_rows(*fig, selection, visible_range_);
+    if (range_ != Range::Cursors)
+        between = nullptr;
+    rows_ = statistics_rows(*fig, selection, visible_range(), between);
     // A selection from another figure (or of hidden series) matches nothing:
     // show every visible series then.
     from_selection_ = !selection.empty() && !rows_.empty();
     if (!selection.empty() && rows_.empty())
-        rows_ = statistics_rows(*fig, {}, visible_range_);
+        rows_ = statistics_rows(*fig, {}, visible_range(), between);
     return true;
 }
 
-bool StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> selection)
+bool StatisticsPanel::draw(const Figure*                  fig,
+                           std::span<const Series* const> selection,
+                           const CursorRange*             between)
 {
     if (!open_)
         return false;
-    refresh(fig, selection);
+    refresh(fig, selection, Clock::now(), between);
 
     ImGui::SetNextWindowSize(ImVec2(900.0f, 260.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(TITLE, &open_))
@@ -145,14 +162,20 @@ bool StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> sel
     const float row_y    = ImGui::GetCursorPosY();
     const float choice_y = row_y + (ImGui::GetFrameHeight() - widgets::check_box_size()) * 0.5f;
     ImGui::SetCursorPosY(choice_y);
-    if (widgets::radio_field("Visible range", visible_range_))
-        visible_range_ = true;
+    if (widgets::radio_field("Visible range", range_ == Range::Visible))
+        range_ = Range::Visible;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Only the samples inside the x range each plot shows");
     ImGui::SameLine();
     ImGui::SetCursorPosY(choice_y);
-    if (widgets::radio_field("All data", !visible_range_))
-        visible_range_ = false;
+    if (widgets::radio_field("Between cursors", range_ == Range::Cursors))
+        range_ = Range::Cursors;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Only the samples from cursor A to cursor B (Cursors tool)");
+    ImGui::SameLine();
+    ImGui::SetCursorPosY(choice_y);
+    if (widgets::radio_field("All data", range_ == Range::All))
+        range_ = Range::All;
     ImGui::SameLine();
     ImGui::SetCursorPosY(row_y);
     const bool copied = ImGui::Button("Copy as TSV");
@@ -167,7 +190,12 @@ bool StatisticsPanel::draw(const Figure* fig, std::span<const Series* const> sel
 
     if (rows_.empty())
     {
-        ImGui::TextColored(muted, "No visible series in this figure.");
+        ImGui::TextColored(
+            muted,
+            "%s",
+            range_ == Range::Cursors && !between
+                ? "Place the cursors A and B in the plot first, with the Cursors tool."
+                : "No visible series in this figure.");
         ImGui::End();
         return copied;
     }

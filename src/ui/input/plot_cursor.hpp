@@ -15,7 +15,7 @@ enum class PlotCursor
     Default,     // Leave the cursor alone (arrow, or whatever a widget asked for)
     OpenHand,    // Pan tool, ready to drag
     Grabbing,    // A pan drag in progress (any tool's middle-button pan too)
-    Crosshair,   // Precise placement: box zoom, measure, ROI
+    Crosshair,   // Precise placement: box zoom, measure, cursors, ROI
     Text,        // Annotate: click places a text note
 };
 
@@ -50,6 +50,7 @@ constexpr PlotCursor plot_cursor_for(ToolMode tool, bool over_plot, bool panning
         case ToolMode::BoxZoom:
         case ToolMode::Measure:
         case ToolMode::ROI:
+        case ToolMode::Cursors:
             return PlotCursor::Crosshair;
         case ToolMode::Annotate:
             return PlotCursor::Text;
@@ -86,6 +87,8 @@ constexpr const char* tool_command_id(ToolMode tool)
             return "tool.annotate";
         case ToolMode::ROI:
             return "tool.roi";
+        case ToolMode::Cursors:
+            return "tool.cursors";
     }
     return "tool.pan";
 }

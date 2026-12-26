@@ -965,6 +965,7 @@ void ImGuiIntegration::draw_tool_menu_items()
         {"Box Zoom", ToolMode::BoxZoom},
         {"Select", ToolMode::Select},
         {"Measure", ToolMode::Measure},
+        {"Cursors", ToolMode::Cursors},
         {"Annotate", ToolMode::Annotate},
         {"ROI", ToolMode::ROI},
     };
@@ -1125,6 +1126,10 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                          break;
                      case ToolMode::Measure:
                          mode_label = "Measure";
+                         mode_color = colors.success;
+                         break;
+                     case ToolMode::Cursors:
+                         mode_label = "Cursors";
                          mode_color = colors.success;
                          break;
                      case ToolMode::Annotate:

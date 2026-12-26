@@ -83,7 +83,30 @@ enough room.
 - **Crosshair:** **C**. Subplots with linked axes show it at the same place.
 - **Compare at X:** **Shift+C** lists the value of every curve at the pointer.
 - **Measure:** **M**, then drag between two points.
+- **Two cursors across the plots:** **X**, see [below](#two-cursors-across-the-plots).
 - **Statistics:** **Tools > Statistics...**
+
+### Two cursors across the plots
+
+Press **X** and click twice: the first click places cursor **A**, the second **B**. Both are lines through
+every plot over the same x axis, so you can click a peak in one plot and its answer in another. The top plot
+shows the time between them, and its frequency when the axis is in seconds, milliseconds or another unit of
+time. The **Cursors** window lists every visible curve with its value at A and at B, the change, and the
+minimum, maximum and mean between them.
+
+| To | Do this |
+|---|---|
+| Move a cursor | Drag its line, or click somewhere else to move the one you used last |
+| Place it off the samples | Hold **Alt**. Without it a cursor goes to the nearest sample of a curve under the pointer |
+| Step it by one sample | **Left**, **Right** (with **Shift** ten samples) |
+| Go to the next peak or trough | **Ctrl+Left**, **Ctrl+Right** |
+| Show only what is between them | **Zoom to** in the window |
+| Take the numbers along | **Copy as TSV** in the window |
+| Remove them | **Esc** while the tool is on, or **View > Remove Cursors** |
+
+The cursors stay when you pick another tool. **Tools > Statistics...** and **File > Export > CSV Data** have a
+choice for the samples between them. A plot over something else, such as the spectrum of a signal, has no
+cursors unless you link its x axis. They are not saved with the figure and are not in exported images.
 
 ### A region of the plot (ROI)
 

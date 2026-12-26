@@ -112,6 +112,44 @@ void InputHandler::handle_mouse_button_measure(int action, double x, double y)
     }
 }
 
+// ─── Cursors tool: a click places a cursor, a drag moves it ──────────────────
+
+bool InputHandler::cursor_dragging() const
+{
+    return data_interaction_ && data_interaction_->is_cursor_dragging();
+}
+
+void InputHandler::handle_mouse_button_cursors(int action, double x, double y)
+{
+    if (!data_interaction_ || !figure_ || !active_axes_)
+        return;
+    const bool free = (mods_ & MOD_ALT) != 0;
+    if (action == ACTION_PRESS && mode_ == InteractionMode::Idle)
+    {
+        cursor_screen_x_ = x;
+        cursor_screen_y_ = y;
+        data_interaction_->press_cursor(*figure_,
+                                        *active_axes_,
+                                        x,
+                                        y,
+                                        MEASURE_SNAP_PX * std::max(1.0f, ui_scale_),
+                                        free);
+        mode_ = InteractionMode::Dragging;
+    }
+    else if (action == ACTION_RELEASE && cursor_dragging())
+    {
+        data_interaction_->end_cursor_drag(x, y, free);
+        mode_ = InteractionMode::Idle;
+    }
+}
+
+void InputHandler::handle_mouse_move_cursors(double x, double y)
+{
+    cursor_screen_x_ = x;
+    cursor_screen_y_ = y;
+    data_interaction_->drag_cursor(x, y, (mods_ & MOD_ALT) != 0);
+}
+
 void InputHandler::set_measure_end(double x, double y, bool now)
 {
     if (!measure_axes_)

@@ -58,6 +58,8 @@ const char* tool_mode_name(ToolMode mode)
             return "Annotate";
         case ToolMode::ROI:
             return "ROI";
+        case ToolMode::Cursors:
+            return "Cursors";
     }
     return "Unknown";
 }

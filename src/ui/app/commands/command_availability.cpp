@@ -143,7 +143,12 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
                        : Reason("All plots of the figure are in view");
         });
 
-    set({"tool.box_zoom", "tool.select", "tool.measure", "tool.annotate", "tool.roi"},
+    set({"tool.box_zoom",
+         "tool.select",
+         "tool.measure",
+         "tool.cursors",
+         "tool.annotate",
+         "tool.roi"},
         [figure]()
         {
             const Figure* fig = figure();
@@ -200,11 +205,34 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
         [ui]()
         { return ui->dock_system.is_split() ? Reason() : Reason("The canvas is not split"); });
     set({"view.tip_prev_extremum", "view.tip_next_extremum"},
-        [ui]()
+        [ui, figure]()
         {
-            return ui->data_interaction && ui->data_interaction->selected_marker_count() > 0
+            if (ui->data_interaction && ui->data_interaction->selected_marker_count() > 0)
+                return Reason();
+            const Figure* fig = figure();
+            if (ui->input_handler.tool_mode() == ToolMode::Cursors && ui->data_interaction && fig
+                && ui->data_interaction->cursors_of(*fig))
+                return Reason();
+            return Reason("No data tip is selected");
+        });
+    set({"view.clear_cursors"},
+        [ui, figure]()
+        {
+            const Figure* fig = figure();
+            return fig && ui->data_interaction && ui->data_interaction->cursors_of(*fig)
                        ? Reason()
-                       : Reason("No data tip is selected");
+                       : Reason("The figure has no cursors: place them with the Cursors tool");
+        });
+    set({"view.zoom_to_cursors"},
+        [ui, figure]()
+        {
+            const Figure* fig   = figure();
+            const auto    range = fig && ui->data_interaction
+                                      ? ui->data_interaction->cursor_range(*fig)
+                                      : std::nullopt;
+            return range && range->x.lo < range->x.hi
+                       ? Reason()
+                       : Reason("Place both cursors first, with the Cursors tool");
         });
 
     // One toast, whatever is pressed how often.

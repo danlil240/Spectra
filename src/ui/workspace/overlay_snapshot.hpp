@@ -3,6 +3,7 @@
 #include <spectra/color.hpp>
 #include <spectra/fwd.hpp>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -66,6 +67,12 @@ struct OverlaySnapshot
     // The corner an automatic legend is in, per axes (indexed as above); None:
     // not drawn yet, or placed by the figure.  For an export; not saved.
     std::vector<LegendPosition> legend_corners;
+
+    // The x of the cursors A and B, and the plot they were set in.  For a figure
+    // that moves to another window or is opened again; not saved.
+    std::optional<double> cursor_a{};
+    std::optional<double> cursor_b{};
+    size_t                cursor_axes = 0;
 };
 
 }   // namespace spectra

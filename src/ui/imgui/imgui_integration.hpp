@@ -31,6 +31,7 @@
     #include "ui/commands/series_combine.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
     #include "ui/overlay/plot_overlay_dialog.hpp"
+    #include "ui/overlay/cursor_panel.hpp"
     #include "ui/overlay/statistics_panel.hpp"
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -882,6 +883,7 @@ class ImGuiIntegration
     // series, or the selection.
     void                 open_statistics() { statistics_panel_.set_open(true); }
     ui::StatisticsPanel& statistics_panel() { return statistics_panel_; }
+    ui::CursorPanel&     cursor_panel() { return cursor_panel_; }
     // Closes the Statistics or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
     // The next window opens at the top left of the plot area for the first time.
@@ -1190,6 +1192,8 @@ class ImGuiIntegration
     bool             spectrum_options_open_ = false;
     std::string      spectrum_options_status_;
     ui::StatisticsPanel statistics_panel_;
+    ui::CursorPanel     cursor_panel_;
+    void                draw_cursor_panel();
 
     std::function<bool(const SpectrumSettings&)>     spectrum_redraw_;
     std::function<bool()>                            spectrum_is_active_;

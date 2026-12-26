@@ -1,17 +1,19 @@
 #pragma once
 
 // csv_export_dialog.hpp — options for File > Export > CSV Data (file.export_csv):
-// visible x-range only, one shared x column, selected series only; then Copy
-// (clipboard, tab-separated) or Export... (a .csv file).
+// visible x-range or that between the cursors only, one shared x column, selected series only; then
+// Copy (clipboard, tab-separated) or Export... (a .csv file).
 
 #ifdef SPECTRA_USE_IMGUI
 
     #include <cstdint>
     #include <functional>
+    #include <optional>
     #include <string>
     #include <vector>
 
     #include "ui/data/clipboard_export.hpp"
+    #include "ui/data/series_statistics.hpp"
 
 namespace spectra
 {
@@ -40,6 +42,8 @@ class CsvExportDialog
         std::function<bool(const std::string&)> is_plotted_file;
         /// Series selected in the window right now (may be empty).
         std::function<std::vector<const Series*>()> selected_series;
+        /// The range between the cursors A and B of the figure in the window, if any.
+        std::function<std::optional<CursorRange>()> cursor_range;
     };
     void set_host(Host host) { host_ = std::move(host); }
     void set_toasts(ui::ToastQueue* toasts) { toasts_ = toasts; }
@@ -85,6 +89,7 @@ class CsvExportDialog
     bool            open_          = false;
     bool            first_frame_   = false;
     bool            visible_only_  = false;
+    bool            cursors_only_  = false;
     bool            shared_x_      = true;
     bool            selected_only_ = false;
     std::string     pending_path_;

@@ -2130,6 +2130,7 @@ void ImGuiIntegration::draw_nav_rail()
 
         // ── Group 2: Analysis tools ──
         tool_btn(ui::Icon::Ruler, "Measure", ToolMode::Measure);
+        tool_btn(ui::Icon::Cursors, "Cursors", ToolMode::Cursors);
         tool_btn(ui::Icon::Comment, "Annotate", ToolMode::Annotate);
         tool_btn(ui::Icon::VectorSquare, "ROI", ToolMode::ROI);
 

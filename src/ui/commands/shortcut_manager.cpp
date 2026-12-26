@@ -680,6 +680,7 @@ void ShortcutManager::register_defaults()
     bind({KEY_S, KeyMod::None}, "tool.select");
     bind({KEY_Z, KeyMod::None}, "tool.box_zoom");
     bind({KEY_M, KeyMod::None}, "tool.measure");
+    bind({KEY_X, KeyMod::None}, "tool.cursors");    // X = a place on the x axis
     bind({KEY_N, KeyMod::None}, "tool.annotate");   // N = note
     bind({KEY_I, KeyMod::None}, "tool.roi");        // I = region of interest
 

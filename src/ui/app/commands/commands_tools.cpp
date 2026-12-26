@@ -61,6 +61,13 @@ std::vector<CommandDescriptor> make_tools_commands(CommandContext& ctx)
                     static_cast<uint16_t>(ui::Icon::Ruler),
                     [select_tool]() { select_tool(ToolMode::Measure); }});
 
+    cmds.push_back({"tool.cursors",
+                    "Cursors Tool",
+                    "X",
+                    "Tools",
+                    static_cast<uint16_t>(ui::Icon::Cursors),
+                    [select_tool]() { select_tool(ToolMode::Cursors); }});
+
     cmds.push_back({"tool.annotate",
                     "Annotate Tool",
                     "N",

@@ -280,7 +280,8 @@ static bool with_xy_series(SpectraSeries* s, F&& use)
 template <typename Series, typename T>
 static void replace_x(Series& series, std::span<const T> x)
 {
-    series.x_offset(0.0);   // floats are stored relative to it; doubles choose their own
+    // 0 but for the shift: floats are stored relative to it; doubles choose their own.
+    series.x_offset(series.time_shift());
     series.set_x(x);
 }
 

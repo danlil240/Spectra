@@ -36,6 +36,8 @@ size_t next_power_of_two(size_t n)
     return p;
 }
 
+}   // namespace
+
 // In-place iterative Cooley-Tukey radix-2 DIT FFT.  Double precision: float
 // rounding would limit the dynamic range of a spectrum in dB.
 void fft_radix2(std::vector<std::complex<double>>& buf)
@@ -82,6 +84,9 @@ void fft_radix2(std::vector<std::complex<double>>& buf)
         }
     }
 }
+
+namespace
+{
 
 // ─── Samples on an even grid of times ───────────────────────────────────────
 

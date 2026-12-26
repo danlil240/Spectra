@@ -110,6 +110,8 @@ struct WorkspaceData
         int dense_mode = 0;
         // Series::value_limits() (optional keys "warning_low", ...).
         ValueLimits limits;
+        // Series::time_shift() (optional key).
+        double time_shift = 0.0;
     };
 
     // 2D text annotation (Axes::text / Axes::annotate).  Stored in the

@@ -567,7 +567,7 @@ data::Bounds detail::StoredSamples::x_bounds(const ChunkedLineSeries& s,
                                              std::size_t              lo,
                                              std::size_t              hi)
 {
-    return s.impl_->x_bounds.range(s.impl_->x, s.x_offset_, lo, hi);
+    return s.impl_->x_bounds.range(s.impl_->x, s.x_offset(), lo, hi);
 }
 
 data::Bounds detail::StoredSamples::y_bounds(const ChunkedLineSeries& s,
@@ -701,7 +701,7 @@ std::size_t ChunkedLineSeries::memory_bytes() const
 
 ChunkedLineSeries::DataBounds ChunkedLineSeries::data_bounds() const
 {
-    const data::Bounds& x = impl_->x_bounds.update(impl_->x, x_offset_);
+    const data::Bounds& x = impl_->x_bounds.update(impl_->x, x_offset());
     const data::Bounds& y = impl_->y_bounds.update(impl_->y, y_offset_);
     return {.has_x          = x.has,
             .has_y          = y.has,
@@ -786,8 +786,8 @@ std::vector<std::size_t> ChunkedLineSeries::visible_points(double      x_min,
     std::size_t hi = impl_->x.size();
     if (impl_->sorted())
     {
-        const double from = x_min - x_offset_;
-        const double to   = x_max - x_offset_;
+        const double from = x_min - x_offset();
+        const double to   = x_max - x_offset();
         lo                = impl_->partition(0, [from](double v) { return v < from; });
         hi                = impl_->partition(lo, [to](double v) { return v <= to; });
         lo -= lo > 0 ? 1 : 0;

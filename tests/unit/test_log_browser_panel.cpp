@@ -143,14 +143,15 @@ TEST(LogBrowserPanel, APlottedFieldNamesItsSource)
     const auto& reader = *panel.files()[0].reader;
     Figure      fig({.width = 640, .height = 480});
     Axes&       ax = fig.subplot(1, 1, 1);
-    for (const auto& [topic, binding] :
-         {std::pair{"gps", "ulog://gps.alt"}, std::pair{"gps[1]", "ulog://gps/1.alt"}})
+    for (const auto& [topic, binding] : {std::pair{"gps", std::string("ulog://gps.alt")},
+                                         std::pair{"gps[1]", std::string("ulog://gps/1.alt")}})
     {
         const auto field = reader.find_field(topic, "alt");
         ASSERT_TRUE(field) << topic;
         const LineSeries* line = panel.plot_field(panel.files()[0].id, *field, &ax);
         ASSERT_NE(line, nullptr) << panel.status();
-        EXPECT_EQ(line->data_binding(), binding);
+        const std::string named = binding + "?file=" + spectra::ui::logs::log_source(path);
+        EXPECT_EQ(line->data_binding(), named);
 
         const auto parsed = spectra::parse_data_binding(binding);
         ASSERT_TRUE(parsed);
@@ -159,6 +160,14 @@ TEST(LogBrowserPanel, APlottedFieldNamesItsSource)
         EXPECT_TRUE(std::ranges::equal(again.y_data(), line->y_data())) << topic;
         ASSERT_NE(panel.file_with(*parsed), nullptr);
         EXPECT_EQ(panel.file_with(*parsed)->path, path);
+
+        // Which of the open logs it is counts, when it is named.
+        auto from = spectra::parse_data_binding(named);
+        ASSERT_TRUE(from);
+        EXPECT_EQ(panel.fill_series(*from, ax, again), "");
+        from->file = "/elsewhere/other.ulg";
+        EXPECT_EQ(panel.fill_series(*from, ax, again), "other.ulg is not open");
+        EXPECT_EQ(again.point_count(), line->point_count());
     }
 
     LineSeries none;
@@ -733,7 +742,7 @@ TEST(LogBrowserPanel, McapEpochTimestampsKeepPrecision)
     EXPECT_NEAR(x_at(*line, 0), 0.0, 1e-9);
     EXPECT_LT(ax.x_limits().max, 1.0);
     // As a layout has it: the axes hold empty series that are filled later.
-    EXPECT_EQ(line->data_binding(), "log:///value.v");
+    EXPECT_EQ(line->data_binding(), "log:///value.v?file=" + spectra::ui::logs::log_source(path));
     Figure      layout({.width = 640, .height = 480});
     Axes&       filled = layout.subplot(1, 1, 1);
     LineSeries& first  = filled.line();

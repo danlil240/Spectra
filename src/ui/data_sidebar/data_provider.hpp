@@ -138,6 +138,8 @@ class DataProvider
     // Start / stop a live source.  Returns false if unsupported.
     virtual bool set_source_running(uint64_t /*source_key*/, bool /*run*/) { return false; }
 
+    // The file behind a source that is read, "" when it is none.
+    virtual std::string source_path(uint64_t /*source_key*/) const { return {}; }
     // Files behind the sources, NotLoaded ones too: a workspace keeps them.
     virtual void list_files(std::vector<std::string>& /*out*/) const {}
     // List @p path as NotLoaded; set_source_running(key, true) opens it.

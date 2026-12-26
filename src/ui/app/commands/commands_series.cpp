@@ -276,6 +276,20 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                         imgui_ui->open_limits(live.empty() ? nullptr : live.front().series);
                     }});
 
+    cmds.push_back({"series.shift_in_time",
+                    "Shift in Time...",
+                    "",
+                    "Series",
+                    0,
+                    [&]()
+                    {
+                        if (!imgui_ui || !imgui_ui->is_initialized())
+                            return;
+                        const auto live = series_ops::live_selection(imgui_ui->series_ops_host(),
+                                                                     imgui_ui->selection_context());
+                        imgui_ui->open_time_shift(live.empty() ? nullptr : live.front().series);
+                    }});
+
     cmds.push_back({"axes.edit_properties",
                     "Edit Axes Properties (Title, Axis Labels, Limits)...",
                     "",

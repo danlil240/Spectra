@@ -1099,6 +1099,15 @@ TEST(DataSidebar, CloseIsTheLastSourceMenuItemAfterASeparator)
                                         RowMenuItem::Separator,
                                         RowMenuItem::Close}));
 
+    replaceable.can_shift = true;
+    EXPECT_EQ(row_menu_items(replaceable),
+              (std::vector<RowMenuItem>{RowMenuItem::ExpandOrCollapse,
+                                        RowMenuItem::Open,
+                                        RowMenuItem::Replace,
+                                        RowMenuItem::Shift,
+                                        RowMenuItem::Separator,
+                                        RowMenuItem::Close}));
+
     RowMenuState live = csv_file;
     live.state        = DataSource::State::Running;
     live.has_details  = true;

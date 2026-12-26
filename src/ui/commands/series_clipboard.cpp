@@ -90,6 +90,7 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
     snap.limits           = series.value_limits();
     snap.visible          = series.visible();
     snap.x_offset         = series.x_offset();
+    snap.time_shift       = series.time_shift();
     snap.y_offset         = series.y_offset();
 
     // 2D types
@@ -163,7 +164,7 @@ static void apply_style(Series& s, const SeriesSnapshot& snap)
     s.opacity(snap.style.opacity);
     s.visible(snap.visible);
     s.value_limits(snap.limits);
-    s.x_offset(snap.x_offset);
+    s.time_shift(snap.time_shift).x_offset(snap.x_offset);
     s.y_offset(snap.y_offset);
 }
 
@@ -236,7 +237,7 @@ Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& sna
         const auto finish = [&snap](Series& s)
         {
             apply_style(s, snap);
-            s.x_offset(0.0);   // the samples have it
+            s.time_shift(0.0).x_offset(0.0);   // the samples have it
             s.y_offset(0.0);
             return &s;
         };

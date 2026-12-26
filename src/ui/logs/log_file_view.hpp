@@ -61,6 +61,10 @@ class LogFileView
     // update_figure() calls put it back where lines are left.
     virtual void before_undo(Figure& /*figure*/) {}
 
+    // This file is about to take the place of that of `old`, a view of the same factory, on
+    // the plots: they go on as they are, with the same time origin.
+    virtual void take_place_of(LogFileView& /*old*/) {}
+
     // What ties the plots on screen to the file, without its data.
     struct PlotState
     {

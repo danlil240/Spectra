@@ -41,7 +41,8 @@ extra top-level keys:
 ```
 
 A series with [limits](using_the_app.md#limits-and-alarms) also has the ones that are set: `"warning_low"`,
-`"warning_high"`, `"alarm_low"` and `"alarm_high"`, as numbers.
+`"warning_high"`, `"alarm_low"` and `"alarm_high"`, as numbers. One that is
+[shifted in time](using_the_app.md#line-up-two-recordings) has `"time_shift"`, in the unit of its x axis.
 
 The keys are optional, so older builds open a layout as an ordinary
 workspace, and existing v1–v4 workspaces still load. Layouts leave out

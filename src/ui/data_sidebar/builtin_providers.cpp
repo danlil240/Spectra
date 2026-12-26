@@ -204,6 +204,12 @@ void LogFileProvider::list_files(std::vector<std::string>& out) const
     out.insert(out.end(), unloaded_.paths().begin(), unloaded_.paths().end());
 }
 
+std::string LogFileProvider::source_path(uint64_t source_key) const
+{
+    const auto* file = panel_ ? panel_->find_file(static_cast<uint32_t>(source_key)) : nullptr;
+    return file ? file->path : std::string();
+}
+
 bool LogFileProvider::add_unloaded(const std::string& path)
 {
     if (!panel_ || !panel_->can_open(path))
@@ -590,6 +596,12 @@ void CsvProvider::list_files(std::vector<std::string>& out) const
     for (const File& file : files_)
         out.push_back(absolute_path(file.path));
     out.insert(out.end(), unloaded_.paths().begin(), unloaded_.paths().end());
+}
+
+std::string CsvProvider::source_path(uint64_t source_key) const
+{
+    const auto it = std::ranges::find(files_, source_key, &File::id);
+    return it == files_.end() ? std::string() : it->path;
 }
 
 bool CsvProvider::add_unloaded(const std::string& path)

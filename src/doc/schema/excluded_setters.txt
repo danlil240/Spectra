@@ -31,6 +31,7 @@ Axes3D::show_bounding_box  shorthand for box_style(), which is saved
 SurfaceSeries::set_colormap_range  deprecated alias of colormap_range()
 SurfaceSeries::set_colormap_alpha_range  deprecated alias of colormap_alpha_range()
 TextAnnotation::position  the anchor; apply() rebuilds the annotation from the saved x and y
+Series::x_offset  saved with the samples (src/doc/series_data.cpp), without time_shift(), which is saved too
 Series::plot_style  sets the line style, marker, size, colour and opacity setters at once, which are saved
 LineSeries::format  MATLAB format string: sets colour, line style and marker, which are saved
 ScatterSeries::format  MATLAB format string: sets colour and marker, which are saved

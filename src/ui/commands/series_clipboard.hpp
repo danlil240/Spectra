@@ -46,8 +46,9 @@ struct SeriesSnapshot
     std::vector<double> z_doubles;
     // Logical value = offset + stored float (Series::x_offset / y_offset):
     // epoch-scale or large-valued columns keep their place when moved.
-    double x_offset = 0.0;
-    double y_offset = 0.0;
+    double x_offset   = 0.0;
+    double time_shift = 0.0;   // part of x_offset
+    double y_offset   = 0.0;
 
     // BarSeries / HistogramSeries: fill and outline.
     StatFillStyle fill;

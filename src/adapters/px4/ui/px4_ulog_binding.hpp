@@ -6,6 +6,7 @@
 //
 //   ulog://<topic>.<field path>            instance 0, e.g. ulog://vehicle_attitude.q[0]
 //   ulog://<topic>/<multi_id>.<field path> that instance, e.g. ulog://sensor_gps/1.lat
+//   ...?file=<path>                        of that open log, not the current one
 //
 // The series gets the samples Px4LogFields::read() returns
 // (X = seconds as logged, no time-origin shift, no unit scaling).  An unknown
@@ -34,14 +35,26 @@ class Px4UlogBindingProvider final : public spectra::UlogBindingProvider
                                       const std::string&     path,
                                       uint8_t                multi_id)>;
 
-    explicit Px4UlogBindingProvider(SourceFn source, LineFn bound = {})
-        : source_(std::move(source)), bound_(std::move(bound))
+    // The log that a binding calls `file` (DataBinding::file), "" for that of SourceFn.
+    struct Log
+    {
+        Px4LogFields fields;   // not valid(): it is not open
+        std::string  file;
+    };
+    using LogFn = std::function<Log(const std::string& file)>;
+
+    explicit Px4UlogBindingProvider(SourceFn source, LineFn bound = {}, LogFn log = {})
+        : source_(std::move(source)), bound_(std::move(bound)), log_(std::move(log))
     {
     }
 
     spectra::BindingResult bind_ulog(const std::string& topic,
                                      const std::string& field,
                                      spectra::Series&   series) override;
+    spectra::BindingResult bind_ulog_of(const std::string& file,
+                                        const std::string& topic,
+                                        const std::string& field,
+                                        spectra::Series&   series) override;
 
     // Splits "topic" or "topic/3" into {topic, multi_id}.  False when the
     // instance is not a number in 0..255 or the topic name is empty.
@@ -50,6 +63,7 @@ class Px4UlogBindingProvider final : public spectra::UlogBindingProvider
    private:
     SourceFn source_;
     LineFn   bound_;
+    LogFn    log_;
 };
 
 }   // namespace spectra::px4

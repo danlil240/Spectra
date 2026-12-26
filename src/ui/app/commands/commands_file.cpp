@@ -805,6 +805,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             Workspace::set_layout_data_dirs(data, dirs, path);
             Workspace::set_layout_logs(data, logs, path);
             keep_csv_files(data, path, files);
+            keep_log_files(data, path);
         }
 
         if (!Workspace::save(path, data))
@@ -905,6 +906,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         if (data.figures.empty())
             return "The layout file has no figures";
         validate_workspace_data(data);
+        find_log_files(data, path);
         if (!data.layout_only)
             SPECTRA_LOG_INFO("layout",
                              "{} is a workspace, not a layout: opening its figures without "
@@ -933,6 +935,13 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             for (const auto& series : figure.series)
                 bindings.push_back(series.binding);
         const auto given = layout_session.match_given_files(bindings);
+        // Those that were shifted in time.
+        std::vector<std::string> shifted;
+        for (const auto& figure : data.figures)
+            for (const auto& series : figure.series)
+                if (const auto b = parse_data_binding(series.binding);
+                    b && series.time_shift != 0.0)
+                    shifted.push_back(binding_file(*b));
         use_csv_matches(data, given);
         for (const CsvMatch& match : given)
         {
@@ -941,7 +950,11 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             if (!match.missing.empty())
                 toasts.warning(to + " does not have all columns of " + from, match.missing);
             else if (from != to)
-                toasts.info(to + " takes the place of " + from, fs::path(path).filename().string());
+                toasts.info(to + " takes the place of " + from,
+                            fs::path(path).filename().string()
+                                + (std::ranges::find(shifted, match.source) == shifted.end()
+                                       ? ""
+                                       : ", without the time shift of " + from));
         }
 
         const bool fresh = fig_mgr.count() == 0;

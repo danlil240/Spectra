@@ -37,6 +37,7 @@
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/overlay/visibility_refit.hpp"
     #include "ui/data/axis_link.hpp"
+    #include "ui/data/time_align.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/input/tool_hints.hpp"
     #include "ui/logs/log_browser_panel.hpp"
@@ -1146,11 +1147,15 @@ void ImGuiIntegration::finish_csv_replacement(std::shared_ptr<const CsvData> dat
         settings_store_->add_recent_file(to);
     if (!toasts_)
         return;
-    toasts_->success("Replaced " + from_name + " with " + to_name,
-                     done.series == 0 ? "No curve was plotted from it"
-                                      : std::to_string(done.series)
-                                            + (done.series == 1 ? " curve has" : " curves have")
-                                            + " the new data");
+    toasts_->success(
+        "Replaced " + from_name + " with " + to_name,
+        done.series == 0
+            ? "No curve was plotted from it"
+            : std::to_string(done.series) + (done.series == 1 ? " curve has" : " curves have")
+                  + " the new data"
+                  + (done.shift.empty()
+                         ? std::string()
+                         : ", without the time shift of " + from_name + " (" + done.shift + ")"));
     if (done.kept > 0)
         toasts_->warning(std::to_string(done.kept)
                              + (done.kept == 1 ? " curve still shows " : " curves still show ")
@@ -2466,6 +2471,11 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             {
                 ui::log_ui_action("axes_context_menu", "series_limits", "ok");
                 open_limits(target);
+            }
+            if (align::is_curve(*target) && series_item("Shift in Time...", "shift", false))
+            {
+                ui::log_ui_action("axes_context_menu", "series_shift", "ok");
+                open_time_shift(target);
             }
             // Plot as > Line / Scatter / Bar / Histogram (S2-38).
             draw_series_plot_as_menu(figure, series_owner, target, item_h);

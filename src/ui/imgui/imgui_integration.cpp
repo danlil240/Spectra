@@ -569,6 +569,8 @@ bool ImGuiIntegration::close_focused_tool_window()
         cursor_panel_.close_by_user();
     else if (limits_panel_.is_open() && name == ui::LimitsPanel::TITLE)
         limits_panel_.set_open(false);
+    else if (time_shift_panel_.is_open() && name == ui::TimeShiftPanel::TITLE)
+        time_shift_panel_.set_open(false);
     else if (layout_session_ && layout_session_->is_visible() && name == LayoutSession::TITLE)
         layout_session_->set_visible(false);
     else
@@ -646,6 +648,46 @@ void ImGuiIntegration::draw_limits_panel()
     input_handler_->zoom_x({go->axes}, x.min, x.max, "Zoom to violation");
 }
 
+std::vector<Figure*> ImGuiIntegration::figures_shown_first() const
+{
+    std::vector<Figure*> figures =
+        inspector_.live_figures() ? inspector_.live_figures()() : std::vector<Figure*>{};
+    std::ranges::stable_partition(figures,
+                                  [this](const Figure* f) { return f == current_figure_; });
+    if (figures.empty() && current_figure_)
+        figures.push_back(current_figure_);
+    return figures;
+}
+
+Series* ImGuiIntegration::curve_of_file(const std::string& path) const
+{
+    const ShiftGroup group = shift_group_of_file(figures_shown_first(), path);
+    return group ? group.curves.front().series : nullptr;
+}
+
+void ImGuiIntegration::open_time_shift_of_file(const std::string& path)
+{
+    if (Series* const curve = curve_of_file(path))
+        open_time_shift(curve);
+}
+
+void ImGuiIntegration::draw_time_shift_panel()
+{
+    if (!time_shift_panel_.is_open() || !current_figure_)
+        return;
+    place_tool_window();
+    const auto                  figures = figures_shown_first();
+    ui::TimeShiftPanel::Context context{.figure = current_figure_, .figures = figures};
+    if (data_interaction_)
+    {
+        context.cursors = data_interaction_->cursors_of(*current_figure_);
+        context.tips    = data_interaction_->markers();
+        context.links   = data_interaction_->axis_link_manager();
+    }
+    context.undo = undo_manager_;
+    time_shift_panel_.draw(context);
+}
+
 void ImGuiIntegration::place_tool_window() const
 {
     if (!layout_manager_)
@@ -711,6 +753,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
         return true;
     // A long series is read in parts, one per frame.
     if (limit_monitor_.behind())
+        return true;
+    // The best match of two curves is searched for on another thread.
+    if (time_shift_panel_.searching())
         return true;
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
@@ -1539,6 +1584,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 
     draw_cursor_panel();
     draw_limits_panel();
+    draw_time_shift_panel();
 
     // Statistics of the selection (when it is in this figure) or of every
     // visible series (S5-27).

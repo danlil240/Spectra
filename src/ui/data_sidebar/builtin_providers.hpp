@@ -96,6 +96,7 @@ class LogFileProvider final : public DataProvider
     std::string open_label() const override { return open_dialog_ ? "Open Log..." : ""; }
     void        open() override;
     void        list_files(std::vector<std::string>& out) const override;
+    std::string source_path(uint64_t source_key) const override;
     bool        add_unloaded(const std::string& path) override;
     bool        set_source_running(uint64_t source_key, bool run) override;
     std::string details_label() const override { return "Show Log Browser"; }
@@ -180,6 +181,7 @@ class CsvProvider final : public DataProvider
     bool        supports_close() const override { return true; }
     bool        close_source(uint64_t source_key) override;
     void        list_files(std::vector<std::string>& out) const override;
+    std::string source_path(uint64_t source_key) const override;
     bool        add_unloaded(const std::string& path) override;
     bool        set_source_running(uint64_t source_key, bool run) override;
     bool        supports_replace() const override { return static_cast<bool>(replace_file_); }

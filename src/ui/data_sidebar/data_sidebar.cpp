@@ -47,6 +47,8 @@ std::vector<RowMenuItem> row_menu_items(const RowMenuState& s)
         items.push_back(RowMenuItem::Details);
     if (s.source_row && s.can_replace)
         items.push_back(RowMenuItem::Replace);
+    if (s.source_row && s.can_shift)
+        items.push_back(RowMenuItem::Shift);
     if (s.source_row && s.can_close)
     {
         if (!items.empty())
@@ -671,7 +673,10 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             ms.state       = src ? src->state : DataSource::State::Static;
             ms.can_close   = prov && prov->supports_close();
             ms.can_replace = prov && prov->supports_replace();
-            ms.can_expand  = is_container(r.kind) && !model_.filtering()
+            const std::string path =
+                ms.source_row && prov && shift_file_ ? prov->source_path(src->key) : std::string();
+            ms.can_shift  = !path.empty();
+            ms.can_expand = is_container(r.kind) && !model_.filtering()
                             && ms.state != DataSource::State::NotLoaded;
             ms.provider_actions =
                 prov && (r.kind == RowKind::Provider || r.kind == RowKind::Source);
@@ -710,6 +715,15 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                     case RowMenuItem::Replace:
                         if (ImGui::MenuItem("Replace File..."))
                             pick(Pending::ReplaceSource);
+                        break;
+                    case RowMenuItem::Shift:
+                        if (ImGui::MenuItem("Shift in Time...",
+                                            nullptr,
+                                            false,
+                                            plotted_file_(path)))
+                            shift_file_(path);
+                        if (!plotted_file_(path))
+                            ImGui::SetItemTooltip("No curve of this file is plotted");
                         break;
                     case RowMenuItem::Separator:
                         ImGui::Separator();

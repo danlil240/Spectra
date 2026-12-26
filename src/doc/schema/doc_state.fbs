@@ -581,6 +581,9 @@ table SeriesState (node: "spectra::Series")
     alarm_low: Coordinate (save, undo, affects: "style", map: "manual");
     /// Absent = no level.
     alarm_high: Coordinate (save, undo, affects: "style", map: "manual");
+    /// How far the data is moved along x, in x units, to line it up with other
+    /// data.  0 shows it where it was.
+    time_shift: double = 0 (save, undo, affects: "view");
 }
 
 table LineState (node: "spectra::LineSeries")

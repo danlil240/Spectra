@@ -29,7 +29,8 @@ std::vector<CsvMatch> match_csv_files(const std::vector<std::string>& bindings,
                                       const std::vector<std::string>& files);
 
 // The bindings of @p data name the files of @p matches from now on, and so do
-// the labels and tab titles that were made from the names of the old ones.
+// the labels and tab titles that were made from the names of the old ones.  A file of
+// another name does not get the time shift of the old one.
 void use_csv_matches(WorkspaceData& data, const std::vector<CsvMatch>& matches);
 
 }   // namespace spectra

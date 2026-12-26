@@ -17,6 +17,8 @@ namespace spectra
 namespace
 {
 
+using Stored = detail::StoredSamples;
+
 // Smallest absolute x of the series on `ax`; NaN when there is no data.
 double min_x(const Axes& ax)
 {
@@ -45,7 +47,7 @@ void shift_series(Axes& ax, double delta)
     for (auto& s : ax.series_mut())
     {
         if (s)
-            s->x_offset(s->x_offset() + delta);
+            Stored::source_x_offset(*s, Stored::source_x_offset(*s) + delta);
     }
 }
 
@@ -54,13 +56,14 @@ template <typename S>
 void scale_x(S& s, double unit)
 {
     const data::SampleView stored = detail::stored_x(s);
-    const double           offset = s.x_offset();
+    const double           offset = Stored::source_x_offset(s);
     if (s.is_reference_line() && stored.size() > 1 && stored[0] != stored[stored.size() - 1])
         return;   // horizontal
     std::vector<double> x(stored.size());
     for (size_t i = 0; i < x.size(); ++i)
         x[i] = (stored[i] + offset) * unit;
     s.set_x(std::span<const double>(x));
+    s.time_shift(s.time_shift() * unit);
 }
 
 // Unix times in ms, us or ns on `ax` become seconds.  Returns the factor.

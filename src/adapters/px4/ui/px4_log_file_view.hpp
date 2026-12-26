@@ -54,12 +54,13 @@ class Px4LogFileView final : public ui::logs::LogFileView
         std::function<void()> wake;   // any thread: poll_layouts() has something to do
     };
 
-    // `reader` and `panel` outlive the view.  `presets_dir`: the folder of
-    // saved presets.
+    // `reader` and `panel` outlive the view.  `source`: ui::logs::log_source() of the file.
+    // `presets_dir`: the folder of saved presets.
     Px4LogFileView(ui::logs::LogBrowserPanel& panel,
                    const logs::ULogLogReader& reader,
                    uint32_t                   file_id,
                    std::string                name,
+                   std::string                source,
                    std::string                presets_dir,
                    Live                       live = {});
     ~Px4LogFileView() override;
@@ -123,9 +124,9 @@ class Px4LogFileView final : public ui::logs::LogFileView
     bool       set_time_origin(TimeOrigin origin);
     TimeOrigin time_origin() const { return origin_; }
     bool       has_time_origin(TimeOrigin origin) const;
-    // Moves this log's plots `seconds` further to the left.
+    // Moves this log's plots `seconds` further to the left: Px4LogView::set_time_shift().
     void   set_manual_offset(double seconds);
-    double manual_offset() const { return manual_offset_; }
+    double manual_offset() const { return 0.0 - view_.time_shift(); }
 
     // ─── Comparison ──────────────────────────────────────────────────────
 
@@ -170,6 +171,7 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void update_figure(Figure& figure) override;
     // Not when it is only drawn against another log there.
     bool shows(const Figure& figure) const override;
+    void take_place_of(LogFileView& old) override;
     void before_undo(Figure& figure) override { view_.take_marks_off(figure); }
     std::unique_ptr<PlotState> take_plot_state() override;
     void                       give_plot_state(std::unique_ptr<PlotState> state) override;
@@ -243,8 +245,7 @@ class Px4LogFileView final : public ui::logs::LogFileView
     std::map<std::string, DrawnPreset>                  drawn_;
     TimeOrigin                                          origin_ = TimeOrigin::Boot;
     mutable std::map<TimeOrigin, std::optional<double>> origin_offsets_;
-    double                                              manual_offset_ = 0.0;
-    uint32_t                                            compare_id_    = 0;   // Log Browser file id
+    uint32_t                                            compare_id_ = 0;   // Log Browser file id
     // A preset just drawn, until the width it is shown at is known: see fit_columns().
     struct NewPage
     {

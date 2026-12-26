@@ -47,6 +47,7 @@ Px4LogFileView::Px4LogFileView(ui::logs::LogBrowserPanel& panel,
                                const logs::ULogLogReader& reader,
                                uint32_t                   file_id,
                                std::string                name,
+                               std::string                source,
                                std::string                presets_dir,
                                Live                       live)
     : browser_(panel), view_(reader), file_id_(file_id), name_(std::move(name)),
@@ -55,6 +56,7 @@ Px4LogFileView::Px4LogFileView(ui::logs::LogBrowserPanel& panel,
     ULogFilePanel& ulog = view_.panel();
     ulog.set_drag_source_id(file_id_);
     ulog.set_primary_name(name_);
+    view_.set_file(std::move(source));
     // One search box: the browser's own filters the log's topic tree too.
     ulog.set_external_filter(browser_.filter());
     ulog.set_field_callback(
@@ -715,18 +717,17 @@ bool Px4LogFileView::set_time_origin(TimeOrigin origin)
 
 void Px4LogFileView::set_manual_offset(double seconds)
 {
-    manual_offset_ = std::isfinite(seconds) ? seconds : 0.0;
+    view_.set_time_shift(std::isfinite(seconds) ? -seconds : 0.0);
     apply_time_offset();
 }
 
 void Px4LogFileView::apply_time_offset()
 {
-    const double offset = origin_offset(origin_).value_or(0.0) + manual_offset_;
-    view_.set_time_offset(
-        offset,
+    view_.set_time_origin(
+        origin_offset(origin_).value_or(0.0),
         origin_ == TimeOrigin::Boot ? "Time (s)" : time_origin_axis_label(origin_),
         origin_ == TimeOrigin::Utc);
-    view_.panel().set_time_offset(offset, origin_ == TimeOrigin::Utc);
+    view_.panel().set_time_offset(view_.time_offset(), origin_ == TimeOrigin::Utc);
 }
 
 // ─── Comparison ──────────────────────────────────────────────────────────
@@ -978,6 +979,7 @@ void Px4LogFileView::field_plotted(Axes& ax, LineSeries& line, const spectra::lo
 void Px4LogFileView::update_figure(Figure& figure)
 {
     view_.update(figure);
+    view_.panel().set_time_offset(view_.time_offset(), origin_ == TimeOrigin::Utc);
 #ifdef SPECTRA_USE_IMGUI
     fit_columns(figure);
     if (new_subplot_ != 0 && ImGui::GetCurrentContext()
@@ -1026,12 +1028,30 @@ struct ClosedLogPlots final : ui::logs::LogFileView::PlotState
 };
 }   // namespace
 
+void Px4LogFileView::take_place_of(LogFileView& old)
+{
+    auto* other = dynamic_cast<Px4LogFileView*>(&old);
+    if (!other)
+        return;
+    view_.set_show_modes(other->view_.show_modes());
+    view_.set_show_events(other->view_.show_events());
+    if (has_time_origin(other->origin_))
+        set_time_origin(other->origin_);
+    // The comparisons it was part of.
+    if (other->compare_id_ != file_id_)
+        compare_id_ = other->compare_id_;
+    for (const auto& f : browser_.files())
+        if (Px4LogFileView* view = find_px4_file_view(browser_, f.id);
+            view && view != this && view->compare_id_ == other->file_id_)
+            view->compare_id_ = file_id_;
+}
+
 std::unique_ptr<ui::logs::LogFileView::PlotState> Px4LogFileView::take_plot_state()
 {
     auto state           = std::make_unique<ClosedLogPlots>();
     state->plots         = view_.take_plots();
     state->origin        = origin_;
-    state->manual_offset = manual_offset_;
+    state->manual_offset = manual_offset();
     state->compare_id    = compare_id_;
     return state;
 }
@@ -1042,10 +1062,9 @@ void Px4LogFileView::give_plot_state(std::unique_ptr<PlotState> state)
     if (!closed)
         return;
     view_.give_plots(*closed->plots);
-    origin_        = closed->origin;
-    manual_offset_ = closed->manual_offset;
-    compare_id_    = closed->compare_id;
-    apply_time_offset();
+    origin_     = closed->origin;
+    compare_id_ = closed->compare_id;
+    set_manual_offset(closed->manual_offset);
 }
 
 bool Px4LogFileView::shows(const Figure& figure) const
@@ -1289,10 +1308,12 @@ void Px4LogFileView::draw_time_menu()
                             has_time_origin(origin)))
             set_time_origin(origin);
     ImGui::Separator();
-    double shift = manual_offset_;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-    if (ImGui::InputDouble("Shift left (s)", &shift, 0.1, 1.0, "%.3f"))
-        set_manual_offset(shift);
+    const bool plotted = browser_.can_shift_in_time(file_id_);
+    if (ImGui::MenuItem("Shift in Time...", nullptr, false, plotted))
+        browser_.shift_in_time(file_id_);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(plotted ? "Move this log against the others on the plots"
+                                  : "No field of this log is plotted");
 }
 
 void Px4LogFileView::draw_compare_menu(Figure* figure)
@@ -1539,6 +1560,7 @@ ui::logs::LogFileViewFactory make_ulog_file_view_factory(std::string          pr
                                                 *ulog,
                                                 file.id,
                                                 file.name,
+                                                ui::logs::log_source(file.path),
                                                 presets_dir,
                                                 live);
     };

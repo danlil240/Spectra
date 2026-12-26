@@ -17,6 +17,9 @@
 //                                         bag) that is open, e.g.
 //                                         log:///imu.angular_velocity.x
 //
+// The fields of a log can name its file too: ulog://<topic>.<field>?file=<path>.
+// Those of an open log do, and in a layout file those of a layout that uses several
+// logs (keep_log_files()).
 // x can be computed from columns: csv://<file name>?xformula=sec + nanosec / 1e9#<column>
 // (ui/data/csv_x_formula.hpp).
 // "read" of a CSV file says how to read it where the user chose that:
@@ -66,6 +69,8 @@ struct DataBinding
     // csv: x is computed from other columns with this formula, instead of x_field
     // (ui/data/csv_x_formula.hpp).
     std::string x_formula{};
+    // ulog, log: the file, or its name.  "" = the log opened last that has the field.
+    std::string file{};
 
     bool operator==(const DataBinding&) const = default;
 };
@@ -94,5 +99,7 @@ std::string_view csv_file_stem(std::string_view source);
 bool same_csv_source(std::string_view a, std::string_view b);
 // The same for two binding URIs: same_csv_source() and all that follows it.
 bool same_csv_binding(std::string_view a, std::string_view b);
+// The file that a binding reads, a CSV file or a log; "" when it names none.
+const std::string& binding_file(const DataBinding& binding);
 
 }   // namespace spectra

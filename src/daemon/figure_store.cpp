@@ -1241,7 +1241,7 @@ ipc::DiffOp FigureStore::set_series_points(uint64_t                   figure_id,
     }
     else
         return op;
-    s->x_offset(0.0);
+    s->x_offset(s->time_shift());
     s->y_offset(0.0);
     note_samples(*fd, s);
     bump_revision();

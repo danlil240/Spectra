@@ -37,7 +37,8 @@ struct LayoutBindingSlot
     std::string                      label;   // saved series label
     BindingResult                    result;
     std::vector<LayoutTransformStep> steps;   // the axes' saved transform steps
-    bool fit_view = false;   // the axes showed all its data before this one was bound
+    bool        fit_view = false;   // the axes showed all its data before this one was bound
+    std::string log{};   // name of the log it was saved with: its time shift is for that one
 };
 
 struct LayoutOpenResult
@@ -92,6 +93,12 @@ bool refill_slot(LayoutBindingSlot&     slot,
 void keep_csv_files(WorkspaceData&                            data,
                     const std::string&                        layout_path,
                     const std::map<std::string, std::string>& files);
+
+// The bindings of a layout that uses one log do not name it (DataBinding::file): it opens
+// with another one.  With several logs they do, by the path from the layout's folder;
+// find_log_files() makes them whole paths again when the layout is opened.
+void keep_log_files(WorkspaceData& data, const std::string& layout_path);
+void find_log_files(WorkspaceData& data, const std::string& layout_path);
 
 // Legend label of a series whose binding could not be resolved.
 std::string unresolved_label(const std::string& label, const std::string& uri);

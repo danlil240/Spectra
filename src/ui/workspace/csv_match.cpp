@@ -223,6 +223,8 @@ void use_csv_matches(WorkspaceData& data, const std::vector<CsvMatch>& matches)
             const std::string from = bindings[i]->source;
             bindings[i]->source    = sources[i];
             series.binding         = format_data_binding(*bindings[i]);
+            if (fs::path(from).filename() != fs::path(sources[i]).filename())
+                series.time_shift = 0.0;
             series.name =
                 csv_label_of_file(series.name, bindings[i]->field, from, sources[i], beside);
             if (figure.custom_tab_title == fs::path(from).stem().string())

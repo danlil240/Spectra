@@ -496,6 +496,10 @@ class Px4Window
                     other->set_time_origin(last.comparison_time_origin);
                 other->set_manual_offset(last.comparison_manual_offset_s);
             }
+            std::error_code ec;
+            const auto*     log = host_.log_browser()->find_file(view.file_id());
+            if (log && std::filesystem::equivalent(log->path, last.last_file, ec))
+                view.set_manual_offset(last.manual_offset_s);
             if (draw_last_plots(view, last))
                 return;
         }
@@ -641,6 +645,7 @@ class Px4Window
             s.show_flight_modes = view->log().show_modes();
             s.show_events       = view->log().show_events();
             s.time_origin       = view->time_origin();
+            s.manual_offset_s   = view->manual_offset();
             if (const Px4LogFileView* other = view->comparison())
             {
                 if (const auto* f = host_.log_browser()->find_file(other->file_id()))
@@ -958,11 +963,19 @@ class Px4Window
                const std::string& path,
                uint8_t            multi_id)
         {
-            const Px4LogFileView* current = current_view();
             for (const auto& f : host_.log_browser()->files())
                 if (Px4LogFileView* view = find_px4_file_view(*host_.log_browser(), f.id))
-                    view->log().filled(series, view == current, topic, path, multi_id);
+                    view->log().filled(series, f.id == bound_log_, topic, path, multi_id);
+        },
+        [this](const std::string& file) -> Px4UlogBindingProvider::Log
+        {
+            const auto* log  = file.empty() ? current_log() : host_.log_browser()->file_named(file);
+            const auto* view = log ? find_px4_file_view(*host_.log_browser(), log->id) : nullptr;
+            bound_log_       = view ? log->id : 0;
+            return view ? Px4UlogBindingProvider::Log{view->log().fields(), log->source}
+                        : Px4UlogBindingProvider::Log{};
         }};
+    uint32_t bound_log_ = 0;   // the log that the provider read last
     // Outlives the registrations above: detach() runs before it is destroyed.
     ui::live::MavlinkLive           live_;
     ui::data_sidebar::DataProvider* provider_            = nullptr;

@@ -13,8 +13,10 @@
 #include "core/data_binding.hpp"
 #include "core/figure_layout.hpp"
 #include "core/stored_samples.hpp"
+#include "core/x_unit.hpp"
 #include "math/data_transform.hpp"
 #include "ui/commands/doc_edit.hpp"
+#include "ui/commands/time_shift.hpp"
 #include "ui/commands/transform_steps.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/csv_x_formula.hpp"
@@ -348,12 +350,15 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
             if (!px4 && !logs_)
                 return unresolved("no log is open in this window");
             {
-                BindingResult result =
-                    px4 ? ulog_->bind_ulog(binding->source, binding->field, series)
-                        : logs_(*binding, series, figure_id, axes_index);
+                BindingResult result = px4 ? ulog_->bind_ulog_of(binding->file,
+                                                                 binding->source,
+                                                                 binding->field,
+                                                                 series)
+                                           : logs_(*binding, series, figure_id, axes_index);
                 if (result.status != BindingStatus::Bound || binding->steps.empty())
                     return result;
-                std::vector<double> x  = absolute(detail::stored_x(series), series.x_offset());
+                std::vector<double> x  = absolute(detail::stored_x(series),
+                                                 detail::StoredSamples::source_x_offset(series));
                 std::vector<double> y  = absolute(detail::stored_y(series), series.y_offset());
                 const bool          ok = apply_steps(binding->steps, x, y, error);
                 if (!ok)
@@ -500,6 +505,16 @@ void keep_date_order(DataBinding& binding, const CsvData& was)
         binding.x_dates = order == CsvDateOrder::DayFirst ? "dmy" : "mdy";
 }
 
+// @p series shows another file from now on: its time shift goes, to @p was as text, and it
+// gets that of the other file.
+void drop_time_shift(std::span<Figure* const> figures, Axes& axes, Series& series, std::string& was)
+{
+    if (was.empty() && series.time_shift() != 0.0)
+        was = time_shift_text(series.time_shift(), shift_unit(axes));
+    series.time_shift(0.0);
+    take_shift_of_file(figures, axes, series);
+}
+
 // The csv:// sources of the series on @p axes.
 std::vector<std::string> csv_sources(const Axes& axes)
 {
@@ -590,6 +605,7 @@ CsvReload replace_csv(UndoManager*                      undo,
                            if (!another)
                                continue;
                            s.series->set_data_binding(uri);
+                           drop_time_shift(figures, *s.axes, *s.series, result.shift);
                            s.series->label(csv_label_of_file(s.series->label(),
                                                              binding.field,
                                                              old,

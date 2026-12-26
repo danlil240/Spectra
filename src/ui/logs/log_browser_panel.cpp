@@ -4,8 +4,10 @@
 
 #include "core/bidi.hpp"
 #include "core/data_binding.hpp"
+#include "core/stored_samples.hpp"
 #include "ui/app/launch_files.hpp"
 #include "ui/commands/doc_edit.hpp"
+#include "ui/commands/time_shift.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
@@ -57,9 +59,11 @@ constexpr std::string_view ULOG_FORMAT = "ULog";
 
 // Topics of a ULog are named "sensor_gps[1]" for the instance 1, their bindings
 // "sensor_gps/1".
-std::string field_binding(const sl::LogReader& reader, const sl::LogField& field)
+std::string field_binding(const LogBrowserPanel::OpenFile& file, const sl::LogField& field)
 {
-    DataBinding b;
+    const sl::LogReader& reader = *file.reader;
+    DataBinding          b;
+    b.file   = file.source;
     b.scheme = reader.format_name() == ULOG_FORMAT ? BindingScheme::Ulog : BindingScheme::Log;
     b.source = field.topic;
     b.field  = field.path;
@@ -96,7 +100,8 @@ void set_log_samples(Axes& ax, XySeries& series, const sl::LogSeries& data)
     const double shift = log_time_shift(ax, data.time.front());
     series.set_x(std::span<const double>(data.time));
     series.set_y(std::span<const double>(data.values));
-    series.x_offset(series.x_offset() - shift);
+    using Stored = spectra::detail::StoredSamples;
+    Stored::source_x_offset(series, Stored::source_x_offset(series) - shift);
 }
 
 }   // namespace
@@ -295,6 +300,7 @@ void LogBrowserPanel::add_file(const std::string&             path,
     f.id     = closed ? closed->id : next_file_id_++;
     f.path   = path;
     f.name   = std::filesystem::path(path).filename().string();
+    f.source = log_source(path);
     f.tree   = sl::build_field_tree(reader->fields());
     f.reader = std::move(reader);
 
@@ -552,7 +558,8 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
     auto&      line      = ax->line();
     set_log_samples(*ax, line, data);
     line.label(field.full_name());
-    line.set_data_binding(field_binding(*file->reader, field));
+    line.set_data_binding(field_binding(*file, field));
+    take_shift_of_file(figures(), *ax, line);
     if (first_series && ax->xlabel().empty())
         ax->xlabel("Time (s)");
     if (file->view)
@@ -577,18 +584,58 @@ LineSeries* LogBrowserPanel::plot_payload(const LogFieldDragPayload& payload, Ax
     return line;
 }
 
+bool LogBrowserPanel::can_shift_in_time(uint32_t file_id) const
+{
+    const OpenFile* file = find_file(file_id);
+    return file && can_shift_ && can_shift_(file->path);
+}
+
+void LogBrowserPanel::shift_in_time(uint32_t file_id) const
+{
+    if (can_shift_in_time(file_id))
+        shift_file_(find_file(file_id)->path);
+}
+
+std::string log_source(const std::string& path)
+{
+    std::error_code ec;
+    const auto      full = std::filesystem::absolute(path, ec).lexically_normal().generic_string();
+    return ec ? path : full;
+}
+
+const LogBrowserPanel::OpenFile* LogBrowserPanel::file_named(const std::string& source) const
+{
+    const OpenFile* same_name = nullptr;
+    for (const OpenFile& f : files_)
+    {
+        if (f.source == source)
+            return &f;
+        if (csv_file_name(f.source) == csv_file_name(source))
+            same_name = &f;
+    }
+    // Moved with its folder.  A log of the same name in another folder is another flight.
+    std::error_code ec;
+    return same_name && !std::filesystem::exists(source, ec) ? same_name : nullptr;
+}
+
 const LogBrowserPanel::OpenFile* LogBrowserPanel::file_with(const DataBinding& binding) const
 {
-    const auto file = std::find_if(files_.rbegin(),
-                                   files_.rend(),
-                                   [&](const OpenFile& f)
-                                   { return f.reader && find_bound_field(*f.reader, binding); });
+    const auto has_it = [&](const OpenFile& f)
+    { return f.reader && find_bound_field(*f.reader, binding); };
+    if (!binding.file.empty())
+    {
+        const OpenFile* file = file_named(binding.file);
+        return file && has_it(*file) ? file : nullptr;
+    }
+    const auto file = std::find_if(files_.rbegin(), files_.rend(), has_it);
     return file == files_.rend() ? nullptr : &*file;
 }
 
 std::string LogBrowserPanel::fill_series(const DataBinding& binding, Axes& ax, Series& series) const
 {
     const OpenFile* file = file_with(binding);
+    if (!file && !binding.file.empty() && !file_named(binding.file))
+        return std::string(csv_file_name(binding.file)) + " is not open";
     if (!file)
     {
         const bool ulog = binding.scheme == BindingScheme::Ulog;

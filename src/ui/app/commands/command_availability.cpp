@@ -8,6 +8,7 @@
 #include <string>
 
 #include "command_context.hpp"
+#include "core/figure_layout.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/camera/view_presets.hpp"
 #include "ui/commands/command_registry.hpp"
@@ -18,6 +19,7 @@
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/data/time_align.hpp"
     #include "ui/imgui/imgui_integration.hpp"
 #endif
 
@@ -191,6 +193,19 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
                 return "No figure is open";
             const auto* clip = ui->imgui_ui ? ui->imgui_ui->series_clipboard() : nullptr;
             return clip && clip->has_data() ? Reason() : Reason("No series was copied");
+        });
+
+    set({"series.shift_in_time"},
+        [figure]() -> Reason
+        {
+            const Figure* fig = figure();
+            if (!fig)
+                return "No figure is open";
+            for (const Axes* axes : axes_with_twins(*fig))
+                for (const auto& series : axes->series())
+                    if (series && align::is_curve(*series))
+                        return {};
+            return "No line or scatter is plotted";
         });
 
     set({"edit.undo"},

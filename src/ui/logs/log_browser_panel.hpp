@@ -54,6 +54,9 @@ struct LogFieldDragPayload
     uint32_t field_index = 0;
 };
 
+// What bindings call the log at @p path (DataBinding::file): its full path, with '/'.
+std::string log_source(const std::string& path);
+
 class LogBrowserPanel
 {
    public:
@@ -71,9 +74,10 @@ class LogBrowserPanel
 
     struct OpenFile
     {
-        uint32_t                                  id = 0;
-        std::string                               path;
-        std::string                               name;   // file name without directories
+        uint32_t    id = 0;
+        std::string path;
+        std::string name;     // file name without directories
+        std::string source;   // its name in bindings: log_source(path)
         std::unique_ptr<spectra::logs::LogReader> reader;
         spectra::logs::LogFieldNode               tree;
         std::unique_ptr<LogFileView>              view;               // a plugin's, or null
@@ -117,6 +121,16 @@ class LogBrowserPanel
                                       const std::string&           label,
                                       const std::function<void()>& change)>;
     void set_edit_recorder(EditFn fn) { edit_ = std::move(fn); }
+    // Opens the Shift in Time window for the curves of the file at `path`; `can`: whether
+    // there are any.
+    void set_shift_file(std::function<void(const std::string& path)> open,
+                        std::function<bool(const std::string& path)> can)
+    {
+        shift_file_ = std::move(open);
+        can_shift_  = std::move(can);
+    }
+    bool can_shift_in_time(uint32_t file_id) const;
+    void shift_in_time(uint32_t file_id) const;
 
     // ─── Files ───────────────────────────────────────────────────────────
 
@@ -183,10 +197,13 @@ class LogBrowserPanel
     // Plotted fields name their source in Series::data_binding(), so that a
     // layout finds them again: ulog://, and log:// for the other formats.
     // Fills `series`, a line or scatter on `ax`, with the field that `binding`
-    // names, of the log opened last that has it.  Returns why it cannot.
+    // names, of its file, else of the log opened last that has it.  Returns why it cannot.
     std::string fill_series(const DataBinding& binding, Axes& ax, Series& series) const;
     // That log, or null.
     const OpenFile* file_with(const DataBinding& binding) const;
+    // The open log that a binding calls @p source: the file at that path, else one of that
+    // name (a copy in another folder), or null.
+    const OpenFile* file_named(const std::string& source) const;
     // Called when a log is opened (with its path) and when one is closed ("").
     using FilesChangedFn = std::function<void(const std::string& opened)>;
     void set_files_changed_callback(FilesChangedFn fn) { files_changed_ = std::move(fn); }
@@ -311,17 +328,20 @@ class LogBrowserPanel
     std::deque<std::unique_ptr<LoadJob>> loads_;   // the first one is being read
     uint64_t                             background_bytes_ = 1024u * 1024u;
 
-    AxesProvider             axes_provider_;
-    EditFn                   edit_;
-    OpenDialogFn             open_dialog_cb_;
-    FigureFactory            figure_factory_;
-    FigureListFn             figure_list_;
-    ShowFigureFn             show_figure_;
-    SavePathFn               save_path_cb_;
-    FilesChangedFn           files_changed_;
-    std::vector<ViewFactory> view_factories_;
-    uint64_t                 next_view_factory_ = 1;
-    Figure*                  draw_figure_       = nullptr;   // draw()'s figure, only while it runs
+    AxesProvider  axes_provider_;
+    EditFn        edit_;
+    OpenDialogFn  open_dialog_cb_;
+    FigureFactory figure_factory_;
+    FigureListFn  figure_list_;
+    ShowFigureFn  show_figure_;
+    SavePathFn    save_path_cb_;
+
+    std::function<void(const std::string& path)> shift_file_;
+    std::function<bool(const std::string& path)> can_shift_;
+    FilesChangedFn                               files_changed_;
+    std::vector<ViewFactory>                     view_factories_;
+    uint64_t                                     next_view_factory_ = 1;
+    Figure* draw_figure_ = nullptr;   // draw()'s figure, only while it runs
 
     std::string status_;
     bool        status_error_    = false;

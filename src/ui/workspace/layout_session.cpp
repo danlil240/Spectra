@@ -51,7 +51,7 @@ BindingResult bound_result(const std::string& uri)
     const auto b = parse_data_binding(uri);
     return {BindingStatus::Bound,
             "",
-            b && b->scheme == BindingScheme::Csv ? std::filesystem::path(b->source).string() : ""};
+            b ? std::filesystem::path(binding_file(*b)).string() : std::string()};
 }
 
 bool from_csv(const Series& series)

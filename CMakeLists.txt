@@ -423,6 +423,7 @@ foreach(_ui_src
     src/ui/data/csv_x_formula.cpp
     src/ui/data/csv_picker_model.cpp
     src/ui/data/series_statistics.cpp
+    src/ui/data/time_align.cpp
     src/ui/data/time_axis.cpp
     src/ui/figures/subplot_ops.cpp
     src/ui/data/clipboard_export.cpp
@@ -437,6 +438,7 @@ foreach(_ui_src
     src/ui/commands/transform_steps.cpp
     src/ui/commands/series_clipboard.cpp
     src/ui/commands/series_ops.cpp
+    src/ui/commands/time_shift.cpp
     src/ui/commands/y_axis_ops.cpp
     src/ui/commands/plot_kind.cpp
     src/ui/overlay/data_editor.cpp
@@ -913,6 +915,8 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/cursor_overlay.cpp
         src/ui/overlay/cursor_panel.cpp
         src/ui/overlay/limits_panel.cpp
+        src/ui/overlay/time_shift_finder.cpp
+        src/ui/overlay/time_shift_panel.cpp
         src/ui/overlay/data_marker.cpp
         src/ui/overlay/marker_actions.cpp
         src/ui/overlay/annotation.cpp

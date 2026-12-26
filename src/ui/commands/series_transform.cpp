@@ -44,13 +44,15 @@ void set_series_data(Series&           s,
                      const SampleCopy& x,
                      const SampleCopy& y,
                      double            x_off,
-                     double            y_off)
+                     double            y_off,
+                     double            time_shift)
 {
     if (auto* ls = dynamic_cast<LineSeries*>(&s))
         detail::StoredSamples::set(*ls, x.values(), y.values());
     else if (auto* sc = dynamic_cast<ScatterSeries*>(&s))
         detail::StoredSamples::set(*sc, x.values(), y.values());
-    s.x_offset(x_off);
+    if (s.time_shift() != time_shift || s.x_offset() != x_off)
+        s.time_shift(time_shift).x_offset(x_off);
     s.y_offset(y_off);
 }
 
@@ -138,7 +140,8 @@ Series* create_copy(Axes&                 ax,
     Series* s = SeriesClipboard::paste_to(ax, snap);
     if (!s)
         return nullptr;
-    s->x_offset(x_off);
+    if (s->x_offset() != x_off)
+        s->time_shift(0.0).x_offset(x_off);   // an x of its own
     s->y_offset(y_off);
     s->set_data_binding(binding);
     const auto src_idx = source ? index_of(ax, source) : std::nullopt;
@@ -242,6 +245,7 @@ struct OverwriteRecord
     Series*     series = nullptr;
     SampleCopy  old_x, old_y, new_x, new_y;
     double      old_x_off = 0.0, old_y_off = 0.0, new_x_off = 0.0, new_y_off = 0.0;
+    double      old_shift = 0.0, new_shift = 0.0;   // Series::time_shift()
     std::string old_label, new_label;
     std::string old_binding, new_binding;
 };
@@ -299,7 +303,7 @@ void undo_state(TransformState& st)
     {
         if (!o.axes || !index_of(*o.axes, o.series))
             continue;
-        set_series_data(*o.series, o.old_x, o.old_y, o.old_x_off, o.old_y_off);
+        set_series_data(*o.series, o.old_x, o.old_y, o.old_x_off, o.old_y_off, o.old_shift);
         o.series->label(o.old_label);
         o.series->set_data_binding(o.old_binding);
     }
@@ -321,7 +325,7 @@ void redo_state(TransformState& st)
     {
         if (!o.axes || !index_of(*o.axes, o.series))
             continue;
-        set_series_data(*o.series, o.new_x, o.new_y, o.new_x_off, o.new_y_off);
+        set_series_data(*o.series, o.new_x, o.new_y, o.new_x_off, o.new_y_off, o.new_shift);
         o.series->label(o.new_label);
         o.series->set_data_binding(o.new_binding);
     }
@@ -996,6 +1000,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 o.old_y     = SampleCopy(detail::stored_y(src));
                 o.old_x_off = src.x_offset();
                 o.old_y_off = src.y_offset();
+                o.old_shift = src.time_shift();
+                o.new_shift = spec.x_absolute ? 0.0 : o.old_shift;
                 o.old_label = src.label();
                 o.new_x     = std::move(p.x);
                 o.new_y     = std::move(p.y);
@@ -1007,7 +1013,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 o.new_binding =
                     file_binding_with_step(o.old_binding, spec.step).value_or(o.old_binding);
                 keep_samples(src);   // the undo's Samples op holds them
-                set_series_data(src, o.new_x, o.new_y, o.new_x_off, o.new_y_off);
+                set_series_data(src, o.new_x, o.new_y, o.new_x_off, o.new_y_off, o.new_shift);
                 src.label(o.new_label);
                 src.set_data_binding(o.new_binding);
                 told.resampled.push_back(&src);

@@ -34,6 +34,7 @@
     #include "ui/overlay/cursor_panel.hpp"
     #include "ui/overlay/limits_panel.hpp"
     #include "ui/overlay/statistics_panel.hpp"
+    #include "ui/overlay/time_shift_panel.hpp"
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/inspector.hpp"
@@ -888,6 +889,12 @@ class ImGuiIntegration
     // The Limits window, on @p series or, when null, on one with limits.
     void                   open_limits(Series* series) { limits_panel_.open(series); }
     const limits::Monitor& limit_monitor() const { return limit_monitor_; }
+    // The Shift in Time window, on @p series or, when null, on a curve it chooses.
+    void                open_time_shift(Series* series) { time_shift_panel_.open(series); }
+    void                open_time_shift_of_file(const std::string& path);
+    ui::TimeShiftPanel& time_shift_panel() { return time_shift_panel_; }
+    // A curve of the file at @p path, the first of the figure shown if it has one.
+    Series* curve_of_file(const std::string& path) const;
     // Closes the Statistics or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
     // The next window opens at the top left of the plot area for the first time.
@@ -1203,6 +1210,11 @@ class ImGuiIntegration
     ui::LimitsPanel limits_panel_;
     void            update_limits(const Figure& shown);
     void            draw_limits_panel();
+
+    ui::TimeShiftPanel time_shift_panel_;
+    void               draw_time_shift_panel();
+    // Every figure, the one shown before the others.
+    std::vector<Figure*> figures_shown_first() const;
 
     std::function<bool(const SpectrumSettings&)>     spectrum_redraw_;
     std::function<bool()>                            spectrum_is_active_;

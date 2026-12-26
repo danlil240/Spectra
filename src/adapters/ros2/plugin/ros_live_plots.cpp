@@ -298,7 +298,7 @@ bool RosLivePlots::has_time(const Axes& ax, double t) const
         if (!line || it == feeds_.end() || it->second.instance != line->instance_id()
             || line->point_count() == 0 || it->second.spec.is_xy())
             continue;
-        if (t >= line->x_offset() + line->x_at(0) && t <= it->second.last_t)
+        if (t >= line->x_offset() - line->time_shift() + line->x_at(0) && t <= it->second.last_t)
             return true;
     }
     return false;
@@ -458,10 +458,11 @@ bool RosLivePlots::resume(LineSeries& line, Axes& ax, const RosPlotSpec& spec, s
         feed.point_times.assign(count, now_s());
         return true;
     }
+    const double x_offset = line.x_offset() - line.time_shift();
     // The rate of the last samples, for the gap until the next one.
     for (size_t i = count - std::min<size_t>(count, 16); i < count; ++i)
-        feed.gap.gap_before(line.x_offset() + line.x_at(i));
-    feed.last_t   = line.x_offset() + line.x_at(count - 1);
+        feed.gap.gap_before(x_offset + line.x_at(i));
+    feed.last_t   = x_offset + line.x_at(count - 1);
     feed.has_last = true;
     return true;
 }

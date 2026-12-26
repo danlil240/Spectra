@@ -652,8 +652,8 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     logs->fill_series(binding, *fig->axes()[axes_index], series);
                 if (!why.empty())
                     return BindingResult{BindingStatus::Unresolved, why};
-                return BindingResult{BindingStatus::Bound,
-                                     "read from " + logs->file_with(binding)->path};
+                const auto* file = logs->file_with(binding);
+                return BindingResult{BindingStatus::Bound, "read from " + file->path, file->source};
             });
         ui->layout_session.set_replace_handler([imgui = ui->imgui_ui.get()](const std::string& path)
                                                { imgui->ask_csv_replacement(path); });
@@ -872,6 +872,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
             ui->data_sidebar.set_undo_manager(&ui->undo_mgr);
+            const auto shift_file = [imgui = ui->imgui_ui.get()](const std::string& path)
+            { imgui->open_time_shift_of_file(path); };
+            const auto can_shift = [imgui = ui->imgui_ui.get()](const std::string& path)
+            { return imgui->curve_of_file(path) != nullptr; };
+            ui->data_sidebar.set_shift_file(shift_file, can_shift);
+            ui->log_browser_panel.set_shift_file(shift_file, can_shift);
             // Plotting a field (double-click, Enter, drop) is one undo step.
             ui->data_sidebar.model().set_plot_observer(
                 [imgui = ui->imgui_ui.get(), counts]()

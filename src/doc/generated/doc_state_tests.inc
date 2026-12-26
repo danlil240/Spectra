@@ -2562,6 +2562,13 @@ TEST(DocStateSeries, AlarmHigh)
     check_property(s, SeriesProp::AlarmHigh);
 }
 
+TEST(DocStateSeries, TimeShift)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.time_shift = 1.5;
+    check_property(s, SeriesProp::TimeShift);
+}
+
 TEST(DocStateSeries, AllProperties)
 {
     spectra::doc::fb::SeriesStateT s;
@@ -2582,6 +2589,7 @@ TEST(DocStateSeries, AllProperties)
     s.warning_high = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     s.alarm_low = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     s.alarm_high = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    s.time_shift = 1.5;
     check_state(s);
 }
 
@@ -2605,6 +2613,7 @@ TEST(DocStateSeries, ResetsToDefaults)
     s.warning_high = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     s.alarm_low = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     s.alarm_high = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    s.time_shift = 1.5;
     check_reset(s);
 }
 

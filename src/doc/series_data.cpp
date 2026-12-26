@@ -177,12 +177,13 @@ std::span<const double> as_doubles(const Stored::Values& v, std::vector<double>&
     return own;
 }
 
-// The offsets of a series, which go into every buffer of it.
+// The offsets of a series, which go into every buffer of it.  Its time shift is a
+// property of its own.
 struct Offsets
 {
     double x = 0.0;
     double y = 0.0;
-    Offsets(const Series& s) : x(s.x_offset()), y(s.y_offset()) {}
+    Offsets(const Series& s) : x(Stored::source_x_offset(s)), y(s.y_offset()) {}
 };
 
 // Without samples (NONE) the union is left out, its type too: a type without
@@ -1012,7 +1013,7 @@ bool apply_samples(std::span<const uint8_t> bytes, Series& series, bool check_on
         return false;
     if (check_only)
         return true;
-    series.x_offset(d->x_offset());
+    Stored::source_x_offset(series, d->x_offset());
     series.y_offset(d->y_offset());
     return true;
 }

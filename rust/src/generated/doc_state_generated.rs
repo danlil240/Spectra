@@ -8395,6 +8395,7 @@ impl<'a> SeriesState<'a> {
   pub const VT_WARNING_HIGH: flatbuffers::VOffsetT = 30;
   pub const VT_ALARM_LOW: flatbuffers::VOffsetT = 32;
   pub const VT_ALARM_HIGH: flatbuffers::VOffsetT = 34;
+  pub const VT_TIME_SHIFT: flatbuffers::VOffsetT = 36;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -8406,6 +8407,7 @@ impl<'a> SeriesState<'a> {
     args: &'args SeriesStateArgs<'args>
   ) -> flatbuffers::WIPOffset<SeriesState<'bldr>> {
     let mut builder = SeriesStateBuilder::new(_fbb);
+    builder.add_time_shift(args.time_shift);
     if let Some(x) = args.alarm_high { builder.add_alarm_high(x); }
     if let Some(x) = args.alarm_low { builder.add_alarm_low(x); }
     if let Some(x) = args.warning_high { builder.add_warning_high(x); }
@@ -8545,6 +8547,15 @@ impl<'a> SeriesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<Coordinate>(SeriesState::VT_ALARM_HIGH, None)}
   }
+  /// How far the data is moved along x, in x units, to line it up with other
+  /// data.  0 shows it where it was.
+  #[inline]
+  pub fn time_shift(&self) -> f64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f64>(SeriesState::VT_TIME_SHIFT, Some(0.0)).unwrap()}
+  }
   #[inline]
   #[allow(non_snake_case)]
   pub fn color_as_explicit_color(&self) -> Option<ExplicitColor<'a>> {
@@ -8621,6 +8632,7 @@ impl flatbuffers::Verifiable for SeriesState<'_> {
      .visit_field::<Coordinate>("warning_high", Self::VT_WARNING_HIGH, false)?
      .visit_field::<Coordinate>("alarm_low", Self::VT_ALARM_LOW, false)?
      .visit_field::<Coordinate>("alarm_high", Self::VT_ALARM_HIGH, false)?
+     .visit_field::<f64>("time_shift", Self::VT_TIME_SHIFT, false)?
      .finish();
     Ok(())
   }
@@ -8642,6 +8654,7 @@ pub struct SeriesStateArgs<'a> {
     pub warning_high: Option<&'a Coordinate>,
     pub alarm_low: Option<&'a Coordinate>,
     pub alarm_high: Option<&'a Coordinate>,
+    pub time_shift: f64,
 }
 impl<'a> Default for SeriesStateArgs<'a> {
   #[inline]
@@ -8663,6 +8676,7 @@ impl<'a> Default for SeriesStateArgs<'a> {
       warning_high: None,
       alarm_low: None,
       alarm_high: None,
+      time_shift: 0.0,
     }
   }
 }
@@ -8737,6 +8751,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> SeriesStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<&Coordinate>(SeriesState::VT_ALARM_HIGH, alarm_high);
   }
   #[inline]
+  pub fn add_time_shift(&mut self, time_shift: f64) {
+    self.fbb_.push_slot::<f64>(SeriesState::VT_TIME_SHIFT, time_shift, 0.0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> SeriesStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     SeriesStateBuilder {
@@ -8796,6 +8814,7 @@ impl core::fmt::Debug for SeriesState<'_> {
       ds.field("warning_high", &self.warning_high());
       ds.field("alarm_low", &self.alarm_low());
       ds.field("alarm_high", &self.alarm_high());
+      ds.field("time_shift", &self.time_shift());
       ds.finish()
   }
 }

@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -425,6 +426,9 @@ enum class SpectralDetrend
     Linear,   // the best straight line
     None,
 };
+
+// The discrete Fourier transform of @p buf, whose length is a power of two, in its place.
+void fft_radix2(std::vector<std::complex<double>>& buf);
 
 // Welch power spectral density estimate.
 //

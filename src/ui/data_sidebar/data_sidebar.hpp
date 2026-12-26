@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -42,6 +43,7 @@ enum class RowMenuItem
     Open,      // the provider's open_label(), e.g. "Open CSV..."
     Details,   // the provider's details_label()
     Replace,   // another file in place of this one
+    Shift,     // move its curves along x
     Separator,
     Close,
 };
@@ -51,6 +53,7 @@ struct RowMenuState
     DataSource::State state            = DataSource::State::Static;
     bool              can_close        = false;
     bool              can_replace      = false;
+    bool              can_shift        = false;
     bool              can_expand       = false;   // a container row while not searching
     bool              provider_actions = false;   // a Provider or Source row
     bool              has_open         = false;
@@ -99,6 +102,15 @@ class DataSidebar
                           std::shared_ptr<const CsvData> data,
                           bool                           keep);
 
+    // Context menu > Shift in Time... on the row of a file: @p shift gets its path;
+    // disabled unless @p plotted says that a curve of it is plotted.
+    void set_shift_file(std::function<void(const std::string&)> shift,
+                        std::function<bool(const std::string&)> plotted)
+    {
+        shift_file_   = std::move(shift);
+        plotted_file_ = std::move(plotted);
+    }
+
     // Give the search box keyboard focus on the next draw (on open).
     void focus_search() { focus_search_ = true; }
 
@@ -114,6 +126,9 @@ class DataSidebar
     LayoutManager*   layout_ = nullptr;
     CsvProvider*     csv_    = nullptr;
     UndoManager*     undo_   = nullptr;
+
+    std::function<void(const std::string&)> shift_file_;
+    std::function<bool(const std::string&)> plotted_file_;
 
     char   search_buf_[128]   = {};
     bool   focus_search_      = false;

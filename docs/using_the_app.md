@@ -157,6 +157,33 @@ stay. If you zoomed in and the new data has nothing in that view, the plot moves
 To load a *different* file into the same plots, right-click the file in the Data panel and choose
 **Replace File...** ([more about it](layouts.md)).
 
+## Line up two recordings
+
+Each recording starts its clock when it was switched on, so the same maneuver is at 6.7 s in one file and at
+8.4 s in the next. Right-click a curve > **Shift in Time...**, or the file in the Data panel, and move it. All
+curves of the file move, in every plot and figure; a curve that is from no file moves alone.
+
+Type the shift into **Shift**, or let Spectra find it with **Line up by**:
+
+| Choice | It puts at the same time |
+|---|---|
+| **First rise through a value**, **First fall through a value** | the first time that each curve passes the number under **Value** |
+| **Best match of the shapes** | the shapes of the two curves. **Match** says how alike they are then: 100 % is the same shape. The curves may have different sample rates |
+| **First sample** | the starts of the two files |
+| **Cursors A and B** | what you put the [two cursors](#two-cursors-across-the-plots) on: A on one curve, B on the other |
+| **Data tips** | what the last two data tips are on |
+
+**With** is the curve that stays where it is. **0 s** in that list puts the found point at 0. The window shows the
+shift before you press **Apply**.
+
+- The legend says it: `speed (run2), +1.70 s`.
+- Data tips, cursors, statistics, computed curves and exported data use the shifted times.
+- The file and the samples stay as they are. **Reset** brings back the original times exactly, and undo works.
+- The shift is saved with the figure and in [layouts](layouts.md). When the file changed and you load it again,
+  it stays. **Replace File...** drops it, because another recording starts at another time.
+
+In the PX4 add-on this is the same shift that **Align both at arming** sets, and the flight modes move along.
+
 ## Compute new curves
 
 Select one or more curves first: choose the Select tool (**S**) and click a curve, and **Shift + click** to add

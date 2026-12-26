@@ -287,6 +287,8 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
             for (const auto& [key, level] : limit_keys(limits))
                 if (*level)
                     os << std::format("          \"{}\": {},\n", key, **level);
+            if (s.time_shift != 0.0)
+                os << std::format("          \"time_shift\": {},\n", s.time_shift);
             if (!s.categories.empty())
             {
                 os << "          \"categories\": [";
@@ -931,6 +933,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             for (const auto& [key, level] : limit_keys(s.limits))
                 if (const double v = read_number_value(ser_json, key, NAN); std::isfinite(v))
                     *level = v;
+            s.time_shift = read_number_value(ser_json, "time_shift", 0.0);
             // v2 field
             s.opacity = static_cast<float>(read_number_value(ser_json, "opacity", 1.0));
             // v3 fields
@@ -1379,6 +1382,7 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                 ss.binding      = s->data_binding();
                 ss.reference    = s->is_reference_line();
                 ss.limits       = s->value_limits();
+                ss.time_shift   = s->time_shift();
                 ss.line_style   = static_cast<int>(s->line_style());
                 ss.marker_style = static_cast<int>(s->marker_style());
 
@@ -1678,6 +1682,7 @@ std::unique_ptr<Figure> Workspace::build_layout_figure(const WorkspaceData::Figu
         }
         s->set_data_binding(ss.binding);
         s->value_limits(ss.limits);
+        s->time_shift(ss.time_shift);
     }
     return fig;
 }

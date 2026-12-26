@@ -144,7 +144,7 @@ struct BindingResult
 {
     BindingStatus status = BindingStatus::Unresolved;
     std::string   message;   // reason when unresolved, details otherwise
-    std::string   file{};    // csv: path of the file the binding was found in
+    std::string   file{};    // csv, logs: path of the file the binding was found in
 };
 
 // Fills a series from a field of the log a window has open.  Implemented by
@@ -161,6 +161,15 @@ class UlogBindingProvider
     virtual BindingResult bind_ulog(const std::string& topic,
                                     const std::string& field,
                                     Series&            series) = 0;
+    // The same for the open log that the binding names: DataBinding::file, "" for the one
+    // that bind_ulog() reads.  BindingResult::file says which it was.
+    virtual BindingResult bind_ulog_of(const std::string& /*file*/,
+                                       const std::string& topic,
+                                       const std::string& field,
+                                       Series&            series)
+    {
+        return bind_ulog(topic, field, series);
+    }
 };
 
 // Fills @p series on axes @p axes_index of @p figure_id from a field of an open
@@ -237,6 +246,7 @@ struct CsvReload
     size_t      series = 0;   // that have new samples
     size_t      kept   = 0;   // that kept their own
     std::string failed{};     // why the first of those did, if any
+    std::string shift{};      // the time shift ("+1.70 s") that another file does not get
 };
 
 // Gives those series the samples of @p data, the file read again, as one undo
@@ -249,7 +259,8 @@ CsvReload reload_csv(UndoManager*                   undo,
 
 // The same with another file: the series of @p from get the columns of the same
 // names of @p data, the contents of the file @p to.  Their bindings name @p to
-// from then on, and so do labels that tell files apart ("alt (run1)").  A series
+// from then on, and so do labels that tell files apart ("alt (run1)").  The time shift
+// of @p from (Series::time_shift()) goes: another run starts at another time.  A series
 // whose columns @p to does not have stays one of @p from, as it is.
 // @p was: the contents of @p from, if at hand, which say how its dates were read.
 // @p only: of the series of @p from those with these IDs (csv_series_ids()), when

@@ -14,6 +14,7 @@
     #include <string_view>
     #include <utility>
 
+    #include "core/bidi.hpp"
     #include "core/data_binding.hpp"
     #include "ui/data/csv_loader.hpp"
     #include "ui/data/csv_plot.hpp"
@@ -51,9 +52,11 @@ std::string counted(std::size_t n, const char* one, const char* many)
     return grouped(n) + " " + (n == 1 ? one : many);
 }
 
-// Dear ImGui does not draw what follows "##" in a label.
-std::string label_of(std::string text)
+// A name as a label.  Dear ImGui draws the letters from left to right, and not what
+// follows "##".
+std::string label_of(std::string_view name)
 {
+    std::string text = visual_order(name);
     for (std::size_t at = 0; (at = text.find("##", at)) != std::string::npos; at += 2)
         text.insert(at + 1, 1, ' ');
     return text;
@@ -233,8 +236,9 @@ void TablePanel::follow_order()
 void TablePanel::draw_filter(float width)
 {
     const auto&       columns = table_.columns();
-    const std::string hint =
-        "Filter, such as " + (columns.size() > 1 ? columns[1].name : std::string("value")) + " > 0";
+    const std::string hint    = "Filter, such as "
+                             + (columns.size() > 1 ? visual_order(columns[1].name) : "value")
+                             + " > 0";
     ImGui::SetNextItemWidth(width);
     const bool wrong = !table_.filter_error().empty() && !filter_typed_at_;
     if (wrong)
@@ -248,7 +252,7 @@ void TablePanel::draw_filter(float width)
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && !ImGui::IsItemActive())
     {
         if (wrong)
-            ImGui::SetTooltip("%s", table_.filter_error().c_str());
+            ImGui::SetTooltip("%s", visual_order(table_.filter_error()).c_str());
         else
         {
             std::string text = "Show only the rows where this is true.\nNames: ";
@@ -260,7 +264,7 @@ void TablePanel::draw_filter(float width)
                     text += ", ...";
                     break;
                 }
-                text += (n > 1 ? ", " : "") + c.name;
+                text += (n > 1 ? ", " : "") + visual_order(c.name);
             }
             text += "\ni is the number of the sample.";
             ImGui::SetTooltip("%s", text.c_str());
@@ -271,7 +275,8 @@ void TablePanel::draw_filter(float width)
 void TablePanel::draw_go_to(float width)
 {
     const auto&       columns = table_.columns();
-    const std::string hint    = columns.empty() ? "Go to" : "Go to " + columns.front().title;
+    const std::string hint =
+        columns.empty() ? "Go to" : "Go to " + visual_order(columns.front().title);
     if (std::exchange(focus_go_to_, false))
         ImGui::SetKeyboardFocusHere();
     ImGui::SetNextItemWidth(width);
@@ -333,7 +338,7 @@ void TablePanel::draw_tools(const Input& in)
         for (const auto& f : files->files())
             paths.push_back(f.path);
         const auto name_of = [&](const std::string& path)
-        { return path.empty() ? std::string("Figure on screen") : csv_short_name(path, paths); };
+        { return path.empty() ? "Figure on screen" : label_of(csv_short_name(path, paths)); };
         ImGui::SetNextItemWidth(combo);
         if (ImGui::BeginCombo("##source", name_of(file_).c_str(), ImGuiComboFlags_HeightLarge))
         {
@@ -351,7 +356,8 @@ void TablePanel::draw_tools(const Input& in)
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-            ImGui::SetTooltip("%s", file_.empty() ? "What the table shows" : file_.c_str());
+            ImGui::SetTooltip("%s",
+                              file_.empty() ? "What the table shows" : visual_order(file_).c_str());
         ImGui::SameLine();
         used += combo + gap;
     }
@@ -361,9 +367,9 @@ void TablePanel::draw_tools(const Input& in)
         std::string chosen;
         for (const std::size_t c : rows)
             if (table_.columns()[c].key == row_key)
-                chosen = "Rows: " + table_.columns()[c].title;
+                chosen = "Rows: " + label_of(table_.columns()[c].title);
         ImGui::SetNextItemWidth(combo);
-        if (ImGui::BeginCombo("##rows", label_of(chosen).c_str(), ImGuiComboFlags_HeightLarge))
+        if (ImGui::BeginCombo("##rows", chosen.c_str(), ImGuiComboFlags_HeightLarge))
         {
             for (const std::size_t c : rows)
             {
@@ -506,13 +512,13 @@ void TablePanel::draw_headers()
                     ImVec4(column.color->r, column.color->g, column.color->b, 1.0f)));
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
         {
-            std::string text = column.title;
+            std::string text = visual_order(column.title);
             if (!column.where.empty())
-                text += "\nIn " + column.where;
+                text += "\nIn " + visual_order(column.where);
             if (column.right_axis)
                 text += "\nOn the right axis";
             if (column.name != column.title)
-                text += "\nIn a filter: " + column.name;
+                text += "\nIn a filter: " + visual_order(column.name);
             ImGui::SetTooltip("%s", text.c_str());
         }
         ImGui::PopID();
@@ -779,6 +785,7 @@ void TablePanel::draw_cells(const Input& in, float height, Output& out)
             looks_.clear();
             top_    = 0;
             anchor_ = at_ = std::nullopt;
+            dragging_     = false;
             at_end_       = false;
         }
         source_ = table_.source();
@@ -934,7 +941,8 @@ void TablePanel::draw_status()
     else if (!table_.filter_error().empty())
     {
         // Instead of the rest: there is no room for both.
-        piece(table_.filter_error(), th.error, table_.filter_error().c_str());
+        const std::string error = visual_order(table_.filter_error());
+        piece(error, th.error, error.c_str());
         ImGui::NewLine();
         return;
     }
@@ -1069,6 +1077,9 @@ TablePanel::Output TablePanel::draw(const Input& in)
     draw_tools(in);
     if (table_.columns().empty())
     {
+        // The figure can close during a drag.
+        dragging_     = false;
+        summary_open_ = false;
         muted_text("Plot a line or a scatter to see its samples here. A CSV file that is open in "
                    "the Data panel can be shown without a plot.");
         ImGui::End();

@@ -283,6 +283,8 @@ ui::shell::MenuBar& ImGuiIntegration::fallback_menu_bar()
             return topics_panel_ && topics_panel_->is_visible();
         if (id == "core.logs")
             return log_browser_panel_ && log_browser_panel_->is_visible();
+        if (id == "core.table")
+            return table_panel_.is_visible();
         if (id == "core.settings")
             return settings_panel_ && settings_panel_->is_visible();
         return false;

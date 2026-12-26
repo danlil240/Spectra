@@ -125,6 +125,7 @@ enum class Icon : uint16_t
     // View modes
     Grid           = 0xF00A,   // fa-table-cells
     List           = 0xF03A,   // fa-list
+    Table          = 0xF0CE,   // fa-table
     Fullscreen     = 0xF065,   // fa-expand
     FullscreenExit = 0xF066,   // fa-compress
 

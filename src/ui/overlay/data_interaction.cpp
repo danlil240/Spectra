@@ -32,6 +32,7 @@
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data/axis_link.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -434,6 +435,7 @@ void DataInteraction::draw_pinned_overlays(Figure& figure, ImDrawList* dl)
 
     if (const CursorPair* pair = cursors_of(figure))
         cursor_overlay_.draw(figure, *pair, axis_link_mgr_, compare_.mode(), cursors_editing_, dl);
+    draw_mark(figure, dl);
 
     // Draw markers (data tips) — always visible, even when cursor is outside the figure.
     // Each marker is drawn using its owning axes' viewport and limits so that
@@ -1848,6 +1850,69 @@ std::optional<CursorId> DataInteraction::cursor_at(const Figure& figure,
     return hit;
 }
 
+// A plot with another x axis than the cursors have takes those of its figure over.
+DataInteraction::FigureCursors& DataInteraction::cursors_for(const Figure& figure, const Axes& axes)
+{
+    if (const CursorPair* pair = cursors_of(figure); pair && fits(figure, *pair, axes))
+        for (FigureCursors& c : cursors_)
+            if (&c.pair == pair)
+                return c;
+    if (FigureCursors* own = cursors_owned_by(&figure))
+        return *own;
+    return cursors_.emplace_back(FigureCursors{&figure, {}});
+}
+
+bool DataInteraction::fits(const Figure& figure, const CursorPair& pair, const Axes& axes) const
+{
+    const Axes* ref = cursors::reference_axes(figure, pair, axis_link_mgr_);
+    return pair.any() && ref && cursors::same_x(*ref, axes, axis_link_mgr_);
+}
+
+void DataInteraction::put_cursor_a(const Figure& figure,
+                                   const Axes&   axes,
+                                   double        x,
+                                   const Series* series)
+{
+    drop_dead_targets();
+    CursorPair& pair = cursors_for(figure, axes).pair;
+    if (!fits(figure, pair, axes))
+    {
+        pair      = {};
+        pair.home = &axes;
+    }
+    pair.a      = TimeCursor{x, series};
+    pair.active = CursorId::A;
+}
+
+void DataInteraction::mark_x(const Axes* axes, double x)
+{
+    mark_ = {};
+    if (!axes)
+        return;
+    mark_.home = axes;
+    mark_.a    = TimeCursor{x, {}};
+}
+
+void DataInteraction::draw_mark(const Figure& figure, ImDrawList* dl) const
+{
+    if (!mark_.a || !dl)
+        return;
+    const float scale = ui::overlay_scale();
+    for (const Axes* axes : cursors::crossed_axes(figure, mark_, axis_link_mgr_))
+    {
+        const Rect&       vp = axes->viewport();
+        const AxisMapping map(*axes);
+        if (!map.x_drawable(mark_.a->x))
+            continue;
+        const auto x = static_cast<float>(map.to_screen_x(mark_.a->x));
+        if (x >= vp.x && x <= vp.x + vp.w)
+            dl->AddLine(ImVec2(x, vp.y),
+                        ImVec2(x, vp.y + vp.h),
+                        ui::to_imu32(ui::theme().accent),
+                        1.5f * scale);
+    }
+}
+
 void DataInteraction::press_cursor(const Figure& figure,
                                    const Axes&   axes,
                                    double        screen_x,
@@ -1856,25 +1921,10 @@ void DataInteraction::press_cursor(const Figure& figure,
                                    bool          free)
 {
     drop_dead_targets();
-    // The cursors that cross this plot, else new ones: a plot with another x axis
-    // than theirs takes the cursors of its figure over.
-    FigureCursors* own = nullptr;
-    if (const CursorPair* pair = cursors_of(figure))
-    {
-        const Axes* ref = cursors::reference_axes(figure, *pair, axis_link_mgr_);
-        if (ref && cursors::same_x(*ref, axes, axis_link_mgr_))
-            for (FigureCursors& c : cursors_)
-                if (&c.pair == pair)
-                    own = &c;
-    }
-    if (!own)
-        own = cursors_owned_by(&figure);
-    if (!own)
-        own = &cursors_.emplace_back(FigureCursors{&figure, {}});
-    CursorDrag  drag{.owner = own->figure, .axes = &axes, .before = own->pair};
-    CursorPair& pair = own->pair;
-    const Axes* ref  = cursors::reference_axes(figure, pair, axis_link_mgr_);
-    if (!pair.any() || !ref || !cursors::same_x(*ref, axes, axis_link_mgr_))
+    FigureCursors& own = cursors_for(figure, axes);
+    CursorDrag     drag{.owner = own.figure, .axes = &axes, .before = own.pair};
+    CursorPair&    pair = own.pair;
+    if (!fits(figure, pair, axes))
     {
         pair      = {};
         pair.home = &axes;

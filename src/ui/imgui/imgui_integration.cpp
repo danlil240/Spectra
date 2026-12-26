@@ -548,6 +548,12 @@ void ImGuiIntegration::set_display_scale(float scale)
         ui::ThemeManager::set_display_scale(*imgui_context_, &display_scale_);
 }
 
+// Panels whose lists take the arrow keys.
+static bool has_own_keys(ImGuiID panel)
+{
+    return panel == ImHashStr("##data_sidebar") || panel == ImHashStr(ui::TablePanel::TITLE);
+}
+
 void ImGuiIntegration::update_layout(float window_width, float window_height, float dt)
 {
     if (layout_manager_)
@@ -731,6 +737,70 @@ void ImGuiIntegration::run_event_action(const ui::EventsPanel::Action& action)
     input_handler_->zoom_x(same, x->min, x->max, "Go to event");
 }
 
+void ImGuiIntegration::draw_table_panel()
+{
+    if (!table_panel_.is_visible())
+        return;
+    ui::TablePanel::Input in;
+    in.figure = current_figure_;
+    in.files  = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr;
+    if (data_interaction_)
+    {
+        in.links = data_interaction_->axis_link_manager();
+        in.mode  = data_interaction_->compare_mode();
+        if (data_interaction_->crosshair_active() && data_interaction_->last_cursor().valid)
+        {
+            in.crosshair_axes = data_interaction_->active_axes();
+            in.crosshair_x    = data_interaction_->crosshair_cursor().data_x;
+        }
+    }
+    const ui::TablePanel::Output out = table_panel_.draw(in);
+    if (toasts_ && out.copied > 0)
+        toasts_->success(
+            "Copied " + std::to_string(out.copied) + (out.copied == 1 ? " cell" : " cells"),
+            "Tab-separated");
+    if (toasts_ && out.too_much)
+        toasts_->warning("Too many cells to copy",
+                         "Select fewer of them, or export the figure as CSV.");
+
+    // With the cursors in use a row moves cursor A, else it is marked (draw_overlays()).
+    if (const auto& row = out.chosen;
+        row && row->axes && data_interaction_ && current_figure_ && row_moves_cursor())
+        data_interaction_->put_cursor_a(*current_figure_,
+                                        *row->axes.get(),
+                                        row->x,
+                                        row->series.get());
+    if (const auto& row = out.show; row && input_handler_ && current_figure_)
+        for (const auto& axes : current_figure_->axes())
+        {
+            if (!axes || axes.get() != row->axes.get())
+                continue;
+            const AxisLimits view = axes->x_limits();
+            if (row->x >= std::min(view.min, view.max) && row->x <= std::max(view.min, view.max))
+                continue;
+            const AxisLimits to = zoom_limits_centered(axes->xscale(), view, row->x, 1.0);
+            input_handler_->zoom_x({axes.get()}, to.min, to.max, "Go to row");
+        }
+}
+
+bool ImGuiIntegration::row_moves_cursor() const
+{
+    return data_interaction_ && current_figure_
+           && (data_interaction_->cursors_of(*current_figure_)
+               || (input_handler_ && input_handler_->tool_mode() == ToolMode::Cursors));
+}
+
+bool ImGuiIntegration::panel_uses_key(int key, int glfw_mods) const
+{
+    if (!initialized_ || !table_panel_.has_keys())
+        return false;
+    constexpr int DELETE_KEY = 261;   // GLFW key codes
+    return key == DELETE_KEY
+           || (key == 'C'
+               && Shortcut::platform_mods(glfw_mods, Shortcut::is_mac_platform())
+                      == KeyMod::Control);
+}
+
 void ImGuiIntegration::place_tool_window() const
 {
     if (!layout_manager_)
@@ -793,6 +863,8 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     if (statistics_panel_.is_open() && statistics_panel_.waiting())
         return true;
     if (cursor_panel_.wants_frame() || fit_dialog_.wants_frames())
+        return true;
+    if (table_panel_.wants_frame())
         return true;
     // A long series is read in parts, one per frame.
     if (limit_monitor_.behind())
@@ -865,7 +937,7 @@ void ImGuiIntegration::new_frame()
     #endif
     restyle_if_theme_changed();
     enable_docking_for_panels();
-    ui::update_popup_navigation(panel_keys_ != 0 && panel_keys_ != ImHashStr("##data_sidebar"));
+    ui::update_popup_navigation(panel_keys_ != 0 && !has_own_keys(panel_keys_));
     ui::platform_windows_new_frame();
     {
         const ui::shell::PanelDocking::HostStyle panel_headers;
@@ -1042,7 +1114,7 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     ImGui_ImplVulkan_NewFrame();
     restyle_if_theme_changed();
     enable_docking_for_panels();
-    ui::update_popup_navigation(panel_keys_ != 0 && panel_keys_ != ImHashStr("##data_sidebar"));
+    ui::update_popup_navigation(panel_keys_ != 0 && !has_own_keys(panel_keys_));
     ImGui::NewFrame();
     update_panel_keys();
     frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
@@ -1511,6 +1583,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             input_handler_ && input_handler_->tool_mode() == ToolMode::Measure);
         data_interaction_->set_cursors_editing(input_handler_
                                                && input_handler_->tool_mode() == ToolMode::Cursors);
+        const auto row = row_moves_cursor() ? std::nullopt : table_panel_.marked();
+        data_interaction_->mark_x(row ? row->axes.get() : nullptr, row ? row->x : 0.0);
         // The legend marks the rows of the series selected on the canvas.
         std::vector<const Series*> selected;
         if (selection_ctx_.type == ui::SelectionType::Series)
@@ -1676,6 +1750,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             topics_panel_->draw(current_figure_);
         if (log_browser_panel_)
             log_browser_panel_->draw(current_figure_);
+        draw_table_panel();
     }
 
     // Colour vision preview indicator (only while a preview is on).
@@ -2243,6 +2318,7 @@ void ImGuiIntegration::build_empty_ui()
             topics_panel_->draw();
         if (log_browser_panel_)
             log_browser_panel_->draw();
+        draw_table_panel();
     }
 
     // Settings panel can be opened while no figure exists.
@@ -2258,6 +2334,7 @@ void ImGuiIntegration::build_empty_ui()
     // Welcome-state drop target: allows dragging a topic to auto-create a new figure.
     draw_topic_drop_target_welcome();
     draw_log_field_drop_target_welcome();
+    draw_data_field_drop_target_welcome();
     draw_plugin_drop_targets_welcome();
 
     // Toasts, unsaved-changes and recovery prompts (imgui_file_model.cpp).

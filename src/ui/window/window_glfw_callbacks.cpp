@@ -604,6 +604,8 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
             is_app_shortcut = ((mods & GLFW_MOD_CTRL_) != 0 || key == GLFW_KEY_DELETE_
                                || key == GLFW_KEY_ESC_ || is_function_key(key));
     }
+    if (imgui_ui && imgui_ui->panel_uses_key(layout_key, mods))
+        is_app_shortcut = false;
     if (is_app_shortcut && shortcut_mgr.on_key(layout_key, action, mods))
     {
         if (prev_ctx)

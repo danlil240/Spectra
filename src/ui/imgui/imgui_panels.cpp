@@ -1725,9 +1725,26 @@ void ImGuiIntegration::draw_log_field_drop_target(Figure& figure)
                              });
 }
 
-// Data sidebar drop target for fields whose source has no drop target of its
-// own (CSV columns): plotted into the hovered 2D axes, else the first axes, of
-// the figure under the mouse (any pane, not only the active one).
+namespace
+{
+// The fields of a DATA_FIELD_DRAG_TYPE payload; empty when it is none.
+ui::data_sidebar::DataSidebarModel::Fields dropped_fields(const ImGuiPayload& p)
+{
+    ui::data_sidebar::DataSidebarModel::Fields fields;
+    constexpr size_t                           one = sizeof(ui::data_sidebar::DataFieldDragPayload);
+    const auto                                 n   = static_cast<size_t>(p.DataSize);
+    if (n % one != 0)
+        return fields;
+    const auto* first = static_cast<const ui::data_sidebar::DataFieldDragPayload*>(p.Data);
+    fields.assign(first, first + n / one);
+    return fields;
+}
+}   // namespace
+
+// Data sidebar drop target for several fields, and for one whose source has no
+// drop target of its own (CSV columns): plotted into the hovered 2D axes, else
+// the first axes, of the figure under the mouse (any pane, not only the active
+// one).  With Shift held each gets a new subplot in that figure.
 void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
 {
     if (!data_sidebar_)
@@ -1739,10 +1756,10 @@ void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
         "##data_field_drop_overlay",
         [this, &figure](const ImGuiPayload* p, const CanvasSpot& spot)
         {
-            if (p->DataSize != sizeof(ui::data_sidebar::DataFieldDragPayload))
+            const auto fields = dropped_fields(*p);
+            if (fields.empty())
                 return;
-            const auto& dp = *static_cast<const ui::data_sidebar::DataFieldDragPayload*>(p->Data);
-            auto&       model                   = data_sidebar_->model();
+            auto&                        model  = data_sidebar_->model();
             ui::data_sidebar::PlotTarget target = model.current_target();
             Axes*                        ax     = drop_axes(spot);
             // A figure of another pane without a 2D plot gets one, as the
@@ -1759,7 +1776,10 @@ void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
                 if (spot.figure_id != INVALID_FIGURE_ID)
                     target.figure_id = spot.figure_id;
             }
-            model.plot_payload(dp, target);
+            if (ImGui::GetIO().KeyShift && model.can_plot_in_new_subplot(fields))
+                model.plot_fields_apart(fields, target);
+            else
+                model.plot_fields(fields, target);
         });
 }
 
@@ -2042,6 +2062,28 @@ void ImGuiIntegration::draw_log_field_drop_target_welcome()
                                   log_browser_panel_->plot_payload(
                                       *static_cast<const ui::logs::LogFieldDragPayload*>(p->Data));
                               });
+}
+
+// Welcome-state drop target of the Data sidebar's fields: its target provider
+// creates a figure for them.
+void ImGuiIntegration::draw_data_field_drop_target_welcome()
+{
+    if (!data_sidebar_)
+        return;
+
+    draw_welcome_drop_overlay(
+        ui::data_sidebar::DATA_FIELD_DRAG_TYPE,
+        [this](const ImGuiPayload* p)
+        {
+            const auto fields = dropped_fields(*p);
+            if (fields.empty())
+                return;
+            auto& model = data_sidebar_->model();
+            if (ImGui::GetIO().KeyShift && model.can_plot_in_new_subplot(fields))
+                model.plot_fields_apart(fields, model.current_target());
+            else
+                model.plot_fields(fields, model.current_target());
+        });
 }
 
 void ImGuiIntegration::draw_plugin_drop_targets_welcome()

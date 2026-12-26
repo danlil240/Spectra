@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -30,6 +31,7 @@ namespace spectra::ui::data_sidebar
 // Generic drag payload for fields whose provider has no native drop target.
 inline constexpr const char* DATA_FIELD_DRAG_TYPE = "SPECTRA_DATA_FIELD";
 
+// A drag of several fields has one of these for each, one after the other.
 struct DataFieldDragPayload
 {
     uint32_t provider_index = 0;
@@ -124,6 +126,9 @@ class DataSidebarModel
     PlotResult plot_in(PlotPlace place, const PlotFn& plot);
     // Plot field row `row` into a new subplot or figure.
     PlotResult plot_row_in(size_t row, PlotPlace place);
+    // For the placer: the plot the fields were dropped on, whose figure gets the new
+    // subplot.  Without axes the active figure does.
+    const PlotTarget& place_near() const { return place_near_; }
 
     // Re-list every provider's sources and rebuild the rows.
     void                           refresh();
@@ -162,6 +167,25 @@ class DataSidebarModel
     // Enter: plot a field, toggle a container.
     PlotResult activate_selected();
 
+    // ── Several fields ───────────────────────────────────────────────────
+    // Ctrl, Shift and Ctrl+A select more fields next to selected(), which stays the
+    // row the keys move.  select() goes back to one.  Fields that cannot be plotted
+    // are left out, and one that is not shown any more is not selected either.
+
+    // Ctrl+click: take field row `row` in, or out again.
+    void toggle_field(size_t row);
+    // Shift+click: the fields from the row last clicked to `row`, `add` to the ones
+    // selected before or instead of them.
+    void extend_selection_to(size_t row, bool add = false);
+    // Shift+Up / Down: the same with the field `delta` fields further.
+    void extend_selection(int delta);
+    // Ctrl+A: the fields shown of the file of selected().  False when none is shown.
+    bool select_file_fields();
+    bool is_selected(size_t row) const;
+    // The field rows selected, from the top; empty with a container selected.
+    std::vector<size_t> selected_fields() const;
+    size_t              selected_field_count() const;
+
     // ─── Actions ─────────────────────────────────────────────────────────
 
     // Plot a field row into the target from the TargetFn (or `target`).
@@ -190,6 +214,31 @@ class DataSidebarModel
     PlotResult plot_row_as(size_t row, PlotKind kind);
     // Plot a dropped generic payload into `target`.
     PlotResult plot_payload(const DataFieldDragPayload& payload, const PlotTarget& target);
+
+    // ── Several fields at once ───────────────────────────────────────────
+    // Each is one undo step (set_undo_group()) and one status message.  When some of
+    // the fields cannot be plotted the others are, and the message says why.
+    using Fields = std::vector<DataFieldDragPayload>;
+    Fields     fields_of(const std::vector<size_t>& rows) const;
+    PlotResult plot_fields(const Fields& fields, const PlotTarget& target);
+    PlotResult plot_fields_as(const Fields& fields, const PlotTarget& target, PlotKind kind);
+    // All of them in one new subplot or figure (needs a placer).
+    PlotResult plot_fields_in(const Fields& fields, PlotPlace place);
+    // Whether they can go to a new subplot (a placer, DataProvider::plots_at_once()).
+    bool can_plot_in_new_subplot(const Fields& fields) const;
+    // Each in a new subplot of its own, in the figure of `near` (the active figure when
+    // it has no axes).
+    static constexpr size_t MAX_NEW_SUBPLOTS = 24;
+    PlotResult              plot_fields_apart(const Fields& fields, const PlotTarget& near = {});
+    // Plot the ones that are not plotted; when all of them are, remove them.
+    PlotResult toggle_fields(const Fields& fields);
+    // Remove the ones that are plotted.
+    PlotResult remove_fields(const Fields& fields);
+    size_t     plotted_count(const Fields& fields) const;
+    // Runs `change` as one undo step called `label`.
+    using UndoGroupFn =
+        std::function<void(const std::string& label, const std::function<void()>& change)>;
+    void set_undo_group(UndoGroupFn fn) { undo_group_ = std::move(fn); }
 
     // ── Plotted fields ───────────────────────────────────────────────────
     // The sidebar marks the fields it plotted with their series colour, and
@@ -233,6 +282,8 @@ class DataSidebarModel
     // Payload for dragging a field row: the provider's native one, else a
     // DATA_FIELD_DRAG_TYPE DataFieldDragPayload.  Empty for other rows.
     DragPayload drag_payload(size_t row) const;
+    // The same for several fields: always DATA_FIELD_DRAG_TYPE.
+    static DragPayload drag_payload(const Fields& fields);
 
     PlotTarget current_target() const { return target_fn_ ? target_fn_() : PlotTarget{}; }
 
@@ -247,6 +298,12 @@ class DataSidebarModel
     void rebuild_rows();
     bool is_expanded(const std::string& id, bool default_expanded) const;
     void select_first_field();
+    void set_lead(size_t row);
+    // One field is no selection of several.
+    void drop_single_mark();
+    // Fields that can be plotted, the only ones a selection of several has.
+    bool   can_mark(size_t row) const;
+    size_t row_of(const std::string& id) const;   // rows_.size() when not shown
 
     std::vector<std::unique_ptr<DataProvider>> providers_;
     std::function<void()>                      before_plot_;
@@ -256,12 +313,17 @@ class DataSidebarModel
     std::vector<std::vector<DataSource>>       sources_;
     TargetFn                                   target_fn_;
     PlaceFn                                    place_fn_;
+    PlotTarget                                 place_near_;
+    UndoGroupFn                                undo_group_;
 
     std::string                           query_;
     std::unordered_map<std::string, bool> expanded_;
     std::vector<DataRow>                  rows_;
     int                                   selected_ = -1;
     std::string                           selected_id_;
+    // Row ids of the selected fields when there are several, selected_id_ among them.
+    std::unordered_set<std::string> marked_;
+    std::string                     anchor_id_;   // where Shift+click starts
 
     size_t match_count_  = 0;
     size_t field_count_  = 0;
@@ -294,7 +356,13 @@ class DataSidebarModel
     // `p` has a curve, in the figure on screen.
     bool is_shown(const Plotted& p) const;
     bool is_tracked(const Series* series) const;
-    void adopt_found_series(size_t provider, uint64_t source_key, uint64_t field_key);
+    // Asks the host to take the curve of a field off the plot; false when it has none.
+    bool remove_plotted(size_t provider, uint64_t source_key, uint64_t field_key);
+    // Runs `plot` for each field, as one step, with one message.
+    PlotResult plot_each(const Fields&                                                 fields,
+                         const std::function<PlotResult(const DataFieldDragPayload&)>& plot);
+    void       as_one_step(const std::string& label, const std::function<void()>& change) const;
+    void       adopt_found_series(size_t provider, uint64_t source_key, uint64_t field_key);
 };
 
 }   // namespace spectra::ui::data_sidebar

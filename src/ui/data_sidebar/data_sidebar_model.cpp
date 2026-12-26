@@ -45,6 +45,11 @@ bool is_container(RowKind k)
     return k == RowKind::Provider || k == RowKind::Source || k == RowKind::Group;
 }
 
+std::string signals_text(size_t n)
+{
+    return std::to_string(n) + (n == 1 ? " signal" : " signals");
+}
+
 }   // namespace
 
 bool field_matches_query(std::string_view source_name,
@@ -358,6 +363,21 @@ void DataSidebarModel::rebuild_rows()
             }
         }
     }
+    if (marked_.empty())
+        return;
+    // Of several, those that are still shown.
+    std::unordered_set<std::string> shown;
+    size_t                          first = rows_.size();
+    for (size_t i = 0; i < rows_.size(); ++i)
+        if (marked_.contains(rows_[i].id) && can_mark(i))
+        {
+            first = std::min(first, i);
+            shown.insert(rows_[i].id);
+        }
+    marked_ = std::move(shown);
+    if (selected_ < 0 && first < rows_.size())
+        set_lead(first);
+    drop_single_mark();
 }
 
 // ─── Selection ───────────────────────────────────────────────────────────────
@@ -366,14 +386,188 @@ void DataSidebarModel::select(size_t row)
 {
     if (row >= rows_.size() || rows_[row].kind == RowKind::Empty)
         return;
-    selected_    = static_cast<int>(row);
-    selected_id_ = rows_[row].id;
+    set_lead(row);
+    marked_.clear();
+    anchor_id_ = selected_id_;
 }
 
 void DataSidebarModel::clear_selection()
 {
     selected_ = -1;
     selected_id_.clear();
+    marked_.clear();
+    anchor_id_.clear();
+}
+
+void DataSidebarModel::set_lead(size_t row)
+{
+    selected_    = static_cast<int>(row);
+    selected_id_ = rows_[row].id;
+}
+
+void DataSidebarModel::drop_single_mark()
+{
+    if (marked_.size() < 2)
+        marked_.clear();
+}
+
+bool DataSidebarModel::can_mark(size_t row) const
+{
+    if (row >= rows_.size() || rows_[row].kind != RowKind::Field)
+        return false;
+    const DataRow& r = rows_[row];
+    return !sources_[r.provider][r.source].fields[r.field].disabled;
+}
+
+size_t DataSidebarModel::row_of(const std::string& id) const
+{
+    const auto it = std::ranges::find(rows_, id, &DataRow::id);
+    return static_cast<size_t>(it - rows_.begin());
+}
+
+void DataSidebarModel::toggle_field(size_t row)
+{
+    if (!can_mark(row))
+        return;
+    const std::vector<size_t> had = selected_fields();
+    if (std::ranges::find(had, row) == had.end())
+    {
+        if (had.empty() || !can_mark(had.front()))
+        {
+            select(row);
+            return;
+        }
+        for (const size_t i : had)
+            marked_.insert(rows_[i].id);
+        marked_.insert(rows_[row].id);
+        set_lead(row);
+        anchor_id_ = selected_id_;
+        return;
+    }
+    if (had.size() == 1)
+    {
+        clear_selection();
+        return;
+    }
+    marked_.erase(rows_[row].id);
+    // The keys go on from the nearest one left.
+    if (static_cast<size_t>(selected_) == row)
+    {
+        size_t nearest = had.front() == row ? had.back() : had.front();
+        for (const size_t i : had)
+            if (i != row
+                && (i > row ? i - row : row - i) < (nearest > row ? nearest - row : row - nearest))
+                nearest = i;
+        set_lead(nearest);
+    }
+    anchor_id_ = selected_id_;
+    drop_single_mark();
+}
+
+void DataSidebarModel::extend_selection_to(size_t row, bool add)
+{
+    if (row >= rows_.size())
+        return;
+    size_t from = row_of(anchor_id_);
+    if (from == rows_.size())
+        from = selected_ >= 0 ? static_cast<size_t>(selected_) : row;
+    const std::vector<size_t> had = add ? selected_fields() : std::vector<size_t>{};
+    std::vector<size_t>       range;
+    for (size_t i = std::min(from, row); i <= std::max(from, row); ++i)
+        if (can_mark(i))
+            range.push_back(i);
+    if (range.empty())
+        return;
+    const std::string anchor = rows_[from].id;
+    set_lead(row >= from ? range.back() : range.front());
+    marked_.clear();
+    for (const size_t i : range)
+        marked_.insert(rows_[i].id);
+    for (const size_t i : had)
+        if (can_mark(i))
+            marked_.insert(rows_[i].id);
+    anchor_id_ = anchor;
+    drop_single_mark();
+}
+
+void DataSidebarModel::extend_selection(int delta)
+{
+    if (selected_ < 0)
+    {
+        move_selection(delta);
+        return;
+    }
+    const int step  = delta > 0 ? 1 : -1;
+    int       left  = delta > 0 ? delta : -delta;
+    int       found = selected_;
+    for (int i = selected_ + step; left > 0 && i >= 0 && i < static_cast<int>(rows_.size());
+         i += step)
+        if (can_mark(static_cast<size_t>(i)))
+        {
+            found = i;
+            --left;
+        }
+    if (found != selected_)
+        extend_selection_to(static_cast<size_t>(found));
+}
+
+bool DataSidebarModel::select_file_fields()
+{
+    // Without a row, or with the title of all files, the first file shown.
+    size_t at = selected_ >= 0 ? static_cast<size_t>(selected_) : 0;
+    while (at < rows_.size()
+           && (rows_[at].kind == RowKind::Provider || rows_[at].kind == RowKind::Empty))
+        ++at;
+    if (at >= rows_.size())
+        return false;
+    const size_t        provider = rows_[at].provider;
+    const size_t        source   = rows_[at].source;
+    const std::string   anchor   = anchor_id_;
+    std::vector<size_t> fields;
+    for (size_t i = 0; i < rows_.size(); ++i)
+        if (rows_[i].provider == provider && rows_[i].source == source && can_mark(i))
+            fields.push_back(i);
+    if (fields.empty())
+        return false;
+    // The keys go on from where they were.
+    const bool stays =
+        selected_ >= 0 && std::ranges::find(fields, static_cast<size_t>(selected_)) != fields.end();
+    if (!stays)
+        set_lead(fields.front());
+    marked_.clear();
+    for (const size_t i : fields)
+        marked_.insert(rows_[i].id);
+    anchor_id_ = stays && !anchor.empty() ? anchor : selected_id_;
+    drop_single_mark();
+    return true;
+}
+
+bool DataSidebarModel::is_selected(size_t row) const
+{
+    if (row >= rows_.size())
+        return false;
+    return static_cast<int>(row) == selected_
+           || (!marked_.empty() && marked_.contains(rows_[row].id));
+}
+
+std::vector<size_t> DataSidebarModel::selected_fields() const
+{
+    std::vector<size_t> out;
+    if (marked_.empty())
+    {
+        if (selected_ >= 0 && rows_[static_cast<size_t>(selected_)].kind == RowKind::Field)
+            out.push_back(static_cast<size_t>(selected_));
+        return out;
+    }
+    for (size_t i = 0; i < rows_.size(); ++i)
+        if (rows_[i].kind == RowKind::Field && marked_.contains(rows_[i].id))
+            out.push_back(i);
+    return out;
+}
+
+size_t DataSidebarModel::selected_field_count() const
+{
+    return marked_.empty() ? selected_fields().size() : marked_.size();
 }
 
 void DataSidebarModel::select_first_field()
@@ -470,6 +664,8 @@ PlotResult DataSidebarModel::activate_selected()
     if (selected_ < 0)
         return {false, "Nothing selected"};
     const size_t row = static_cast<size_t>(selected_);
+    if (!marked_.empty())
+        return plot_fields(fields_of(selected_fields()), current_target());
     if (rows_[row].kind == RowKind::Field)
         return plot_row(row);
     toggle_expanded(row);
@@ -682,24 +878,202 @@ PlotResult DataSidebarModel::toggle_row(size_t row)
     const DataField&  field = src.fields[r.field];
     // A series plotted another way (the Column Picker) counts as plotted.
     adopt_found_series(r.provider, src.key, field.key);
+    if (remove_plotted(r.provider, src.key, field.key))
+    {
+        PlotResult result{true, "Removed " + field.name + " from the plot"};
+        set_status(result.message, false);
+        return result;
+    }
+    return plot_row(row);
+}
+
+bool DataSidebarModel::remove_plotted(size_t provider, uint64_t source_key, uint64_t field_key)
+{
     for (auto it = plotted_.rbegin(); it != plotted_.rend(); ++it)
     {
-        if (it->provider != r.provider || it->source_key != src.key || it->field_key != field.key
+        if (it->provider != provider || it->source_key != source_key || it->field_key != field_key
             || !is_shown(*it))
             continue;
         if (!series_remove_)
-            break;
+            return false;
         // The host may take it off the plot at the end of the frame.
         it->leaving = it->series->instance_id();
         series_remove_(it->owner, it->series);
         // The removal gave it its node ID, by which undo is recognised.
         if (it->series && series_place_)
             it->place = series_place_(it->series);
-        PlotResult result{true, "Removed " + field.name + " from the plot"};
-        set_status(result.message, false);
+        return true;
+    }
+    return false;
+}
+
+// ─── Several fields at once ──────────────────────────────────────────────────
+
+DataSidebarModel::Fields DataSidebarModel::fields_of(const std::vector<size_t>& rows) const
+{
+    Fields out;
+    for (const size_t row : rows)
+    {
+        if (row >= rows_.size() || rows_[row].kind != RowKind::Field)
+            continue;
+        const DataRow&       r   = rows_[row];
+        const DataSource&    src = sources_[r.provider][r.source];
+        DataFieldDragPayload p;
+        p.provider_index = static_cast<uint32_t>(r.provider);
+        p.source_key     = src.key;
+        p.field_key      = src.fields[r.field].key;
+        out.push_back(p);
+    }
+    return out;
+}
+
+void DataSidebarModel::as_one_step(const std::string&           label,
+                                   const std::function<void()>& change) const
+{
+    if (undo_group_)
+        undo_group_(label, change);
+    else
+        change();
+}
+
+PlotResult DataSidebarModel::plot_each(
+    const Fields&                                                 fields,
+    const std::function<PlotResult(const DataFieldDragPayload&)>& plot)
+{
+    if (fields.empty())
+        return {false, "Nothing selected"};
+    if (fields.size() == 1)
+        return plot(fields.front());
+    size_t      done = 0;
+    std::string why;
+    PlotResult  result;
+    as_one_step("Plot " + signals_text(fields.size()),
+                [&]
+                {
+                    for (const DataFieldDragPayload& f : fields)
+                    {
+                        PlotResult one = plot(f);
+                        if (one.ok)
+                            ++done;
+                        else if (why.empty())
+                            why = one.message;
+                        if (one.series)
+                            result.series = one.series;
+                    }
+                });
+    result.ok      = done > 0;
+    result.message = "Plotted " + (done < fields.size() ? std::to_string(done) + " of " : "")
+                     + signals_text(fields.size());
+    if (!why.empty())
+        result.message += ": " + why;
+    set_status(result.message, done < fields.size());
+    return result;
+}
+
+PlotResult DataSidebarModel::plot_fields(const Fields& fields, const PlotTarget& target)
+{
+    return plot_each(fields,
+                     [&](const DataFieldDragPayload& f) { return plot_payload(f, target); });
+}
+
+PlotResult DataSidebarModel::plot_fields_as(const Fields&     fields,
+                                            const PlotTarget& target,
+                                            PlotKind          kind)
+{
+    plot_as_kind_ = kind;
+    PlotResult r  = plot_fields(fields, target);
+    plot_as_kind_ = PlotKind::Line;
+    return r;
+}
+
+PlotResult DataSidebarModel::plot_fields_in(const Fields& fields, PlotPlace place)
+{
+    if (fields.empty())
+        return {false, "Nothing selected"};
+    if (!place_fn_)
+        return plot_fields(fields, current_target());
+    PlotResult result;
+    as_one_step(
+        "Plot " + signals_text(fields.size()),
+        [&]
+        { result = plot_in(place, [&](const PlotTarget& t) { return plot_fields(fields, t); }); });
+    return result;
+}
+
+bool DataSidebarModel::can_plot_in_new_subplot(const Fields& fields) const
+{
+    return place_fn_
+           && std::ranges::all_of(fields,
+                                  [this](const DataFieldDragPayload& f)
+                                  {
+                                      const DataProvider* p = provider(f.provider_index);
+                                      return p && p->plots_at_once();
+                                  });
+}
+
+PlotResult DataSidebarModel::plot_fields_apart(const Fields& fields, const PlotTarget& near)
+{
+    if (fields.size() > MAX_NEW_SUBPLOTS)
+    {
+        PlotResult result{
+            false,
+            "At most " + std::to_string(MAX_NEW_SUBPLOTS) + " new subplots at a time"};
+        set_status(result.message, true);
         return result;
     }
-    return plot_row(row);
+    if (!place_fn_)
+        return plot_fields(fields, near.axes ? near : current_target());
+    place_near_ = near;
+    PlotResult result =
+        plot_each(fields,
+                  [&](const DataFieldDragPayload& f)
+                  {
+                      return plot_in(PlotPlace::NewSubplot,
+                                     [&](const PlotTarget& t) { return plot_payload(f, t); });
+                  });
+    place_near_ = {};
+    return result;
+}
+
+size_t DataSidebarModel::plotted_count(const Fields& fields) const
+{
+    if (plotted_.empty())
+        return 0;
+    return static_cast<size_t>(std::ranges::count_if(
+        fields,
+        [this](const DataFieldDragPayload& f)
+        { return plotted_series(f.provider_index, f.source_key, f.field_key) != nullptr; }));
+}
+
+PlotResult DataSidebarModel::toggle_fields(const Fields& fields)
+{
+    drop_dead_series();
+    for (const DataFieldDragPayload& f : fields)
+        adopt_found_series(f.provider_index, f.source_key, f.field_key);
+    Fields left;
+    for (const DataFieldDragPayload& f : fields)
+        if (!plotted_series(f.provider_index, f.source_key, f.field_key))
+            left.push_back(f);
+    if (left.empty() && !fields.empty() && series_remove_)
+        return remove_fields(fields);
+    return plot_fields(left.empty() ? fields : left, current_target());
+}
+
+PlotResult DataSidebarModel::remove_fields(const Fields& fields)
+{
+    drop_dead_series();
+    size_t gone = 0;
+    as_one_step("Remove " + signals_text(fields.size()),
+                [&]
+                {
+                    for (const DataFieldDragPayload& f : fields)
+                        gone += remove_plotted(f.provider_index, f.source_key, f.field_key) ? 1 : 0;
+                });
+    PlotResult result{
+        gone > 0,
+        gone > 0 ? "Removed " + signals_text(gone) + " from the plot" : "Not on the plot"};
+    set_status(result.message, !result.ok);
+    return result;
 }
 
 PlotResult DataSidebarModel::plot_payload(const DataFieldDragPayload& payload,
@@ -719,13 +1093,17 @@ DragPayload DataSidebarModel::drag_payload(size_t row) const
     if (!out.empty())
         return out;
 
-    DataFieldDragPayload p;
-    p.provider_index = static_cast<uint32_t>(r.provider);
-    p.source_key     = src.key;
-    p.field_key      = field.key;
-    out.type         = DATA_FIELD_DRAG_TYPE;
-    out.data.resize(sizeof(p));
-    std::memcpy(out.data.data(), &p, sizeof(p));
+    return drag_payload(fields_of({row}));
+}
+
+DragPayload DataSidebarModel::drag_payload(const Fields& fields)
+{
+    DragPayload out;
+    if (fields.empty())
+        return out;
+    out.type = DATA_FIELD_DRAG_TYPE;
+    out.data.resize(fields.size() * sizeof(DataFieldDragPayload));
+    std::memcpy(out.data.data(), fields.data(), out.data.size());
     return out;
 }
 

@@ -36,6 +36,7 @@
     #include "ui/overlay/cursor_panel.hpp"
     #include "ui/overlay/events_panel.hpp"
     #include "ui/overlay/limits_panel.hpp"
+    #include "ui/overlay/table_panel.hpp"
     #include "ui/overlay/statistics_panel.hpp"
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -895,8 +896,14 @@ class ImGuiIntegration
     void                   open_limits(Series* series) { limits_panel_.open(series); }
     const limits::Monitor& limit_monitor() const { return limit_monitor_; }
     // The Fit window, on this series or, when null, on the selected or first one.
-    void open_fit(Series* series);
+    void             open_fit(Series* series);
     ui::EventsPanel& events_panel() { return events_panel_; }
+    // The Data Table panel.
+    ui::TablePanel&       table_panel() { return table_panel_; }
+    const ui::TablePanel& table_panel() const { return table_panel_; }
+    // The panel with the keyboard acts on this key itself: Ctrl+C in the cells of the
+    // Data Table copies those, and Delete does not take a series away from there.
+    bool panel_uses_key(int key, int glfw_mods) const;
     // Closes the Statistics, the Events or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
     // The next window opens at the top left of the plot area for the first time.
@@ -1125,6 +1132,7 @@ class ImGuiIntegration
     void draw_topic_drop_target_welcome();
     void draw_log_field_drop_target(Figure& figure);
     void draw_log_field_drop_target_welcome();
+    void draw_data_field_drop_target_welcome();
     // Data sidebar fields without a native drop target (DATA_FIELD_DRAG_TYPE).
     void draw_data_field_drop_target(Figure& figure);
     // A legend entry dragged onto another plot, of any visible pane: the
@@ -1222,6 +1230,10 @@ class ImGuiIntegration
     ui::EventsPanel events_panel_;
     void            draw_events_panel();
     void            run_event_action(const ui::EventsPanel::Action& action);
+    ui::TablePanel  table_panel_;
+    void            draw_table_panel();
+    // The cursors are in use: a row of the table moves cursor A.
+    bool row_moves_cursor() const;
 
     std::function<bool(const SpectrumSettings&)>     spectrum_redraw_;
     std::function<bool()>                            spectrum_is_active_;

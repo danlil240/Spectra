@@ -1184,6 +1184,8 @@ void SpectraAppShell::sync_panel_state_from_imgui()
         p->set_visible(imgui_->topics_panel_ && imgui_->topics_panel_->is_visible());
     if (auto* p = panels_.find("core.logs"))
         p->set_visible(imgui_->log_browser_panel_ && imgui_->log_browser_panel_->is_visible());
+    if (auto* p = panels_.find("core.table"))
+        p->set_visible(imgui_->table_panel_.is_visible());
 }
 
 void SpectraAppShell::sync_panel_state_to_imgui()
@@ -1217,6 +1219,8 @@ void SpectraAppShell::sync_panel_state_to_imgui()
         if (imgui_->log_browser_panel_)
             imgui_->log_browser_panel_->set_visible(p->visible());
     }
+    if (const Panel* p = panels_.find("core.table"))
+        imgui_->table_panel_.set_visible(p->visible());
 }
 
 std::unique_ptr<CanvasHost> SpectraAppShell::create_canvas_host()
@@ -1244,10 +1248,15 @@ void SpectraAppShell::on_register_panels()
         info.icon            = icon;
         info.slot            = slot;
         info.default_visible = default_visible;
-        info.movable =
-            info.id == "core.plugins" || info.id == "core.topics" || info.id == "core.logs";
+        info.movable         = info.id == "core.plugins" || info.id == "core.topics"
+                       || info.id == "core.logs" || info.id == "core.table";
         if (info.id == "core.logs")
             info.width = 480.0f;   // room for the messages and parameters of a log
+        if (info.id == "core.table")
+        {
+            info.rail_label = "Table";
+            info.share      = 0.4f;   // some rows also in a small window
+        }
         panels().add(std::make_unique<CallbackPanel>(std::move(info), std::move(draw_fn)));
     };
 
@@ -1337,6 +1346,14 @@ void SpectraAppShell::on_register_panels()
             if (imgui_->log_browser_panel_)
                 imgui_->log_browser_panel_->draw(imgui_->current_figure_);
         });
+
+    add("core.table",
+        ui::TablePanel::TITLE,
+        "Panels",
+        Icon::Table,
+        DockSlot::Bottom,
+        false,
+        [this](bool* /*p_open*/) { imgui_->draw_table_panel(); });
 
     add("core.settings",
         "Settings",
@@ -1892,6 +1909,7 @@ const std::vector<SpectraAppShell::CorePanelEntry>& SpectraAppShell::core_panels
         {"core.plugins", "Plugins", Icon::Wrench},
         {"core.topics", "Topics", Icon::Broadcast},
         {"core.logs", "Log Browser", Icon::FolderOpen},
+        {"core.table", "Data Table", Icon::Table},
         {"core.settings", "Settings", Icon::Settings},
     };
     return panels;

@@ -120,6 +120,11 @@ class DataProvider
                                   uint64_t          field_key,
                                   const PlotTarget& target) = 0;
 
+    // False when the curve comes only after plot_field() returned (a topic that
+    // another process draws).  It cannot be plotted in a new subplot then, which
+    // goes away again when nothing is in it.
+    virtual bool plots_at_once() const { return true; }
+
     // Data binding URI (core/data_binding.hpp) a series plotted from
     // this field carries, "" when fields are not bound.  The sidebar uses it to
     // find a field's series that was plotted some other way (e.g. by the CSV

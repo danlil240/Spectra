@@ -220,6 +220,13 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
             return clip && clip->has_data() ? Reason() : Reason("No series was copied");
         });
 
+    set({"table.go_to"},
+        [ui, figure]()
+        {
+            const bool file = ui->imgui_ui && !ui->imgui_ui->table_panel().file().empty();
+            return file || figure() ? Reason() : Reason("No figure is open");
+        });
+
     set({"edit.undo"},
         [ui]() { return ui->undo_mgr.can_undo() ? Reason() : Reason("Nothing to undo"); });
     set({"edit.redo"},

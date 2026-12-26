@@ -538,7 +538,8 @@ void InprocTopicServer::wire_topics_panel(ui::topics::TopicsPanel& panel,
 
     // Subscribe request: create a series and register the subscription.
     panel.set_subscribe_request_callback([this](const ui::topics::SubscribeRequest& req)
-                                         { subscribe_from_panel(req); });
+                                         { subscribe_from_panel(req); },
+                                         true);
 
     // The panel lives in a window's UI context and is destroyed when that
     // window closes, which can be long before stop().  Unwire at that point.

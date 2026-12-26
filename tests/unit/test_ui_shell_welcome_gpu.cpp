@@ -1843,9 +1843,9 @@ TEST(UiShellWelcomeGpu, DataFieldDropLandsInThePaneUnderTheMouse)
         ui.set_series_ops_host(host);
         ASSERT_TRUE(ui.init_headless(backend, 800, 600));
 
-        ui::data_sidebar::DataFieldDragPayload payload;
-        payload.source_key = 7;
-        payload.field_key  = 9;
+        std::vector<ui::data_sidebar::DataFieldDragPayload> payload(1);
+        payload[0].source_key = 7;
+        payload[0].field_key  = 9;
 
         Rect canvas{};
         auto frame = [&](float mx, float my, bool down, bool drag)
@@ -1862,8 +1862,8 @@ TEST(UiShellWelcomeGpu, DataFieldDropLandsInThePaneUnderTheMouse)
                                               | ImGuiDragDropFlags_SourceNoPreviewTooltip))
             {
                 ImGui::SetDragDropPayload(ui::data_sidebar::DATA_FIELD_DRAG_TYPE,
-                                          &payload,
-                                          sizeof(payload));
+                                          payload.data(),
+                                          payload.size() * sizeof(payload[0]));
                 ImGui::EndDragDropSource();
             }
             ui.build_ui(left);
@@ -1899,6 +1899,17 @@ TEST(UiShellWelcomeGpu, DataFieldDropLandsInThePaneUnderTheMouse)
         EXPECT_EQ(provider->targets[0].axes, &right_ax)
             << "plotted into the active pane's figure, not the one under the mouse";
         EXPECT_EQ(provider->targets[0].figure_id, 1u);
+
+        // Several fields at once.
+        payload.push_back(payload[0]);
+        payload[1].field_key = 10;
+        frame(mx, my, false, false);
+        frame(mx, my, true, true);
+        frame(mx, my, true, true);
+        frame(mx, my, false, false);
+        ASSERT_EQ(provider->targets.size(), 3u);
+        EXPECT_EQ(provider->targets[1].axes, &right_ax);
+        EXPECT_EQ(provider->targets[2].axes, &right_ax);
     }
 
     ui::ThemeManager::set_current(nullptr);

@@ -11,6 +11,7 @@
 #include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
 
+#include "app/inproc_topic_server.hpp"
 #include "io/export_registry.hpp"
 #include "ui/app/commands/export_paths.hpp"
 #include "ui/app/window_ui_context_builder.hpp"
@@ -634,6 +635,132 @@ TEST_F(WindowUIContextBuilderTest, SidebarRemovalCanBeUndone)
     ASSERT_TRUE(model.toggle_row(row).ok) << model.status();
     ui_ctx->imgui_ui->flush_deferred_series_removals();
     EXPECT_TRUE(ax.series().empty());
+}
+
+// Several fields are one undo step, in one plot, in a new subplot each, in a new subplot
+// for all, and when they are taken off again.
+TEST_F(WindowUIContextBuilderTest, SeveralSidebarFieldsAreOneUndoStep)
+{
+    WindowUIContextBuildOptions options;
+    options.registry                 = &registry_;
+    options.theme_mgr                = &theme_mgr_;
+    options.initial_figure_id        = secondary_id_;
+    options.create_imgui_integration = true;
+    auto ui_ctx                      = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    ASSERT_TRUE(ui_ctx->log_browser_panel.open_file(std::string(SPECTRA_SOURCE_DIR)
+                                                    + "/tests/data/ulog/px4_fixture.ulg"));
+    auto&        model = ui_ctx->data_sidebar.model();
+    const size_t row   = first_field_row(model);
+    ASSERT_LT(row, model.rows().size());
+    model.select(row);
+    model.extend_selection(2);
+    const auto fields = model.fields_of(model.selected_fields());
+    ASSERT_EQ(fields.size(), 3u);
+
+    auto&         undo   = ui_ctx->undo_mgr;
+    const Figure& fig    = *registry_.get(secondary_id_);
+    const auto    curves = [&]
+    {
+        std::vector<size_t> out;
+        for (const auto& ax : fig.axes())
+            out.push_back(ax ? ax->series().size() : 0);
+        return out;
+    };
+    using Curves = std::vector<size_t>;
+    undo.clear();
+
+    ASSERT_TRUE(model.toggle_fields(fields).ok) << model.status();
+    EXPECT_EQ(curves(), Curves{3});
+    EXPECT_EQ(undo.undo_count(), 1u);
+    model.refresh();   // as the sidebar does while it is open
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(curves(), Curves{0});
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(curves(), Curves{3});
+
+    ASSERT_TRUE(model.toggle_fields(fields).ok) << model.status();
+    ui_ctx->imgui_ui->flush_deferred_series_removals();
+    EXPECT_EQ(curves(), Curves{0});
+    EXPECT_EQ(undo.undo_count(), 2u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(curves(), Curves{3});
+
+    // The first plot has curves, so three new ones come.
+    undo.clear();
+    ASSERT_TRUE(model.plot_fields_apart(fields).ok) << model.status();
+    EXPECT_EQ(curves(), (Curves{3, 1, 1, 1}));
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(curves(), Curves{3});
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(curves(), (Curves{3, 1, 1, 1}));
+    ASSERT_TRUE(undo.undo());
+
+    undo.clear();
+    ASSERT_TRUE(
+        model.plot_fields_in(fields, ui::data_sidebar::DataSidebarModel::PlotPlace::NewSubplot).ok);
+    EXPECT_EQ(curves(), (Curves{3, 3}));
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(curves(), Curves{3});
+
+    // Dropped on the figure of another pane: its subplots, not those of the active one.
+    const Figure&                other = *registry_.get(primary_id_);
+    ui::data_sidebar::PlotTarget near;
+    near.axes      = other.axes()[0].get();
+    near.figure_id = primary_id_;
+    undo.clear();
+    ASSERT_TRUE(model.plot_fields_apart(fields, near).ok) << model.status();
+    EXPECT_EQ(other.axes().size(), 3u);
+    EXPECT_EQ(curves(), Curves{3});
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(other.axes().size(), 1u);
+}
+
+// Live topics go to new subplots too, where the window draws them itself.
+TEST_F(WindowUIContextBuilderTest, SeveralTopicsGetASubplotEach)
+{
+    WindowUIContextBuildOptions options;
+    options.registry                 = &registry_;
+    options.theme_mgr                = &theme_mgr_;
+    options.initial_figure_id        = secondary_id_;
+    options.create_imgui_integration = true;
+    auto ui_ctx                      = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    InprocTopicServer server;
+    server.wire_topics_panel(ui_ctx->topics_panel, &registry_);
+    std::vector<ipc::TopicInfoEntry> topics(3);
+    topics[0].name = "imu/x";
+    topics[1].name = "imu/y";
+    topics[2].name = "imu/z";
+    ui_ctx->topics_panel.set_list_request_callback(nullptr);
+    ui_ctx->topics_panel.set_topics(topics);
+
+    auto& model = ui_ctx->data_sidebar.model();
+    model.refresh();
+    model.set_query("imu");
+    ASSERT_GE(model.selected(), 0);
+    ASSERT_TRUE(model.select_file_fields());
+    const auto fields = model.fields_of(model.selected_fields());
+    ASSERT_EQ(fields.size(), 3u);
+    EXPECT_TRUE(model.can_plot_in_new_subplot(fields));
+    ASSERT_TRUE(model.plot_fields_apart(fields).ok) << model.status();
+    const Figure& fig = *registry_.get(secondary_id_);
+    ASSERT_EQ(fig.axes().size(), 3u);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        ASSERT_EQ(fig.axes()[i]->series().size(), 1u);
+        EXPECT_EQ(fig.axes()[i]->series()[0]->label(), topics[i].name);
+    }
+    EXPECT_EQ(ui_ctx->undo_mgr.undo_count(), 1u);
+    ASSERT_TRUE(ui_ctx->undo_mgr.undo());
+    EXPECT_EQ(fig.axes().size(), 1u);
+
+    // Another process draws them: they come later, and a new subplot would be gone by then.
+    ui_ctx->topics_panel.set_subscribe_request_callback([](const auto&) {});
+    EXPECT_FALSE(model.can_plot_in_new_subplot(fields));
 }
 
 #endif

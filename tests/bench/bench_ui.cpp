@@ -3,11 +3,13 @@
 #include <spectra/animator.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series.hpp>
 #include <vector>
 
 #include "ui/animation/animation_controller.hpp"
 #include "ui/commands/command_queue.hpp"
 #include "ui/layout/layout_manager.hpp"
+#include "ui/overlay/nearest_search.hpp"
 
 using namespace spectra;
 
@@ -116,116 +118,81 @@ static void BM_AnimationController_NoAnims(benchmark::State& state)
 }
 BENCHMARK(BM_AnimationController_NoAnims)->Unit(benchmark::kNanosecond);
 
-// ─── Nearest-point query benchmarks ──────────────────────────────────────────
+// ─── Hover: the search for the sample under the pointer ──────────────────────
 
 namespace
 {
 
-struct NearestResult
+// A line that fills a 1920x1080 plot.
+struct HoverPlot
 {
-    bool   found    = false;
-    size_t index    = 0;
-    float  distance = 1e30f;
-};
+    Figure figure{{.width = 1920, .height = 1080}};
 
-NearestResult find_nearest_bench(float        cursor_x,
-                                 float        cursor_y,
-                                 const float* x_data,
-                                 const float* y_data,
-                                 size_t       count,
-                                 const Rect&  viewport,
-                                 float        xlim_min,
-                                 float        xlim_max,
-                                 float        ylim_min,
-                                 float        ylim_max)
-{
-    NearestResult best;
-    float         x_range = xlim_max - xlim_min;
-    float         y_range = ylim_max - ylim_min;
-    if (x_range == 0.0f)
-        x_range = 1.0f;
-    if (y_range == 0.0f)
-        y_range = 1.0f;
-
-    for (size_t i = 0; i < count; ++i)
+    explicit HoverPlot(size_t n)
     {
-        float norm_x = (x_data[i] - xlim_min) / x_range;
-        float norm_y = (y_data[i] - ylim_min) / y_range;
-        float sx     = viewport.x + norm_x * viewport.w;
-        float sy     = viewport.y + (1.0f - norm_y) * viewport.h;
-
-        float dx   = cursor_x - sx;
-        float dy   = cursor_y - sy;
-        float dist = std::sqrt(dx * dx + dy * dy);
-
-        if (dist < best.distance)
+        std::vector<float> x(n), y(n);
+        for (size_t i = 0; i < n; ++i)
         {
-            best.found    = true;
-            best.index    = i;
-            best.distance = dist;
+            x[i] = static_cast<float>(i) / static_cast<float>(n) * 100.0f;
+            y[i] = std::sin(x[i] * 0.1f) * 50.0f + 50.0f;
         }
+        Axes& axes = figure.subplot(1, 1, 1);
+        axes.line(x, y);
+        axes.xlim(0.0, 100.0);
+        axes.ylim(0.0, 100.0);
+        axes.set_viewport(Rect{0.0f, 0.0f, 1920.0f, 1080.0f});
     }
-    return best;
-}
+
+    // What a frame does while the pointer is at (x, 540).
+    bool search(float x, SampleBoxCache& boxes) const
+    {
+        SearchEffort effort;
+        NearestFound found;
+        const bool   done =
+            search_nearest(make_nearest_query(figure, x, 540.0f, 20.0f), boxes, effort, found);
+        benchmark::DoNotOptimize(found);
+        return done && found.vertex.found;
+    }
+};
 
 }   // anonymous namespace
 
-static void BM_NearestPoint_1K(benchmark::State& state)
+// The pointer moves over data that does not change.
+static void BM_HoverMove(benchmark::State& state)
 {
-    const size_t       N = 1000;
-    std::vector<float> x(N), y(N);
-    for (size_t i = 0; i < N; ++i)
-    {
-        x[i] = static_cast<float>(i) / N * 100.0f;
-        y[i] = std::sin(x[i] * 0.1f) * 50.0f + 50.0f;
-    }
-    Rect vp{0, 0, 1920, 1080};
-
+    const HoverPlot plot(static_cast<size_t>(state.range(0)));
+    SampleBoxCache  boxes;
+    int             step = 0;
     for (auto _ : state)
     {
-        auto r = find_nearest_bench(960.0f, 540.0f, x.data(), y.data(), N, vp, 0, 100, 0, 100);
-        benchmark::DoNotOptimize(r);
+        if (!plot.search(static_cast<float>(660 + step++ % 600), boxes))
+            state.SkipWithError("no sample found");
     }
 }
-BENCHMARK(BM_NearestPoint_1K)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_HoverMove)
+    ->Arg(1'000)
+    ->Arg(10'000)
+    ->Arg(100'000)
+    ->Arg(1'000'000)
+    ->Unit(benchmark::kMicrosecond);
 
-static void BM_NearestPoint_10K(benchmark::State& state)
+// The first search in new data, which also makes the boxes of its blocks.
+static void BM_HoverFirst(benchmark::State& state)
 {
-    const size_t       N = 10000;
-    std::vector<float> x(N), y(N);
-    for (size_t i = 0; i < N; ++i)
-    {
-        x[i] = static_cast<float>(i) / N * 100.0f;
-        y[i] = std::sin(x[i] * 0.1f) * 50.0f + 50.0f;
-    }
-    Rect vp{0, 0, 1920, 1080};
-
+    const HoverPlot plot(static_cast<size_t>(state.range(0)));
     for (auto _ : state)
     {
-        auto r = find_nearest_bench(960.0f, 540.0f, x.data(), y.data(), N, vp, 0, 100, 0, 100);
-        benchmark::DoNotOptimize(r);
+        SampleBoxCache boxes;
+        if (!plot.search(960.0f, boxes))
+            state.SkipWithError("no sample found");
     }
 }
-BENCHMARK(BM_NearestPoint_10K)->Unit(benchmark::kMicrosecond);
-
-static void BM_NearestPoint_100K(benchmark::State& state)
-{
-    const size_t       N = 100000;
-    std::vector<float> x(N), y(N);
-    for (size_t i = 0; i < N; ++i)
-    {
-        x[i] = static_cast<float>(i) / N * 100.0f;
-        y[i] = std::sin(x[i] * 0.1f) * 50.0f + 50.0f;
-    }
-    Rect vp{0, 0, 1920, 1080};
-
-    for (auto _ : state)
-    {
-        auto r = find_nearest_bench(960.0f, 540.0f, x.data(), y.data(), N, vp, 0, 100, 0, 100);
-        benchmark::DoNotOptimize(r);
-    }
-}
-BENCHMARK(BM_NearestPoint_100K)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_HoverFirst)
+    ->Arg(1'000)
+    ->Arg(10'000)
+    ->Arg(100'000)
+    ->Arg(1'000'000)
+    ->Unit(benchmark::kMicrosecond);
 
 // ─── CommandQueue benchmarks ─────────────────────────────────────────────────
 

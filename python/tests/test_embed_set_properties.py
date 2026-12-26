@@ -55,8 +55,9 @@ def _node(fig, table):
         ax = fig.subplot()
         i = ax.text(1.0, 2.0, "n")
         return lambda **p: ax.set_annotation(i, **p), lambda d: d["axes"][0]["annotations"][0]
-    if table == "SeriesState":
-        return SERIES["LineState"](fig).set, lambda d: d["series"][0]["series"]
+    if table == "SeriesState":   # with values on both sides of the sample limits
+        line = fig.subplot().line(X, [3.0, 0.0, 2.0])
+        return line.set, lambda d: d["series"][0]["series"]
 
     def kind(d):
         member, values = d["series"][0]["kind"]

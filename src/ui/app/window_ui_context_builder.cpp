@@ -1026,6 +1026,14 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                                                 { return fig_mgr_ptr->queue_close_for_undo(id); });
         ui->imgui_ui->set_figure_ptr_callback([fig_mgr_ptr](FigureId id) -> Figure*
                                               { return fig_mgr_ptr->get_figure(id); });
+        ui->imgui_ui->set_figures_callback(
+            [fig_mgr_ptr]()
+            {
+                std::vector<const Figure*> figures;
+                for (const FigureId id : fig_mgr_ptr->figure_ids())
+                    figures.push_back(fig_mgr_ptr->get_figure(id));
+                return figures;
+            });
         ui->imgui_ui->set_figure_id_callback([fig_mgr_ptr](const Figure* fig) -> FigureId
                                              { return fig_mgr_ptr->registry().find_id(fig); });
     }

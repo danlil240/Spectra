@@ -758,6 +758,14 @@ pub enum SeriesProp {
     ReferenceLine(bool),
     /// `data_binding`, default empty. Where the data comes from: topic://, csv://, ...
     DataBinding(String),
+    /// `warning_low`, default `None`. `None` = no level.  Parts of a line or scatter beyond it are drawn as a warning.
+    WarningLow(Option<f64>),
+    /// `warning_high`, default `None`. `None` = no level.
+    WarningHigh(Option<f64>),
+    /// `alarm_low`, default `None`. `None` = no level.  Parts of a line or scatter beyond it are drawn as an alarm.
+    AlarmLow(Option<f64>),
+    /// `alarm_high`, default `None`. `None` = no level.
+    AlarmHigh(Option<f64>),
 }
 
 impl Prop for SeriesProp {
@@ -775,6 +783,10 @@ impl Prop for SeriesProp {
             Self::ShowInLegend(v) => Field::new("show_in_legend", doc::SeriesState::VT_SHOW_IN_LEGEND, Value::Bool(*v), None),
             Self::ReferenceLine(v) => Field::new("reference_line", doc::SeriesState::VT_REFERENCE_LINE, Value::Bool(*v), None),
             Self::DataBinding(v) => Field::new("data_binding", doc::SeriesState::VT_DATA_BINDING, Value::Str(v), None),
+            Self::WarningLow(v) => Field::new("warning_low", doc::SeriesState::VT_WARNING_LOW, Value::Coordinate(*v), None),
+            Self::WarningHigh(v) => Field::new("warning_high", doc::SeriesState::VT_WARNING_HIGH, Value::Coordinate(*v), None),
+            Self::AlarmLow(v) => Field::new("alarm_low", doc::SeriesState::VT_ALARM_LOW, Value::Coordinate(*v), None),
+            Self::AlarmHigh(v) => Field::new("alarm_high", doc::SeriesState::VT_ALARM_HIGH, Value::Coordinate(*v), None),
         }
     }
 }

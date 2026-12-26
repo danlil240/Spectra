@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
+    #include "core/axis_scale.hpp"
     #include "core/bidi.hpp"
 
     #include <filesystem>
@@ -8,6 +9,7 @@
     #include <cmath>
     #include <cstdio>
     #include <format>
+    #include <limits>
     #include <span>
     #include <utility>
 
@@ -565,6 +567,8 @@ bool ImGuiIntegration::close_focused_tool_window()
         statistics_panel_.set_open(false);
     else if (cursor_panel_.is_open() && name == ui::CursorPanel::TITLE)
         cursor_panel_.close_by_user();
+    else if (limits_panel_.is_open() && name == ui::LimitsPanel::TITLE)
+        limits_panel_.set_open(false);
     else if (layout_session_ && layout_session_->is_visible() && name == LayoutSession::TITLE)
         layout_session_->set_visible(false);
     else
@@ -603,6 +607,43 @@ void ImGuiIntegration::draw_cursor_panel()
                     std::to_string(cursor_panel_.table().rows().size()) + " series, tab-separated");
             break;
     }
+}
+
+void ImGuiIntegration::set_topics_panel(ui::topics::TopicsPanel* p)
+{
+    topics_panel_ = p;
+    if (topics_panel_)
+        topics_panel_->set_level_callback([this](const std::string& topic)
+                                          { return limit_monitor_.topic_level(topic); });
+}
+
+void ImGuiIntegration::update_limits(const Figure& shown)
+{
+    limit_monitor_.update(get_figures_ ? get_figures_() : std::vector<const Figure*>{&shown});
+    if (data_interaction_)
+        data_interaction_->legend().set_limit_monitor(&limit_monitor_);
+}
+
+void ImGuiIntegration::draw_limits_panel()
+{
+    if (!limits_panel_.is_open() || !current_figure_)
+        return;
+    place_tool_window();
+    const auto go = limits_panel_.draw(current_figure_, limit_monitor_, undo_manager_);
+    if (limits_panel_.take_copied() && toasts_)
+        toasts_->success("Copied the violations", "Tab-separated");
+    if (!go || !input_handler_)
+        return;
+    // It takes up the middle third of the plot, or is a twentieth of the view long.
+    const AxisLimits view    = go->axes->x_limits();
+    const double     least   = std::abs(view.max - view.min) / 20.0;
+    const double     missing = std::max(0.0, least - (go->end - go->start)) * 0.5;
+    const ScaleType  scale   = go->axes->xscale();
+    AxisLimits       x{go->start - missing, go->end + missing};
+    if (is_log_scale(scale) && x.min <= 0.0)
+        x.min = go->start * 0.9;
+    x = zoom_limits_centered(scale, x, std::numeric_limits<double>::quiet_NaN(), 3.0);
+    input_handler_->zoom_x({go->axes}, x.min, x.max, "Zoom to violation");
 }
 
 void ImGuiIntegration::place_tool_window() const
@@ -667,6 +708,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     if (statistics_panel_.is_open() && statistics_panel_.waiting())
         return true;
     if (cursor_panel_.wants_frame())
+        return true;
+    // A long series is read in parts, one per frame.
+    if (limit_monitor_.behind())
         return true;
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
@@ -1370,6 +1414,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         ImGui::End();
         ImGui::PopStyleVar(2);
     }
+    update_limits(figure);
     if (data_interaction_)
     {
         ImGuiIO& io = ImGui::GetIO();
@@ -1493,6 +1538,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         draw_spectrum_options_dialog();
 
     draw_cursor_panel();
+    draw_limits_panel();
 
     // Statistics of the selection (when it is in this figure) or of every
     // visible series (S5-27).
@@ -2035,7 +2081,8 @@ void ImGuiIntegration::build_empty_ui()
         return;
 
     current_figure_ = nullptr;
-    plot_cursor_    = PlotCursor::Default;   // no plot: hand the cursor back
+    limit_monitor_.update(get_figures_ ? get_figures_() : std::vector<const Figure*>{});
+    plot_cursor_ = PlotCursor::Default;   // no plot: hand the cursor back
     if (layout_manager_)
         layout_manager_->set_bottom_panel_height(0.0f);   // the Timeline needs a figure
 

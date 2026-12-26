@@ -8357,6 +8357,10 @@ impl<'a> SeriesState<'a> {
   pub const VT_SHOW_IN_LEGEND: flatbuffers::VOffsetT = 22;
   pub const VT_REFERENCE_LINE: flatbuffers::VOffsetT = 24;
   pub const VT_DATA_BINDING: flatbuffers::VOffsetT = 26;
+  pub const VT_WARNING_LOW: flatbuffers::VOffsetT = 28;
+  pub const VT_WARNING_HIGH: flatbuffers::VOffsetT = 30;
+  pub const VT_ALARM_LOW: flatbuffers::VOffsetT = 32;
+  pub const VT_ALARM_HIGH: flatbuffers::VOffsetT = 34;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -8368,6 +8372,10 @@ impl<'a> SeriesState<'a> {
     args: &'args SeriesStateArgs<'args>
   ) -> flatbuffers::WIPOffset<SeriesState<'bldr>> {
     let mut builder = SeriesStateBuilder::new(_fbb);
+    if let Some(x) = args.alarm_high { builder.add_alarm_high(x); }
+    if let Some(x) = args.alarm_low { builder.add_alarm_low(x); }
+    if let Some(x) = args.warning_high { builder.add_warning_high(x); }
+    if let Some(x) = args.warning_low { builder.add_warning_low(x); }
     if let Some(x) = args.data_binding { builder.add_data_binding(x); }
     builder.add_opacity(args.opacity);
     builder.add_marker_size(args.marker_size);
@@ -8471,6 +8479,38 @@ impl<'a> SeriesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(SeriesState::VT_DATA_BINDING, None)}
   }
+  /// Absent = no level.  Parts of a line or scatter beyond it are drawn as a warning.
+  #[inline]
+  pub fn warning_low(&self) -> Option<&'a Coordinate> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<Coordinate>(SeriesState::VT_WARNING_LOW, None)}
+  }
+  /// Absent = no level.
+  #[inline]
+  pub fn warning_high(&self) -> Option<&'a Coordinate> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<Coordinate>(SeriesState::VT_WARNING_HIGH, None)}
+  }
+  /// Absent = no level.  Parts of a line or scatter beyond it are drawn as an alarm.
+  #[inline]
+  pub fn alarm_low(&self) -> Option<&'a Coordinate> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<Coordinate>(SeriesState::VT_ALARM_LOW, None)}
+  }
+  /// Absent = no level.
+  #[inline]
+  pub fn alarm_high(&self) -> Option<&'a Coordinate> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<Coordinate>(SeriesState::VT_ALARM_HIGH, None)}
+  }
   #[inline]
   #[allow(non_snake_case)]
   pub fn color_as_explicit_color(&self) -> Option<ExplicitColor<'a>> {
@@ -8543,6 +8583,10 @@ impl flatbuffers::Verifiable for SeriesState<'_> {
      .visit_field::<bool>("show_in_legend", Self::VT_SHOW_IN_LEGEND, false)?
      .visit_field::<bool>("reference_line", Self::VT_REFERENCE_LINE, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("data_binding", Self::VT_DATA_BINDING, false)?
+     .visit_field::<Coordinate>("warning_low", Self::VT_WARNING_LOW, false)?
+     .visit_field::<Coordinate>("warning_high", Self::VT_WARNING_HIGH, false)?
+     .visit_field::<Coordinate>("alarm_low", Self::VT_ALARM_LOW, false)?
+     .visit_field::<Coordinate>("alarm_high", Self::VT_ALARM_HIGH, false)?
      .finish();
     Ok(())
   }
@@ -8560,6 +8604,10 @@ pub struct SeriesStateArgs<'a> {
     pub show_in_legend: bool,
     pub reference_line: bool,
     pub data_binding: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub warning_low: Option<&'a Coordinate>,
+    pub warning_high: Option<&'a Coordinate>,
+    pub alarm_low: Option<&'a Coordinate>,
+    pub alarm_high: Option<&'a Coordinate>,
 }
 impl<'a> Default for SeriesStateArgs<'a> {
   #[inline]
@@ -8577,6 +8625,10 @@ impl<'a> Default for SeriesStateArgs<'a> {
       show_in_legend: true,
       reference_line: false,
       data_binding: None,
+      warning_low: None,
+      warning_high: None,
+      alarm_low: None,
+      alarm_high: None,
     }
   }
 }
@@ -8635,6 +8687,22 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> SeriesStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SeriesState::VT_DATA_BINDING, data_binding);
   }
   #[inline]
+  pub fn add_warning_low(&mut self, warning_low: &Coordinate) {
+    self.fbb_.push_slot_always::<&Coordinate>(SeriesState::VT_WARNING_LOW, warning_low);
+  }
+  #[inline]
+  pub fn add_warning_high(&mut self, warning_high: &Coordinate) {
+    self.fbb_.push_slot_always::<&Coordinate>(SeriesState::VT_WARNING_HIGH, warning_high);
+  }
+  #[inline]
+  pub fn add_alarm_low(&mut self, alarm_low: &Coordinate) {
+    self.fbb_.push_slot_always::<&Coordinate>(SeriesState::VT_ALARM_LOW, alarm_low);
+  }
+  #[inline]
+  pub fn add_alarm_high(&mut self, alarm_high: &Coordinate) {
+    self.fbb_.push_slot_always::<&Coordinate>(SeriesState::VT_ALARM_HIGH, alarm_high);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> SeriesStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     SeriesStateBuilder {
@@ -8690,6 +8758,10 @@ impl core::fmt::Debug for SeriesState<'_> {
       ds.field("show_in_legend", &self.show_in_legend());
       ds.field("reference_line", &self.reference_line());
       ds.field("data_binding", &self.data_binding());
+      ds.field("warning_low", &self.warning_low());
+      ds.field("warning_high", &self.warning_high());
+      ds.field("alarm_low", &self.alarm_low());
+      ds.field("alarm_high", &self.alarm_high());
       ds.finish()
   }
 }

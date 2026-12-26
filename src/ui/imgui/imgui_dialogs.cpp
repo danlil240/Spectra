@@ -2447,6 +2447,11 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 ui::log_ui_action("axes_context_menu", "series_style", "ok");
                 show_series_in_inspector(figure, target);
             }
+            if (takes_limits(*target) && series_item("Limits...", "limits", false))
+            {
+                ui::log_ui_action("axes_context_menu", "series_limits", "ok");
+                open_limits(target);
+            }
             // Plot as > Line / Scatter / Bar / Histogram (S2-38).
             draw_series_plot_as_menu(figure, series_owner, target, item_h);
             // The selection's Delete below already removes it.

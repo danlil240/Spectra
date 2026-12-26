@@ -4,6 +4,7 @@
 #include <spectra/color.hpp>
 #include <spectra/fwd.hpp>
 #include <spectra/plot_style.hpp>
+#include <spectra/series.hpp>
 #include <spectra/series_stats.hpp>
 #include <string>
 #include <vector>
@@ -31,6 +32,7 @@ struct SeriesSnapshot
     int                auto_color_index = -1;     // palette slot (Series::auto_color_index())
     char               color_letter     = '\0';   // format letter (Series::color_letter())
     PlotStyle          style;
+    ValueLimits        limits;
     bool               visible    = true;
     float              line_width = 2.0f;   // LineSeries / LineSeries3D
     float              point_size = 4.0f;   // ScatterSeries / ScatterSeries3D

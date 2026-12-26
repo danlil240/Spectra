@@ -3,6 +3,7 @@
 #include "core/json_key.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -10,7 +11,9 @@
 #include <format>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <unordered_set>
+#include <utility>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
@@ -35,6 +38,15 @@ namespace spectra
 // escapes.  The minimal reader below finds objects by counting braces, so
 // free text inside an array element (annotation text) must not contain them.
 static std::string escape_json_text(const std::string& s);
+
+// The keys of the levels a series may have.
+static std::array<std::pair<const char*, std::optional<double>*>, 4> limit_keys(ValueLimits& limits)
+{
+    return {{{"warning_low", &limits.warning_low},
+             {"warning_high", &limits.warning_high},
+             {"alarm_low", &limits.alarm_low},
+             {"alarm_high", &limits.alarm_high}}};
+}
 
 static std::string escape_json(const std::string& s)
 {
@@ -272,6 +284,10 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
                 os << "          \"axes_index\": " << s.axes_index << ",\n";
             if (!s.binding.empty())
                 os << R"(          "binding": ")" << escape_json_text(s.binding) << "\",\n";
+            ValueLimits limits = s.limits;
+            for (const auto& [key, level] : limit_keys(limits))
+                if (*level)
+                    os << std::format("          \"{}\": {},\n", key, **level);
             if (!s.categories.empty())
             {
                 os << "          \"categories\": [";
@@ -923,6 +939,9 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             s.binding      = read_string_value(ser_json, "binding");
             s.draw_style   = static_cast<int>(read_number_value(ser_json, "draw_style", 0));
             s.dense_mode   = static_cast<int>(read_number_value(ser_json, "dense_mode", 0));
+            for (const auto& [key, level] : limit_keys(s.limits))
+                if (const double v = read_number_value(ser_json, key, NAN); std::isfinite(v))
+                    *level = v;
             // v2 field
             s.opacity = static_cast<float>(read_number_value(ser_json, "opacity", 1.0));
             // v3 fields
@@ -1402,6 +1421,7 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                 ss.axes_index   = static_cast<int>(axes_idx);
                 ss.binding      = s->data_binding();
                 ss.reference    = s->is_reference_line();
+                ss.limits       = s->value_limits();
                 ss.line_style   = static_cast<int>(s->line_style());
                 ss.marker_style = static_cast<int>(s->marker_style());
 
@@ -1700,6 +1720,7 @@ std::unique_ptr<Figure> Workspace::build_layout_figure(const WorkspaceData::Figu
             apply_color_source(*s, src, rgb);
         }
         s->set_data_binding(ss.binding);
+        s->value_limits(ss.limits);
     }
     return fig;
 }

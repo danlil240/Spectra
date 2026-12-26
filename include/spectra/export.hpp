@@ -41,6 +41,8 @@ struct SvgStyle
     Color       text_secondary = {0.200f, 0.282f, 0.373f, 1.0f};   ///< axis labels, legend text
     Color       legend_bg      = {0.973f, 0.984f, 1.000f, 1.0f};
     Color       legend_border  = {0.61f, 0.72f, 0.82f, 0.44f};
+    Color       warning        = {0.478f, 0.314f, 0.0f, 1.0f};     ///< beyond a warning limit
+    Color       alarm          = {0.725f, 0.110f, 0.110f, 1.0f};   ///< beyond an alarm limit
     std::string font_family    = "Inter, 'Helvetica Neue', Arial, sans-serif";
 
     /// Layout (legend boxes, label fitting, tick spacing) is computed with Inter's

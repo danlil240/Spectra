@@ -2065,9 +2065,13 @@ enum class SeriesProp : uint16_t
     ShowInLegend = 9,
     ReferenceLine = 10,
     DataBinding = 11,
+    WarningLow = 12,
+    WarningHigh = 13,
+    AlarmLow = 14,
+    AlarmHigh = 15,
 };
 
-inline constexpr std::array<PropInfo, 11> SERIES_PROPS = {{
+inline constexpr std::array<PropInfo, 15> SERIES_PROPS = {{
     {0, "label", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "color", PROP_SAVE | PROP_UNDO, Affects::Style},
     {3, "visible", PROP_SAVE | PROP_UNDO, Affects::View},
@@ -2079,6 +2083,10 @@ inline constexpr std::array<PropInfo, 11> SERIES_PROPS = {{
     {9, "show_in_legend", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {10, "reference_line", PROP_SAVE | PROP_UNDO, Affects::None},
     {11, "data_binding", PROP_SAVE | PROP_UNDO, Affects::None},
+    {12, "warning_low", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {13, "warning_high", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {14, "alarm_low", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {15, "alarm_high", PROP_SAVE | PROP_UNDO, Affects::Style},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -2107,6 +2115,14 @@ inline std::vector<SeriesProp> diff(const spectra::doc::fb::SeriesStateT& a, con
         out.push_back(SeriesProp::ReferenceLine);
     if (!detail::same_value(a.data_binding, b.data_binding))
         out.push_back(SeriesProp::DataBinding);
+    if (!detail::same_value(a.warning_low, b.warning_low))
+        out.push_back(SeriesProp::WarningLow);
+    if (!detail::same_value(a.warning_high, b.warning_high))
+        out.push_back(SeriesProp::WarningHigh);
+    if (!detail::same_value(a.alarm_low, b.alarm_low))
+        out.push_back(SeriesProp::AlarmLow);
+    if (!detail::same_value(a.alarm_high, b.alarm_high))
+        out.push_back(SeriesProp::AlarmHigh);
     return out;
 }
 
@@ -2150,6 +2166,18 @@ inline void copy_props(spectra::doc::fb::SeriesStateT& dst, const spectra::doc::
             break;
         case SeriesProp::DataBinding:
             detail::copy_value(dst.data_binding, src.data_binding);
+            break;
+        case SeriesProp::WarningLow:
+            detail::copy_value(dst.warning_low, src.warning_low);
+            break;
+        case SeriesProp::WarningHigh:
+            detail::copy_value(dst.warning_high, src.warning_high);
+            break;
+        case SeriesProp::AlarmLow:
+            detail::copy_value(dst.alarm_low, src.alarm_low);
+            break;
+        case SeriesProp::AlarmHigh:
+            detail::copy_value(dst.alarm_high, src.alarm_high);
             break;
         }
     }

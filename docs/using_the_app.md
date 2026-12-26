@@ -108,6 +108,24 @@ The cursors stay when you pick another tool. **Tools > Statistics...** and **Fil
 choice for the samples between them. A plot over something else, such as the spectrum of a signal, has no
 cursors unless you link its x axis. They are not saved with the figure and are not in exported images.
 
+### Limits and alarms
+
+Right-click a line or a scatter > **Limits...**, or pick **Tools > Limits and Alarms...**, and type any of the four
+levels: low alarm, low warning, high warning, high alarm. An empty field is no limit. A value on a limit is
+still within it.
+
+- **In the plot** the parts of the curve beyond a limit have the warning or the alarm colour, also in exported
+  images.
+- **In the legend** the name has that colour while the last sample is beyond a limit. A dot on the line sample
+  stays when the signal was beyond one earlier. The **Topics** panel colours the topic in the same way.
+- **The Limits window** lists every violation in the figure, the newest first: the signal, the level, when it
+  started, how long it lasted and the peak. Click one to zoom to it. **Copy as TSV** copies the list.
+
+Live signals are checked as their samples arrive, also in tabs that are not in front. Violations stay in the list
+when a live plot has dropped their samples; the newest 1000 of each signal are kept. The list is made
+again when the data or the limits change, and it is not saved. The limits are saved with the figure and in
+[layouts](layouts.md), and undo takes a change back.
+
 ### A region of the plot (ROI)
 
 Press **I** and drag a box. It shows the statistics of the samples in the box, with these buttons:

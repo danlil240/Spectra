@@ -86,6 +86,7 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
          "plot.vline",
          "plot.vline_zero",
          "series.edit_style",
+         "series.limits",
          "series.cycle_selection",
          "series.cycle_selection_back",
          "data.copy_to_clipboard",

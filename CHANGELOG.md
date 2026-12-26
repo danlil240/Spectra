@@ -26,6 +26,9 @@ summarise the main changes rather than listing every commit.
   time between them and its frequency, and for each visible curve the value at both, the change, and the
   minimum, maximum and mean between them. The arrow keys step a cursor by a sample or to the next peak.
   Statistics and the CSV export can take only the samples between the cursors.
+- Limits on a signal: right-click it > **Limits...** and set a low and high warning and alarm. The curve has the
+  warning or alarm colour beyond them, the legend and the Topics panel mark a signal that is out of its limits,
+  and the **Limits** window lists each violation with its time, duration and peak. Layouts keep the limits.
 
 ### Changed
 

@@ -32,6 +32,10 @@ struct ThemeColors;
 
 namespace spectra
 {
+namespace limits
+{
+class Monitor;
+}
 
 // Per-series animation state for legend interaction.
 struct LegendSeriesState
@@ -139,6 +143,9 @@ class LegendInteraction
         LivePtr<Series>   series = nullptr;
         LivePtr<AxesBase> axes   = nullptr;   // axes whose legend holds the row
     };
+    // Marks the entries of series that went beyond their limits.  Null: none.
+    void set_limit_monitor(const limits::Monitor* monitor) { limits_ = monitor; }
+
     ContextRequest take_context_request()
     {
         const ContextRequest r = context_request_;
@@ -322,6 +329,7 @@ class LegendInteraction
     AxesBase*                  drawing_axes_      = nullptr;   // axes of the legend being drawn
     LegendSolo                 solo_;
     ContextRequest             context_request_;
+    const limits::Monitor*     limits_ = nullptr;
     VisibilityEdit             visibility_edit_;
     std::function<bool()>      take_back_edit_;
     bool                       rows_fading_  = false;

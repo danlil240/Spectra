@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <spectra/fwd.hpp>
+#include <spectra/series.hpp>
 #include <map>
 #include <string>
 #include <vector>
@@ -107,6 +108,8 @@ struct WorkspaceData
         // Line series: DrawStyle / DenseLineMode (optional keys, default 0).
         int draw_style = 0;
         int dense_mode = 0;
+        // Series::value_limits() (optional keys "warning_low", ...).
+        ValueLimits limits;
     };
 
     // 2D text annotation (Axes::text / Axes::annotate).  Stored in the

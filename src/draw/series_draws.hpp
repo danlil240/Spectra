@@ -12,8 +12,10 @@
 #include <span>
 #include <spectra/color.hpp>
 #include <spectra/plot_style.hpp>
+#include <utility>
 #include <vector>
 
+#include "core/value_limits.hpp"
 #include "data/sample_view.hpp"
 
 namespace spectra
@@ -68,6 +70,9 @@ struct SeriesPrimitive
 
     const ImageSeries* image = nullptr;
 
+    // Only where the values are in this band (draw/limit_draws.hpp).
+    std::optional<LimitBand> band;
+
     // What this part is, e.g. "box-median": the class of its SVG elements.
     const char* name = "";
 };
@@ -120,6 +125,8 @@ class SeriesDraws
     void clear() { items_.clear(); }
 
     [[nodiscard]] std::span<const SeriesPrimitive> items() const { return items_; }
+
+    void replace(std::vector<SeriesPrimitive> items) { items_ = std::move(items); }
 
    private:
     SeriesPrimitive& add(SeriesPrimitive::Kind kind,

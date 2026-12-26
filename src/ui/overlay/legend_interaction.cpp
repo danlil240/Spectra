@@ -22,6 +22,7 @@
     #include <string>
 
     #include "ui/overlay/canvas_overlay_layer.hpp"
+    #include "ui/overlay/limit_monitor.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/glass_draw.hpp"
     #include "ui/theme/icons.hpp"
@@ -1053,9 +1054,29 @@ bool LegendInteraction::draw_entry_row(Series&         s,
 
     // Series label — spec §4.3: use text_secondary for legend labels
     // (on a custom legend background: a contrasting ink, see label_ink).
-    const ImU32 text_col = to_u32(Color{style.ink.r, style.ink.g, style.ink.b, 1.0f}, vis_alpha);
-    const float label_x  = row_x + (SWATCH_SIZE + SWATCH_GAP) * ui_scale_;
-    const float label_y  = row_y + (row_h - style.font_size) * 0.5f;
+    // Beyond a limit now: in the colour of the limit.  Earlier: a dot on the swatch.
+    const limits::SeriesLog* log    = limits_ ? limits_->of(s) : nullptr;
+    const auto               beyond = [&tc](LimitLevel level)
+    {
+        const ui::Color& c = level == LimitLevel::Alarm ? tc.error : tc.warning;
+        return Color{c.r, c.g, c.b, 1.0f};
+    };
+    if (log && log->worst != LimitLevel::Normal)
+    {
+        const float  r = 3.0f * ui_scale_;
+        const ImVec2 at(row_x + SWATCH_SIZE * ui_scale_ - r, row_y + row_h * 0.5f - r);
+        dl->AddCircleFilled(
+            at,
+            r + 1.0f,
+            to_u32(Color{tc.bg_elevated.r, tc.bg_elevated.g, tc.bg_elevated.b, 1.0f}, vis_alpha));
+        dl->AddCircleFilled(at, r, to_u32(beyond(log->worst), vis_alpha));
+    }
+    const ImU32 text_col = to_u32(log && log->now != LimitLevel::Normal
+                                      ? beyond(log->now)
+                                      : Color{style.ink.r, style.ink.g, style.ink.b, 1.0f},
+                                  vis_alpha);
+    const float       label_x = row_x + (SWATCH_SIZE + SWATCH_GAP) * ui_scale_;
+    const float       label_y = row_y + (row_h - style.font_size) * 0.5f;
     const std::string full =
         drawing_axes_ ? legend_layout::entry_label(*drawing_axes_, s) : s.label();
     auto text_w = [&](const std::string& t, FontSize)
@@ -1079,10 +1100,14 @@ bool LegendInteraction::draw_entry_row(Series&         s,
                 ImVec2(label_x, label_y),
                 text_col,
                 visual_order(label.text).c_str());
-    if (label.truncated
+    const std::string went_beyond = log ? limits::counts_text(*log) : std::string();
+    if ((label.truncated || !went_beyond.empty())
         && ImGui::IsMouseHoveringRect(ImVec2(row_x, row_y), ImVec2(row_x + width, row_y + row_h))
         && ImGui::IsWindowHovered())
-        ImGui::SetTooltip("%s", visual_order(full).c_str());
+        ImGui::SetTooltip("%s%s%s",
+                          visual_order(full).c_str(),
+                          went_beyond.empty() ? "" : "\n",
+                          went_beyond.c_str());
 
     // Click-to-toggle: invisible button over the whole row, including the
     // visibility icon slot at its right end.

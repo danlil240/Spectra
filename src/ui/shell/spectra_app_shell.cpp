@@ -1674,6 +1674,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     tools.add(figure_command("Screenshot (Window)...", "tools.screenshot_window"));
     tools.add_separator();
     tools.add(command("Statistics...", "data.statistics"));
+    tools.add(command("Limits and Alarms...", "series.limits"));
     tools.add_separator();
     {
         // Appearance (theme, palette, colour vision preview, glass) lives in

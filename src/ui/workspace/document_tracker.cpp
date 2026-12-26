@@ -266,6 +266,10 @@ uint64_t series_properties_fingerprint(const Series& s)
     Hasher h;
     h.values(s.label(), s.visible(), s.excluded_from_autoscale(), s.show_in_legend());
     h.values(s.is_reference_line(), s.data_binding());
+    const ValueLimits& limits = s.value_limits();
+    for (const auto& level :
+         {limits.warning_low, limits.warning_high, limits.alarm_low, limits.alarm_high})
+        h.values(level.has_value(), level.value_or(0.0));
     const PlotStyle& st = s.plot_style();
     h.values(st.line_style, st.marker_style, st.line_width, st.marker_size, st.opacity);
     h.values(s.auto_color_index(), s.color_letter());

@@ -25,6 +25,8 @@ inline SvgStyle svg_style_from_theme(const ThemeColors& tc)
     s.text_secondary = to_color(tc.text_secondary);
     s.legend_bg      = to_color(tc.bg_elevated);
     s.legend_border  = to_color(tc.border_subtle);
+    s.warning        = to_color(tc.warning);
+    s.alarm          = to_color(tc.error);
     return s;
 }
 

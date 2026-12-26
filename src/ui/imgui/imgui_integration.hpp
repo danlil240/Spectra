@@ -32,6 +32,7 @@
     #include "ui/overlay/custom_transform_dialog.hpp"
     #include "ui/overlay/plot_overlay_dialog.hpp"
     #include "ui/overlay/cursor_panel.hpp"
+    #include "ui/overlay/limits_panel.hpp"
     #include "ui/overlay/statistics_panel.hpp"
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -626,7 +627,7 @@ class ImGuiIntegration
     // The panel is owned externally (WindowUIContext); ImGuiIntegration only
     // calls draw() on it during the UI pass.  May be nullptr when no
     // transport is wired (e.g. in-process mode for now).
-    void set_topics_panel(ui::topics::TopicsPanel* p) { topics_panel_ = p; }
+    void set_topics_panel(ui::topics::TopicsPanel* p);
     void set_layout_session(LayoutSession* s)
     {
         layout_session_ = s;
@@ -884,6 +885,9 @@ class ImGuiIntegration
     void                 open_statistics() { statistics_panel_.set_open(true); }
     ui::StatisticsPanel& statistics_panel() { return statistics_panel_; }
     ui::CursorPanel&     cursor_panel() { return cursor_panel_; }
+    // The Limits window, on @p series or, when null, on one with limits.
+    void                   open_limits(Series* series) { limits_panel_.open(series); }
+    const limits::Monitor& limit_monitor() const { return limit_monitor_; }
     // Closes the Statistics or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
     // The next window opens at the top left of the plot area for the first time.
@@ -1194,6 +1198,11 @@ class ImGuiIntegration
     ui::StatisticsPanel statistics_panel_;
     ui::CursorPanel     cursor_panel_;
     void                draw_cursor_panel();
+    // Limits of series: read once per frame, for all figures of the window.
+    limits::Monitor limit_monitor_;
+    ui::LimitsPanel limits_panel_;
+    void            update_limits(const Figure& shown);
+    void            draw_limits_panel();
 
     std::function<bool(const SpectrumSettings&)>     spectrum_redraw_;
     std::function<bool()>                            spectrum_is_active_;
@@ -1572,9 +1581,15 @@ class ImGuiIntegration
 
    public:
     // Figure pointer resolver (set by WindowManager, used for split-mode legend drawing)
-    std::function<Figure*(FigureId)> get_figure_ptr_;
+    std::function<Figure*(FigureId)>            get_figure_ptr_;
+    std::function<std::vector<const Figure*>()> get_figures_;
 
    public:
+    // Every figure of this window, shown or not.
+    void set_figures_callback(std::function<std::vector<const Figure*>()> cb)
+    {
+        get_figures_ = std::move(cb);
+    }
     void set_figure_ptr_callback(std::function<Figure*(FigureId)> cb)
     {
         get_figure_ptr_ = std::move(cb);

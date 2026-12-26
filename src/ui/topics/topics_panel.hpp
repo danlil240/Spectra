@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "../../ipc/message.hpp"
+#include "core/value_limits.hpp"
 #include "topic_window.hpp"
 
 namespace spectra::ui::topics
@@ -80,6 +81,7 @@ class TopicsPanel
     using DataSourceListFn   = std::function<std::vector<DataSourceRow>()>;
     using DataSourceToggleFn = std::function<void(const std::string& name, bool start)>;
     using BridgeFn           = std::function<std::optional<BridgeRow>()>;
+    using LevelFn            = std::function<LimitLevel(const std::string& topic)>;
 
     TopicsPanel() = default;
     ~TopicsPanel();
@@ -103,6 +105,10 @@ class TopicsPanel
 
     // The app's UDP bridge; nothing when it does not run.  Called while drawing.
     void set_bridge_callback(BridgeFn cb) { bridge_cb_ = std::move(cb); }
+
+    // Where a topic is against the limits set on its series: marks its row.  Called
+    // while drawing.
+    void set_level_callback(LevelFn cb) { level_cb_ = std::move(cb); }
 
     // Start / stop a data source as the Start/Stop button does.  Returns
     // false if no toggle callback is wired.
@@ -194,6 +200,7 @@ class TopicsPanel
     DataSourceListFn   data_source_list_cb_;
     DataSourceToggleFn data_source_toggle_cb_;
     BridgeFn           bridge_cb_;
+    LevelFn            level_cb_;
 
     void draw_data_sources();
     void draw_time_window(Figure* figure);

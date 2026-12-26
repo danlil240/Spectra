@@ -262,6 +262,20 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                         imgui_ui->show_series_in_inspector(*fig, target);
                     }});
 
+    cmds.push_back({"series.limits",
+                    "Limits and Alarms...",
+                    "",
+                    "Series",
+                    0,
+                    [&]()
+                    {
+                        if (!imgui_ui || !imgui_ui->is_initialized())
+                            return;
+                        const auto live = series_ops::live_selection(imgui_ui->series_ops_host(),
+                                                                     imgui_ui->selection_context());
+                        imgui_ui->open_limits(live.empty() ? nullptr : live.front().series);
+                    }});
+
     cmds.push_back({"axes.edit_properties",
                     "Edit Axes Properties (Title, Axis Labels, Limits)...",
                     "",

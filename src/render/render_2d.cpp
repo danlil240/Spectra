@@ -21,6 +21,7 @@
 #include "core/axis_scale.hpp"
 #include "data/line_decimation.hpp"
 #include "render/line_geometry.hpp"
+#include "draw/limit_draws.hpp"
 #include "draw/scatter_marker.hpp"
 #include "draw/plot_colors.hpp"
 #include "draw/series_look.hpp"
@@ -632,13 +633,25 @@ void Renderer::render_series(Series&             series,
             if (!is_nonlinear_scale(gpu.upload_yscale))
                 view.px_per_y = line_px_per_unit_y_;
             gpu.module->build(view, series_draws_);
-            const bool drew_density = draw_series_primitives(series,
-                                                             gpu,
-                                                             pc,
-                                                             series_draws_.items(),
-                                                             visible,
-                                                             view_cx,
-                                                             view_cy);
+            if (limits_map_ && checks_limits(series))
+            {
+                const auto& theme = plot_colors();
+                const auto  shown = [&](const ui::Color& c)
+                { return series_view_color(Color{c.r, c.g, c.b, c.a}); };
+                split_at_limits(series,
+                                {.warning = shown(theme.warning), .alarm = shown(theme.error)},
+                                series_draws_);
+            }
+            const bool banded = !series_draws_.items().empty() && series_draws_.items()[0].band;
+            const bool drew_density =
+                banded ? draw_limit_bands(series, gpu, pc, visible, view_cx, view_cy)
+                       : draw_series_primitives(series,
+                                                gpu,
+                                                pc,
+                                                series_draws_.items(),
+                                                visible,
+                                                view_cx,
+                                                view_cy);
             if (!drew_density && gpu.density_texture)
             {
                 backend_.destroy_texture(gpu.density_texture);   // deferred by the backend
@@ -693,6 +706,43 @@ void Renderer::render_series(Series&             series,
         case SeriesType::Unknown:
             break;
     }
+}
+
+bool Renderer::draw_limit_bands(const Series&              series,
+                                SeriesGpuData&             gpu,
+                                const SeriesPushConstants& base,
+                                const VisibleRange*        visible,
+                                double                     view_cx,
+                                double                     view_cy)
+{
+    bool drew_density = false;
+    for (const SeriesPrimitive& p : series_draws_.items())
+    {
+        // Whole pixels, the edge two bands share rounded the same way in both.  At
+        // the ends of the plot area: all that it touches.
+        const BandRows rows = band_rows(*limits_map_, *p.band);
+        if (rows.empty())
+            continue;
+        const double  first  = limits_map_->vp_y;
+        const double  last   = first + limits_map_->vp_h;
+        const int64_t top    = rows.top <= first ? series_clip_.y : std::lround(rows.top);
+        const int64_t bottom = rows.bottom >= last ? int64_t{series_clip_.y} + series_clip_.h
+                                                   : std::lround(rows.bottom);
+        if (top >= bottom)
+            continue;
+        const PixelRect part = intersect(series_clip_,
+                                         {.x = series_clip_.x,
+                                          .y = static_cast<int32_t>(top),
+                                          .w = series_clip_.w,
+                                          .h = static_cast<uint32_t>(bottom - top)});
+        if (part.w == 0 || part.h == 0)
+            continue;
+        cmd().set_scissor(part.x, part.y, part.w, part.h);
+        drew_density |=
+            draw_series_primitives(series, gpu, base, std::span(&p, 1), visible, view_cx, view_cy);
+    }
+    cmd().set_scissor(series_clip_.x, series_clip_.y, series_clip_.w, series_clip_.h);
+    return drew_density;
 }
 
 // Selection highlight.

@@ -240,7 +240,11 @@ bool FitDialog::apply()
         return false;
     // The text first: the subplot can move the axes.
     const std::string equation = fit_equation(*fit, request_.settings, 5);
-    const std::string text     = fit_text(*chosen->series, *fit, request_.settings, request_.dates);
+    const std::string text     = fit_text(*chosen->series,
+                                      *fit,
+                                      request_.settings,
+                                      request_.dates,
+                                      chosen->axes->date_zone());
     const AddedFit    made     = add_fit(host_.undo,
                                   *figure,
                                   *chosen->axes,
@@ -382,7 +386,8 @@ void FitDialog::draw_result(const Target& target)
     ImGui::BeginGroup();
     ImGui::PushTextWrapPos(copy_x - ImGui::GetStyle().ItemSpacing.x);
     ImGui::TextUnformatted(fit->form.c_str());
-    if (const std::string origin = fit_origin_text(*fit, request_.dates); !origin.empty())
+    const TimeZone* const zone = target.axes->date_zone();
+    if (const std::string origin = fit_origin_text(*fit, request_.dates, zone); !origin.empty())
         ImGui::TextColored(muted, "%s", origin.c_str());
     ImGui::PopTextWrapPos();
     ImGui::EndGroup();
@@ -390,7 +395,7 @@ void FitDialog::draw_result(const Target& target)
     ImGui::SetCursorPos(ImVec2(copy_x, form_y));
     if (ImGui::SmallButton("Copy"))
         ImGui::SetClipboardText(
-            fit_text(*target.series, *fit, request_.settings, request_.dates).c_str());
+            fit_text(*target.series, *fit, request_.settings, request_.dates, zone).c_str());
     if (ImGui::IsItemHovered())
         ui::widgets::tooltip("The equation and all numbers, with all digits");
 

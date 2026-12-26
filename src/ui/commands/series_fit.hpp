@@ -16,6 +16,7 @@
 namespace spectra
 {
 
+class TimeZone;
 class UndoManager;
 
 // The samples of a series as they are now, for another thread: it may read them while
@@ -43,15 +44,17 @@ std::string fit_series_name(const Series&      source,
                             const FitResult&   fit,
                             const FitSettings& settings);
 
-// "t = seconds since 2027-01-15 08:00:00", "t counted from 1800000000"; empty when
-// the equation is of the x of the plot.
-std::string fit_origin_text(const FitResult& fit, bool dates);
+// "t = seconds since 2027-01-15 10:00:00 UTC+2", "t counted from 1800000000"; empty when
+// the equation is of the x of the plot.  Without a zone (Axes::date_zone()) the time is as
+// it is in the data.
+std::string fit_origin_text(const FitResult& fit, bool dates, const TimeZone* zone = nullptr);
 
 // Everything about the fit with all digits, to copy.
 std::string fit_text(const Series&      source,
                      const FitResult&   fit,
                      const FitSettings& settings,
-                     bool               dates);
+                     bool               dates,
+                     const TimeZone*    zone = nullptr);
 
 struct AddedFit
 {

@@ -13,6 +13,7 @@
 
 #include "core/axis_scale.hpp"
 #include "core/datetime_ticks.hpp"
+#include "core/time_zone.hpp"
 #include "core/value_limits.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/series_clipboard.hpp"
@@ -158,22 +159,28 @@ std::string fit_series_name(const Series& source, const FitResult& fit, const Fi
     return source.label().empty() ? equation : source.label() + DOT + equation;
 }
 
-std::string fit_origin_text(const FitResult& fit, bool dates)
+std::string fit_origin_text(const FitResult& fit, bool dates, const TimeZone* zone)
 {
     if (fit.x_origin == 0.0)
         return {};
-    return dates ? fit.x_name + " = seconds since " + format_datetime_readout(fit.x_origin)
-                 : std::format("{} counted from {:.17g}", fit.x_name, fit.x_origin);
+    if (!dates)
+        return std::format("{} counted from {:.17g}", fit.x_name, fit.x_origin);
+    std::string since = format_datetime_readout(fit.x_origin, 0.0, zone);
+    // A time that the clock shows twice has its offset already.
+    if (zone && !zone->repeats(fit.x_origin))
+        since += " " + zone->label(fit.x_origin, fit.x_origin);
+    return fit.x_name + " = seconds since " + since;
 }
 
 std::string fit_text(const Series&      source,
                      const FitResult&   fit,
                      const FitSettings& settings,
-                     bool               dates)
+                     bool               dates,
+                     const TimeZone*    zone)
 {
     std::string out = source.label().empty() ? "" : source.label() + "\n";
     out += fit_equation(fit, settings, 15) + "\n";
-    if (const std::string origin = fit_origin_text(fit, dates); !origin.empty())
+    if (const std::string origin = fit_origin_text(fit, dates, zone); !origin.empty())
         out += origin + "\n";
     out += fit.form + "\n";
     for (const FitParameter& p : fit.parameters)

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "core/stored_samples.hpp"
+#include "core/time_zone.hpp"
 #include "ui/commands/series_fit.hpp"
 #include "ui/commands/undo_manager.hpp"
 #ifdef SPECTRA_USE_IMGUI
@@ -132,6 +133,12 @@ TEST(SeriesFit, DatesAndTheRightYAxis)
     EXPECT_EQ(fit_origin_text(r, true), "t = seconds since 2027-01-15 08:00:00");
     EXPECT_EQ(fit_origin_text(r, false), "t counted from 1800000000");
     EXPECT_NE(fit_text(load, r, {}, true).find("t = seconds since 2027-01-15"), std::string::npos);
+    // In the time zone that the axis shows, which it names.
+    const TimeZone* const zone = TimeZone::find("+02:00");
+    EXPECT_EQ(fit_origin_text(r, true, zone), "t = seconds since 2027-01-15 10:00:00 UTC+2");
+    EXPECT_EQ(fit_origin_text(r, true, TimeZone::find("UTC")),
+              "t = seconds since 2027-01-15 08:00:00 UTC");
+    EXPECT_NE(fit_text(load, r, {}, true, zone).find("10:00:00 UTC+2\n"), std::string::npos);
 
     const auto made = add_fit(nullptr, p.figure, right, load, r, {}, std::nullopt, true);
     ASSERT_NE(made.curve, nullptr);

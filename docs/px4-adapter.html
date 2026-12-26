@@ -263,9 +263,10 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
             mode in use needs it.</li>
             <li>Events and messages of level <em>Warning</em> or worse are also lines on the
             plots.</li>
-            <li>The line of a failsafe names its reason: the <code>failsafe_flags</code> that
-            were raised in the second before it, for example <em>Failsafe on: GCS connection
-            lost</em>. The preset <em>Failsafe / Arming</em> plots those of the flags that
+            <li>The line of a failsafe names its reason: the cause PX4 gives in its message,
+            for example <em>Failsafe on: Critical battery level</em>, or else the
+            <code>failsafe_flags</code> that were raised in the second before it, for example
+            <em>Failsafe on: GCS connection lost</em>. The preset <em>Failsafe / Arming</em> plots those of the flags that
             change in the log.</li>
           </ul>
           <p>A log without these texts shows its messages alone. If the texts are

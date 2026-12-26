@@ -1,6 +1,7 @@
 #include "adapters/px4/logs/px4_timeline.hpp"
 
 #include "adapters/px4/logs/px4_events.hpp"
+#include "adapters/px4/logs/px4_log_helpers.hpp"
 #include "io/logs/log_reader.hpp"
 #include "io/logs/ulog_log_reader.hpp"
 
@@ -104,16 +105,43 @@ std::string failsafe_reason(const std::vector<FlagRise>& rises, double t)
     return out;
 }
 
-void add_message_events(const ULogReader&            reader,
-                        const std::vector<FlagRise>& flags,
-                        Px4Timeline&                 tl)
+// The cause PX4 itself gives for a failsafe at `t`: "Critical battery level" of the message
+// "[failsafe] Critical battery level: switching to RTL in 5 seconds".  Empty when it gives none.
+std::string stated_failsafe_cause(const std::vector<ULogLogMessage>& messages, double t)
+{
+    constexpr double kBefore = 1.0;   // seconds; the status may be logged later than the message
+    constexpr double kAfter  = 0.1;
+
+    std::string out;
+    double      best = -1.0;
+    for (const ULogLogMessage& m : messages)
+    {
+        const double at = static_cast<double>(m.timestamp_us) * 1e-6;
+        if (at < t - kBefore || at > t + kAfter || at < best)
+            continue;
+        const std::string_view text  = split_log_module(m.message).second;
+        const size_t           colon = text.find(": ");
+        // "Failsafe activated: switching to Hold" has no cause.
+        if (colon == text.npos || text.starts_with("Failsafe")
+            || text.substr(colon).find("switching to ") == text.npos)
+            continue;
+        out  = text.substr(0, colon);
+        best = at;
+    }
+    return out;
+}
+
+void add_message_events(const ULogReader&                  reader,
+                        const std::vector<ULogLogMessage>& messages,
+                        const std::vector<FlagRise>&       flags,
+                        Px4Timeline&                       tl)
 {
     // PX4 logs events from before the log too: they are not on its plots.
     constexpr uint64_t kBeforeStartUs = 1'000'000;
     const uint64_t     start          = reader.metadata().start_time_us;
 
     std::vector<Px4Event> all;
-    for (const ULogLogMessage& m : px4_messages(reader).lines)
+    for (const ULogLogMessage& m : messages)
     {
         // The level is the ASCII digit '0' (emergency) .. '7' (debug).
         const int level = m.log_level >= '0' ? m.log_level - '0' : m.log_level;
@@ -675,14 +703,22 @@ Px4Timeline build_px4_timeline(const ULogReader& reader)
                         "Failsafe off",
                         tl);
 
-    const std::vector<FlagRise> flags = failsafe_flag_rises(index);
+    // What PX4 says is sure; a flag that went up just before is only likely.
+    const std::vector<ULogLogMessage> messages = px4_messages(reader).lines;
+    const std::vector<FlagRise>       flags    = failsafe_flag_rises(index);
     for (Px4Event& ev : tl.events)
-        if (ev.kind == Px4EventKind::FailsafeOn)
-            if (const std::string why = failsafe_reason(flags, ev.t); !why.empty())
-                ev.text += ": " + why;
+    {
+        if (ev.kind != Px4EventKind::FailsafeOn)
+            continue;
+        std::string why = stated_failsafe_cause(messages, ev.t);
+        if (why.empty())
+            why = failsafe_reason(flags, ev.t);
+        if (!why.empty())
+            ev.text += ": " + why;
+    }
 
     add_parameter_events(reader, tl);
-    add_message_events(reader, flags, tl);
+    add_message_events(reader, messages, flags, tl);
     tl.dropouts = px4_select_dropouts(px4_dropouts(reader));
 
     std::stable_sort(tl.events.begin(),

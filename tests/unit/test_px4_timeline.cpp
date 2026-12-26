@@ -894,6 +894,33 @@ TEST(Px4TimelineTest, TheEventsOfTheLogAreLines)
     EXPECT_EQ(tl.events[0].level, 2);
 }
 
+// Two problems at once: PX4 says which one it acts on.
+TEST(Px4TimelineTest, AFailsafeNamesTheCauseThatPx4Gives)
+{
+    using namespace px4_test;
+    const std::string to_rtl = event_arguments(uint8_t{3}, uint8_t{2}, uint16_t{5});
+    FailsafeLog       log(true);
+    log.status(1000, false);
+    log.flags(1000, {.battery = 2});
+    log.flags(4995, {.battery = 2, .gcs = true});
+    add_event(log.log, 4'999'000, kFailsafe, event_levels(6, 2), to_rtl);
+    log.status(5000, true);
+    // Of the next failsafe.
+    log.log.add_log_message('2', 5'900'000, "[failsafe] Wind limit: switching to Land\t");
+    EXPECT_EQ(log.failsafe_text(), "Failsafe on: Critical battery level");
+
+    // A message without a cause, one about something else, and one from long before.
+    FailsafeLog flags(true);
+    flags.status(1000, false);
+    flags.flags(1000, {});
+    add_event(flags.log, 3'900'000, kFailsafe, event_levels(6, 2), to_rtl);
+    flags.flags(4995, {.gcs = true});
+    flags.log.add_log_message('4', 4'998'000, "[navigator] RTL: start return at 30 m\t");
+    flags.log.add_log_message('4', 4'999'000, "[failsafe] Failsafe activated: switching to Hold\t");
+    flags.status(5000, true);
+    EXPECT_EQ(flags.failsafe_text(), "Failsafe on: GCS connection lost");
+}
+
 TEST(Px4TimelineTest, NamesOfFlags)
 {
     EXPECT_EQ(px4_flag_name("battery_warning", 1), "battery low");

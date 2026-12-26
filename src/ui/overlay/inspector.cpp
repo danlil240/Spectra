@@ -20,6 +20,7 @@
     #include <spectra/series3d.hpp>
     #include <spectra/series_image.hpp>
     #include <spectra/style.hpp>
+    #include <spectra/series_states.hpp>
     #include <spectra/series_stats.hpp>
     #include <utility>
     #include <vector>
@@ -2390,6 +2391,7 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
     auto* const scatter3d = dynamic_cast<ScatterSeries3D*>(&s);
     auto* const surface   = dynamic_cast<SurfaceSeries*>(&s);
     auto* const mesh      = dynamic_cast<MeshSeries*>(&s);
+    auto* const states    = dynamic_cast<StateSeries*>(&s);
     const char* type_name = "Series";
     if (line2d)
         type_name = "Line Series";
@@ -2419,6 +2421,8 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
         type_name = "Surface";
     else if (mesh)
         type_name = "Mesh";
+    else if (states)
+        type_name = "States";
     const bool has_line_style = (line2d || band_s || stem_s || contour_s);
     const bool has_markers    = (line2d || scatter2d || scatter3d);
 
@@ -2476,11 +2480,12 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
             std::string lbl = s.label();
             if (widgets::text_field("Label", lbl, "Add a label"))
                 rename(lbl);
-            draw_series_y_axis_field(s);
+            if (!states)
+                draw_series_y_axis_field(s);
 
             // Coloured by value: the series' own colour is drawn nowhere.  (A
             // contour takes a picked colour in place of its colormap.)
-            const bool by_value = image_s || (scatter2d && scatter2d->has_colormap())
+            const bool by_value = image_s || states || (scatter2d && scatter2d->has_colormap())
                                   || (scatter3d && scatter3d->has_colormap())
                                   || (surface && !surface->cmap().is_none());
             spectra::Color col = s.color();
@@ -2497,7 +2502,8 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
             ImGui::EndGroup();
             if (by_value && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("%s",
-                                  image_s && image_s->is_rgba()
+                                  states ? "Each state has a color of its own"
+                                  : image_s && image_s->is_rgba()
                                       ? "The image has its own colors"
                                       : "The colors come from the colormap");
 
@@ -2777,12 +2783,25 @@ void Inspector::draw_series_type_field(Series& s)
     const auto kind = plot_kind_of(s);
     if (!plot_as_fn_ || !kind || *kind == PlotKind::Histogram)
         return;
-    static const char* type_names[] = {"Line", "Scatter", "Bar"};
-    int                idx          = static_cast<int>(*kind);
-    if (widgets::combo_field("Type", idx, type_names, 3) && idx != static_cast<int>(*kind))
+    static constexpr PlotKind KINDS[] = {
+        PlotKind::Line,
+        PlotKind::Scatter,
+        PlotKind::Bar,
+        PlotKind::States,
+    };
+    std::vector<const char*> names;
+    int                      idx = 0;
+    for (const PlotKind k : KINDS)
+    {
+        if (k == *kind)
+            idx = static_cast<int>(names.size());
+        names.push_back(plot_kind_name(k));
+    }
+    if (widgets::combo_field("Type", idx, names.data(), static_cast<int>(names.size()))
+        && KINDS[idx] != *kind)
     {
         plot_as_series_id_ = s.instance_id();
-        plot_as_kind_      = static_cast<PlotKind>(idx);
+        plot_as_kind_      = KINDS[idx];
     }
 }
 
@@ -2855,9 +2874,11 @@ void Inspector::draw_series_statistics(const Series& s)
 {
     const SeriesDescription& d    = description_of(s);
     const Axes*              axes = axes_of(ctx_.figure, s);   // for its dates
+    // The samples that show nothing.
+    const char* const none = dynamic_cast<const StateSeries*>(&s) ? "Empty" : "NaN / Inf";
     widgets::stat_row("Points", stat_count(d.points).c_str());
     if (d.nonfinite > 0)
-        widgets::stat_row("NaN / Inf", stat_count(d.nonfinite).c_str());
+        widgets::stat_row(none, stat_count(d.nonfinite).c_str());
 
     for (const StatSection& section : d.sections)
     {
@@ -2873,9 +2894,10 @@ void Inspector::draw_series_statistics(const Series& s)
     widgets::small_spacing();
     if (ImGui::SmallButton("Copy Stats##series_stats"))
     {
-        std::string text = std::format("Series: {}\nPoints: {} (NaN / Inf: {})\n",
+        std::string text = std::format("Series: {}\nPoints: {} ({}: {})\n",
                                        s.label().empty() ? "Unnamed" : s.label(),
                                        d.points,
+                                       none,
                                        d.nonfinite);
         for (const StatSection& section : d.sections)
         {

@@ -33,6 +33,9 @@ class Series;
 namespace spectra::ui::data_sidebar
 {
 
+// DataField::detail of a field that its log reader leaves out.
+inline constexpr const char* NOT_LISTED = "not listed";
+
 // One plottable signal.
 struct DataField
 {
@@ -43,6 +46,7 @@ struct DataField
     bool        disabled = false;   // listed but not plottable (e.g. a text column)
     std::string reason{};           // why it is disabled ("" = it is not numeric)
     std::string unit{};             // "rad", "" when the source does not say
+    bool        words = false;      // holds words: plotted as states, cannot be an x
 
     bool operator==(const DataField&) const = default;
 };

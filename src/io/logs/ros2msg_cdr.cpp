@@ -6,6 +6,8 @@
 #include <charconv>
 #include <cstdio>
 #include <cstring>
+#include <optional>
+#include <utility>
 
 namespace spectra::logs::ros2msg
 {
@@ -75,12 +77,105 @@ std::string package_of(std::string_view type)
     return slash == std::string_view::npos ? std::string() : std::string(type.substr(0, slash));
 }
 
+// "uint8 FOO=1"
+struct Constant
+{
+    Primitive   type = Primitive::UInt8;
+    std::string name;
+    double      value = 0.0;
+};
+
+// Byte, char and uint8 are the same.
+Primitive number_type(Primitive t)
+{
+    return t == Primitive::Byte || t == Primitive::Char ? Primitive::UInt8 : t;
+}
+
+bool is_whole_number(Primitive t)
+{
+    return t >= Primitive::Byte && t <= Primitive::UInt64;
+}
+
+std::optional<double> parse_whole_number(std::string_view text)
+{
+    const bool negative = !text.empty() && text.front() == '-';
+    if (!text.empty() && (negative || text.front() == '+'))
+        text.remove_prefix(1);
+    int base = 10;
+    if (text.starts_with("0x") || text.starts_with("0X"))
+    {
+        text.remove_prefix(2);
+        base = 16;
+    }
+    uint64_t   value = 0;
+    const auto res   = std::from_chars(text.data(), text.data() + text.size(), value, base);
+    if (res.ec != std::errc() || res.ptr != text.data() + text.size())
+        return std::nullopt;
+    const auto number = static_cast<double>(value);
+    return negative ? -number : number;
+}
+
+// Finds out which constants of a message are the values of which field.  Those that start
+// with the name of a field are that one's; else they are of the only field of their type.
+void name_values(std::vector<FieldDef>& fields, const std::vector<Constant>& constants)
+{
+    if (constants.empty())
+        return;
+    std::vector<const FieldDef*> owner(constants.size());
+    const auto                   prefix_of = [](const FieldDef& f)
+    {
+        std::string prefix = f.name + "_";
+        for (char& c : prefix)
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        return prefix;
+    };
+    const auto fits = [](const FieldDef& f, const Constant& c)
+    { return is_whole_number(f.type) && number_type(f.type) == number_type(c.type); };
+    const auto add = [](FieldDef& f, double value, std::string name)
+    {
+        if (std::ranges::none_of(f.value_names, [&](const auto& v) { return v.first == value; }))
+            f.value_names.emplace_back(value, std::move(name));
+    };
+
+    for (size_t i = 0; i < constants.size(); ++i)
+    {
+        FieldDef* best = nullptr;   // the longest name
+        for (FieldDef& f : fields)
+            if (fits(f, constants[i]) && constants[i].name.starts_with(prefix_of(f))
+                && constants[i].name.size() > prefix_of(f).size()
+                && (!best || f.name.size() > best->name.size()))
+                best = &f;
+        if (best)
+            add(*best, constants[i].value, constants[i].name.substr(best->name.size() + 1));
+        owner[i] = best;
+    }
+    for (FieldDef& f : fields)
+    {
+        const auto same_type = [&](const FieldDef& other)
+        { return number_type(other.type) == number_type(f.type); };
+        if (!is_whole_number(f.type) || !f.value_names.empty()
+            || std::ranges::count_if(fields, same_type) != 1)
+            continue;
+        std::vector<const Constant*> free;
+        for (size_t i = 0; i < constants.size(); ++i)
+            if (!owner[i] && fits(f, constants[i]))
+                free.push_back(&constants[i]);
+        // A single one is a limit or a default.
+        if (free.size() < 2)
+            continue;
+        for (const Constant* c : free)
+            add(f, c->value, c->name);
+    }
+}
+
 // Parses one field line ("float64[3] x", "geometry_msgs/Point p", "int32 v 5").
-// Returns false for blank lines and constants; sets *error on malformed lines.
-bool parse_field_line(std::string_view raw,
-                      std::string_view package,
-                      FieldDef&        out,
-                      std::string&     error)
+// Returns false for blank lines and constants, which go to `constants`; sets *error on
+// malformed lines.
+bool parse_field_line(std::string_view       raw,
+                      std::string_view       package,
+                      FieldDef&              out,
+                      std::vector<Constant>& constants,
+                      std::string&           error)
 {
     if (auto hash = raw.find('#'); hash != std::string_view::npos)
         raw = raw.substr(0, hash);
@@ -106,7 +201,17 @@ bool parse_field_line(std::string_view raw,
     std::string_view name  = rest.substr(0, name_end);
     std::string_view after = trim(rest.substr(name_end));
     if (!after.empty() && after.front() == '=')
-        return false;   // constant: "uint8 FOO=1"
+    {
+        Constant c;
+        if (parse_primitive(type, c.type) && is_whole_number(c.type))
+            if (const auto value = parse_whole_number(trim(after.substr(1))))
+            {
+                c.name  = std::string(name);
+                c.value = *value;
+                constants.push_back(std::move(c));
+            }
+        return false;
+    }
 
     out           = FieldDef{};
     out.name      = std::string(name);
@@ -197,6 +302,15 @@ class Cursor
             std::reverse(bytes, bytes + sizeof(T));
         std::memcpy(&v, bytes, sizeof(T));
         pos_ += sizeof(T);
+        return true;
+    }
+
+    bool text(size_t n, std::string_view& out)
+    {
+        if (n > size_ - pos_)
+            return false;
+        out = {reinterpret_cast<const char*>(data_ + pos_), n};
+        pos_ += n;
         return true;
     }
 
@@ -426,9 +540,12 @@ class Decoder
 
         if (f.type == Primitive::String)
         {
-            uint32_t len = 0;
-            if (!cursor_.read(len) || !cursor_.skip(len))
+            uint32_t         len = 0;
+            std::string_view text;
+            if (!cursor_.read(len) || !cursor_.text(len, text))
                 return fail("truncated string");
+            if (emit && f.array == ArrayKind::None && opt_.on_text)
+                opt_.on_text(path_, text.substr(0, text.find('\0')), f);
             return true;
         }
 
@@ -483,6 +600,8 @@ bool Schema::parse(std::string_view root_type, std::string_view text, std::strin
     MessageDef* current     = &defs_.back();
     bool        want_header = false;
 
+    std::vector<Constant> constants;   // of the current message
+
     size_t start = 0;
     while (start <= text.size())
     {
@@ -504,6 +623,8 @@ bool Schema::parse(std::string_view root_type, std::string_view text, std::strin
                 continue;
             if (t.rfind("MSG:", 0) != 0)
                 return set_error("expected \"MSG: <type>\" after separator");
+            name_values(current->fields, constants);
+            constants.clear();
             defs_.push_back(MessageDef{normalize_type_name(t.substr(4)), {}});
             current     = &defs_.back();
             want_header = false;
@@ -512,11 +633,12 @@ bool Schema::parse(std::string_view root_type, std::string_view text, std::strin
 
         FieldDef    f;
         std::string line_error;
-        if (parse_field_line(line, package_of(current->name), f, line_error))
+        if (parse_field_line(line, package_of(current->name), f, constants, line_error))
             current->fields.push_back(std::move(f));
         else if (!line_error.empty())
             return set_error(current->name + ": " + line_error);
     }
+    name_values(current->fields, constants);
 
     for (size_t i = 0; i < defs_.size(); ++i)
         by_name_.emplace(defs_[i].name, i);

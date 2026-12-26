@@ -21,6 +21,7 @@ namespace spectra
 class Axes;
 class Figure;
 class LineSeries;
+class Series;
 
 // X column value meaning "plot against the row number".
 inline constexpr int CSV_ROW_INDEX = -1;
@@ -142,6 +143,10 @@ std::string csv_label_of_file(const std::string&              label,
 // panned or typed limits.  Adding data then keeps that view.
 bool view_differs_from_fit(const Axes& ax);
 
+// Whether column `column` of `other` can be plotted with that of `first`: both hold
+// numbers, or both words.
+bool same_kind_of_column(const CsvData& first, const CsvData& other, size_t column);
+
 // Add column `y_col` against `x_col` (CSV_ROW_INDEX: row number) to `ax` as a
 // line.  Applies both columns' base offsets, turns the datetime x axis on for
 // a datetime x column, labels the series, sets the x label on an unlabelled
@@ -158,6 +163,16 @@ LineSeries* plot_csv_column(Axes&              ax,
                             std::string*       error  = nullptr,
                             const LineSeries*  same_x = nullptr);
 
+// The same for any column: one of a few different words (CsvData::has_states())
+// becomes a strip of states, any other one a line.
+Series* plot_csv_signal(Axes&              ax,
+                        const CsvData&     data,
+                        const std::string& path,
+                        int                x_col,
+                        size_t             y_col,
+                        std::string*       error  = nullptr,
+                        const LineSeries*  same_x = nullptr);
+
 // Plot a picker selection into `fig`.
 //  - SameAxes: every column on `target` (the figure's first axes when null).
 //  - Subplots: the figure becomes a column of subplots with a shared x axis,
@@ -171,7 +186,8 @@ LineSeries* plot_csv_column(Axes&              ax,
 //  - kind: each column is plotted as a line, then drawn as a scatter / bar in
 //    its place, or replaced by a histogram (histogram_now(): on the axes
 //    when it shows nothing else, else in a new subplot; histogram subplots
-//    do not share x).
+//    do not share x).  Columns of words are states whatever the kind; a histogram
+//    and 3D lines leave them out.
 // Sets the y label when one column (or one common unit) goes on an axes.
 // Returns the number of series added.
 size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& request);

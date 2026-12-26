@@ -4,8 +4,10 @@
 
 #include "core/bidi.hpp"
 #include "core/data_binding.hpp"
+#include "core/state_slots.hpp"
 #include "ui/app/launch_files.hpp"
 #include "ui/commands/doc_edit.hpp"
+#include "ui/commands/plot_kind.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
@@ -14,6 +16,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -86,6 +89,18 @@ std::optional<size_t> find_bound_field(const sl::LogReader& reader, const DataBi
     return reader.find_field(topic, binding.field);
 }
 
+// Calls numbers ("2") by the names they have in the log ("ERROR").
+void name_values(const sl::LogField& field, std::vector<std::string>& names)
+{
+    for (std::string& name : names)
+        for (const auto& [value, text] : field.value_names)
+            if (name == detail::number_state_name(value))
+            {
+                name = text;
+                break;
+            }
+}
+
 // The samples of a field, on the time base of `ax`.
 template <typename XySeries>
 void set_log_samples(Axes& ax, XySeries& series, const sl::LogSeries& data)
@@ -97,6 +112,26 @@ void set_log_samples(Axes& ax, XySeries& series, const sl::LogSeries& data)
     series.set_x(std::span<const double>(data.time));
     series.set_y(std::span<const double>(data.values));
     series.x_offset(series.x_offset() - shift);
+}
+
+// The same for states: `data` has the texts of `field`, or numbers.  Returns why it cannot.
+std::string set_log_states(Axes&                ax,
+                           StateSeries&         series,
+                           const sl::LogField&  field,
+                           const sl::LogSeries& data)
+{
+    const data::SampleView values = SampleChunk({}, data.values);
+    auto                   states = field.text ? detail::NumberStates{data.values, data.names}
+                                               : detail::number_states(values, 0.0, StateSeries::MAX_PLOTTED_STATES)
+                                   .value_or(detail::NumberStates{});
+    if (states.names.empty())
+        return field.full_name() + ": " + states_blocked_reason(values);
+    if (!field.text)
+        name_values(field, states.names);
+    const double shift = log_time_shift(ax, data.time.front());
+    series.set_data(data.time, states.indices, std::move(states.names));
+    series.x_offset(series.x_offset() - shift);
+    return {};
 }
 
 }   // namespace
@@ -473,7 +508,7 @@ LogBrowserPanel::OpenFile* LogBrowserPanel::find_file(uint32_t file_id)
 }
 
 void LogBrowserPanel::name_by_file(Axes&              ax,
-                                   LineSeries&        line,
+                                   Series&            line,
                                    const std::string& path,
                                    const std::string& field)
 {
@@ -513,6 +548,18 @@ void LogBrowserPanel::name_by_file(Axes&              ax,
 
 LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Axes* target)
 {
+    const OpenFile* file = find_file(file_id);
+    if (file && file->reader && field_index < file->reader->fields().size()
+        && file->reader->fields()[field_index].text)
+    {
+        set_status(file->reader->fields()[field_index].full_name() + " is a text field", true);
+        return nullptr;
+    }
+    return dynamic_cast<LineSeries*>(plot_signal(file_id, field_index, target));
+}
+
+Series* LogBrowserPanel::plot_signal(uint32_t file_id, size_t field_index, Axes* target)
+{
     OpenFile* file = find_file(file_id);
     if (!file || !file->reader)
     {
@@ -548,33 +595,46 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
 
     const bool first_series = ax->series().empty();
     // A view the user zoomed or panned stays (QA S1-04).
-    const bool keep_view = !first_series && view_differs_from_fit(*ax);
-    auto&      line      = ax->line();
-    set_log_samples(*ax, line, data);
-    line.label(field.full_name());
-    line.set_data_binding(field_binding(*file->reader, field));
+    const bool  keep_view = !first_series && view_differs_from_fit(*ax);
+    LineSeries* line      = field.text ? nullptr : &ax->line();
+    Series&     made      = line ? static_cast<Series&>(*line) : ax->states();
+    if (line)
+    {
+        set_log_samples(*ax, *line, data);
+    }
+    else
+        set_log_states(*ax, static_cast<StateSeries&>(made), field, data);
+    made.label(field.full_name());
+    made.set_data_binding(field_binding(*file->reader, field));
     if (first_series && ax->xlabel().empty())
         ax->xlabel("Time (s)");
-    if (file->view)
-        file->view->field_plotted(*ax, line, field);
-    name_by_file(*ax, line, file->path, field.full_name());
+    if (file->view && line)
+        file->view->field_plotted(*ax, *line, field);
+    name_by_file(*ax, made, file->path, field.full_name());
     if (!keep_view)
         ax->auto_fit();
 
-    set_status("Plotted " + line.label() + " (" + std::to_string(data.time.size()) + " samples)"
+    set_status("Plotted " + made.label() + " (" + std::to_string(data.time.size()) + " samples)"
                    + (ax->title().empty() ? std::string() : " in " + ax->title()),
                false);
-    return &line;
+    return &made;
 }
 
-LineSeries* LogBrowserPanel::plot_payload(const LogFieldDragPayload& payload, Axes* target)
+Series* LogBrowserPanel::plot_payload(const LogFieldDragPayload& payload, Axes* target)
 {
-    LineSeries* line = nullptr;
+    Series* made = nullptr;
     edit(nullptr,
          target,
          "Plot field",
-         [&] { line = plot_field(payload.file_id, payload.field_index, target); });
-    return line;
+         [&] { made = plot_signal(payload.file_id, payload.field_index, target); });
+    return made;
+}
+
+void LogBrowserPanel::name_states(const std::string& binding, std::vector<std::string>& names) const
+{
+    const auto named = parse_data_binding(binding);
+    if (const OpenFile* file = named ? file_with(*named) : nullptr)
+        name_values(file->reader->fields()[*find_bound_field(*file->reader, *named)], names);
 }
 
 const LogBrowserPanel::OpenFile* LogBrowserPanel::file_with(const DataBinding& binding) const
@@ -599,17 +659,23 @@ std::string LogBrowserPanel::fill_series(const DataBinding& binding, Axes& ax, S
         return open ? "no " + binding.source + "/" + binding.field + " in the open log"
                     : std::string(ulog ? "no ULog is open" : "no recording is open");
     }
-    sl::LogSeries data;
-    if (!file->reader->read(*find_bound_field(*file->reader, binding), data))
+    sl::LogSeries       data;
+    const size_t        index = *find_bound_field(*file->reader, binding);
+    const sl::LogField& field = file->reader->fields()[index];
+    if (!file->reader->read(index, data))
         return file->reader->last_error();
     if (data.time.empty())
         return binding.source + "/" + binding.field + " has no samples";
+    if (auto* states = dynamic_cast<StateSeries*>(&series))
+        return set_log_states(ax, *states, field, data);
+    if (field.text)
+        return binding.source + "/" + binding.field + " holds text, no numbers";
     if (auto* line = dynamic_cast<LineSeries*>(&series))
         set_log_samples(ax, *line, data);
     else if (auto* scatter = dynamic_cast<ScatterSeries*>(&series))
         set_log_samples(ax, *scatter, data);
     else
-        return "only line and scatter series can take log data";
+        return "only lines, scatters and states can take log data";
     return {};
 }
 
@@ -837,8 +903,7 @@ void LogBrowserPanel::draw_file(OpenFile& file, bool filtering)
                                left_out[i].path.c_str(),
                                left_out[i].reason.c_str());
         if (left_out.size() > MOST_LINES)
-            ImGui::TextWrapped("%zu more fields are not listed for the same reason",
-                               left_out.size() - MOST_LINES);
+            ImGui::TextWrapped("%zu more fields are not listed", left_out.size() - MOST_LINES);
         ImGui::PopStyleColor();
 
         if (file.view)

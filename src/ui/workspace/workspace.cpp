@@ -19,6 +19,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <sstream>
 
@@ -1397,6 +1398,11 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                     ss.marker_size = sc->size();
                     ss.point_count = sc->point_count();
                 }
+                else if (auto* states = dynamic_cast<StateSeries*>(s.get()))
+                {
+                    ss.type        = "states";
+                    ss.point_count = states->point_count();
+                }
                 else if (auto* ls3 = dynamic_cast<LineSeries3D*>(s.get()))
                 {
                     ss.type        = "line3d";
@@ -1644,6 +1650,10 @@ std::unique_ptr<Figure> Workspace::build_layout_figure(const WorkspaceData::Figu
             auto& sc = ax->scatter();
             sc.size(ss.marker_size);
             s = &sc;
+        }
+        else if (ss.type == "states")
+        {
+            s = &ax->states();
         }
         else
         {
@@ -1991,6 +2001,7 @@ WorkspaceValidationResult validate_workspace_data(WorkspaceData& data)
         // Validate series types
         static const std::unordered_set<std::string> kValidTypes = {"line",
                                                                     "scatter",
+                                                                    "states",
                                                                     "line3d",
                                                                     "scatter3d",
                                                                     "surface",

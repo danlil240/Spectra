@@ -6,9 +6,10 @@
 // text of the root type followed by every dependency, each introduced by a
 // "====" separator line and "MSG: pkg/Type".  Ros2MsgSchema parses that text
 // (no ROS install needed) and decode_cdr() walks one message, reporting every
-// numeric / bool leaf by path ("pose.position.x", "covariance[3]").
+// numeric / bool leaf by path ("pose.position.x", "covariance[3]"), and on request
+// every string.
 //
-// Supported: all primitive types, strings (skipped), nested messages, fixed
+// Supported: all primitive types, strings, nested messages, fixed
 // arrays, unbounded and bounded sequences, classic CDR (XCDR1, what ROS 2
 // middlewares write by default) little and big endian.  XCDR2 payloads are
 // rejected.  wstring fields and unknown types stop the decode of that message
@@ -21,6 +22,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace spectra::logs::ros2msg
@@ -61,6 +63,9 @@ struct FieldDef
     std::string msg_type;    // Primitive::Message: normalized "pkg/Type"
     ArrayKind   array      = ArrayKind::None;
     uint32_t    array_size = 0;   // ArrayKind::Fixed length
+    // Of a whole number: the constants of the message that are its values, called without
+    // the field's name in front ("power_supply_status": UNKNOWN, CHARGING, ...).
+    std::vector<std::pair<double, std::string>> value_names;
 };
 
 struct MessageDef
@@ -101,6 +106,9 @@ struct DecodeOptions
     size_t max_array_elements = 64;
     // Optional: told the path and length of each array left out for that.
     std::function<void(std::string_view path, size_t count)> on_skipped_array;
+    // Optional: receives each string, but those of an array of strings (joint names).
+    std::function<void(std::string_view path, std::string_view text, const FieldDef& field)>
+        on_text;
 };
 
 // Decode one CDR message (including its 4-byte encapsulation header).

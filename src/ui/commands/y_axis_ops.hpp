@@ -31,8 +31,8 @@ enum class Side : uint8_t
 // The side a 2D series owned by @p owner is on (Right for a twin).
 Side side_of(const AxesBase* owner);
 
-// True when the series behind @p ref can change sides: it is alive and
-// plotted in a 2D axes (host or twin) of an open figure.
+// True when the series behind @p ref can change sides: it is alive, plotted in a
+// 2D axes (host or twin) of an open figure, and no strip of states.
 bool can_move(const series_ops::Host& host, const series_ops::SeriesRef& ref);
 
 // Called after the move changed a series' axes, so overlays pinned to the old

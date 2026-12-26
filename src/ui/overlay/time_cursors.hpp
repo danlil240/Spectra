@@ -106,6 +106,9 @@ struct Row
     bool                  right_axis = false;
     std::optional<double> at_a;   // nothing: the series has no value there
     std::optional<double> at_b;
+    // A strip of states has names there instead.
+    std::string state_a;
+    std::string state_b;
     // Of the samples from the left cursor to the right one.
     size_t samples = 0;
     double min     = 0.0;

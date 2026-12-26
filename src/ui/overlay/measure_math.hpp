@@ -182,6 +182,8 @@ std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFo
 
 // "Δx  3.37 s", with the ratio on a log axis.
 std::string x_difference_line(const Axes& axes, double from, double to, std::string_view unit);
+// "3.37 s", in the unit of the x axis.
+std::string x_difference_text(const Axes& axes, double from, double to, std::string_view unit);
 
 // One end of the Measure tool's line: a data point on @p axes, which is the
 // plot or its right Y axis (twinx).

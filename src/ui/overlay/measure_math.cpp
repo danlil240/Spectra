@@ -483,6 +483,12 @@ std::string x_difference_line(const Axes& axes, double from, double to, std::str
     return lines.front();
 }
 
+std::string x_difference_text(const Axes& axes, double from, double to, std::string_view unit)
+{
+    const std::string line = x_difference_line(axes, from, to, unit);
+    return line.substr(line.find("  ") + 2);
+}
+
 std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFormat& fmt)
 {
     std::vector<std::string> lines;

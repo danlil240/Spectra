@@ -573,9 +573,10 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             ImGui::SetItemTooltip("%s\nNot loaded. Click to load it", src->name.c_str());
         if (r.kind == RowKind::Field && hovered && src)
         {
-            const DataField&  f = src->fields[r.field];
-            const std::string why_not =
-                f.reason.empty() ? "Not numeric: cannot be plotted" : "Not listed: " + f.reason;
+            const DataField&  f       = src->fields[r.field];
+            const std::string why_not = f.reason.empty()         ? "Not numeric: cannot be plotted"
+                                        : f.detail == NOT_LISTED ? "Not listed: " + f.reason
+                                                                 : f.reason;
             ImGui::SetItemTooltip("%s / %s%s%s%s%s\n%s",
                                   src->name.c_str(),
                                   f.group.c_str(),
@@ -616,10 +617,12 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             {
                 if (ImGui::MenuItem("Plot", plotted ? nullptr : "Enter", false, !disabled))
                     pick(Pending::PlotAgain);
-                // Plot as > Line / Scatter / Bar / Histogram (S2-38): CSV
-                // columns, whose plotted line nothing else holds on to.
-                if (src && csv_ && prov == csv_ && model_.can_plot_as()
-                    && ImGui::BeginMenu("Plot as", !disabled))
+                // Plot as > Line / Scatter / Bar / Histogram / States (S2-38): the
+                // columns of files, whose plotted line nothing else holds on to.
+                const bool words = src && src->fields[r.field].words;
+                const bool file  = prov && ((csv_ && prov == csv_) || prov->id() == "logs");
+                if (src && file && model_.can_plot_as()
+                    && ImGui::BeginMenu("Plot as", !disabled && !words))
                 {
                     for (PlotKind kind : ALL_PLOT_KINDS)
                         if (ImGui::MenuItem(plot_kind_name(kind)))
@@ -654,7 +657,7 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                 {
                     const int  col  = static_cast<int>(src->fields[r.field].key);
                     const bool is_x = csv_->file_x_column(src->key) == col;
-                    if (!is_x && ImGui::MenuItem("Use as X", nullptr, false, !disabled))
+                    if (!is_x && ImGui::MenuItem("Use as X", nullptr, false, !disabled && !words))
                     {
                         csv_->set_x_column(src->key, col);
                         last_refresh_time_ = -1.0;

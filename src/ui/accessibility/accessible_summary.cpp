@@ -19,6 +19,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "core/datetime_ticks.hpp"
@@ -77,7 +78,8 @@ struct SeriesFacts
         double      hi   = 0.0;
         bool        y    = false;   // along the y axis
     };
-    std::vector<Range> ranges;
+    std::vector<Range>       ranges;
+    std::vector<std::string> names;   // of states
 };
 
 SeriesFacts series_facts(const Series& s)
@@ -112,6 +114,11 @@ SeriesFacts series_facts(const Series& s)
     {
         count(detail::stored_y(s).size(), "points");
         range("Y range", detail::stored_y(s), s.y_offset(), true);
+    }
+    else if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+    {
+        count(states->state_names().size(), states->state_names().size() == 1 ? "state" : "states");
+        out.names = states->state_names();
     }
     else if (const auto* stem = dynamic_cast<const StemSeries*>(&s))
     {
@@ -206,6 +213,11 @@ std::string series_summary(const Series&         series,
     if (options.include_series_ranges)
         for (const auto& r : facts.ranges)
             ss << ", " << r.name << ": " << fmt_range(r.lo, r.hi, y_datetime && r.y);
+    static constexpr size_t NAMED = 8;
+    for (size_t i = 0; i < facts.names.size() && i < NAMED; ++i)
+        ss << (i == 0 ? ": " : ", ") << facts.names[i];
+    if (facts.names.size() > NAMED)
+        ss << ", and " << facts.names.size() - NAMED << " more";
 
     if (options.include_lod_info)
     {
@@ -263,6 +275,8 @@ std::string series_kind_name(const Series& s)
         return "line";
     if (dynamic_cast<const ScatterSeries*>(&s))
         return "scatter";
+    if (dynamic_cast<const StateSeries*>(&s))
+        return "states";
     if (dynamic_cast<const BarSeries*>(&s))
         return "bar chart";
     if (dynamic_cast<const HistogramSeries*>(&s))

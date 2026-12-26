@@ -4,6 +4,7 @@
 #include <spectra/axes3d.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "../workspace/series_color_source.hpp"
@@ -97,6 +98,7 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
     {
         snap.type       = SeriesSnapshot::Type::Line;
         snap.line_width = line->width();
+        snap.draw_style = line->draw_style();
         take_samples(snap, series);
     }
     else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&series))
@@ -143,6 +145,18 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
         snap.hist_range      = hist->bin_range();
         snap.y_data          = hist->raw_values();
     }
+    else if (const auto* states = dynamic_cast<const StateSeries*>(&series))
+    {
+        snap.type = SeriesSnapshot::Type::States;
+        SampleCopy x(data::SampleView(states->columns().x()));
+        SampleCopy y(data::SampleView(states->columns().y()));
+        snap.x_data      = std::move(x.floats);
+        snap.x_doubles   = std::move(x.doubles);
+        snap.y_data      = std::move(y.floats);
+        snap.y_doubles   = std::move(y.doubles);
+        snap.state_names = states->state_names();
+        snap.state_slots.assign(states->state_slots().begin(), states->state_slots().end());
+    }
 
     return snap;
 }
@@ -179,7 +193,7 @@ Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& sna
         {
             auto& s = with_samples(axes_2d->line(), snap);
             apply_style(s, snap);
-            s.width(snap.line_width);
+            s.width(snap.line_width).draw_style(snap.draw_style);
             return &s;
         }
         if (snap.type == SeriesSnapshot::Type::Scatter)
@@ -226,6 +240,17 @@ Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& sna
             if (snap.hist_range)
                 s.bin_range(snap.hist_range->first, snap.hist_range->second);
             s.fill_style(snap.fill);
+            return &s;
+        }
+        if (snap.type == SeriesSnapshot::Type::States)
+        {
+            auto& s = axes_2d->states();
+            StoredSamples::set(s,
+                               {.floats = snap.x_data, .doubles = snap.x_doubles},
+                               {.floats = snap.y_data, .doubles = snap.y_doubles},
+                               snap.state_names,
+                               snap.state_slots);
+            apply_style(s, snap);
             return &s;
         }
     }

@@ -3,6 +3,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include <algorithm>
@@ -14,6 +15,8 @@
 
 #include "core/data_origin.hpp"
 #include "core/series_columns.hpp"
+#include "core/state_slots.hpp"
+#include "core/stored_samples.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/figures/subplot_ops.hpp"
@@ -34,6 +37,8 @@ const char* plot_kind_name(PlotKind kind)
             return "Bar";
         case PlotKind::Histogram:
             return "Histogram";
+        case PlotKind::States:
+            return "States";
     }
     return "Line";
 }
@@ -50,6 +55,8 @@ const char* plot_as_command_id(PlotKind kind)
             return "plot.as_bar";
         case PlotKind::Histogram:
             return "plot.as_histogram";
+        case PlotKind::States:
+            return "plot.as_states";
     }
     return "plot.as_line";
 }
@@ -66,6 +73,8 @@ const char* plot_as_command_label(PlotKind kind)
             return "Plot as Bar Chart";
         case PlotKind::Histogram:
             return "Plot as Histogram";
+        case PlotKind::States:
+            return "Plot as States";
     }
     return "Plot as Line";
 }
@@ -82,6 +91,8 @@ std::optional<PlotKind> plot_kind_of(const Series& s)
         return PlotKind::Bar;
     if (dynamic_cast<const HistogramSeries*>(&s))
         return PlotKind::Histogram;
+    if (dynamic_cast<const StateSeries*>(&s))
+        return PlotKind::States;
     return std::nullopt;
 }
 
@@ -127,6 +138,43 @@ bool samples_of(const Series& s, std::span<const float>& x, std::span<const floa
         return true;
     }
     return false;
+}
+
+// The y of a line or scatter as stored, of a bar chart its heights.
+data::SampleView values_of(const Series& s)
+{
+    if (const auto* bars = dynamic_cast<const BarSeries*>(&s))
+        return bars->bar_heights();
+    return detail::stored_y(s);
+}
+
+// `s` as a line through the numbers its states are called; null when one is a word.
+std::unique_ptr<LineSeries> line_of_states(const StateSeries& s)
+{
+    std::vector<double> number;
+    for (const std::string& name : s.state_names())
+    {
+        const auto value = detail::state_number(name);
+        if (!value)
+            return nullptr;
+        number.push_back(*value);
+    }
+    std::vector<double> y(s.point_count());
+    for (size_t i = 0; i < y.size(); ++i)
+    {
+        const int state = s.state_at(i);
+        y[i]            = state == StateSeries::NO_STATE ? std::numeric_limits<double>::quiet_NaN()
+                                                         : number[static_cast<size_t>(state)];
+    }
+    auto                     line = std::make_unique<LineSeries>();
+    const detail::SampleCopy x(data::SampleView(s.columns().x()));
+    detail::StoredSamples::set(*line, x.values(), detail::SampleCopy(std::move(y)).values());
+    line->label(s.label());
+    line->visible(s.visible()).opacity(s.opacity());
+    line->x_offset(s.x_offset());
+    // The states were called after the numbers, steps from one to the next.
+    line->draw_style(DrawStyle::StepsPost);
+    return line;
 }
 
 // Number of samples with both values finite; stops counting above @p limit.
@@ -258,6 +306,49 @@ float bar_width_for(std::span<const float> positions)
     return std::isfinite(gap) ? BAR_FILL_FRACTION * gap : 1.0f;
 }
 
+std::string states_blocked_reason(const data::SampleView& values)
+{
+    if (detail::has_few_values(values, StateSeries::MAX_PLOTTED_STATES))
+        return {};
+    const bool any = [&]
+    {
+        for (size_t i = 0; i < values.size(); ++i)
+            if (std::isfinite(values[i]))
+                return true;
+        return false;
+    }();
+    return any ? "More than " + std::to_string(StateSeries::MAX_PLOTTED_STATES)
+                     + " different values, too many to plot as states"
+               : "No finite values to draw";
+}
+
+namespace
+{
+
+// states_blocked_reason() of the last series asked for, which a menu does in every
+// frame: few values have to be read to the end.
+std::string cached_states_reason(const Series& s)
+{
+    struct Last
+    {
+        const Series* series  = nullptr;
+        uint64_t      id      = 0;
+        uint64_t      edition = 0;
+        uint64_t      end     = 0;
+        std::string   reason;
+    };
+    static thread_local Last last;
+    const auto               place  = detail::StoredSamples::position(s);
+    const data::SampleView   values = values_of(s);
+    const uint64_t           end    = place.first + values.size();
+    if (place.edition == 0 || last.series != &s || last.id != s.instance_id()
+        || last.edition != place.edition || last.end != end)
+        last = {&s, s.instance_id(), place.edition, end, states_blocked_reason(values)};
+    return last.reason;
+}
+
+}   // namespace
+
 std::string plot_as_blocked_reason(const Series& s, PlotKind kind)
 {
     const auto from = plot_kind_of(s);
@@ -268,6 +359,18 @@ std::string plot_as_blocked_reason(const Series& s, PlotKind kind)
         return std::string("Already plotted as ") + plot_kind_name(kind);
     if (*from == PlotKind::Histogram)
         return "A histogram has no x values to plot against";
+    if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+    {
+        if (!std::ranges::all_of(states->state_names(),
+                                 [](const std::string& name)
+                                 { return detail::state_number(name).has_value(); }))
+            return "The states are words, not numbers";
+        if (states->point_count() == 0)
+            return "The series has no data";
+        return kind == PlotKind::Line ? "" : "Plot it as a line first";
+    }
+    if (kind == PlotKind::States)
+        return cached_states_reason(s);
     std::span<const float> x;
     std::span<const float> y;
     samples_of(s, x, y);
@@ -297,6 +400,16 @@ std::optional<SeriesSnapshot> snapshot_as(const Series& s, PlotKind kind)
 {
     if (!plot_as_blocked_reason(s, kind).empty())
         return std::nullopt;
+    if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+    {
+        const auto line = line_of_states(*states);
+        if (!line)
+            return std::nullopt;
+        SeriesSnapshot as_line   = SeriesClipboard::snapshot(*line);
+        as_line.auto_color_index = s.auto_color_index();
+        as_line.color            = s.color();
+        return as_line;
+    }
     SeriesSnapshot snap = SeriesClipboard::snapshot(s);
     // Fields of the old type that mean nothing for the new one go back to
     // their defaults; label, colour, visibility, opacity and offsets stay.
@@ -364,6 +477,23 @@ std::optional<SeriesSnapshot> snapshot_as(const Series& s, PlotKind kind)
             snap.hist_density    = false;
             break;
         }
+        case PlotKind::States:
+        {
+            auto states = detail::number_states(values_of(s).first(n),
+                                                s.y_offset(),
+                                                StateSeries::MAX_PLOTTED_STATES);
+            if (!states)
+                return std::nullopt;
+            snap.type = SeriesSnapshot::Type::States;
+            snap.x_data.resize(std::min(snap.x_data.size(), n));
+            snap.x_doubles.resize(std::min(snap.x_doubles.size(), n));
+            snap.y_data.assign(states->indices.begin(), states->indices.end());
+            snap.y_doubles.clear();
+            snap.y_offset    = 0.0;
+            snap.state_names = std::move(states->names);
+            snap.state_slots.clear();
+            break;
+        }
     }
     return snap;
 }
@@ -409,7 +539,10 @@ void prepare_histogram_axes(Axes& ax, const std::string& values_label)
     align_histograms(ax);
 }
 
-Series* convert_series_now(Axes& ax, Series& s, PlotKind kind)
+Series* convert_series_now(Axes&                                       ax,
+                           Series&                                     s,
+                           PlotKind                                    kind,
+                           const std::function<void(SeriesSnapshot&)>& change)
 {
     std::optional<size_t> at;
     for (size_t i = 0; i < ax.series().size(); ++i)
@@ -417,13 +550,15 @@ Series* convert_series_now(Axes& ax, Series& s, PlotKind kind)
             at = i;
     if (!at)
         return nullptr;
-    const auto snap = snapshot_as(s, kind);
+    auto snap = snapshot_as(s, kind);
     if (!snap)
         return nullptr;
+    if (change)
+        change(*snap);
     Series* made = SeriesClipboard::paste_to(ax, *snap);
     if (!made)
         return nullptr;
-    if (kind == PlotKind::Line || kind == PlotKind::Scatter)
+    if (kind == PlotKind::Line || kind == PlotKind::Scatter || kind == PlotKind::States)
         made->set_data_binding(s.data_binding());
     made->set_node_id(s.node_id());   // the same node, drawn another way
     keep_samples(s);                  // an edit_structure()'s undo makes it again
@@ -770,6 +905,8 @@ PlotAsTargets resolve_plot_as_targets(const ui::SelectionContext& sel, Figure* f
     auto is_target = [](const Series* s)
     {
         const auto kind = plot_kind_of(*s);
+        if (const auto* states = dynamic_cast<const StateSeries*>(s))
+            return states->point_count() > 0;
         return kind && *kind != PlotKind::Histogram && has_finite_value(*s);
     };
 

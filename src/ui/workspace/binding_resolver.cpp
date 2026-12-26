@@ -5,6 +5,7 @@
 #include <cmath>
 #include <filesystem>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <system_error>
 
 #include <spectra/figure.hpp>
@@ -12,6 +13,7 @@
 #include "core/data_origin.hpp"
 #include "core/data_binding.hpp"
 #include "core/figure_layout.hpp"
+#include "core/state_slots.hpp"
 #include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
 #include "ui/commands/doc_edit.hpp"
@@ -278,8 +280,10 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
         {
             if (!csv_)
                 return unresolved("CSV files cannot be opened here");
-            if (!dynamic_cast<LineSeries*>(&series) && !dynamic_cast<ScatterSeries*>(&series))
-                return unresolved("only line and scatter series can take CSV data");
+            auto* const states = dynamic_cast<StateSeries*>(&series);
+            if (!states && !dynamic_cast<LineSeries*>(&series)
+                && !dynamic_cast<ScatterSeries*>(&series))
+                return unresolved("only line, scatter and state series can take CSV data");
 
             const std::string path = csv_->locate(binding->source);
             if (path.empty())
@@ -301,9 +305,19 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
                 x_col = find_column(data, binding->x_field);
                 if (x_col < 0)
                     return unresolved("no column '" + binding->x_field + "' in " + name, path);
+                if (data.holds_words(static_cast<size_t>(x_col)))
+                    return unresolved(
+                        "column '" + binding->x_field + "' in " + name + " holds text, no x values",
+                        path);
             }
+            const auto y_index = static_cast<size_t>(y_col);
+            if (data.holds_words(y_index) && !(states && data.has_states(y_index)))
+                return unresolved("column '" + binding->field + "' in " + name
+                                      + (states ? ": " + data.blocked_reason(y_index)
+                                                : " holds text, no numbers"),
+                                  path);
 
-            std::vector<double> y = data.columns[static_cast<size_t>(y_col)];
+            std::vector<double> y = data.columns[y_index];
             std::vector<double> x;
             // Dates that read both ways: as they were read when it was saved.
             const auto order = binding->x_dates == "dmy"   ? CsvDateOrder::DayFirst
@@ -334,6 +348,26 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
             }
 
             const std::size_t rows = y.size();
+            if (states)
+            {
+                if (data.has_states(y_index))
+                {
+                    states->set_data(x, y, data.column_words[y_index]);
+                }
+                else if (auto numbers = detail::number_states(SampleChunk({}, y),
+                                                              0.0,
+                                                              StateSeries::MAX_PLOTTED_STATES))
+                {
+                    states->set_data(x, numbers->indices, std::move(numbers->names));
+                }
+                else
+                {
+                    return unresolved("column '" + binding->field + "' in " + name + ": "
+                                          + states_blocked_reason(SampleChunk({}, y)),
+                                      path);
+                }
+                return {BindingStatus::Bound, std::to_string(rows) + " points from " + path, path};
+            }
             apply_transform_steps(steps, x, y);
             if (!apply_steps(binding->steps, x, y, error))
                 return unresolved(error, path);

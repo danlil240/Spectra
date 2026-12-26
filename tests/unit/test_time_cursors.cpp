@@ -8,6 +8,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <string>
 #include <vector>
@@ -218,6 +219,27 @@ TEST(TimeCursorTable, ValuesAtAndBetweenTheCursors)
     EXPECT_NE(tsv.find("x\t\t6\t2\t-4\t"), std::string::npos) << tsv;
     EXPECT_NE(tsv.find("speed\tleft\t6\t2\t-4\t2\t9\t5\t5\n"), std::string::npos) << tsv;
     EXPECT_NE(tsv.find("short\tleft\t\t4\t\t4\t4\t4\t2\n"), std::string::npos) << tsv;
+}
+
+TEST(TimeCursorTable, AStripOfStatesHasNamesAtTheCursors)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.line(ramp(11), ramp(11)).label("speed");
+    ax.states(std::vector<double>{0, 3, 5, 8}, std::vector<std::string>{"OK", "WARN", "", "OK"})
+        .label("mode");
+    const CursorPair pair = pair_at(ax, 4.0, 6.0);
+    cursors::Table   table;
+    EXPECT_TRUE(table.refresh(fig, pair, nullptr, probe::ProbeMode::Interpolate));
+    ASSERT_EQ(table.rows().size(), 2u);
+    const auto& mode = table.rows()[1];
+    EXPECT_EQ(mode.name, "mode");
+    EXPECT_EQ(mode.state_a, "WARN");
+    EXPECT_EQ(mode.state_b, "") << "a gap";
+    EXPECT_FALSE(mode.at_a);
+    EXPECT_FALSE(mode.change());
+    EXPECT_NE(table.tsv(&ax, pair).find("mode\t"), std::string::npos);
+    EXPECT_NE(table.tsv(&ax, pair).find("\tWARN\t"), std::string::npos) << table.tsv(&ax, pair);
 }
 
 TEST(TimeCursorTable, ManySamplesAreSummedOnceTheCursorsRest)

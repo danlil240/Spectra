@@ -13,6 +13,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <string>
 #include <typeindex>
@@ -362,6 +363,7 @@ TEST_F(FigureManagerTest, DuplicateKeepsEverySeriesType)
     made.push_back(&a2.histogram(y, 4));
     made.push_back(&a2.bar(x, y));
     made.push_back(&a2.stem(x, y));
+    made.push_back(&a2.states(std::vector<double>{0.0, 1.0}, std::vector<std::string>{"A", "B"}));
     auto& shapes = a2.shapes();
     shapes.rect(0.0f, 0.0f, 1.0f, 1.0f);
     made.push_back(&shapes);
@@ -394,23 +396,12 @@ TEST_F(FigureManagerTest, DuplicateKeepsEverySeriesType)
 
     // The figure holds exactly one of each Series subclass.
     const std::set<std::type_index> every_type = {
-        typeid(LineSeries),
-        typeid(ScatterSeries),
-        typeid(ImageSeries),
-        typeid(ContourSeries),
-        typeid(BandSeries),
-        typeid(BoxPlotSeries),
-        typeid(ViolinSeries),
-        typeid(HistogramSeries),
-        typeid(BarSeries),
-        typeid(StemSeries),
-        typeid(ShapeSeries),
-        typeid(ChunkedLineSeries),
-        typeid(CustomSeries),
-        typeid(LineSeries3D),
-        typeid(ScatterSeries3D),
-        typeid(SurfaceSeries),
-        typeid(MeshSeries),
+        typeid(LineSeries),        typeid(ScatterSeries),   typeid(ImageSeries),
+        typeid(ContourSeries),     typeid(BandSeries),      typeid(BoxPlotSeries),
+        typeid(ViolinSeries),      typeid(HistogramSeries), typeid(BarSeries),
+        typeid(StemSeries),        typeid(StateSeries),     typeid(ShapeSeries),
+        typeid(ChunkedLineSeries), typeid(CustomSeries),    typeid(LineSeries3D),
+        typeid(ScatterSeries3D),   typeid(SurfaceSeries),   typeid(MeshSeries),
         typeid(ShapeSeries3D),
     };
     std::set<std::type_index> built;

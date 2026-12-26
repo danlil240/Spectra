@@ -160,13 +160,14 @@ std::vector<CommandDescriptor> make_plot_commands(CommandContext& ctx)
                                 &undo_mgr);
                     }});
 
-    // Plot as Line / Scatter / Bar / Histogram (S2-38): the selected series,
+    // Plot as Line / Scatter / Bar / Histogram / States (S2-38): the selected series,
     // else the only series of the current plot (as the Transforms menu).
     static constexpr std::pair<PlotKind, ui::Icon> PLOT_AS[] = {
         {PlotKind::Line, ui::Icon::ChartLine},
         {PlotKind::Scatter, ui::Icon::ScatterChart},
         {PlotKind::Bar, ui::Icon::BarChart},
         {PlotKind::Histogram, ui::Icon::BarChart},
+        {PlotKind::States, ui::Icon::List},
     };
     for (const auto& item : PLOT_AS)
     {

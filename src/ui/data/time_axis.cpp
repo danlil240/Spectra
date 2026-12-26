@@ -8,6 +8,7 @@
 
 #include <spectra/axes.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 
 #include "core/stored_samples.hpp"
 
@@ -17,6 +18,14 @@ namespace spectra
 namespace
 {
 
+// The x of a series that a time axis moves with; empty for other types.
+data::SampleView times_of(const Series& s)
+{
+    if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+        return states->columns().x();
+    return detail::stored_x(s);
+}
+
 // Smallest absolute x of the series on `ax`; NaN when there is no data.
 double min_x(const Axes& ax)
 {
@@ -25,7 +34,7 @@ double min_x(const Axes& ax)
     {
         if (!s || s->is_reference_line())   // a horizontal one starts far to the left
             continue;
-        const data::SampleView x = detail::stored_x(*s);
+        const data::SampleView x = times_of(*s);
         for (size_t i = 0; i < x.size(); ++i)
         {
             if (!std::isfinite(x[i]))
@@ -49,6 +58,14 @@ void shift_series(Axes& ax, double delta)
     }
 }
 
+std::vector<double> scaled(const data::SampleView& stored, double offset, double unit)
+{
+    std::vector<double> x(stored.size());
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = (stored[i] + offset) * unit;
+    return x;
+}
+
 // x values of a line or scatter times `unit`.
 template <typename S>
 void scale_x(S& s, double unit)
@@ -57,10 +74,7 @@ void scale_x(S& s, double unit)
     const double           offset = s.x_offset();
     if (s.is_reference_line() && stored.size() > 1 && stored[0] != stored[stored.size() - 1])
         return;   // horizontal
-    std::vector<double> x(stored.size());
-    for (size_t i = 0; i < x.size(); ++i)
-        x[i] = (stored[i] + offset) * unit;
-    s.set_x(std::span<const double>(x));
+    s.set_x(std::span<const double>(scaled(stored, offset, unit)));
 }
 
 // Unix times in ms, us or ns on `ax` become seconds.  Returns the factor.
@@ -75,6 +89,10 @@ double use_seconds(Axes& ax)
             scale_x(*line, unit);
         else if (auto* scatter = dynamic_cast<ScatterSeries*>(s.get()))
             scale_x(*scatter, unit);
+        else if (auto* states = dynamic_cast<StateSeries*>(s.get()))
+            states->set_data(scaled(times_of(*states), states->x_offset(), unit),
+                             scaled(states->columns().y(), 0.0, 1.0),
+                             states->state_names());
     }
     return unit;
 }
@@ -185,8 +203,7 @@ double log_time_shift(Axes& ax, double first_time)
     if (ax.xaxis_datetime())
         return 0.0;
     // Series of a layout wait for their data without samples.
-    if (std::ranges::all_of(ax.series(),
-                            [](const auto& s) { return !s || detail::stored_x(*s).empty(); }))
+    if (std::ranges::all_of(ax.series(), [](const auto& s) { return !s || times_of(*s).empty(); }))
         ax.xaxis_time_origin(first_time >= EPOCH_SECONDS_MIN ? first_time : 0.0);
     return ax.xaxis_time_origin();
 }

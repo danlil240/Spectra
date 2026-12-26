@@ -10,6 +10,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <system_error>
 
 #include "core/config_paths.hpp"
@@ -198,6 +199,8 @@ void clear_slot(const LayoutBindingSlot& slot, const FigureRegistry& registry)
         clear(line);
     else if (auto* scatter = dynamic_cast<ScatterSeries*>(series))
         clear(scatter);
+    else if (auto* states = dynamic_cast<StateSeries*>(series))
+        states->set_data({}, std::span<const double>{}, {});
 }
 
 bool refill_slot(LayoutBindingSlot& slot, FigureRegistry& registry, const BindingResolver& resolver)

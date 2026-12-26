@@ -22,6 +22,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 namespace spectra
@@ -158,6 +159,10 @@ Table series_table(const Series& s, const AxisText& x, const AxisText& y, const 
     else if (dynamic_cast<const LineSeries*>(&s) || dynamic_cast<const ScatterSeries*>(&s))
         points({value_column(x, detail::stored_x(s)), value_column(y, detail::stored_y(s))},
                std::min(detail::stored_x(s).size(), detail::stored_y(s).size()));
+    else if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+        points({value_column(x, data::SampleView(states->columns().x())),
+                {"State", [states](size_t i) { return states->name_at(i); }}},
+               states->point_count());
     else if (const auto* stem = dynamic_cast<const StemSeries*>(&s))
         points({value_column(x, stem->stem_x()), value_column(y, stem->stem_y())},
                std::min(stem->stem_x().size(), stem->stem_y().size()));

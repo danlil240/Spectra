@@ -11,6 +11,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -201,8 +202,8 @@ std::string series_to_tsv(const std::vector<const Series*>& series)
 
 namespace
 {
-// RFC 4180 quoting for a CSV header cell.
-std::string header_cell(const std::string& text, char sep)
+// RFC 4180 quoting for a cell of text in a CSV file.
+std::string text_cell(const std::string& text, char sep)
 {
     if (sep == '\t' || text.find_first_of(std::string(1, sep) + "\"\r\n") == std::string::npos)
         return text;
@@ -217,11 +218,11 @@ std::string header_cell(const std::string& text, char sep)
     return q;
 }
 
-// Series that go into the table: 2D lines and points.
+// Series that go into the table: 2D lines and points, and states by name.
 bool is_table_series(const Series* s)
 {
     return dynamic_cast<const LineSeries*>(s) || dynamic_cast<const ScatterSeries*>(s)
-           || dynamic_cast<const ChunkedLineSeries*>(s);
+           || dynamic_cast<const ChunkedLineSeries*>(s) || dynamic_cast<const StateSeries*>(s);
 }
 }   // namespace
 
@@ -260,6 +261,7 @@ std::string build_table(const std::vector<const Series*>& series,
         std::vector<uint32_t> rows;        // kept rows when not one contiguous run
         ExportColumnFormat    x_format;
         ExportColumnFormat    y_format;
+        const StateSeries*    states = nullptr;   // its names are written, not y
 
         size_t index(size_t row) const { return rows.empty() ? first + row : rows[row]; }
     };
@@ -276,6 +278,12 @@ std::string build_table(const std::vector<const Series*>& series,
         {
             c.xs = detail::StoredSamples::x(*chunked);
             c.ys = detail::StoredSamples::y(*chunked);
+        }
+        else if (auto* states = dynamic_cast<const StateSeries*>(s))
+        {
+            c.xs     = states->columns().x();
+            c.ys     = states->columns().y();
+            c.states = states;
         }
         else
         {
@@ -371,13 +379,13 @@ std::string build_table(const std::vector<const Series*>& series,
             result += sep;
         if (options.shared_x && first)
             result +=
-                header_cell(options.x_header.empty() ? std::string("x") : options.x_header, sep);
+                text_cell(options.x_header.empty() ? std::string("x") : options.x_header, sep);
         else
-            result += header_cell(label + "_x", sep);
+            result += text_cell(label + "_x", sep);
         for (const size_t ci : group)
         {
             result += sep;
-            result += header_cell(options.shared_x ? cols[ci].label : label + "_y", sep);
+            result += text_cell(options.shared_x ? cols[ci].label : label + "_y", sep);
         }
     }
     result += '\n';
@@ -396,7 +404,11 @@ std::string build_table(const std::vector<const Series*>& series,
             {
                 const Col& col = cols[ci];
                 result += sep;
-                if (row < col.count)
+                if (row >= col.count)
+                    continue;
+                if (col.states)
+                    result += text_cell(col.states->name_at(col.index(row)), sep);
+                else
                     append_value(result, col.ys[col.index(row)], col.y_format);
             }
         }
@@ -426,6 +438,8 @@ bool series_x_extent(const Series& s, double& lo, double& hi)
         x = ss->columns().x_bounds(s.x_offset());
     else if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(&s))
         x = detail::StoredSamples::x_bounds(*cs, 0, cs->point_count());
+    else if (auto* states = dynamic_cast<const StateSeries*>(&s))
+        x = states->columns().x_bounds(s.x_offset());
     if (x.has)
     {
         lo = s.x_offset() + x.min;

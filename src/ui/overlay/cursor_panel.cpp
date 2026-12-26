@@ -10,6 +10,7 @@
     #include <spectra/series.hpp>
     #include <string>
 
+    #include "core/bidi.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -122,14 +123,19 @@ CursorPanel::Action CursorPanel::draw(const Figure*          figure,
 
             const bool   any  = r.samples > 0;
             const XRange seen = any ? XRange{r.min, r.max} : XRange{};
-            const auto   cell = [&](char axis, const std::optional<double>& v, const XRange& of)
+            const auto   cell = [&](char                         axis,
+                                  const std::optional<double>& v,
+                                  const XRange&                of,
+                                  const std::string&           state = {})
             {
                 ImGui::TableNextColumn();
-                const std::string text = v ? statistics_text(r.axes, axis, *v, of) : "-";
+                const std::string text = !state.empty() ? visual_order(state)
+                                         : v            ? statistics_text(r.axes, axis, *v, of)
+                                                        : "-";
                 ImGui::TextUnformatted(text.c_str());
             };
-            cell('y', r.at_a, seen);
-            cell('y', r.at_b, seen);
+            cell('y', r.at_a, seen, r.state_a);
+            cell('y', r.at_b, seen, r.state_b);
             cell(0, r.change(), {});   // a difference: no date, its own digits
             cell('y', any ? std::optional(r.min) : std::nullopt, seen);
             cell('y', any ? std::optional(r.max) : std::nullopt, seen);

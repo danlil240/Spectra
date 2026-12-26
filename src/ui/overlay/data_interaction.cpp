@@ -20,6 +20,7 @@
     #include "core/axis_scale.hpp"
     #include "core/figure_layout.hpp"
     #include "core/series_columns.hpp"
+    #include "core/state_strips.hpp"
     #include "nearest_search.hpp"
     #include "axes3d_pick.hpp"
     #include "canvas_overlay_layer.hpp"
@@ -1177,8 +1178,8 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
 {
     if (!nearest_.found || nearest_.distance_px > select_radius())
         return false;
-    if (nearest_.kind == HoverHitKind::Gap)
-        return false;   // nothing drawn there to pin a tip on
+    if (nearest_.kind == HoverHitKind::Gap || nearest_.kind == HoverHitKind::State)
+        return false;   // nothing drawn there to pin a tip on, or no y value
 
     auto push_toggle_undo = [&](bool added, size_t idx, DataMarker snap)
     {
@@ -2227,7 +2228,8 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
     for (Axes* axes_ptr : axes_with_twins(figure))
     {
         const Axes* subplot = axes_ptr->is_twin() ? axes_ptr->twin_host() : axes_ptr;
-        int         ax_idx  = 0;
+        const std::vector<StateStrip> strips = state_strips(*subplot);
+        int                           ax_idx = 0;
         for (size_t i = 0; i < figure.axes().size(); ++i)
             if (figure.axes()[i].get() == subplot)
                 ax_idx = static_cast<int>(i);
@@ -2276,6 +2278,11 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
             };
             if (!hit && has_points)
                 probe::visit_samples(series, box_x_lo, box_x_hi, touches);
+            for (const StateStrip& strip : strips)
+                hit = hit
+                      || (strip.series == &series && rx0 <= strip.row.x + strip.row.w
+                          && rx1 >= strip.row.x && ry0 <= strip.row.y + strip.row.h
+                          && ry1 >= strip.row.y);
 
             if (hit)
             {
@@ -2429,6 +2436,17 @@ void DataInteraction::find_nearest(const CursorReadout& cursor, Figure& figure, 
     nearest_y_ = cy;
 }
 
+namespace
+{
+// Its place among the series of `axes`; -1 when it is not one of them.
+int series_index_on(const Axes& axes, const Series& series)
+{
+    const auto& all = axes.series();
+    const auto  at  = std::ranges::find_if(all, [&](const auto& s) { return s.get() == &series; });
+    return at == all.end() ? -1 : static_cast<int>(at - all.begin());
+}
+}   // namespace
+
 NearestPointResult DataInteraction::nearest_of(const NearestFound&  found,
                                                const CursorReadout& cursor,
                                                Figure&              figure) const
@@ -2578,6 +2596,39 @@ NearestPointResult DataInteraction::nearest_of(const NearestFound&  found,
         }
     }
 
+    // A state strip under the cursor: drawn over the areas, below the lines.
+    for (const Axes* axes : all)
+    {
+        if (axes->is_twin())
+            continue;   // its strips come with those of its host
+        for (const StateStrip& strip : state_strips(*axes))
+        {
+            const Rect& row = strip.row;
+            if (cx < row.x || cx > row.x + row.w || cy < row.y || cy > row.y + row.h)
+                continue;
+            const Axes* const owner =
+                axes->twin() && series_index_on(*axes, *strip.series) < 0 ? axes->twin() : axes;
+            const AxisMapping map(*owner);
+            const double      x   = map.to_data_x(cx);
+            const StateRun*   run = strip.series->run_at(x);
+            // A band shorter than a pixel is drawn two wide: the first of the pixel.
+            if (!run)
+                run = strip.series->run_at(map.to_data_x(cx - 1.0f));
+            if (!run)
+                continue;
+            const double offset   = strip.series->x_offset();
+            area_best             = make_hit(owner,
+                                 strip.series,
+                                 series_index_on(*owner, *strip.series),
+                                 HoverHitKind::State);
+            area_best.point_index = static_cast<size_t>(run->state);
+            area_best.range_lo    = run->begin + offset;
+            area_best.range_hi    = run->end + offset;
+            area_best.data_x      = x;
+            area_best.data_y      = map.to_data_y(cy);
+        }
+    }
+
     // Pick between the vertex, segment and area candidates.
     if (found.segment.found)
     {
@@ -2628,8 +2679,8 @@ NearestPointResult DataInteraction::nearest_of(const NearestFound&  found,
         best.screen_x = static_cast<float>(amap.to_screen_x(best.data_x));
         best.screen_y = static_cast<float>(amap.to_screen_y(best.data_y));
         // Image cells can be large: keep the readout at the cursor.
-        if (best.kind == HoverHitKind::Pixel || !std::isfinite(best.screen_x)
-            || !std::isfinite(best.screen_y))
+        if (best.kind == HoverHitKind::Pixel || best.kind == HoverHitKind::State
+            || !std::isfinite(best.screen_x) || !std::isfinite(best.screen_y))
         {
             best.screen_x = cx;
             best.screen_y = cy;

@@ -18,6 +18,7 @@
 #include <memory>
 #include <new>
 #include <span>
+#include <spectra/series_states.hpp>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -1232,6 +1233,7 @@ struct Piece
     bool                                  crosses_end    = false;
     std::vector<ColumnCounts>             columns{};
     std::vector<std::vector<std::string>> preview{};
+    std::vector<std::vector<std::string>> words{};   // of the text columns (read_words())
 };
 
 // Calls fn(item) for every item, on up to `threads` threads.
@@ -1306,6 +1308,7 @@ struct RowReader
 
     void read(Piece& piece) const;
     void read_digits_again(const Piece& piece, const std::vector<ColumnCounts>& counts) const;
+    void read_words(Piece& piece, std::vector<uint8_t> is_text) const;
 
     // A date that starts with the year or has a month name.  Bare digits only
     // come here while the column may still be one of dates.
@@ -1463,6 +1466,80 @@ void RowReader::read_digits_again(const Piece& piece, const std::vector<ColumnCo
     }
 }
 
+// "None" is a word here: a fault column has it for a state.
+bool is_empty_word(std::string_view field)
+{
+    return field.empty()
+           || (says_no_value(field) && !same_word(field, "none") && !same_word(field, "nil"));
+}
+
+// Most words of a column that is still plotted as states.
+constexpr size_t MAX_WORDS = StateSeries::MAX_PLOTTED_STATES;
+
+// Gives every cell of the text columns the index of its word in piece.words.  A column
+// with too many of them is left where that shows.
+void RowReader::read_words(Piece& piece, std::vector<uint8_t> is_text) const
+{
+    piece.words.assign(ncols, {});
+    size_t left = static_cast<size_t>(std::count(is_text.begin(), is_text.end(), 1));
+    std::vector<std::string_view> fields;
+    std::string                   scratch;
+    size_t                        pos = piece.begin;
+    for (size_t row = piece.first_row; pos < piece.end && left > 0;)
+    {
+        const std::string_view line = next_line(text, pos);
+        if (is_skippable_line(line))
+            continue;
+        split_line(line, format.delim, fields, scratch);
+        for (size_t c = 0; c < ncols && c < fields.size(); ++c)
+        {
+            if (is_text[c] == 0 || is_empty_word(fields[c]))
+                continue;
+            auto& words = piece.words[c];
+            auto  known = std::find(words.begin(), words.end(), fields[c]);
+            if (known == words.end())
+            {
+                words.emplace_back(fields[c]);
+                known = words.end() - 1;
+                if (words.size() > MAX_WORDS)
+                {
+                    is_text[c] = 0;
+                    --left;
+                }
+            }
+            columns[c][row] = static_cast<double>(known - words.begin());
+        }
+        if ((++row & 0xFFF) == 0 && is_set(cancel))
+            return;
+    }
+}
+
+// The words of a text column from all pieces, and its cells numbered by them.
+std::vector<std::string> join_words(std::vector<double>&      column,
+                                    const std::vector<Piece>& pieces,
+                                    size_t                    c)
+{
+    std::vector<std::string>         all;
+    std::vector<std::vector<double>> index(pieces.size());
+    for (size_t i = 0; i < pieces.size(); ++i)
+        for (const std::string& word : pieces[i].words[c])
+        {
+            auto known = std::find(all.begin(), all.end(), word);
+            if (known == all.end())
+            {
+                all.push_back(word);
+                known = all.end() - 1;
+            }
+            index[i].push_back(static_cast<double>(known - all.begin()));
+        }
+    const bool too_many = all.size() > MAX_WORDS;
+    for (size_t i = 0; i < pieces.size(); ++i)
+        for (double& cell : std::span(column).subspan(pieces[i].first_row, pieces[i].rows))
+            cell = too_many || std::isnan(cell) ? std::numeric_limits<double>::quiet_NaN()
+                                                : index[i][static_cast<size_t>(cell)];
+    return too_many ? std::vector<std::string>{} : all;
+}
+
 // True when the pieces read the file as one reader does from top to bottom.
 bool fit_together(const std::vector<Piece>& pieces)
 {
@@ -1537,6 +1614,18 @@ bool CsvData::plottable(size_t column) const
     if (column >= num_cols || column >= columns.size())
         return false;
     return column >= column_is_text.size() || column_is_text[column] == 0;
+}
+
+std::string CsvData::blocked_reason(size_t column) const
+{
+    if (plottable(column) || has_states(column))
+        return {};
+    if (column >= num_cols)
+        return "Not in this file";
+    if (column >= column_many_words.size() || column_many_words[column] == 0)
+        return "This column is empty";
+    return "This column has more than " + std::to_string(StateSeries::MAX_PLOTTED_STATES)
+           + " different texts, too many to plot as states";
 }
 
 std::string CsvData::header(size_t column) const
@@ -1866,8 +1955,32 @@ static CsvData parse_table(std::string_view         text,
     for_each_at_once(pieces,
                      pieces.size(),
                      [&](const Piece& piece) { reader.read_digits_again(piece, counts); });
+
+    // Mostly words (or nothing at all): a text column.
+    result.column_is_text.resize(ncols, 0);
+    for (size_t c = 0; c < ncols; ++c)
+    {
+        result.column_is_text[c] = (counts[c].numeric == 0 || counts[c].text > counts[c].numeric);
+        // Its few numbers are words too.
+        if (result.column_is_text[c] != 0 && counts[c].numeric > 0)
+            std::ranges::fill(result.columns[c], std::numeric_limits<double>::quiet_NaN());
+    }
+    for_each_at_once(pieces,
+                     pieces.size(),
+                     [&](Piece& piece) { reader.read_words(piece, result.column_is_text); });
     if (is_set(cancel))
         return cancelled_csv();
+    result.column_words.resize(ncols);
+    result.column_many_words.resize(ncols, 0);
+    for (size_t c = 0; c < ncols; ++c)
+    {
+        if (result.column_is_text[c] == 0)
+            continue;
+        result.column_words[c] = join_words(result.columns[c], pieces, c);
+        result.column_many_words[c] =
+            result.column_words[c].empty()
+            && std::ranges::any_of(pieces, [c](const Piece& p) { return !p.words[c].empty(); });
+    }
 
     // Blank lines and comments left room between the pieces.
     size_t rows           = 0;
@@ -1893,16 +2006,14 @@ static CsvData parse_table(std::string_view         text,
     result.num_rows = rows;
     result.column_date_order.resize(ncols, CsvDateOrder::None);
     result.column_date_ambiguous.resize(ncols, 0);
-    result.column_is_text.resize(ncols, 0);
     result.column_is_datetime.resize(ncols, 0);
     size_t total_numeric       = 0;
     size_t first_unreadable_at = 0;
     for (size_t c = 0; c < ncols; ++c)
     {
         total_numeric += counts[c].numeric;
-        // Mostly words (or nothing at all): a text column, not plottable.
-        result.column_is_text[c] = (counts[c].numeric == 0 || counts[c].text > counts[c].numeric);
-        result.column_is_datetime[c] = (counts[c].datetime * 2 > counts[c].numeric);
+        result.column_is_datetime[c] =
+            result.column_is_text[c] == 0 && counts[c].datetime * 2 > counts[c].numeric;
         if (result.column_is_text[c] == 0 && counts[c].unreadable > 0)
         {
             if (result.unreadable_cells == 0 || counts[c].first_unreadable < first_unreadable_at)

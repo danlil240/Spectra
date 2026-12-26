@@ -821,13 +821,14 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     }
                     return {nullptr, nullptr};
                 });
-            // Field menu "Plot as": the plotted CSV line becomes a
-            // scatter / bar in its place, or a histogram (on axes of its own).
+            // Field menu "Plot as": the plotted line becomes a scatter, a bar chart
+            // or states in its place, or a histogram (on axes of its own).
             // Counts before a Data panel plot (the plot observer below).
             auto counts = std::make_shared<series_ops::SeriesCounts>();
             ui->data_sidebar.model().set_plot_as_converter(
                 [fm    = ui->fig_mgr,
                  imgui = ui->imgui_ui.get(),
+                 logs  = &ui->log_browser_panel,
                  counts](Axes* target, Series* line, PlotKind kind, std::string* why) -> Series*
                 {
                     if (!target || !line)
@@ -836,7 +837,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     if (!why->empty())
                         return nullptr;
                     if (kind != PlotKind::Histogram)
-                        return convert_series_now(*target, *line, kind);
+                        return convert_series_now(
+                            *target,
+                            *line,
+                            kind,
+                            [&](SeriesSnapshot& made)
+                            { logs->name_states(line->data_binding(), made.state_names); });
                     FigureId fig_id = INVALID_FIGURE_ID;
                     for (FigureId id : fm->figure_ids())
                     {

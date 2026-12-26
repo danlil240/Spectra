@@ -66,9 +66,14 @@ struct CsvData
     // can change (csv_with_date_order()).
     std::vector<CsvDateOrder> column_date_order;
     std::vector<uint8_t>      column_date_ambiguous;
-    // 1 for columns where most cells are words (or none is a number): shown
-    // greyed in pickers and not plottable.
+    // 1 for columns where most cells are words (or none is a number): not
+    // plottable() as numbers.
     std::vector<uint8_t> column_is_text;
+    // The different words of a text column in the order of the file; `columns` has
+    // the index of each cell's, NaN for an empty one.  Empty for other columns and
+    // for one with more than StateSeries::MAX_PLOTTED_STATES, whose cells are NaN.
+    std::vector<std::vector<std::string>> column_words;
+    std::vector<uint8_t>                  column_many_words;   // 1: it has more
     // Raw cell text of the first rows, [row][column], for previews.
     std::vector<std::vector<std::string>> preview;
     size_t                                num_rows  = 0;
@@ -93,7 +98,20 @@ struct CsvData
 
     // False for text columns and out-of-range indices.
     bool plottable(size_t column) const;
-    bool is_datetime(size_t column) const
+    // True for a text column with few different words: plotted as states.
+    bool has_states(size_t column) const
+    {
+        return column < column_words.size() && !column_words[column].empty();
+    }
+    // True for a text column with any words in it.
+    bool holds_words(size_t column) const
+    {
+        return has_states(column)
+               || (column < column_many_words.size() && column_many_words[column] != 0);
+    }
+    // Why a column cannot be plotted, for the user; "" when it can.
+    std::string blocked_reason(size_t column) const;
+    bool        is_datetime(size_t column) const
     {
         return column < column_is_datetime.size() && column_is_datetime[column] != 0;
     }

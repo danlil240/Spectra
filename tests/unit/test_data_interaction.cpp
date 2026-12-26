@@ -9,7 +9,9 @@
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 
+#include "core/state_strips.hpp"
 #include "ui/overlay/axes3d_pick.hpp"
 #include "ui/overlay/readout_format.hpp"
 #include "data/sorted_x_query.hpp"
@@ -1218,6 +1220,38 @@ TEST(DataInteractionHover, GapReadsNaNOrInf)
     const spectra::NearestPointResult on = hover_pick(fig, 151.0, 481.0);
     ASSERT_TRUE(on.found);
     EXPECT_EQ(on.kind, HoverHitKind::Vertex);
+}
+
+// Over a strip of states: which one, from when to when, in its colour.
+TEST(DataInteractionHover, AStripTellsItsState)
+{
+    Figure fig({.width = 900, .height = 600});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.line(std::vector<float>{0, 6}, std::vector<float>{9, 9});
+    StateSeries& s = ax.states(std::vector<double>{0, 1, 4, 5, 6},
+                               std::vector<std::string>{"OK", "FAULT", "", "OK", "OK"});
+    s.x_offset(1000.0);
+    ax.series()[0]->x_offset(1000.0);
+    ax.xlim(1000.0, 1006.0);
+    ax.ylim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+    const auto strips = state_strips(ax);
+    ASSERT_EQ(strips.size(), 1u);
+    const double y = strips[0].row.y + strips[0].row.h * 0.5;
+
+    const spectra::NearestPointResult n = hover_pick(fig, 300.0, y);
+    ASSERT_TRUE(n.found);
+    EXPECT_EQ(n.kind, HoverHitKind::State);
+    EXPECT_EQ(n.series.get(), &s);
+    std::vector<std::string> text;
+    for (const auto& r : tooltip_rows(n))
+        text.push_back(r.label + "=" + r.value);
+    EXPECT_NE(std::find(text.begin(), text.end(), "State=FAULT"), text.end());
+    EXPECT_NE(std::find(text.begin(), text.end(), "Lasts=3"), text.end())
+        << (text.empty() ? "" : text.back());
+    // In the gap there is nothing.
+    const auto gap = hover_pick(fig, 675.0, y);
+    EXPECT_NE(gap.series.get(), &s) << static_cast<int>(gap.kind);
 }
 
 // The tooltip reads only what is drawn: with the view at Y 20..22.25 a sample

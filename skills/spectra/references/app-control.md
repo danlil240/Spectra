@@ -184,7 +184,7 @@ A topic published by any process shows up in the running app:
 | Read values | `view.add_data_tip`, `view.tip_next_extremum`, `view.tip_prev_extremum`, `view.clear_data_tips`, `view.clear_cursors`, `view.zoom_to_cursors`, `view.toggle_compare_at_x`, `view.compare_toggle_nearest`, `view.compare_toggle_sort` |
 | 3D | `view.3d_front`, `view.3d_back`, `view.3d_left`, `view.3d_right`, `view.3d_top`, `view.3d_bottom`, `view.3d_iso`, `view.3d_toggle_projection`, `view.3d_equal_aspect` |
 | Axes | `axes.edit_properties`, `axes.toggle_x_log`, `axes.toggle_y_log`, `axes.toggle_x_datetime`, `axes.link_x`, `axes.link_y`, `axes.link_z`, `axes.link_all`, `axes.link_x_all_figures`, `axes.unlink_all` |
-| Plot | `plot.as_line`, `plot.as_scatter`, `plot.as_bar`, `plot.as_histogram`, `plot.function`, `plot.hline`, `plot.vline`, `plot.hline_zero`, `plot.vline_zero` |
+| Plot | `plot.as_line`, `plot.as_scatter`, `plot.as_bar`, `plot.as_histogram`, `plot.as_states` (a coloured band per value; text columns of a CSV always are), `plot.function`, `plot.hline`, `plot.vline`, `plot.hline_zero`, `plot.vline_zero` |
 | Series | `series.cycle_selection`, `series.cycle_selection_back`, `series.deselect`, `series.edit_style`, `series.limits` (opens the Limits window), `series.copy`, `series.cut`, `series.paste`, `series.delete` |
 | Analysis | `data.statistics`, `data.show_spectrum`, `data.show_spectrogram`, `data.spectrum_options`, `data.refresh_spectrum` |
 | Mouse tools | `tool.pan`, `tool.box_zoom`, `tool.select`, `tool.measure`, `tool.cursors`, `tool.annotate`, `tool.roi` |

@@ -11,6 +11,7 @@
     #include "imgui_integration_internal.hpp"
     #include "ui/commands/plot_kind.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/logs/log_browser_panel.hpp"
     #include "ui/overlay/submenu_placement.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/ui_interaction_log.hpp"
@@ -96,8 +97,12 @@ bool ImGuiIntegration::plot_series_as(Figure&                          figure,
         std::vector<series_ops::Replacement> list;
         for (const auto& t : ok)
             if (auto snap = snapshot_as(*t.series, kind))
+            {
+                if (kind == PlotKind::States && log_browser_panel_)
+                    log_browser_panel_->name_states(t.series->data_binding(), snap->state_names);
                 list.push_back({{series_ops::find_axes(series_ops_host_, t.axes), t.series},
                                 std::move(*snap)});
+            }
         const bool was_selected = selection_ctx_.type == ui::SelectionType::Series
                                   && std::any_of(ok.begin(),
                                                  ok.end(),

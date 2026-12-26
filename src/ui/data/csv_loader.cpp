@@ -452,7 +452,7 @@ bool parse_named_date(std::string_view s, size_t& pos, int& year, int& month, in
            && (year_first ? parse_number(s, pos, 2, day) : parse_year(pos));
 }
 
-bool try_parse_datetime(std::string_view view, double& out)
+bool try_parse_datetime(std::string_view view, double& out, bool* zoned = nullptr)
 {
     view = trim_view(view);
     if (view.empty())
@@ -528,6 +528,8 @@ bool try_parse_datetime(std::string_view view, double& out)
         seconds -= timezone_offset;
     }
 
+    if (zoned)
+        *zoned = has_timezone;
     out = seconds;
     return true;
 }
@@ -684,6 +686,7 @@ struct DateColumn
     bool   has_numbers = false;
     size_t bare_dates  = 0;
     size_t bare_end    = 0;   // position in the text after the last of them
+    size_t zoned       = 0;   // dates that say their zone
 
     bool read_too_soon() const { return has_numbers && bare_dates > 0; }
     bool agrees_with(const DateColumn& other) const
@@ -701,6 +704,7 @@ struct DateColumn
         month_first_only += later.month_first_only;
         has_numbers = has_numbers || later.has_numbers;
         bare_dates += later.bare_dates;
+        zoned += later.zoned;
     }
 };
 
@@ -1314,7 +1318,8 @@ struct RowReader
                           size_t           row_end,
                           double&          value) const
     {
-        if (!looks_like_datetime_candidate(field) || !try_parse_datetime(field, value))
+        bool zoned = false;
+        if (!looks_like_datetime_candidate(field) || !try_parse_datetime(field, value, &zoned))
             return false;
         const bool bare = std::isdigit(static_cast<unsigned char>(field[4])) != 0
                           && std::all_of(field.begin() + 5,
@@ -1325,6 +1330,8 @@ struct RowReader
                                          });
         if ((bare && !in_plausible_year(value)) || !col.accept(DateColumn::Form::YearFirst))
             return false;
+        if (zoned)
+            ++col.zoned;
         if (bare)
         {
             ++col.bare_dates;
@@ -1895,6 +1902,7 @@ static CsvData parse_table(std::string_view         text,
     result.column_date_ambiguous.resize(ncols, 0);
     result.column_is_text.resize(ncols, 0);
     result.column_is_datetime.resize(ncols, 0);
+    result.column_has_zone.resize(ncols, 0);
     size_t total_numeric       = 0;
     size_t first_unreadable_at = 0;
     for (size_t c = 0; c < ncols; ++c)
@@ -1903,6 +1911,7 @@ static CsvData parse_table(std::string_view         text,
         // Mostly words (or nothing at all): a text column, not plottable.
         result.column_is_text[c] = (counts[c].numeric == 0 || counts[c].text > counts[c].numeric);
         result.column_is_datetime[c] = (counts[c].datetime * 2 > counts[c].numeric);
+        result.column_has_zone[c]    = counts[c].dates.zoned == counts[c].numeric;
         if (result.column_is_text[c] == 0 && counts[c].unreadable > 0)
         {
             if (result.unreadable_cells == 0 || counts[c].first_unreadable < first_unreadable_at)

@@ -47,6 +47,7 @@ ax.properties()    # {name: type}, for the object at hand
 | `legend_fill` | colour or None | `None` | Absent = the theme's. |
 | `legend_border` | colour or None | `None` | Absent = the theme's. |
 | `spectrum` | dict of view, window, nperseg, overlap, linear, unit, source, live, taken, amplitude, detrend or None | `None` | How a spectrum figure was made. Absent = not a spectrum figure. |
+| `time_zone` | string | `""` | The clock of the date axes: "UTC", "+02:00" or "Europe/Berlin". Empty = times as they are in the data. |
 
 ## 2D axes
 

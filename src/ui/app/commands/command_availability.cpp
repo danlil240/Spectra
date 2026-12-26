@@ -4,6 +4,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/style.hpp>
 
+#include <algorithm>
 #include <initializer_list>
 #include <string>
 
@@ -130,6 +131,19 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
             if (!fig)
                 return Reason("No figure is open");
             return first_plot(*fig) ? Reason() : Reason("This works on 2D plots only");
+        });
+
+    set({"axes.time_zone_data", "axes.time_zone_utc", "axes.time_zone_local"},
+        [figure]()
+        {
+            const Figure* fig = figure();
+            if (!fig)
+                return Reason("No figure is open");
+            const bool dates = std::ranges::any_of(
+                fig->axes(),
+                [](const auto& ax)
+                { return ax && (ax->xaxis_datetime() || ax->yaxis_datetime()); });
+            return dates ? Reason() : Reason("No axis of the figure shows dates");
         });
 
     set({"file.data_bindings"},

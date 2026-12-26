@@ -286,7 +286,7 @@ uint64_t figure_fingerprint(const Figure& figure)
     Hasher h;
     h.values(figure.grid_rows(), figure.grid_cols(), figure.tab_title(), figure.suptitle());
     // Its size is left out: it follows the window.
-    h.values(figure.share_x(), figure.share_y(), figure.style_name());
+    h.values(figure.share_x(), figure.share_y(), figure.style_name(), figure.time_zone());
     const FigureStyle& st = figure.style();
     h.values(st.palette, st.margin_top, st.margin_bottom, st.margin_left, st.margin_right);
     h.values(st.subplot_hgap, st.subplot_vgap, st.min_subplot_height, st.constrained_layout);

@@ -334,6 +334,7 @@ void capture_generated(const spectra::Figure& obj, spectra::doc::fb::FigureState
     s.legend_visible = obj.legend().visible;
     s.legend_font_size = obj.legend().font_size;
     s.legend_padding = obj.legend().padding;
+    s.time_zone = obj.time_zone();
 }
 
 void apply_generated(const spectra::doc::fb::FigureStateT& s, spectra::Figure& obj)
@@ -353,6 +354,7 @@ void apply_generated(const spectra::doc::fb::FigureStateT& s, spectra::Figure& o
     obj.legend().visible = s.legend_visible;
     obj.legend().font_size = s.legend_font_size;
     obj.legend().padding = s.legend_padding;
+    obj.time_zone(s.time_zone);
 }
 
 // ─── HistogramState (spectra::HistogramSeries) ──────────────────────

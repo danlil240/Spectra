@@ -169,6 +169,8 @@ struct WorkspaceData
         std::string suptitle;
         // Built-in plot style (StyleSheet) name; empty = none (optional key).
         std::string plot_style;
+        // Figure::time_zone(); empty = none (optional key).
+        std::string time_zone;
     };
 
     struct PanelState

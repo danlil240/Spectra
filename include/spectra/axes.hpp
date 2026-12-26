@@ -20,6 +20,8 @@
 namespace spectra
 {
 
+class TimeZone;   // core/time_zone.hpp
+
 struct AxesShareGroup;
 
 namespace detail
@@ -559,7 +561,8 @@ class Axes : public AxesBase
     /// Date-time axis: the values are Unix epoch seconds (UTC, e.g. from the
     /// double-precision plot()/line() overloads) and the ticks fall on calendar
     /// steps (seconds .. years) labelled as times and dates ("14:30", "Mar 05",
-    /// "2024"), with the date or year context in the axis corner.  Only applies
+    /// "2024"), with the date or year context in the axis corner.  The clock is
+    /// that of the figure's time zone (Figure::time_zone()).  Only applies
     /// while the axis scale is ScaleType::Linear.
     void xaxis_datetime(bool enabled)
     {
@@ -582,6 +585,16 @@ class Axes : public AxesBase
     };
     void           readout(Readout r) { readout_ = std::move(r); }
     const Readout& readout() const { return readout_; }
+
+    /// @internal The zone whose clock the date-time axes show: nullptr for the
+    /// times as they are in the data.  Figure::time_zone() sets it; it lives forever.
+    void date_zone(const TimeZone* zone)
+    {
+        date_zone_ = zone;
+        if (twin_)
+            twin_->date_zone_ = zone;
+    }
+    const TimeZone* date_zone() const { return date_zone_; }
 
     /// Unix time (seconds) that x = 0 stands for while the axis shows a time
     /// span as "seconds from start" instead of dates; 0 when the x values are
@@ -851,6 +864,7 @@ class Axes : public AxesBase
         double                     axis_px  = 0.0;
         ScaleType                  scale    = ScaleType::Linear;
         bool                       datetime = false;
+        const TimeZone*            zone     = nullptr;
         int                        style    = 0;   // of the labels: tick_label_style()
         bool                       valid    = false;
         TickResult                 ticks;
@@ -906,6 +920,7 @@ class Axes : public AxesBase
     bool                      x_datetime_    = false;
     double                    x_time_origin_ = 0.0;   // see xaxis_time_origin()
     bool                      y_datetime_    = false;
+    const TimeZone*           date_zone_     = nullptr;
     Readout                   readout_;
     std::optional<TickResult> manual_xticks_;
     std::optional<TickResult> manual_yticks_;

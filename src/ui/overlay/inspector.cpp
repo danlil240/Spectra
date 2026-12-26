@@ -26,6 +26,7 @@
 
     #include "core/axis_text_style.hpp"
     #include "core/figure_layout.hpp"
+    #include "core/time_zone.hpp"
     #include "ipc/figure_document.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/imgui/popup_keys.hpp"
@@ -361,6 +362,24 @@ void Inspector::draw_series_y_axis_field(Series& s)
     int                      side    = right ? 1 : 0;
     if (widgets::combo_field("Y Axis", side, sides, 2) && (side == 1) != right)
         on_series_y_axis_(owner, s, side == 1);
+}
+
+void Inspector::draw_time_zone_field()
+{
+    if (!ctx_.figure)
+        return;
+    Figure&                    fig     = *ctx_.figure;
+    const FigurePropsState     before  = capture_figure_props(fig);
+    std::string                zone    = fig.time_zone();
+    const widgets::NamedChoice first[] = {{"As in the data", ""},
+                                          {"UTC", "UTC"},
+                                          widgets::local_time_choice(TimeZone::local_name())};
+    if (widgets::search_combo_field("Time Zone", zone, first, TimeZone::names()))
+        fig.time_zone(zone);
+    if (ImGui::IsItemHovered())
+        widgets::tooltip("Of all date axes of this figure.\n\"As in the data\" shows the times "
+                         "as they were read, without a zone.");
+    track_figure_edit(fig, before);
 }
 
 void Inspector::draw_right_y_axis_section(Axes& host)
@@ -1528,6 +1547,8 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
                 bool dt = ax.xaxis_datetime();
                 if (widgets::checkbox_field("Date/Time Axis", dt))
                     ax.xaxis_datetime(dt);
+                if (dt)
+                    draw_time_zone_field();
             }
             std::string xlabel = ax.get_xlabel();
             if (widgets::text_field("Label", xlabel, "Add an axis label"))
@@ -1579,6 +1600,8 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
                 bool dt = ax.yaxis_datetime();
                 if (widgets::checkbox_field("Date/Time Axis", dt))
                     ax.yaxis_datetime(dt);
+                if (dt && !ax.xaxis_datetime())
+                    draw_time_zone_field();
             }
             std::string ylabel = ax.get_ylabel();
             if (widgets::text_field("Label", ylabel, "Add an axis label"))

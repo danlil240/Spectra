@@ -1776,6 +1776,13 @@ TEST(DocStateFigure, Spectrum)
     check_property(s, FigureProp::Spectrum);
 }
 
+TEST(DocStateFigure, TimeZone)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.time_zone = "time_zone";
+    check_property(s, FigureProp::TimeZone);
+}
+
 TEST(DocStateFigure, AllProperties)
 {
     spectra::doc::fb::FigureStateT s;
@@ -1814,6 +1821,7 @@ TEST(DocStateFigure, AllProperties)
     s.spectrum->taken = "taken";
     s.spectrum->amplitude = true;
     s.spectrum->detrend = 1;
+    s.time_zone = "time_zone";
     check_state(s);
 }
 
@@ -1855,6 +1863,7 @@ TEST(DocStateFigure, ResetsToDefaults)
     s.spectrum->taken = "taken";
     s.spectrum->amplitude = true;
     s.spectrum->detrend = 1;
+    s.time_zone = "time_zone";
     check_reset(s);
 }
 

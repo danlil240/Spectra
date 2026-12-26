@@ -604,6 +604,7 @@ Axes& Axes::twinx()
     t.border_enabled_        = false;
     t.xscale_                = xscale_;
     t.x_datetime_            = x_datetime_;
+    t.date_zone_             = date_zone_;
     t.x_tick_labels_visible_ = false;
     t.viewport_              = viewport_;
     t.text_scale_            = text_scale_;
@@ -2567,7 +2568,10 @@ static int decimals_for(const std::vector<double>& positions, double spacing)
     return -1;
 }
 
-static TickResult fixed_ticks(const TickResult& manual, AxisLimits lim, bool datetime)
+static TickResult fixed_ticks(const TickResult& manual,
+                              AxisLimits        lim,
+                              bool              datetime,
+                              const TimeZone*   zone)
 {
     TickResult   out;
     const auto&  pos     = manual.positions;
@@ -2590,7 +2594,7 @@ static TickResult fixed_ticks(const TickResult& manual, AxisLimits lim, bool dat
     if (own || out.positions.empty())
         return out;
     if (datetime)
-        return label_datetime_ticks(std::move(out.positions), lim.max < lim.min);
+        return label_datetime_ticks(std::move(out.positions), lim.max < lim.min, zone);
 
     const int decimals = decimals_for(out.positions, spacing);
     for (double v : out.positions)
@@ -2628,7 +2632,8 @@ static TickResult make_ticks(const std::vector<std::unique_ptr<Series>>& series,
                              AxisLimits                                  lim,
                              double                                      axis_px,
                              ScaleType                                   scale,
-                             bool                                        datetime)
+                             bool                                        datetime,
+                             const TimeZone*                             zone)
 {
     if (scale == ScaleType::Linear)
     {
@@ -2641,7 +2646,7 @@ static TickResult make_ticks(const std::vector<std::unique_ptr<Series>>& series,
     if (is_sqrt_scale(scale))
         return generate_sqrt_ticks(lim.min, lim.max, opt);
     if (datetime)
-        return generate_datetime_ticks(lim.min, lim.max, opt);
+        return generate_datetime_ticks(lim.min, lim.max, opt, zone);
     return generate_linear_ticks(lim.min, lim.max, opt);
 }
 
@@ -2650,7 +2655,7 @@ TickResult Axes::ticks_of(bool x_axis) const
     const AxisLimits lim      = x_axis ? x_limits() : y_limits();
     const bool       datetime = x_axis ? x_datetime_ : y_datetime_;
     if (const auto& manual = x_axis ? manual_xticks_ : manual_yticks_)
-        return fixed_ticks(*manual, lim, datetime);
+        return fixed_ticks(*manual, lim, datetime, date_zone_);
     // The distances between ticks are for labels at text scale 1.
     const double    axis_px = (x_axis ? viewport_.w : viewport_.h) / text_scale_;
     const ScaleType scale   = x_axis ? xscale_ : yscale_;
@@ -2660,7 +2665,7 @@ TickResult Axes::ticks_of(bool x_axis) const
     const auto      label = tick_label_style();
     const int       style = static_cast<int>(label.format) * 256 + label.decimal_separator;
     if (c.valid && c.limits.min == lim.min && c.limits.max == lim.max && c.axis_px == axis_px
-        && c.scale == scale && c.datetime == datetime && c.style == style
+        && c.scale == scale && c.datetime == datetime && c.zone == date_zone_ && c.style == style
         && detail::series_content_key_matches(c.content, series_))
         return c.ticks;
     c.content  = detail::make_series_content_key(series_);
@@ -2668,8 +2673,9 @@ TickResult Axes::ticks_of(bool x_axis) const
     c.axis_px  = axis_px;
     c.scale    = scale;
     c.datetime = datetime;
+    c.zone     = date_zone_;
     c.style    = style;
-    c.ticks    = make_ticks(series_, x_axis, lim, axis_px, scale, datetime);
+    c.ticks    = make_ticks(series_, x_axis, lim, axis_px, scale, datetime, date_zone_);
     c.valid    = true;
     return c.ticks;
 }

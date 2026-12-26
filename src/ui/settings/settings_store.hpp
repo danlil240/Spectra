@@ -34,6 +34,9 @@ struct PlotDefaults
     // spectra::TickNumberFormat (0 Auto, 1 Plain, 2 Scientific) and "1,5" vs "1.5".
     int  tick_number_format = 0;
     bool decimal_comma      = false;
+    // Of date axes made from Unix times (spectra::set_default_time_zone): "UTC",
+    // "local" (this computer's) or a name like "Europe/Berlin".
+    std::string time_zone = "UTC";
 
     bool operator==(const PlotDefaults&) const = default;
 };
@@ -42,7 +45,7 @@ struct PlotDefaults
 PlotDefaults sanitize_plot_defaults(PlotDefaults p);
 
 // Makes the tick number format / decimal separator the process-wide tick
-// label style (spectra::set_tick_label_style).
+// label style (spectra::set_tick_label_style), and the time zone the default.
 void apply_tick_label_settings(const PlotDefaults& p);
 
 // A Custom Formula saved with Save Preset: listed in the Transforms menu.

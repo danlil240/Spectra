@@ -12,6 +12,7 @@
 #include <sstream>
 
 #include "core/axis_ticks.hpp"
+#include "core/time_zone.hpp"
 #include "platform/reduced_motion.hpp"
 #include "ui/commands/series_transform.hpp"
 #include "ui/theme/theme.hpp"
@@ -202,7 +203,8 @@ std::string serialize(const SettingsData& d)
     os << "    \"plot_grid\": " << (d.plot.grid ? "true" : "false") << ",\n";
     os << "    \"plot_legend_position\": " << d.plot.legend_position << ",\n";
     os << "    \"plot_tick_number_format\": " << d.plot.tick_number_format << ",\n";
-    os << "    \"plot_decimal_comma\": " << (d.plot.decimal_comma ? "true" : "false") << "\n";
+    os << "    \"plot_decimal_comma\": " << (d.plot.decimal_comma ? "true" : "false") << ",\n";
+    os << R"(    "plot_time_zone": ")" << escape_json(d.plot.time_zone) << "\"\n";
     os << "  },\n";
     // Keys are unique across the file (the reader looks them up by name).
     const ExportDialogSettings& e = d.export_dialog;
@@ -405,6 +407,7 @@ bool SettingsStore::load(const std::string& path)
         p.tick_number_format = static_cast<int>(
             read_json_number(json, "plot_tick_number_format", p.tick_number_format));
         p.decimal_comma = read_json_bool(json, "plot_decimal_comma", p.decimal_comma);
+        p.time_zone     = read_json_string(json, "plot_time_zone");
         data_.plot      = sanitize_plot_defaults(p);
     }
 
@@ -622,6 +625,8 @@ PlotDefaults sanitize_plot_defaults(PlotDefaults p)
         p.legend_position = d.legend_position;
     if (p.tick_number_format < 0 || p.tick_number_format > 2)
         p.tick_number_format = d.tick_number_format;
+    if (p.time_zone != "local" && !TimeZone::find(p.time_zone))
+        p.time_zone = d.time_zone;
     return p;
 }
 
@@ -630,6 +635,7 @@ void apply_tick_label_settings(const PlotDefaults& raw)
     const PlotDefaults p = sanitize_plot_defaults(raw);
     spectra::set_tick_label_style({static_cast<spectra::TickNumberFormat>(p.tick_number_format),
                                    p.decimal_comma ? ',' : '.'});
+    spectra::set_default_time_zone(p.time_zone);
 }
 
 void apply_plot_defaults(spectra::Figure& fig, const PlotDefaults& raw)

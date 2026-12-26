@@ -174,6 +174,9 @@ class InprocTopicServer final : public daemon::TopicSink, public TopicBindingPro
         std::string               topic;
         // The last sample the series got.
         std::optional<std::pair<double, double>> last{};
+        // Plotted by the user and no sample came yet: daemon::start_date_axis() with
+        // the first.  A series of a layout leaves its axes as they were saved.
+        bool starts_axis = false;
     };
     std::unordered_map<uint32_t /*sub id*/, Binding> bindings_;
 

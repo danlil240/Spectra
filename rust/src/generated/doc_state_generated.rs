@@ -6018,6 +6018,7 @@ impl<'a> FigureState<'a> {
   pub const VT_LEGEND_FILL: flatbuffers::VOffsetT = 46;
   pub const VT_LEGEND_BORDER: flatbuffers::VOffsetT = 48;
   pub const VT_SPECTRUM: flatbuffers::VOffsetT = 50;
+  pub const VT_TIME_ZONE: flatbuffers::VOffsetT = 52;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -6029,6 +6030,7 @@ impl<'a> FigureState<'a> {
     args: &'args FigureStateArgs<'args>
   ) -> flatbuffers::WIPOffset<FigureState<'bldr>> {
     let mut builder = FigureStateBuilder::new(_fbb);
+    if let Some(x) = args.time_zone { builder.add_time_zone(x); }
     if let Some(x) = args.spectrum { builder.add_spectrum(x); }
     if let Some(x) = args.legend_border { builder.add_legend_border(x); }
     if let Some(x) = args.legend_fill { builder.add_legend_fill(x); }
@@ -6238,6 +6240,15 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<SpectrumState>>(FigureState::VT_SPECTRUM, None)}
   }
+  /// The clock of the date axes: "UTC", "+02:00" or "Europe/Berlin".
+  /// Empty = times as they are in the data.
+  #[inline]
+  pub fn time_zone(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(FigureState::VT_TIME_ZONE, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for FigureState<'_> {
@@ -6271,6 +6282,7 @@ impl flatbuffers::Verifiable for FigureState<'_> {
      .visit_field::<Color>("legend_fill", Self::VT_LEGEND_FILL, false)?
      .visit_field::<Color>("legend_border", Self::VT_LEGEND_BORDER, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<SpectrumState>>("spectrum", Self::VT_SPECTRUM, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<&str>>("time_zone", Self::VT_TIME_ZONE, false)?
      .finish();
     Ok(())
   }
@@ -6300,6 +6312,7 @@ pub struct FigureStateArgs<'a> {
     pub legend_fill: Option<&'a Color>,
     pub legend_border: Option<&'a Color>,
     pub spectrum: Option<flatbuffers::WIPOffset<SpectrumState<'a>>>,
+    pub time_zone: Option<flatbuffers::WIPOffset<&'a str>>,
 }
 impl<'a> Default for FigureStateArgs<'a> {
   #[inline]
@@ -6329,6 +6342,7 @@ impl<'a> Default for FigureStateArgs<'a> {
       legend_fill: None,
       legend_border: None,
       spectrum: None,
+      time_zone: None,
     }
   }
 }
@@ -6435,6 +6449,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> FigureStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<SpectrumState>>(FigureState::VT_SPECTRUM, spectrum);
   }
   #[inline]
+  pub fn add_time_zone(&mut self, time_zone: flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(FigureState::VT_TIME_ZONE, time_zone);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> FigureStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     FigureStateBuilder {
@@ -6476,6 +6494,7 @@ impl core::fmt::Debug for FigureState<'_> {
       ds.field("legend_fill", &self.legend_fill());
       ds.field("legend_border", &self.legend_border());
       ds.field("spectrum", &self.spectrum());
+      ds.field("time_zone", &self.time_zone());
       ds.finish()
   }
 }

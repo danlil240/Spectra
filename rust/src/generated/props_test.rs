@@ -417,6 +417,7 @@ impl Sampled for FigureProp {
             (21, Self::LegendFill(Some(Color::rgba(0.25, 0.5, 0.75, 1.0)))),
             (22, Self::LegendBorder(Some(Color::rgba(0.25, 0.5, 0.75, 1.0)))),
             (23, Self::Spectrum(Some(Spectrum { view: 1, window: 2, nperseg: 256, overlap: 0.25, linear: true, unit: 3, source: "source".into(), live: true, taken: "taken".into(), amplitude: true, detrend: 2 }))),
+            (24, Self::TimeZone("time_zone".into())),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -445,6 +446,7 @@ impl Sampled for FigureProp {
             Self::LegendFill(v) => v.same(s.legend_fill()),
             Self::LegendBorder(v) => v.same(s.legend_border()),
             Self::Spectrum(v) => v.same(s.spectrum()),
+            Self::TimeZone(v) => v.same(s.time_zone()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {

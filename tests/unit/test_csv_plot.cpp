@@ -26,6 +26,7 @@
 #include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
 #include "core/mathtext.hpp"
+#include "core/time_zone.hpp"
 #include "draw/legend.hpp"
 
 using namespace spectra;
@@ -104,6 +105,26 @@ TEST(CsvPlot, DatetimeColumnTurnsOnDatetimeAxis)
     ASSERT_NE(plot_csv_column(plain, *data, "stocks.csv", CSV_ROW_INDEX, 1), nullptr);
     EXPECT_FALSE(plain.xaxis_datetime());
     EXPECT_EQ(plain.xlabel(), "row");
+}
+
+// Times that say their zone are shown in the default one; others as they are written.
+TEST(CsvPlot, TimesWithAZoneGetTheDefaultZone)
+{
+    const auto zone_of = [](const char* first, const char* second)
+    {
+        CsvPickerModel m;
+        m.reset(parse(std::string("t,v\n") + first + ",1\n" + second + ",2\n"));
+        Figure fig;
+        EXPECT_EQ(plot_csv_selection(fig, nullptr, m.make_request("a.csv", false)), 1u);
+        EXPECT_TRUE(fig.axes()[0]->xaxis_datetime());
+        return fig.time_zone();
+    };
+    set_default_time_zone("+02:00");
+    EXPECT_EQ(zone_of("2024-01-02T09:30:00Z", "2024-01-02T09:31:00Z"), "+02:00");
+    EXPECT_EQ(zone_of("2024-01-02T09:30:00+01:00", "2024-01-02T09:31:00+01:00"), "+02:00");
+    EXPECT_EQ(zone_of("2024-01-02T09:30:00", "2024-01-02T09:31:00"), "");
+    EXPECT_EQ(zone_of("2024-01-02T09:30:00Z", "2024-01-02T09:31:00"), "") << "one says none";
+    set_default_time_zone("UTC");
 }
 
 TEST(CsvPlot, RefusesTextColumnsAndPlotsSelfAgainstRowIndex)

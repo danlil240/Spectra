@@ -154,14 +154,15 @@ std::string format_value(double v, double resolution);
 
 struct MeasureFormat
 {
-    std::string x_unit{};
-    std::string y_unit{};
-    ScaleType   xscale       = ScaleType::Linear;
-    ScaleType   yscale       = ScaleType::Linear;
-    double      x_resolution = 0.0;   // data per pixel (0 = full precision)
-    double      y_resolution = 0.0;
-    bool        x_datetime   = false;   // endpoints print as date-times
-    bool        y_datetime   = false;
+    std::string     x_unit{};
+    std::string     y_unit{};
+    ScaleType       xscale       = ScaleType::Linear;
+    ScaleType       yscale       = ScaleType::Linear;
+    double          x_resolution = 0.0;   // data per pixel (0 = full precision)
+    double          y_resolution = 0.0;
+    bool            x_datetime   = false;   // endpoints print as date-times
+    bool            y_datetime   = false;
+    const TimeZone* zone         = nullptr;   // of the date-times
     // Lead with the start / end values and, on a time axis, add 1/Δx in Hz
     // (the Measure tool; tip-to-tip labels sit next to tips showing them).
     bool endpoints = false;

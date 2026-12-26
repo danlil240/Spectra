@@ -1342,9 +1342,10 @@ enum class FigureProp : uint16_t
     LegendFill = 21,
     LegendBorder = 22,
     Spectrum = 23,
+    TimeZone = 24,
 };
 
-inline constexpr std::array<PropInfo, 24> FIGURE_PROPS = {{
+inline constexpr std::array<PropInfo, 25> FIGURE_PROPS = {{
     {0, "width", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {1, "height", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "tab_title", PROP_SAVE | PROP_UNDO, Affects::None},
@@ -1369,6 +1370,7 @@ inline constexpr std::array<PropInfo, 24> FIGURE_PROPS = {{
     {21, "legend_fill", PROP_SAVE | PROP_UNDO, Affects::Style},
     {22, "legend_border", PROP_SAVE | PROP_UNDO, Affects::Style},
     {23, "spectrum", PROP_SAVE | PROP_UNDO, Affects::None},
+    {24, "time_zone", PROP_SAVE | PROP_UNDO, Affects::Layout},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -1423,6 +1425,8 @@ inline std::vector<FigureProp> diff(const spectra::doc::fb::FigureStateT& a, con
         out.push_back(FigureProp::LegendBorder);
     if (!detail::same_value(a.spectrum, b.spectrum))
         out.push_back(FigureProp::Spectrum);
+    if (!detail::same_value(a.time_zone, b.time_zone))
+        out.push_back(FigureProp::TimeZone);
     return out;
 }
 
@@ -1505,6 +1509,9 @@ inline void copy_props(spectra::doc::fb::FigureStateT& dst, const spectra::doc::
             break;
         case FigureProp::Spectrum:
             detail::copy_value(dst.spectrum, src.spectrum);
+            break;
+        case FigureProp::TimeZone:
+            detail::copy_value(dst.time_zone, src.time_zone);
             break;
         }
     }

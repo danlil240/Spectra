@@ -2008,6 +2008,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         menu_state.is_3d             = (ax_3d != nullptr);
         menu_state.has_multiple_axes = axis_link_mgr_ && axes_count > 1;
         menu_state.is_linked         = axis_link_mgr_ && ax_2d && axis_link_mgr_->is_linked(ax_2d);
+        menu_state.shows_dates = ax_2d && (ax_2d->xaxis_datetime() || ax_2d->yaxis_datetime());
         menu_state.has_series_clipboard = (series_clipboard_ != nullptr);
         // The adapter apps have no inspector and unregister its command.
         menu_state.has_inspector =

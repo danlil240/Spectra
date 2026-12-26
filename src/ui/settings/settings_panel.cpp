@@ -12,6 +12,7 @@
     #include <imgui.h>
 
     #include "core/config_paths.hpp"
+    #include "core/time_zone.hpp"
     #include "settings_layout.hpp"
     #include "settings_search.hpp"
     #include "settings_store.hpp"
@@ -646,7 +647,8 @@ const SettingsPanel::Section* SettingsPanel::sections(size_t& count)
         {2,
          "Plot Defaults",
          "line width thickness marker size plot text font label tick grid legend position new "
-         "figure default number format decimal separator comma point scientific exponent",
+         "figure default number format decimal separator comma point scientific exponent "
+         "time zone utc local date clock",
          &SettingsPanel::draw_plot_defaults_section},
     };
     count = sizeof(k_sections) / sizeof(k_sections[0]);
@@ -1787,6 +1789,14 @@ void SettingsPanel::draw_plot_defaults_section()
         p.legend_position = k_pos_values[pos_idx];
         changed           = true;
     }
+    const widgets::NamedChoice zones[] = {{"UTC", "UTC"}, widgets::local_time_choice("local")};
+    ImGui::SetNextItemWidth(field_w);
+    if (widgets::search_combo("Time zone of dates", p.time_zone, zones, TimeZone::names()))
+        changed = true;
+    if (ImGui::IsItemHovered())
+        widgets::tooltip("For date axes made from now on, of times that are the same everywhere: "
+                         "Unix times, live topics, logs.\nEach figure keeps its own: Time Zone in "
+                         "the Inspector.");
     if (widgets::checkbox_field("Show grid", p.grid))
         changed = true;
 

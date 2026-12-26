@@ -257,6 +257,7 @@ class Inspector
     void                           draw_series_y_axis_field(Series& s);
     // RIGHT Y AXIS section of a 2D axes with a twinx() twin.
     void draw_right_y_axis_section(Axes& host);
+    void draw_time_zone_field();
 
     // Value field of the REFERENCE LINES section's add row.
     double ref_line_value_ = 0.0;

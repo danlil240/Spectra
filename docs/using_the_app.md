@@ -89,6 +89,22 @@ enough room.
 - **Two cursors across the plots:** **X**, see [below](#two-cursors-across-the-plots).
 - **Statistics:** **Tools > Statistics...**
 
+### Dates and time zones
+
+An x axis with dates says which time it shows: **UTC**, or for example **UTC+2**. Nothing there means that the file has
+no time zone; the dates are then as in the file.
+
+- **Axes > Time Zone** (or right-click a plot) switches the figure to local time, to UTC or back to the times of the
+  data. **Time Zone** in the Inspector has all time zones. The choice is saved with the figure, so it looks the same on
+  another computer.
+- The tooltip, cursors, data tips, the status bar, copied tables and exported images have the same zone. A **CSV** file
+  has it too, so that Spectra reads the same moments again.
+- When the clocks go back, an hour comes twice: the tick where the second one starts says its offset, as in
+  **02:00 UTC+1**.
+- **Settings > UI Defaults > Time zone of dates** is for figures without a choice of their own.
+
+A live plot starts with a date axis when the time of its samples is Unix time. **Axes > X Axis as Date/Time** switches it off.
+
 ### Two cursors across the plots
 
 Press **X** and click twice: the first click places cursor **A**, the second **B**. Both are lines through
@@ -238,7 +254,8 @@ If the x axis shows dates, the file has dates as well.
 - **Motion:** *As the system asks*, *Full* or *Reduced*. With *Reduced*, views and panels go to their end at once
   instead of gliding.
 - **Shortcuts:** change any key.
-- **UI Defaults:** the panels that open at the start; line width, text size, legend position and number format of new plots.
+- **UI Defaults:** the panels that open at the start; line width, text size, legend position and number format of new plots;
+  the time zone of dates.
 
 **Undo:** Ctrl+Z takes back changes to plots, data and layout; Ctrl+Y or Ctrl+Shift+Z does them again.
 **Edit** names the step. Choosing a theme or palette is not an undo step.

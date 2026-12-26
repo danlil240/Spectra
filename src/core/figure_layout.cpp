@@ -10,6 +10,7 @@
 #include "core/axis_text_style.hpp"
 #include "core/colorbar_layout.hpp"
 #include "core/text_metrics.hpp"
+#include "core/time_zone.hpp"
 #include "core/legend_layout.hpp"
 
 namespace spectra
@@ -752,8 +753,12 @@ float layout_figure(Figure&                               fig,
     // The text scale first: every measurement below depends on it.
     set_text_scale(fig, text_scale);
     update_shared_tick_labels(fig);
+    const TimeZone* zone = TimeZone::of_figure(fig.time_zone());
     for (Axes* a : axes_with_twins(fig))
+    {
+        a->date_zone(zone);   // also one that came from another figure
         update_layout_hold(*a, text_scale, content.w, content.h, now);
+    }
 
     // Before the provisional viewports below: they mark axes as laid out.
     const std::vector<bool> keep_legend_inside = legends_kept_inside(fig, slots);

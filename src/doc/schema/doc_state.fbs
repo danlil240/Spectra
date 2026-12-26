@@ -360,6 +360,9 @@ table FigureState (node: "spectra::Figure")
     legend_border: Color (save, undo, affects: "style", map: "manual");
     /// How a spectrum figure was made. Absent = not a spectrum figure.
     spectrum: SpectrumState (save, undo, affects: "none", map: "manual");
+    /// The clock of the date axes: "UTC", "+02:00" or "Europe/Berlin".
+    /// Empty = times as they are in the data.
+    time_zone: string (save, undo, affects: "layout");
 }
 
 // 2D axes (spectra::Axes).  Its annotations, twin and grid cell are in

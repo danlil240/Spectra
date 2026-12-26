@@ -164,6 +164,8 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
             os << "      \"legend_position\": " << fig.legend_position << ",\n";
         if (!fig.plot_style.empty())
             os << R"(      "plot_style": ")" << escape_json(fig.plot_style) << "\",\n";
+        if (!fig.time_zone.empty())
+            os << R"(      "time_zone": ")" << escape_json(fig.time_zone) << "\",\n";
         if (fig.has_layout)
         {
             os << "      \"margin_top\": " << fig.margin_top << ",\n";
@@ -854,6 +856,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
         // Optional key (any version); -1 = absent
         fig.legend_position = static_cast<int>(read_number_value(fig_json, "legend_position", -1));
         fig.plot_style      = read_string_value(fig_json, "plot_style");
+        fig.time_zone       = read_string_value(fig_json, "time_zone");
 
         // Optional figure layout keys (any version)
         if (read_number_value(fig_json, "subplot_hgap", -1.0) >= 0.0)
@@ -1226,6 +1229,7 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
         fs.grid_cols            = fig->grid_cols();
         fs.legend_position      = static_cast<int>(fig->legend().position);
         fs.plot_style           = fig->style_name();
+        fs.time_zone            = fig->time_zone();
         {
             const auto& st        = fig->style();
             fs.has_layout         = true;
@@ -1704,6 +1708,7 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
         // Plot style first; the per-axes state below then applies on top.
         if (!fs.plot_style.empty() && fs.plot_style != fig->style_name())
             fig->apply_style(fs.plot_style);
+        fig->time_zone(fs.time_zone);
         // Files without layout keys keep the figure's layout.
         if (fs.has_layout)
         {

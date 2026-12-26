@@ -4,6 +4,7 @@
 #include <iterator>
 
 #include "core/axis_ticks.hpp"
+#include "core/time_zone.hpp"
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
@@ -315,6 +316,35 @@ TEST(PlotDefaults, NewAxesAndSeriesStartWithThem)
     spectra::Figure plain;
     spectra::ui::settings::apply_plot_defaults(plain, PlotDefaults{});
     EXPECT_FALSE(plain.style_sheet().has_value());
+}
+
+TEST(PlotDefaults, TimeZoneIsSavedAndTheDefaultOfNewDateAxes)
+{
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_time_zone_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed())
+           + ".json");
+    SettingsStore store;
+    EXPECT_EQ(store.data().plot.time_zone, "UTC");
+    store.data_mut().plot.time_zone = "+02:00";
+    ASSERT_TRUE(store.save(path.string()));
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    std::filesystem::remove(path);
+    EXPECT_EQ(loaded.data().plot.time_zone, "+02:00");
+
+    spectra::ui::settings::apply_tick_label_settings(loaded.data().plot);
+    spectra::Figure fig;
+    spectra::use_default_time_zone(fig);
+    EXPECT_EQ(fig.time_zone(), "+02:00");
+    spectra::ui::settings::apply_tick_label_settings({});
+
+    // One this computer does not know, and "local".
+    spectra::ui::settings::PlotDefaults p;
+    p.time_zone = "Nowhere/Town";
+    EXPECT_EQ(spectra::ui::settings::sanitize_plot_defaults(p).time_zone, "UTC");
+    p.time_zone = "local";
+    EXPECT_EQ(spectra::ui::settings::sanitize_plot_defaults(p).time_zone, "local");
 }
 
 // Tick number format and decimal separator: saved, sanitized, and applied as

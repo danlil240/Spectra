@@ -258,6 +258,7 @@ OBJECTS = {
         ("legend_fill", 21, 46, "Obj", None, 'Color'),
         ("legend_border", 22, 48, "Obj", None, 'Color'),
         ("spectrum", 23, 50, "Obj", None, 'SpectrumState'),
+        ("time_zone", 24, 52, "String", None, None),
     )),
     "HistogramData": (False, 1, 0, (
         ("values", 0, 4, "Vector", 'Float', None),
@@ -790,6 +791,7 @@ PROPERTIES = {
         "legend_fill": ('colour or None', None, None, "Absent = the theme's."),
         "legend_border": ('colour or None', None, None, "Absent = the theme's."),
         "spectrum": ('dict of view, window, nperseg, overlap, linear, unit, source, live, taken, amplitude, detrend or None', None, None, 'How a spectrum figure was made. Absent = not a spectrum figure.'),
+        "time_zone": ('string', '', None, 'The clock of the date axes: "UTC", "+02:00" or "Europe/Berlin". Empty = times as they are in the data.'),
     },
     "HistogramState": {
         "bins": ('int', 30, (1, 1000000), ''),

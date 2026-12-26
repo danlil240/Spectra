@@ -772,6 +772,17 @@ std::vector<uint32_t> FigureStore::axes_sharing_x(uint64_t figure_id, uint32_t a
     return out;
 }
 
+bool FigureStore::start_date_axis(uint64_t figure_id, uint32_t axes_index, double first_x)
+{
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    auto*           ax = fd ? dynamic_cast<Axes*>(axes_at(*fd, axes_index)) : nullptr;
+    if (!ax || !daemon::start_date_axis(*fd->live, *ax, first_x))
+        return false;
+    bump_revision();
+    return true;
+}
+
 bool FigureStore::keep_newest_in_view(uint64_t figure_id, uint32_t axes_index, double newest_x)
 {
     std::lock_guard lock(mu_);

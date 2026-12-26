@@ -512,6 +512,8 @@ pub enum FigureProp {
     LegendBorder(Option<Color>),
     /// `spectrum`, default `None`. How a spectrum figure was made. `None` = not a spectrum figure.
     Spectrum(Option<Spectrum>),
+    /// `time_zone`, default empty. The clock of the date axes: "UTC", "+02:00" or "Europe/Berlin". Empty = times as they are in the data.
+    TimeZone(String),
 }
 
 impl Prop for FigureProp {
@@ -542,6 +544,7 @@ impl Prop for FigureProp {
             Self::LegendFill(v) => Field::new("legend_fill", doc::FigureState::VT_LEGEND_FILL, Value::Color(*v), None),
             Self::LegendBorder(v) => Field::new("legend_border", doc::FigureState::VT_LEGEND_BORDER, Value::Color(*v), None),
             Self::Spectrum(v) => Field::new("spectrum", doc::FigureState::VT_SPECTRUM, Value::SpectrumState(v.as_ref()), None),
+            Self::TimeZone(v) => Field::new("time_zone", doc::FigureState::VT_TIME_ZONE, Value::Str(v), None),
         }
     }
 }

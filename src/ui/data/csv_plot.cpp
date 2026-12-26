@@ -21,6 +21,7 @@
 #include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
 #include "core/mathtext.hpp"
+#include "core/time_zone.hpp"
 #include "ui/data/time_axis.hpp"
 #include "ui/figures/subplot_ops.hpp"
 
@@ -651,7 +652,9 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         Run&         run  = runs[r];
         const bool   is_x = column == request.x_col;
         const size_t y    = static_cast<size_t>(column);
-        LineSeries*  line = plot_csv_column(ax,
+        if (request.x_col >= 0 && run.data->has_zone(static_cast<size_t>(request.x_col)))
+            use_default_time_zone(fig);
+        LineSeries* line = plot_csv_column(ax,
                                            *run.data,
                                            *run.path,
                                            request.x_col,

@@ -241,6 +241,18 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
     if (!state.is_3d)
     {
         m.command("axes.toggle_x_datetime", "X Axis as Date/Time");
+        if (state.shows_dates)
+        {
+            MenuBuilder zones(registry);
+            zones.command("axes.time_zone_data", "As in the Data");
+            zones.command("axes.time_zone_utc", "UTC");
+            zones.command("axes.time_zone_local", "Local Time");
+            zones.separator();
+            if (state.has_inspector)
+                zones.command("axes.edit_properties", "Other...");
+            if (std::vector<AxesMenuItem> children = zones.finish(); !children.empty())
+                m.submenu("Time Zone", std::move(children));
+        }
         m.separator();
         m.command("figure.add_subplot_below");
         m.command("figure.add_subplot_right");

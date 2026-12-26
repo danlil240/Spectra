@@ -120,6 +120,7 @@ set(SPECTRA_UNIT_TESTS
     test_crosshair_mapping
     test_series_probe
     test_time_cursors
+    test_time_zone
     test_value_limits
     test_nearest_search
     test_offview_hint

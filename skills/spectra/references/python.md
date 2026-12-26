@@ -45,7 +45,8 @@ Axes and figures: `title`, `suptitle`, `xlabel`, `ylabel`, `xlim`, `ylim`, `xtic
 `close_all`. `xlim` and `ylim` take two numbers or one pair. Labels accept mathtext such as `$\alpha_1$`. Datetime x values give a date axis in UTC;
 a `datetime` or `date` without a time zone is shown as given. Limits read back are Unix seconds.
 `ax.keep_y_fitted = True` fits the y range to the samples in view, also after every zoom and pan in the window
-(newer than 0.9.0).
+(newer than 0.9.0). `fig.time_zone = "Europe/Berlin"`, `"+02:00"` or `"UTC"` shows the date axes of a figure in that
+time zone, with its name on the axis; `""` leaves the times as they are in the data (newer than 0.9.0).
 
 ```python
 import numpy as np

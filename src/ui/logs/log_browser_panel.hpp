@@ -126,6 +126,8 @@ class LogBrowserPanel
     // Open (or re-open, replacing the old entry) a log file and show the
     // panel.  Returns false and sets status() on failure.
     bool open_file(const std::string& path);
+    // True, with status() set, when there is no such file.
+    bool report_missing(const std::string& path);
     void close_file(uint32_t file_id);
     // Reads a log that close_file() closed again, under the id it had (undo of Close).  False
     // when it was not closed, cannot be read, or has been opened again since.

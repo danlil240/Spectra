@@ -141,9 +141,22 @@ bool LogBrowserPanel::can_open(const std::string& path) const
     return registry().can_open(path);
 }
 
+bool LogBrowserPanel::report_missing(const std::string& path)
+{
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec))
+        return false;
+    // In full: a relative path starts at a folder the user does not see.
+    const auto full = std::filesystem::absolute(path, ec);
+    set_status("File not found: " + (ec ? path : full.string()), true);
+    return true;
+}
+
 bool LogBrowserPanel::open_file(const std::string& path)
 {
     visible_ = true;
+    if (report_missing(path))
+        return false;
 
     std::string error;
     auto        reader = registry().open(path, &error);

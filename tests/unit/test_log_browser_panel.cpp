@@ -354,6 +354,18 @@ TEST(LogBrowserPanel, OpenFailureIsReported)
     std::filesystem::remove(bad);
 }
 
+// A log that is not there: the panel says so, with the whole path that was tried.
+TEST(LogBrowserPanel, AMissingLogIsNamedByItsFullPath)
+{
+    const std::string full = std::filesystem::absolute("no_such_folder/missing.ulg").string();
+    LogBrowserPanel   panel;
+    EXPECT_FALSE(panel.open_file("no_such_folder/missing.ulg"));
+    EXPECT_TRUE(panel.status_is_error());
+    EXPECT_NE(panel.status().find(full), std::string::npos) << panel.status();
+    EXPECT_EQ(panel.open("no_such_folder/missing.ulg"), LogBrowserPanel::OpenState::Failed);
+    EXPECT_NE(panel.status().find(full), std::string::npos) << panel.status();
+}
+
 // ─── Reading on a worker thread ──────────────────────────────────────────────
 
 namespace

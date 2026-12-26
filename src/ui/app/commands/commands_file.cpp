@@ -395,7 +395,12 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         }
         if (!std::filesystem::is_regular_file(path, ec))
         {
-            toasts.error("Could not open " + file_name_of(path), "File not found: " + path);
+            // In full: a relative path starts at a folder the user does not see.
+            const auto full = std::filesystem::absolute(path, ec);
+            toasts.error("Could not open " + file_name_of(path),
+                         "File not found: " + (ec ? path : full.string()));
+            if (ui_ctx.log_browser_panel.can_open(path))
+                ui_ctx.log_browser_panel.report_missing(path);
             return false;
         }
         const std::string ext = logs::lowercase_extension(path);

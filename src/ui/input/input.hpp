@@ -369,6 +369,14 @@ class InputHandler
                             std::chrono::steady_clock::duration coalesce_window =
                                 std::chrono::steady_clock::duration::zero());
 
+    // The same for a fit of the whole figure: @p fit_3d puts its 3D subplots where they
+    // belong, and they move there with the 2D ones (@p before / @p after), as one entry.
+    void record_figure_view_change(Figure&                      fig,
+                                   std::string                  label,
+                                   ViewState                    before,
+                                   ViewState                    after,
+                                   const std::function<void()>& fit_3d);
+
     // An Inspector edit already set @p ax's limits (previously @p old_x /
     // @p old_y): move its linked axes along and record the change.  Edits
     // sharing @p coalesce_key (one drag of the range field) form one entry.

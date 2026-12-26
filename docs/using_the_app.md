@@ -230,6 +230,9 @@ also without a network connection. Nobody needs Spectra to look at it:
 
 In code: `save_html()` or a name that ends in `.html` in C++, `savefig("name.html")` in Python.
 
+Without a window, for example every night in a script: `spectra --layout dashboard.spectra --export report.pdf today.csv`
+([Reports without a window](layouts.md#reports-without-a-window)).
+
 **CSV** (**File > Export > CSV Data...**) has three options:
 
 - **Visible x-range only** leaves out what is not in view.
@@ -262,6 +265,7 @@ samples per pixel by default (1 in windows on a computer without a GPU).
 spectra data.csv flight.ulg                       # open files
 spectra run1.csv run2.csv                         # compare files with the same columns
 spectra --layout dashboard.spectra today.csv      # a saved layout with new data
+spectra --layout dashboard.spectra --export report.pdf today.csv   # written to a file, no window
 spectra --addon PX4 flight.ulg                    # the same as spectra-px4 flight.ulg
 spectra --addon "ROS 2" --topics /cmd_vel:linear.x   # the same as spectra-ros --topics ...
 ```

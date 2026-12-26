@@ -439,11 +439,12 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
     };
 
     // Headless: renders offscreen even when SPECTRA_SOCKET is set.  The user's
-    // settings are not read: the job carries the theme and palette.
+    // settings are not read, unless the job says so: it carries the theme and palette.
     AppConfig cfg;
-    cfg.headless     = true;
-    cfg.theme        = job.app_theme;
-    cfg.data_palette = job.app_palette;
+    cfg.headless          = true;
+    cfg.theme             = job.app_theme;
+    cfg.data_palette      = job.app_palette;
+    cfg.use_user_settings = job.user_settings;
     App app(cfg, job.device_of);
     if (!app.ok())
         return fail("Export: no render backend available (Vulkan failed to initialize)");

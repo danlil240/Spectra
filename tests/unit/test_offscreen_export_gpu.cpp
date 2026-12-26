@@ -26,9 +26,15 @@
 #include "env_guard.hpp"
 #include "render/backend.hpp"
 #include "stb_image.h"
+#include "ui/app/export_layout.hpp"
+#include "ui/app/launch_files.hpp"
 #include "ui/app/offscreen_export.hpp"
+#include "ui/data/axis_link.hpp"
+#include "ui/data/axis_link_state.hpp"
 #include "ui/settings/export_settings.hpp"
 #include "ui/workspace/figure_copy.hpp"
+#include "ui/workspace/figure_serializer.hpp"
+#include "ui/workspace/workspace.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -591,6 +597,309 @@ TEST_F(OffscreenExportGpu, APictureLargerThanTheGpuDrawsIsNotWritten)
     std::string error;
     EXPECT_FALSE(run_offscreen_export(job_, &error));
     EXPECT_NE(error.find(std::to_string(too_wide - 8) + " px"), std::string::npos) << error;
+}
+
+// ─── spectra --layout dash.spectra --export report.pdf ──────────────────────
+
+class LayoutExport : public OffscreenExportGpu
+{
+   protected:
+    void SetUp() override
+    {
+        OffscreenExportGpu::SetUp();
+        config_.set((dir_ / "config").string());
+        write("run.csv", "t,speed,height\n0,1,5\n1,2,6\n2,3,7\n");
+        save_layout({"csv://run.csv?x=t#speed", "csv://run.csv?x=t#height"});
+    }
+
+    void write(const std::string& name, const std::string& text)
+    {
+        std::ofstream(dir_ / name) << text;
+    }
+
+    // One figure per binding.
+    void save_layout(const std::vector<std::string>& bindings, bool one_figure = true)
+    {
+        std::vector<std::unique_ptr<Figure>> figures;
+        for (const std::string& uri : bindings)
+        {
+            if (figures.empty() || !one_figure)
+                figures.push_back(
+                    std::make_unique<Figure>(FigureConfig{.width = 400, .height = 300}));
+            figures.back()
+                ->subplot(1, 1, 1)
+                .line()
+                .label(uri.substr(uri.find('#') + 1))
+                .set_data_binding(uri);
+        }
+        std::vector<Figure*> all;
+        for (const auto& f : figures)
+            all.push_back(f.get());
+        WorkspaceData data = Workspace::capture(all, 0, "night", true, 300.0f, false);
+        Workspace::make_layout(data);
+        ASSERT_TRUE(Workspace::save(path("dash.spectra"), data));
+    }
+
+    std::string path(const std::string& name) const { return (dir_ / name).string(); }
+
+    // The exit code of: spectra --layout dash.spectra ARGS.  Names of files in
+    // the test's folder are those that start with "@".
+    int run(std::vector<std::string> args)
+    {
+        args.insert(args.begin(), {"spectra", "--layout", "@dash.spectra"});
+        std::vector<const char*> argv;
+        for (std::string& a : args)
+        {
+            if (a.starts_with("@"))
+                a = path(a.substr(1));
+            argv.push_back(a.c_str());
+        }
+        const LaunchArgs parsed = parse_launch_args(static_cast<int>(argv.size()), argv.data());
+        EXPECT_EQ(parsed.error, "");
+        std::ostringstream out, err;
+        const int          code = export_layout(parsed, out, err);
+        out_                    = out.str();
+        err_                    = err.str();
+        return code;
+    }
+
+    // Files in the folder besides the inputs.
+    std::vector<std::string> written() const
+    {
+        std::vector<std::string> names;
+        for (const auto& entry : fs::directory_iterator(dir_))
+        {
+            const std::string name = entry.path().filename().string();
+            if (name != "config" && !name.ends_with(".csv") && !name.ends_with(".spectra"))
+                names.push_back(name);
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+
+    test::EnvGuard config_{"SPECTRA_CONFIG_DIR"};
+    std::string    out_, err_;
+};
+
+TEST_F(LayoutExport, WritesEveryFormatWithTheDataOfTheLayout)
+{
+    ASSERT_EQ(run({"--export",
+                   "@a.png",
+                   "--export",
+                   "@a.svg",
+                   "--export",
+                   "@a.pdf",
+                   "--export",
+                   "@a.html"}),
+              0)
+        << err_;
+    EXPECT_EQ(err_, "");
+    EXPECT_EQ(written(), (std::vector<std::string>{"a.html", "a.pdf", "a.png", "a.svg"}));
+    EXPECT_EQ(
+        out_,
+        path("a.png") + "\n" + path("a.svg") + "\n" + path("a.pdf") + "\n" + path("a.html") + "\n");
+    int w = 0, h = 0, n = 0;
+    ASSERT_EQ(stbi_info(path("a.png").c_str(), &w, &h, &n), 1);
+    EXPECT_EQ(w, 400);
+    EXPECT_EQ(h, 300);
+    EXPECT_EQ(read_all(dir_ / "a.pdf").rfind("%PDF", 0), 0u);
+    const std::string svg = read_all(dir_ / "a.svg");
+    EXPECT_NE(svg.find("speed"), std::string::npos);
+    EXPECT_EQ(svg.find("unresolved"), std::string::npos);
+    EXPECT_NE(read_all(dir_ / "a.html").find("\"height\""), std::string::npos);
+}
+
+TEST_F(LayoutExport, AFileTakesThePlaceOfTheOneInTheLayout)
+{
+    ASSERT_EQ(run({"--export", "@old.svg"}), 0) << err_;
+    fs::create_directories(dir_ / "new");
+    write("new/today.csv", "t,speed,height\n0,3,5\n1,2,6\n2,1,7\n");
+    ASSERT_EQ(run({"--export", "@new.svg", "@new/today.csv"}), 0) << err_;
+    EXPECT_NE(read_all(dir_ / "old.svg"), read_all(dir_ / "new.svg"));
+    // The layout's own file is not needed then.
+    fs::remove(dir_ / "run.csv");
+    ASSERT_EQ(run({"--export", "@alone.svg", "@new/today.csv"}), 0) << err_;
+    EXPECT_EQ(read_all(dir_ / "alone.svg"), read_all(dir_ / "new.svg"));
+}
+
+TEST_F(LayoutExport, SizeResolutionAndTheme)
+{
+    ASSERT_EQ(
+        run({"--export", "@a.png", "--export", "@a.svg", "--size", "3.5x2.5in", "--dpi", "200"}),
+        0)
+        << err_;
+    int w = 0, h = 0, n = 0;
+    ASSERT_EQ(stbi_info(path("a.png").c_str(), &w, &h, &n), 1);
+    EXPECT_EQ(w, 700);
+    EXPECT_EQ(h, 500);
+    const std::string light = read_all(dir_ / "a.svg");
+    EXPECT_NE(light.find("width=\"336\""), std::string::npos);
+    ASSERT_EQ(run({"--export", "@d.svg", "--size", "3.5x2.5in", "--theme", "dark"}), 0) << err_;
+    EXPECT_NE(read_all(dir_ / "d.svg"), light);
+    ASSERT_EQ(run({"--export", "@b.png", "--dpi", "192"}), 0) << err_;
+    ASSERT_EQ(stbi_info(path("b.png").c_str(), &w, &h, &n), 1);
+    EXPECT_EQ(w, 800);
+}
+
+TEST_F(LayoutExport, SeveralFiguresAreNumbered)
+{
+    save_layout({"csv://run.csv?x=t#speed", "csv://run.csv?x=t#height"}, false);
+    ASSERT_EQ(run({"--export", "@report.svg"}), 0) << err_;
+    EXPECT_EQ(written(), (std::vector<std::string>{"report-1.svg", "report-2.svg"}));
+    EXPECT_NE(read_all(dir_ / "report-2.svg").find("height"), std::string::npos);
+}
+
+// A report with a curve missing is worse than none.
+TEST_F(LayoutExport, WhatIsMissingIsAnErrorAndTheOldFileStays)
+{
+    write("old.svg", "the last good report");
+    const auto refused = [&](std::vector<std::string> args, const std::string& why)
+    {
+        EXPECT_NE(run(args), 0) << why;
+        EXPECT_NE(err_.find(why), std::string::npos) << err_;
+        EXPECT_EQ(out_, "");
+        EXPECT_EQ(std::count(err_.begin(), err_.end(), '\n'), 1) << err_;
+        EXPECT_EQ(written(), (std::vector<std::string>{"old.svg"})) << why;
+        EXPECT_EQ(read_all(dir_ / "old.svg"), "the last good report");
+    };
+    refused({"--export", "@old.svg", "@nowhere.csv"}, "file not found");
+    write("other.csv", "a,b\n1,2\n");
+    refused({"--export", "@old.svg", "@other.csv"}, "other.csv has none of the columns");
+    write("none.csv", "t,speed,height\n");
+    refused({"--export", "@old.svg", "@none.csv"}, "none.csv: No data rows");
+    write("part.csv", "t,speed\n1,2\n");
+    refused({"--export", "@old.svg", "@part.csv"},
+            "part.csv cannot take the place of run.csv: no column 'height'");
+    refused({"--export", "@old.svg", "@dash.spectra"}, "only CSV");
+    refused({"--export", "@old.svg", "--theme", "nice"}, "no theme 'nice' (there are ");
+    refused({"--export", "@old.svg", "--export", "@none/b.svg"}, "none does not exist");
+    refused({"--export", "@old.svg", "--export", "@a.png", "--size", "90x90in"}, "smaller --size");
+
+    save_layout({"csv://run.csv?x=t#speed", "csv://run.csv?x=t#gone", "topic://imu/x"});
+    refused({"--export", "@old.svg"}, "no column 'gone' in run.csv (gone)");
+    EXPECT_NE(err_.find("topic"), std::string::npos) << err_;
+    fs::remove(dir_ / "run.csv");
+    refused({"--export", "@old.svg"}, "file run.csv not found (speed, gone)");
+    write("dash.spectra", "{\"version\": 4");
+    refused({"--export", "@old.svg"}, "dash.spectra: ");
+    write("dash.spectra", "hello");
+    refused({"--export", "@old.svg"}, "not a Spectra file");
+    write("dash.spectra", "");
+    refused({"--export", "@old.svg"}, "dash.spectra: ");
+}
+
+// A layout keeps no bars.  It is written all the same, and said.
+TEST_F(LayoutExport, CurvesThatALayoutDoesNotBringBackAreNamed)
+{
+    WorkspaceData data;
+    ASSERT_TRUE(Workspace::load(path("dash.spectra"), data));
+    auto& bars = data.figures[0].series.emplace_back();
+    bars.name  = "sales";
+    bars.type  = "bar";
+    ASSERT_TRUE(Workspace::save(path("dash.spectra"), data));
+    ASSERT_EQ(run({"--export", "@a.svg"}), 0) << err_;
+    EXPECT_NE(err_.find("without sales\n"), std::string::npos) << err_;
+    EXPECT_EQ(written(), (std::vector<std::string>{"a.svg"}));
+}
+
+TEST_F(LayoutExport, LinkedPlotsStayLinkedInAPage)
+{
+    Figure fig({.width = 400, .height = 300});
+    for (int row = 1; row <= 3; ++row)
+        fig.subplot(3, 1, row).line().label("speed").set_data_binding("csv://run.csv?x=t#speed");
+    AxisLinkManager links;
+    const auto      group = links.create_group("x", LinkAxis::X);
+    links.add_to_group(group, fig.axes()[0].get());
+    links.add_to_group(group, fig.axes()[2].get());
+    WorkspaceData data = Workspace::capture({&fig}, 0, "night", true, 300.0f, false);
+    Workspace::make_layout(data);
+    data.axis_link_state = capture_axis_links(links, {&fig});
+    ASSERT_TRUE(Workspace::save(path("dash.spectra"), data));
+    ASSERT_EQ(run({"--export", "@a.html"}), 0) << err_;
+    const std::string page = read_all(dir_ / "a.html");
+    // The first and the last plot are one group, the middle one has its own.
+    std::vector<std::string> groups;
+    for (size_t at = page.find("\"xg\":"); at != std::string::npos;
+         at        = page.find("\"xg\":", at + 1))
+        groups.push_back(page.substr(at + 5, 1));
+    ASSERT_EQ(groups.size(), 3u);
+    EXPECT_EQ(groups[0], groups[2]);
+    EXPECT_NE(groups[0], groups[1]);
+}
+
+TEST_F(LayoutExport, AFigureSavedWithItsDataWorksToo)
+{
+    Figure fig({.width = 400, .height = 300});
+    fig.subplot(1, 1, 1)
+        .line(std::vector<float>{0, 1, 2}, std::vector<float>{1, 2, 3})
+        .label("speed")
+        .set_data_binding("csv://run.csv?x=t#speed");
+    fig.axes()[0]->line(std::vector<float>{0, 2}, std::vector<float>{1, 3}).label("fit");
+    fig.axes()[0]
+        ->line(std::vector<float>{0, 2}, std::vector<float>{2, 2})
+        .set_reference_line(true);
+    OverlaySnapshot                  overlay;
+    OverlaySnapshot::AnnotationEntry note;
+    note.data_x = 1.0;
+    note.data_y = 2.0;
+    note.text   = "remember this";
+    overlay.annotations.push_back(note);
+    for (size_t sample : {1, 2})
+    {
+        OverlaySnapshot::MarkerEntry tip;
+        tip.data_x       = static_cast<double>(sample);
+        tip.data_y       = tip.data_x + 1.0;
+        tip.series_label = "speed";
+        tip.point_index  = sample;
+        tip.series_index = 0;
+        overlay.markers.push_back(tip);
+    }
+    ASSERT_TRUE(FigureSerializer::save(path("dash.spectra"), fig, &overlay));
+    ASSERT_EQ(run({"--export", "@a.html"}), 0) << err_;
+    EXPECT_EQ(err_, "");
+    const std::string old = read_all(dir_ / "a.html");
+    EXPECT_NE(old.find("remember this"), std::string::npos);
+    EXPECT_NE(old.find("X: 1   Y: 2"), std::string::npos);
+    EXPECT_NE(old.find("X: 2   Y: 3"), std::string::npos);
+    // A tip shows the value of its sample now, and goes when there is none.
+    write("today.csv", "t,speed\n0,3\n1,7\n");
+    ASSERT_EQ(run({"--export", "@b.html", "@today.csv"}), 0) << err_;
+    EXPECT_NE(err_.find("saved with: fit\n"), std::string::npos) << err_;
+    const std::string now = read_all(dir_ / "b.html");
+    EXPECT_NE(now.find("remember this"), std::string::npos);
+    EXPECT_NE(now.find("X: 1   Y: 7"), std::string::npos);
+    EXPECT_EQ(now.find("X: 1   Y: 2"), std::string::npos);
+    EXPECT_EQ(now.find("X: 2   Y: 3"), std::string::npos);
+    write("today.csv", "t,height\n0,3\n");
+    EXPECT_NE(run({"--export", "@c.svg", "@today.csv"}), 0);
+}
+
+// The slope at a sample of a noisy curve is that of what one sees there, as in the
+// window, not that between two samples.
+TEST_F(LayoutExport, ADataTipHasTheSlopeOfTheWindow)
+{
+    std::vector<float> x(4001), y(4001);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = 2.0f * x[i] + (i % 4 < 2 ? 50.0f : -50.0f);
+    }
+    Figure fig({.width = 400, .height = 300});
+    fig.subplot(1, 1, 1).line(x, y).label("speed");
+    OverlaySnapshot              overlay;
+    OverlaySnapshot::MarkerEntry tip;
+    tip.data_x       = 2000.0;
+    tip.data_y       = y[2000];
+    tip.series_label = "speed";
+    tip.point_index  = 2000;
+    tip.series_index = 0;
+    overlay.markers.push_back(tip);
+    ASSERT_TRUE(FigureSerializer::save(path("dash.spectra"), fig, &overlay));
+    ASSERT_EQ(run({"--export", "@a.html"}), 0) << err_;
+    const std::string page = read_all(dir_ / "a.html");
+    const size_t      at   = page.find("dy/dx: ");
+    ASSERT_NE(at, std::string::npos);
+    EXPECT_NEAR(std::atof(page.c_str() + at + 7), 2.0, 0.5) << page.substr(at, 40);
 }
 
 // Ctrl+C in the program while an image waits: it is still written, not blank.

@@ -995,6 +995,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/app/commands/commands_axes_style.cpp
         src/ui/app/commands/commands_axes.cpp
         src/ui/app/offscreen_export.cpp
+        src/ui/app/export_layout.cpp
         src/ui/overlay/export_options_dialog.cpp
         src/ui/overlay/csv_export_dialog.cpp
         src/ui/topics/topics_panel.cpp
@@ -1593,8 +1594,8 @@ install(FILES packaging/linux/spectra-mime.xml
     RENAME spectra.xml
 )
 
-# Man page
-install(FILES docs/man/spectra-backend.1
+# Man pages
+install(FILES docs/man/spectra.1 docs/man/spectra-backend.1
     DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
 )
 

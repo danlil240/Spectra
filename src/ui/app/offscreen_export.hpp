@@ -40,6 +40,8 @@ struct OffscreenExportJob
     std::string style;          ///< plot style to apply first ("" = keep)
     bool        transparent  = false;
     bool        vectors_only = false;   ///< ExportOptions::vectors_only
+    /// Read the user's settings and themes too, as savefig() in Python does.
+    bool user_settings = false;
     /// Draw the notes and the data tips of 2D plots that figure->overlay holds.
     bool notes = true;
     /// The backend of the windows: rendering on its device does not stop them,

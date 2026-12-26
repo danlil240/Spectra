@@ -175,7 +175,12 @@ This is for a person to explore by hand, not for scripted plots:
 spectra flight.csv            # opens the column picker; drag columns onto plots
 spectra run.mcap              # opens the log browser
 spectra --layout dash.spectra # reopens a saved dashboard against fresh data
+spectra --layout dash.spectra --export report.pdf today.csv   # writes its figures to a file, no window
 ```
+
+`--export` (`.png`, `.svg`, `.pdf` or `.html`, repeatable) needs no display and never asks anything: use it to
+check a layout that you wrote, or for reports from new CSV files. `--size 3.5x2.5in`, `--dpi 600`
+and `--theme dark` go with it. It returns 1 and names on stderr what is missing.
 
 When the user wants a specific chart from a file, read the file yourself (pandas, numpy,
 csv) and plot it with the Python, C++ or Rust API. That is repeatable and can be exported.

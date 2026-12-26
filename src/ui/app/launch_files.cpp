@@ -8,6 +8,8 @@
 #include <cctype>
 #include <cstring>
 #include <filesystem>
+#include <locale>
+#include <sstream>
 
 namespace spectra
 {
@@ -156,10 +158,134 @@ std::string open_file_kind_label(std::string_view path)
     return label;
 }
 
+namespace
+{
+// Reads "--name VALUE" or "--name=VALUE" at argv[i].  False when it is another
+// argument; @p value is empty when there is none.
+bool option_value(int                argc,
+                  const char* const* argv,
+                  int&               i,
+                  std::string_view   name,
+                  std::string&       value)
+{
+    const std::string_view arg = argv[i];
+    value.clear();
+    if (arg.size() > name.size() && arg.starts_with(name) && arg[name.size()] == '=')
+    {
+        value = arg.substr(name.size() + 1);
+        return true;
+    }
+    if (arg != name)
+        return false;
+    if (i + 1 < argc && argv[i + 1])
+        value = argv[++i];
+    return true;
+}
+
+// A plain decimal number ("3.5"), whatever the locale.
+bool read_number(std::string_view text, float& out)
+{
+    if (text.empty() || text.find_first_not_of("0123456789.") != std::string_view::npos)
+        return false;
+    std::istringstream in{std::string(text)};
+    in.imbue(std::locale::classic());
+    return (in >> out) && in.peek() == std::istringstream::traits_type::eof();
+}
+
+// "3.5x2.5in", "90x60mm", "1200x800px" (px may be left out).
+bool read_export_size(std::string_view text, ui::settings::ExportDialogSettings& out)
+{
+    const size_t end   = text.find_last_of("0123456789.") + 1;
+    const size_t cross = text.find('x');
+    if (end == 0 || cross == std::string_view::npos || cross > end)
+        return false;
+    const std::string_view unit = text.substr(end);
+    float                  w    = 0.0f;
+    float                  h    = 0.0f;
+    if (!read_number(text.substr(0, cross), w)
+        || !read_number(text.substr(cross + 1, end - cross - 1), h))
+        return false;
+    if (unit.empty() || unit == "px")
+    {
+        const auto most = static_cast<float>(ui::settings::MAX_EXPORT_PIXELS);
+        out.unit        = ui::settings::ExportSizeUnit::Pixels;
+        out.width_px    = static_cast<uint32_t>(std::min(w, most));
+        out.height_px   = static_cast<uint32_t>(std::min(h, most));
+        return w >= 16.0f && h >= 16.0f && w <= most && h <= most;
+    }
+    const float per_inch = unit == "in" ? 1.0f : unit == "cm" ? 2.54f : unit == "mm" ? 25.4f : 0.0f;
+    if (per_inch == 0.0f)
+        return false;
+    out.unit      = ui::settings::ExportSizeUnit::Inches;
+    out.width_in  = w / per_inch;
+    out.height_in = h / per_inch;
+    return ui::settings::sanitized(out) == out;
+}
+
+// Reads --export, --size, --dpi or --theme at argv[i]; false for another argument.
+bool read_export_option(int argc, const char* const* argv, int& i, LaunchArgs& out, float& dpi)
+{
+    std::string value;
+    if (option_value(argc, argv, i, "--export", value))
+    {
+        const std::string ext = open_file_extension(value);
+        if (value.empty())
+            out.error = "--export needs a file name";
+        else if (ext != "png" && ext != "svg" && ext != "pdf" && ext != "html" && ext != "htm")
+            out.error = "cannot export to '" + value
+                        + "': the name has to end in .png, .svg, .pdf or .html";
+        else
+            out.exports.push_back(value);
+        return true;
+    }
+    if (option_value(argc, argv, i, "--size", value))
+    {
+        if (!read_export_size(value, out.export_size))
+            out.error = "--size needs a width and a height with px, in, cm or mm, like 3.5x2.5in "
+                        "or 1200x800px (16 to 16384 px, 0.5 to 100 in), not '"
+                        + value + "'";
+        return true;
+    }
+    if (option_value(argc, argv, i, "--dpi", value))
+    {
+        if (!read_number(value, dpi) || dpi < 36.0f || dpi > 1200.0f)
+            out.error = "--dpi needs a number from 36 to 1200, not '" + value + "'";
+        return true;
+    }
+    if (option_value(argc, argv, i, "--theme", value))
+    {
+        if (value.empty())
+            out.error = "--theme needs the name of a theme";
+        out.export_theme = value;
+        return true;
+    }
+    return false;
+}
+
+// What does not go together, once the whole line is read.
+void check_export_options(LaunchArgs& out, bool any, float dpi)
+{
+    if (out.exports.empty())
+    {
+        if (any)
+            out.error = "--size, --dpi and --theme go with --export";
+        return;
+    }
+    if (out.layout.empty())
+        out.error = "--export needs a layout: spectra --layout dash.spectra --export "
+                    + out.exports.front();
+    // A size on paper is for print.  One in pixels is that of the PNG at 96 dpi.
+    out.export_size.dpi   = dpi > 0.0f ? dpi : 300.0f;
+    out.export_size.scale = dpi > 0.0f ? dpi / ui::settings::LAYOUT_PX_PER_INCH : 1.0f;
+}
+}   // namespace
+
 LaunchArgs parse_launch_args(int argc, const char* const* argv)
 {
     LaunchArgs out;
-    bool       only_files = false;
+    bool       only_files     = false;
+    bool       export_options = false;
+    float      export_dpi     = 0.0f;
     for (int i = 1; i < argc; ++i)
     {
         const char* arg = argv[i];
@@ -195,8 +321,20 @@ LaunchArgs parse_launch_args(int argc, const char* const* argv)
             }
             continue;
         }
+        if (read_export_option(argc, argv, i, out, export_dpi))
+        {
+            if (!out.error.empty())
+                return out;
+            export_options = true;
+            continue;
+        }
         if (std::strcmp(arg, "--addon") == 0)
         {
+            if (export_options)
+            {
+                out.error = "--export does not go with --addon";
+                return out;
+            }
             if (i + 1 >= argc || !argv[i + 1] || argv[i + 1][0] == '\0' || argv[i + 1][0] == '-')
             {
                 out.error = "--addon needs the name of an add-on";
@@ -228,6 +366,7 @@ LaunchArgs parse_launch_args(int argc, const char* const* argv)
         out.error = std::string("unknown option '") + arg + "' (see spectra --help)";
         return out;
     }
+    check_export_options(out, export_options, export_dpi);
     return out;
 }
 
@@ -272,6 +411,17 @@ std::string launch_usage()
            "                   bindings (topics, CSV files).  CSV files given with\n"
            "                   it take the place of the layout's own:\n"
            "                   spectra --layout dash.spectra today.csv\n"
+           "  --export FILE    Write the figures of the layout to FILE and exit, without\n"
+           "                   a window: .png, .svg, .pdf or .html (interactive page).\n"
+           "                   May be given more than once:\n"
+           "                   spectra --layout dash.spectra --export report.pdf today.csv\n"
+           "                   A layout with several figures makes report-1.pdf,\n"
+           "                   report-2.pdf and so on.\n"
+           "  --size WxH       With --export: the size of the figure, in px, in, cm or\n"
+           "                   mm (3.5x2.5in, 1200x800px).  Default: as in the layout.\n"
+           "  --dpi N          With --export: pixels per inch of a PNG.  Default: 300 for\n"
+           "                   a size in in, cm or mm, else 96.\n"
+           "  --theme NAME     With --export: light (default), dark or another theme.\n"
            "  --addon NAME [ARG...]\n"
            "                   Start for an installed add-on, e.g. PX4; everything\n"
            "                   after its name is the add-on's own command line.\n"

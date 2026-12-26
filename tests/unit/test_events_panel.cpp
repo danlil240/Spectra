@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "ui/commands/undo_manager.hpp"
+#include "ui/imgui/widgets.hpp"
 #include "ui/overlay/events_panel.hpp"
 #include "ui/theme/theme.hpp"
 
@@ -295,6 +296,27 @@ TEST_F(EventsPanelTest, FocusSelectsWhatIsTypedToTypeAnew)
     const auto go = step(1);
     ASSERT_TRUE(go.has_value());
     EXPECT_EQ(go->start, 6.0);
+}
+
+// Names with Hebrew letters are turned round to be drawn.
+TEST_F(EventsPanelTest, NamesAreDrawnFromTheRight)
+{
+    axes_.marked_ranges(
+        {{.start = 2.0, .end = 4.0, .name = "המראה", .note = "רוח חזקה", .color = {}}});
+    panel_.open(EventsPanel::Tab::Marked);
+    frame(4);
+    ImGui::NewFrame();
+    ImGui::LogToBuffer();
+    panel_.draw(shown_, nullptr, &undo_, &theme_);
+    const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::Render();
+    EXPECT_NE(text.find("הארמה"), std::string::npos) << text;
+    EXPECT_NE(text.find("הקזח חור"), std::string::npos) << text;
+
+    // Of a curve, in the lists: "##" would end it.
+    EXPECT_EQ(ui::widgets::name_label("מתח"), "חתמ");
+    EXPECT_EQ(ui::widgets::name_label("a##b###c"), "a# #b# # #c");
 }
 
 TEST_F(EventsPanelTest, AFigureWithoutCurvesHasNothingToFind)

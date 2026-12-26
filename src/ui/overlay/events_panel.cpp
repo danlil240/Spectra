@@ -16,6 +16,7 @@
     #include <spectra/series.hpp>
     #include <spectra/series_states.hpp>
 
+    #include "core/bidi.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data/series_statistics.hpp"
     #include "ui/imgui/widgets.hpp"
@@ -329,7 +330,7 @@ void EventsPanel::draw_query(Figure& figure)
     const auto                      label_of = [&](std::size_t k)
     {
         const std::string& label = curves[k].series->label();
-        return label.empty() ? names[k] : label;
+        return label.empty() ? names[k] : widgets::name_label(label);
     };
     // The names of the states of a strip; nullptr for a curve with values.
     const auto states_of = [&](std::size_t k) -> const std::vector<std::string>*
@@ -872,7 +873,7 @@ std::optional<EventsPanel::Action> EventsPanel::draw_marked(Figure&             
             2.0f);
         ImGui::SameLine(0.0f, 0.0f);
         ImGui::SetCursorScreenPos(ImVec2(at.x + swatch * 1.6f, at.y));
-        ImGui::TextUnformatted(r.name.c_str());
+        ImGui::TextUnformatted(visual_order(r.name).c_str());
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(place_text(axes, r.start).c_str());
         ImGui::TableNextColumn();
@@ -880,9 +881,9 @@ std::optional<EventsPanel::Action> EventsPanel::draw_marked(Figure&             
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(length_text(axes, r.duration()).c_str());
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(r.note.c_str());
+        ImGui::TextUnformatted(visual_order(r.note).c_str());
         if (!r.note.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-            ImGui::SetTooltip("%s", r.note.c_str());
+            ImGui::SetTooltip("%s", visual_order(r.note).c_str());
         ImGui::PopID();
     }
     ImGui::EndTable();

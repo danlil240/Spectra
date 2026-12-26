@@ -17,6 +17,7 @@
     #include <unordered_map>
     #include <vector>
 
+    #include "core/bidi.hpp"
     #include "core/time_zone.hpp"
     #include "field_layout.hpp"
     #include "popup_keys.hpp"
@@ -29,6 +30,14 @@
 
 namespace spectra::ui::widgets
 {
+
+std::string name_label(std::string_view name)
+{
+    std::string text = visual_order(name);
+    for (std::size_t at = 0; (at = text.find("##", at)) != std::string::npos; at += 2)
+        text.insert(at + 1, 1, ' ');
+    return text;
+}
 
 // ─── Section Animation State ─────────────────────────────────────────────────
 

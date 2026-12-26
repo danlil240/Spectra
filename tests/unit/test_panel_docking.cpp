@@ -756,6 +756,8 @@ class ShellRun
         unsigned char* pixels = nullptr;
         int            w = 0, h = 0;
         io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+        // As the app does: before the first frame.
+        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         shell_ = std::make_unique<SpectraAppShell>(&imgui_);
         shell_->ensure_initialized();
         add("test.list", "List", DockSlot::Left, 0.0f);

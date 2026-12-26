@@ -514,24 +514,23 @@ std::optional<Match> best_match(const Curves& curves, const std::atomic<bool>* c
     const double        middle = (match.shift - (fb.start - fa.start)) / fa.step;
     const auto          reach  = static_cast<std::ptrdiff_t>(std::ceil(1.5 * a.step / fa.step));
     const auto          center = static_cast<std::ptrdiff_t>(std::llround(middle));
-    std::ptrdiff_t      top    = center;
     std::vector<double> fine;
+    std::size_t         i = 0;   // the best one of them
     for (std::ptrdiff_t lag = center - reach; lag <= center + reach; ++lag)
     {
         if (stop())
             return std::nullopt;
         const Sums sums = sums_at(fa, fb, lag);
         fine.push_back(sums.n >= 2.0 ? sums.correlation().value_or(NONE) : NONE);
-        if (fine.back() > fine[static_cast<std::size_t>(top - (center - reach))])
-            top = lag;
+        if (fine.back() > fine[i])
+            i = fine.size() - 1;
     }
-    const auto i = static_cast<std::size_t>(top - (center - reach));
     if (fine[i] == NONE)
         return match;
     const bool inside = i > 0 && i + 1 < fine.size() && fine[i - 1] != NONE && fine[i + 1] != NONE;
     match.quality     = fine[i];
     match.shift       = fb.start - fa.start
-                  + (static_cast<double>(top)
+                  + (static_cast<double>(center - reach + static_cast<std::ptrdiff_t>(i))
                      + (inside ? top_between(fine[i - 1], fine[i], fine[i + 1]) : 0.0))
                         * fa.step;
     return match;

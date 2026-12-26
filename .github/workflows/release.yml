@@ -267,7 +267,14 @@ jobs:
           done
           for f in build/*.AppImage; do
             b="$(basename "$f" .AppImage)"
-            cp "$f" "artifacts/${b}_${{ matrix.label }}.AppImage"
+            # The build on the oldest Ubuntu runs on every newer distribution, so
+            # it is the one without a suffix: people and the AppImage catalog
+            # (appimage.github.io) take that one.
+            if [ "${{ matrix.label }}" = "ubuntu22.04" ]; then
+              cp "$f" "artifacts/${b}.AppImage"
+            else
+              cp "$f" "artifacts/${b}_${{ matrix.label }}.AppImage"
+            fi
           done
           ls -la artifacts
 
@@ -845,7 +852,10 @@ jobs:
             sudo apt install -y ./spectra_${{ steps.version.outputs.version }}_amd64_ubuntu26.04.deb
             ```
 
-            **Linux (.rpm, AppImage, .tar.gz):** see the assets below.
+            **Linux (AppImage):** `Spectra-${{ steps.version.outputs.version }}-x86_64.AppImage` runs on
+            distributions with glibc 2.35 or newer (Ubuntu 22.04 and later); make it executable and start it.
+
+            **Linux (.rpm, .tar.gz):** see the assets below.
 
             **macOS (Homebrew, builds from source):** `spectra.rb` with the source
             sha256 filled in is attached; add it to a tap and `brew install spectra`.

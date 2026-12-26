@@ -1365,6 +1365,37 @@ bool text_field(const char* label, std::string& value, const char* hint)
     return changed;
 }
 
+bool title_field(const char* id, std::string& value, const char* hint)
+{
+    const auto&  c   = theme();
+    const float  s   = overlay_scale();
+    const ImVec2 pad = {tokens::SPACE_1 * s, tokens::SPACE_1 * 0.5f * s};
+    ImGui::PushID(id);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, pad);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * s);
+    // A title until the pointer is on it, or it is typed in.
+    const ImGuiID wid    = ImGui::GetID("##title");
+    const bool    active = ImGui::GetActiveID() == wid;
+    const ImVec4  field(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, c.bg_tertiary.a);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, active ? field : ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, field);
+    ImGui::PushItemWidth(-1);
+
+    char buf[256];
+    std::strncpy(buf, value.c_str(), sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    const bool changed   = ImGui::InputTextWithHint("##title", hint, buf, sizeof(buf));
+    if (changed)
+        value = buf;
+    draw_focus_ring_if_needed();
+
+    ImGui::PopItemWidth();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
+    ImGui::PopID();
+    return changed;
+}
+
 // ─── Button Field ───────────────────────────────────────────────────────────
 
 bool button_field(const char* label)

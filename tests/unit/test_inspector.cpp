@@ -513,6 +513,60 @@ TEST_F(InspectorImGui, SeriesLabelIsTheFirstAppearanceRow)
     EXPECT_LT(label, color) << out;
 }
 
+// The series' name at the top of its page can be typed over.
+TEST_F(InspectorImGui, SeriesIsRenamedInItsHeader)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    auto&              s  = ax.line(x, x).label("temp_c");
+    SelectionContext   ctx;
+    ctx.select_series(&fig, &ax, 0, &s, 0);
+    Inspector   insp;
+    UndoManager undo;
+    insp.set_undo_manager(&undo);
+    insp.set_context(ctx);
+    draw(insp, fig);
+
+    // The text boxes of the page from the top: the name, then the Label row.
+    ImGuiIO&           io = ImGui::GetIO();
+    std::vector<float> boxes;
+    bool               inside = false;
+    for (float y = 10.0f; y < 1000.0f; y += 4.0f)
+    {
+        io.AddMousePosEvent(300.0f, y);
+        draw(insp, fig, 1);
+        const bool text = ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput;
+        if (text && !inside)
+            boxes.push_back(y);
+        inside = text;
+    }
+    ASSERT_EQ(boxes.size(), 2u);
+    io.AddMousePosEvent(300.0f, boxes[0] + 4.0f);
+    draw(insp, fig, 1);
+    io.AddMouseButtonEvent(0, true);
+    draw(insp, fig, 1);
+    io.AddMouseButtonEvent(0, false);
+    draw(insp, fig, 2);
+    ASSERT_TRUE(io.WantTextInput);
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_A, true);
+    draw(insp, fig, 1);
+    io.AddKeyEvent(ImGuiKey_A, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    draw(insp, fig, 1);
+    io.AddInputCharactersUTF8("speed");
+    draw(insp, fig, 2);
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    draw(insp, fig, 1);
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    draw(insp, fig, 2);
+    EXPECT_EQ(s.label(), "speed");
+    ASSERT_EQ(undo.undo_count(), 1u);
+    undo.undo();
+    EXPECT_EQ(s.label(), "temp_c");
+}
+
 // QA S4-32: the series list's trash icon deletes with a toast that offers
 // Undo, a second click without moving the pointer does not delete the row
 // that moved up under it, and undo puts the series back in its place.

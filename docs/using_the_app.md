@@ -204,6 +204,8 @@ nothing.
 - A frequency must be below 0.45 times the sampling rate. The window says so when it is not.
 - The time axis can be in milliseconds or another unit: Spectra reads it from the axis label, and **x is in**
   changes it.
+- A CSV file that is reloaded, and a layout, get the filter again. On a live topic the result has the samples up to now, as
+  with every transform: a formula with the functions over time below goes on with the topic.
 
 ### Combine curves
 

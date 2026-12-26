@@ -22,6 +22,7 @@
     #include "math/data_transform.hpp"
     #include "math/expression_engine.hpp"
     #include "math/expression_points.hpp"
+    #include "ui/overlay/formula_series.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/imgui/popup_keys.hpp"
@@ -75,10 +76,7 @@ std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure, bool c
             {
                 if (!sp)
                     continue;
-                ExpressionSeriesData ref{detail::stored_x(*sp),
-                                         detail::stored_y(*sp),
-                                         sp->x_offset(),
-                                         sp->label()};
+                ExpressionSeriesData ref = formula_data(*sp);
                 if (copy)
                     ref.x = out->storage.emplace_back(detail::column_of(ref.x));
                 if (copy || sp->y_offset() != 0.0)
@@ -345,17 +343,7 @@ void CustomTransformDialog::refresh_series_info()
                 if (b.series == info.series)
                     info.chosen = b.chosen;
 
-            // The name when a formula reads this series by it: not "x", "pi",
-            // a name shared with an earlier series or one like s0_y.
-            info.insert_name       = "s" + std::to_string(k) + "_y";
-            const std::string name = series_formula_name(sp->label());
-            ExpressionEngine  engine;
-            if (!name.empty() && compile_formula(engine, name).ok)
-            {
-                const ExpressionPoints points(engine, series->refs);
-                if (points.series_read() == std::vector<size_t>{k})
-                    info.insert_name = name;
-            }
+            info.insert_name = formula_name(series->refs, k);
             series_info_.push_back(std::move(info));
         }
     };
@@ -1092,7 +1080,7 @@ void CustomTransformDialog::draw_reference()
     }
 
     ImGui::TextColored(opaque(colors.text_secondary), "Operators");
-    ImGui::TextWrapped("+ - * / %% (remainder) ^ (power)  < <= > >= == !=  cond ? a : b");
+    ImGui::TextWrapped("+ - * / %% (remainder) ^ (power)  < <= > >= == !=  && ||  cond ? a : b");
     if (widgets::checkbox_field("The formula computes x instead of y", apply_to_x_))
         validate_formula();
 }

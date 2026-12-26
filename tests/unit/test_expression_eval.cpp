@@ -203,6 +203,62 @@ TEST(ExprEval, ComparisonWithExpressions)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// And, or
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST(ExprEval, AndNeedsBothSides)
+{
+    EXPECT_FLOAT_EQ(eval("x > 1 && y < 5", 2.0f, 4.0f), 1.0f);
+    EXPECT_FLOAT_EQ(eval("x > 1 && y < 5", 2.0f, 6.0f), 0.0f);
+    EXPECT_FLOAT_EQ(eval("x > 1 && y < 5", 0.0f, 4.0f), 0.0f);
+    EXPECT_FLOAT_EQ(eval("x>1&&y<5", 2.0f, 4.0f), 1.0f);
+    EXPECT_FLOAT_EQ(eval("2 && -3"), 1.0f) << "1, not a value of a side";
+}
+
+TEST(ExprEval, OrNeedsOneSide)
+{
+    EXPECT_FLOAT_EQ(eval("x > 1 || y < 5", 0.0f, 4.0f), 1.0f);
+    EXPECT_FLOAT_EQ(eval("x > 1 || y < 5", 2.0f, 6.0f), 1.0f);
+    EXPECT_FLOAT_EQ(eval("x > 1 || y < 5", 0.0f, 6.0f), 0.0f);
+}
+
+TEST(ExprEval, AndBindsTighterThanOr)
+{
+    EXPECT_FLOAT_EQ(eval("1 || 0 && 0"), 1.0f);
+    EXPECT_FLOAT_EQ(eval("(1 || 0) && 0"), 0.0f);
+    EXPECT_FLOAT_EQ(eval("0 && 0 || 1"), 1.0f);
+    EXPECT_FLOAT_EQ(eval("1 && 1 ? 7 : 8"), 7.0f);
+    EXPECT_FLOAT_EQ(eval("1 + 1 > 1 && 3 - 3 == 0"), 1.0f);
+}
+
+TEST(ExprEval, MissingValueIsNotTrue)
+{
+    EXPECT_FLOAT_EQ(eval("nan && 1"), 0.0f);
+    EXPECT_FLOAT_EQ(eval("nan || 0"), 0.0f);
+    EXPECT_FLOAT_EQ(eval("nan || 1"), 1.0f);
+}
+
+TEST(ExprEval, AndOrReportWhatIsMissing)
+{
+    for (const char* text : {"1 &&", "1 ||", "&& 1", "1 & 1", "1 | 1", "1 && || 1"})
+    {
+        ExpressionEngine engine;
+        EXPECT_FALSE(compile_plain(engine, text).ok) << text;
+    }
+}
+
+TEST(ExprEval, BothSidesOfAndSeeEverySample)
+{
+    // The integral keeps running while the other side is false.
+    ExpressionEngine engine;
+    ASSERT_TRUE(compile_plain(engine, "y > 0 && integ(1) >= 2").ok);
+    ExpressionPoints points(engine);
+    EXPECT_EQ(points.evaluate(0.0, -1.0, 0, 3), 0.0);
+    EXPECT_EQ(points.evaluate(1.0, -1.0, 1, 3), 0.0);
+    EXPECT_EQ(points.evaluate(2.0, 1.0, 2, 3), 1.0);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // Ternary operator
 // ═══════════════════════════════════════════════════════════════════════════
 

@@ -120,7 +120,7 @@ bool InputHandler::is_any_drag_active() const
     return mode_ == InteractionMode::Dragging || is_3d_orbit_drag_ || is_3d_pan_drag_
            || rclick_zoom_dragging_ || middle_pan_dragging_ || gutter_drag_ != AxisGutter::None
            || select_rect_active_ || region_dragging_ || measure_dragging_ || annotate_dragging_
-           || tip_dragging_ || cursor_dragging();
+           || tip_dragging_ || cursor_dragging() || event_edge_.active();
 }
 
 void InputHandler::on_focus_lost()
@@ -157,7 +157,8 @@ bool InputHandler::has_active_gesture() const
         return true;
     if (measure_dragging_ || measure_click_state_ == 1)
         return true;
-    if (annotate_dragging_ || annotate_press_active_ || tip_dragging_ || cursor_dragging())
+    if (annotate_dragging_ || annotate_press_active_ || tip_dragging_ || cursor_dragging()
+        || event_edge_.active())
         return true;
     if (view_drag_active())
         return true;
@@ -260,6 +261,16 @@ bool InputHandler::cancel_active_gesture()
     if (cursor_dragging())
     {
         data_interaction_->cancel_cursor_drag();
+        if (mode_ == InteractionMode::Dragging)
+            mode_ = InteractionMode::Idle;
+        cancelled = true;
+    }
+
+    if (event_edge_.active())
+    {
+        if (figure_)
+            event_edge_.cancel(*figure_);
+        event_edge_ = {};
         if (mode_ == InteractionMode::Dragging)
             mode_ = InteractionMode::Idle;
         cancelled = true;
@@ -554,6 +565,7 @@ void InputHandler::drop_dead_targets()
         // view-history entry is recorded for the interrupted gesture.  Unlike
         // a focus loss, the tool drags, the view gesture's "before" state and
         // a view entry still settling go too: they name the dead axes.
+        event_edge_ = {};
         end_all_gestures();
         tip_dragging_        = false;
         gutter_drag_         = AxisGutter::None;
@@ -808,6 +820,9 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
         return;
     }
 
+    if (button == MOUSE_BUTTON_LEFT && handle_mouse_button_event_edge(action, x, y))
+        return;
+
     if (button == MOUSE_BUTTON_LEFT)
     {
         // Select mode: left-drag for rectangle multi-select of graphs
@@ -1016,6 +1031,11 @@ void InputHandler::on_mouse_move(double x, double y)
     if (cursor_dragging())
     {
         handle_mouse_move_cursors(x, y);
+        return;
+    }
+    if (event_edge_.active() && figure_)
+    {
+        event_edge_.move(*figure_, x);
         return;
     }
 

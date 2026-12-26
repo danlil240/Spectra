@@ -451,6 +451,8 @@ void Renderer::destroy_axes_buffers(AxesGpuData& gpu)
             backend_.destroy_buffer(gpu.arrow_tri_buffer[s]);
         if (gpu.annotation_buffer[s])
             backend_.destroy_buffer(gpu.annotation_buffer[s]);
+        if (gpu.marked_buffer[s])
+            backend_.destroy_buffer(gpu.marked_buffer[s]);
     }
 }
 
@@ -813,6 +815,7 @@ void Renderer::render_figure_content(Figure& figure, const SeriesLooks* looks)
     render_figure_background(figure);
 
     // 2D grid below every series (built-in and plugin): opaque data covers it.
+    render_marked_ranges(figure);
     render_grid_2d(figure);
 
     // Wire up deferred-deletion callback on every axes so that

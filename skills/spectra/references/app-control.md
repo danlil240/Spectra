@@ -187,6 +187,7 @@ A topic published by any process shows up in the running app:
 | Plot | `plot.as_line`, `plot.as_scatter`, `plot.as_bar`, `plot.as_histogram`, `plot.function`, `plot.hline`, `plot.vline`, `plot.hline_zero`, `plot.vline_zero` |
 | Series | `series.cycle_selection`, `series.cycle_selection_back`, `series.deselect`, `series.edit_style`, `series.limits` (opens the Limits window), `series.copy`, `series.cut`, `series.paste`, `series.delete` |
 | Analysis | `data.statistics`, `data.fit` (opens the Fit window), `data.show_spectrum`, `data.show_spectrogram`, `data.spectrum_options`, `data.refresh_spectrum` |
+| Events | `events.find` (Ctrl+F, opens the Events window with the condition field in focus: type `current_a > 8` with `text_input`), `events.next`, `events.previous`, `events.marked`, `events.keep_range` (names the range of the ROI or the cursors) |
 | Mouse tools | `tool.pan`, `tool.box_zoom`, `tool.select`, `tool.measure`, `tool.cursors`, `tool.annotate`, `tool.roi` |
 | Look | `theme.night`, `theme.dark`, `theme.light`, `theme.high_contrast`, `theme.toggle`, `style.default`, `style.paper`, `style.talk`, `style.minimal`, `style.dark-paper` |
 | Palettes | `palette.default`, `palette.colorblind`, `palette.ibm`, `palette.wong`, `palette.tol_bright`, `palette.tol_muted`, `palette.viridis`, `palette.monochrome` |

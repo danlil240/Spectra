@@ -16,6 +16,7 @@
 #include <spectra/frame.hpp>
 #include <spectra/fwd.hpp>
 #include <spectra/logger.hpp>
+#include <spectra/marked_range.hpp>
 #include <spectra/math3d.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>

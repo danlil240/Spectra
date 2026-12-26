@@ -689,6 +689,11 @@ void ShortcutManager::register_defaults()
     bind({KEY_L, KeyMod::None}, "view.toggle_legend");
     bind({KEY_B, KeyMod::None}, "view.toggle_border");
 
+    // Events
+    bind({KEY_F, KeyMod::Control}, "events.find");
+    bind({KEY_F1 + 2, KeyMod::None}, "events.next");
+    bind({KEY_F1 + 2, KeyMod::Shift}, "events.previous");
+
     // Topics panel
     bind({KEY_T, KeyMod::Control | KeyMod::Shift}, "panel.toggle_topics");
 

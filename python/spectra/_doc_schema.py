@@ -124,6 +124,7 @@ OBJECTS = {
         ("axes_visible", 39, 82, "Bool", None, None),
         ("keep_y_fitted", 40, 84, "Bool", None, None),
         ("fitted_y_reversed", 41, 86, "Bool", None, None),
+        ("marked_ranges", 42, 88, "Vector", 'Obj', 'MarkedRange'),
     )),
     "BandData": (False, 1, 0, (
         ("x", 0, 4, "Vector", 'Float', None),
@@ -324,6 +325,14 @@ OBJECTS = {
         ("width", 0, 4, "Float", None, None),
         ("draw_style", 1, 6, "UByte", None, 'DrawStyle'),
         ("dense_mode", 2, 8, "UByte", None, 'DenseLineMode'),
+    )),
+    "MarkedRange": (False, 1, 0, (
+        ("start", 0, 4, "Double", None, None),
+        ("end", 1, 6, "Double", None, None),
+        ("name", 2, 8, "String", None, None),
+        ("note", 3, 10, "String", None, None),
+        ("color", 4, 12, "Obj", None, 'Color'),
+        ("id", 5, 14, "UInt", None, None),
     )),
     "MeshData": (False, 1, 0, (
         ("vertices", 0, 4, "Vector", 'Float', None),
@@ -721,6 +730,7 @@ PROPERTIES = {
         "axes_visible": ('bool', True, None, 'The grid, border or box, ticks, labels and arrows; not the title or the data.'),
         "keep_y_fitted": ('bool', False, None, 'The automatic y range fits the samples inside the x range, not all; drops y_limits.'),
         "fitted_y_reversed": ('bool', False, None, 'The range of keep_y_fitted runs from high to low.'),
+        "marked_ranges": ('list of dict of start, end, name, note, color, id or None', [], None, 'Named ranges of x (events), drawn as bands behind the data.'),
     },
     "BandState": {
         "fill_opacity": ('number', 0.25, (0.0, 1.0), ''),

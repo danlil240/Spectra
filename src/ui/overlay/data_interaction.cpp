@@ -27,6 +27,7 @@
     #include "doc/doc_state.hpp"
     #include "series_probe.hpp"
     #include "marker_actions.hpp"
+    #include "marked_events.hpp"
     #include "measure_math.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/undo_manager.hpp"
@@ -459,6 +460,8 @@ void DataInteraction::draw_pinned_overlays(Figure& figure, ImDrawList* dl)
         {
             const PaneClip roi_clip(ui::canvas_overlay_draw_list(), &figure);
             const ImVec2   size = ImGui::GetIO().DisplaySize;
+            region_.set_several_plots(
+                events::plots_with_x_of(figure, *axes_ptr, axis_link_mgr_).size() > 1);
             region_.draw(AxisMapping(*axes_ptr), size.x, size.y);
         }
     }
@@ -2165,13 +2168,17 @@ void DataInteraction::set_region_action_callback(RegionActionCallback cb)
     region_.set_action_callback(
         [this](RegionSelect::Action action)
         {
-            const Axes* axes = region_axes_ ? region_axes_ : active_axes_;
-            if (axes && region_action_)
-                region_action_(action == RegionSelect::Action::ExportCsv,
-                               axes,
-                               region_.data_x_min(),
-                               region_.data_x_max());
+            if (const auto range = region_range(); range && region_action_)
+                region_action_(action, *range);
         });
+}
+
+std::optional<DataInteraction::RegionRange> DataInteraction::region_range() const
+{
+    const Axes* axes = region_axes_ ? region_axes_.get() : active_axes_.get();
+    if (!axes || !region_.has_selection())
+        return std::nullopt;
+    return RegionRange{axes, region_.data_x_min(), region_.data_x_max()};
 }
 
 void DataInteraction::dismiss_region_select()

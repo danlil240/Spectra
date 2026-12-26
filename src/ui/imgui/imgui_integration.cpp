@@ -570,6 +570,8 @@ bool ImGuiIntegration::close_focused_tool_window()
         cursor_panel_.close_by_user();
     else if (limits_panel_.is_open() && name == ui::LimitsPanel::TITLE)
         limits_panel_.set_open(false);
+    else if (events_panel_.is_open() && name == ui::EventsPanel::TITLE)
+        events_panel_.set_open(false);
     else if (layout_session_ && layout_session_->is_visible() && name == LayoutSession::TITLE)
         layout_session_->set_visible(false);
     else
@@ -625,6 +627,24 @@ void ImGuiIntegration::update_limits(const Figure& shown)
         data_interaction_->legend().set_limit_monitor(&limit_monitor_);
 }
 
+namespace
+{
+
+// It takes up the middle third of the plot, or is a twentieth of the view long.
+AxisLimits view_of_range(const Axes& axes, double start, double end)
+{
+    const AxisLimits view    = axes.x_limits();
+    const double     least   = std::abs(view.max - view.min) / 20.0;
+    const double     missing = std::max(0.0, least - (end - start)) * 0.5;
+    const ScaleType  scale   = axes.xscale();
+    AxisLimits       x{start - missing, end + missing};
+    if (is_log_scale(scale) && x.min <= 0.0)
+        x.min = start * 0.9;
+    return zoom_limits_centered(scale, x, std::numeric_limits<double>::quiet_NaN(), 3.0);
+}
+
+}   // namespace
+
 void ImGuiIntegration::draw_limits_panel()
 {
     if (!limits_panel_.is_open() || !current_figure_)
@@ -633,18 +653,82 @@ void ImGuiIntegration::draw_limits_panel()
     const auto go = limits_panel_.draw(current_figure_, limit_monitor_, undo_manager_);
     if (limits_panel_.take_copied() && toasts_)
         toasts_->success("Copied the violations", "Tab-separated");
-    if (!go || !input_handler_)
+    if (go && go->keep)
+        events_panel_.ask_to_keep(*go->axes, go->start, go->end);
+    if (!go || go->keep || !input_handler_)
         return;
-    // It takes up the middle third of the plot, or is a twentieth of the view long.
-    const AxisLimits view    = go->axes->x_limits();
-    const double     least   = std::abs(view.max - view.min) / 20.0;
-    const double     missing = std::max(0.0, least - (go->end - go->start)) * 0.5;
-    const ScaleType  scale   = go->axes->xscale();
-    AxisLimits       x{go->start - missing, go->end + missing};
-    if (is_log_scale(scale) && x.min <= 0.0)
-        x.min = go->start * 0.9;
-    x = zoom_limits_centered(scale, x, std::numeric_limits<double>::quiet_NaN(), 3.0);
+    const AxisLimits x = view_of_range(*go->axes, go->start, go->end);
     input_handler_->zoom_x({go->axes}, x.min, x.max, "Zoom to violation");
+}
+
+void ImGuiIntegration::draw_events_panel()
+{
+    if (events_panel_.is_open())
+        place_tool_window();
+    AxisLinkManager* const links =
+        data_interaction_ ? data_interaction_->axis_link_manager() : nullptr;
+    const auto action = events_panel_.draw(current_figure_, links, undo_manager_, theme_mgr_);
+    if (current_figure_)
+        events_panel_.draw_marks(*current_figure_, links, *ui::canvas_overlay_draw_list());
+    if (const size_t rows = events_panel_.take_copied(); rows > 0 && toasts_)
+        toasts_->success("Copied the list",
+                         std::to_string(rows) + (rows == 1 ? " row" : " rows") + ", tab-separated");
+    if (events_panel_.take_kept() && data_interaction_)
+        data_interaction_->dismiss_region_select();
+    if (action && current_figure_)
+        run_event_action(*action);
+}
+
+void ImGuiIntegration::run_event_action(const ui::EventsPanel::Action& action)
+{
+    using Kind = ui::EventsPanel::Action::Kind;
+    if (action.kind == Kind::ExportList)
+    {
+        if (csv_export_dialog_)
+            csv_export_dialog_->export_list(action.name, action.text);
+        return;
+    }
+    if (!action.axes)
+        return;
+    AxisLinkManager* const links =
+        data_interaction_ ? data_interaction_->axis_link_manager() : nullptr;
+    const std::vector<Axes*> plots = events::plots_with_x_of(*current_figure_, *action.axes, links);
+    if (action.kind == Kind::CopyData || action.kind == Kind::ExportData)
+    {
+        if (!csv_export_dialog_)
+            return;
+        const std::vector<const Axes*> of =
+            action.all_plots ? std::vector<const Axes*>(plots.begin(), plots.end())
+                             : std::vector<const Axes*>{action.axes};
+        if (action.kind == Kind::ExportData)
+            csv_export_dialog_->export_region(*current_figure_,
+                                              of,
+                                              action.start,
+                                              action.end,
+                                              action.name);
+        else
+            csv_export_dialog_->copy_region(*current_figure_, of, action.start, action.end);
+        return;
+    }
+    if (!input_handler_)
+        return;
+    if (action.kind == Kind::ZoomTo)
+    {
+        const AxisLimits x = view_of_range(*action.axes, action.start, action.end);
+        input_handler_->zoom_x(plots, x.min, x.max, "Zoom to event");
+        return;
+    }
+    // Shown as wide as the view is, in the plots that show the same.
+    const AxisLimits view = action.axes->x_limits();
+    const auto       x    = events::view_with(*action.axes, action.start, action.end);
+    if (!x)
+        return;
+    std::vector<Axes*> same;
+    for (Axes* ax : plots)
+        if (ax->x_limits().min == view.min && ax->x_limits().max == view.max
+            && ax->xscale() == action.axes->xscale())
+            same.push_back(ax);
+    input_handler_->zoom_x(same, x->min, x->max, "Go to event");
 }
 
 void ImGuiIntegration::place_tool_window() const
@@ -712,6 +796,8 @@ bool ImGuiIntegration::has_active_chrome_animations() const
         return true;
     // A long series is read in parts, one per frame.
     if (limit_monitor_.behind())
+        return true;
+    if (events_panel_.wants_frame())
         return true;
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
@@ -1416,6 +1502,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         ImGui::PopStyleVar(2);
     }
     update_limits(figure);
+    draw_events_panel();   // its marks go below the overlays
     if (data_interaction_)
     {
         ImGuiIO& io = ImGui::GetIO();
@@ -1927,6 +2014,17 @@ void ImGuiIntegration::update_plot_cursor()
             return;
         }
     }
+    if (!panning
+        && input_handler_->on_event_edge(
+            over ? dynamic_cast<const Axes*>(input_handler_->hit_test_all_axes(mouse.x, mouse.y))
+                 : nullptr,
+            mouse.x,
+            mouse.y))
+    {
+        plot_cursor_ = PlotCursor::Default;
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        return;
+    }
     if (gutter != AxisGutter::None)
     {
         plot_cursor_ = PlotCursor::Default;
@@ -2206,17 +2304,31 @@ void ImGuiIntegration::load_logo_textures(VulkanBackend& backend)
                           corner_logo_height_);
 }
 
-void ImGuiIntegration::region_csv_action(bool        export_csv,
-                                         const Axes* axes,
-                                         double      x_min,
-                                         double      x_max)
+void ImGuiIntegration::region_action(RegionSelect::Action action,
+                                     const Axes&          axes,
+                                     double               x_min,
+                                     double               x_max)
 {
-    if (!csv_export_dialog_ || !current_figure_ || !axes)
+    if (action == RegionSelect::Action::KeepEvent)
+    {
+        events_panel_.ask_to_keep(axes, x_min, x_max);
         return;
-    if (export_csv)
-        csv_export_dialog_->export_region(*current_figure_, axes, x_min, x_max);
-    else
-        csv_export_dialog_->copy_region(*current_figure_, axes, x_min, x_max);
+    }
+    if (!csv_export_dialog_ || !current_figure_)
+        return;
+    if (action == RegionSelect::Action::Copy)
+    {
+        csv_export_dialog_->copy_region(*current_figure_, {&axes}, x_min, x_max);
+        return;
+    }
+    std::vector<const Axes*> plots{&axes};
+    if (action == RegionSelect::Action::ExportCsvAll && data_interaction_)
+    {
+        const auto all =
+            events::plots_with_x_of(*current_figure_, axes, data_interaction_->axis_link_manager());
+        plots.assign(all.begin(), all.end());
+    }
+    csv_export_dialog_->export_region(*current_figure_, plots, x_min, x_max);
 }
 
 void ImGuiIntegration::open_csv_export_options()

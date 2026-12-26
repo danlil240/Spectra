@@ -1049,6 +1049,26 @@ TEST(DocStateAxes, FittedYReversed)
     check_property(s, AxesProp::FittedYReversed);
 }
 
+TEST(DocStateAxes, MarkedRanges)
+{
+    spectra::doc::fb::AxesStateT s;
+    s.marked_ranges.push_back(std::make_unique<spectra::doc::fb::MarkedRangeT>());
+    s.marked_ranges.back()->start = 1.5;
+    s.marked_ranges.back()->end = 1.5;
+    s.marked_ranges.back()->name = "name";
+    s.marked_ranges.back()->note = "note";
+    s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.marked_ranges.back()->id = 1;
+    s.marked_ranges.push_back(std::make_unique<spectra::doc::fb::MarkedRangeT>());
+    s.marked_ranges.back()->start = 1.5;
+    s.marked_ranges.back()->end = 1.5;
+    s.marked_ranges.back()->name = "name";
+    s.marked_ranges.back()->note = "note";
+    s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.marked_ranges.back()->id = 1;
+    check_property(s, AxesProp::MarkedRanges);
+}
+
 TEST(DocStateAxes, AllProperties)
 {
     spectra::doc::fb::AxesStateT s;
@@ -1097,6 +1117,20 @@ TEST(DocStateAxes, AllProperties)
     s.axes_visible = false;
     s.keep_y_fitted = true;
     s.fitted_y_reversed = true;
+    s.marked_ranges.push_back(std::make_unique<spectra::doc::fb::MarkedRangeT>());
+    s.marked_ranges.back()->start = 1.5;
+    s.marked_ranges.back()->end = 1.5;
+    s.marked_ranges.back()->name = "name";
+    s.marked_ranges.back()->note = "note";
+    s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.marked_ranges.back()->id = 1;
+    s.marked_ranges.push_back(std::make_unique<spectra::doc::fb::MarkedRangeT>());
+    s.marked_ranges.back()->start = 1.5;
+    s.marked_ranges.back()->end = 1.5;
+    s.marked_ranges.back()->name = "name";
+    s.marked_ranges.back()->note = "note";
+    s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.marked_ranges.back()->id = 1;
     check_state(s);
 }
 
@@ -1148,6 +1182,20 @@ TEST(DocStateAxes, ResetsToDefaults)
     s.axes_visible = false;
     s.keep_y_fitted = true;
     s.fitted_y_reversed = true;
+    s.marked_ranges.push_back(std::make_unique<spectra::doc::fb::MarkedRangeT>());
+    s.marked_ranges.back()->start = 1.5;
+    s.marked_ranges.back()->end = 1.5;
+    s.marked_ranges.back()->name = "name";
+    s.marked_ranges.back()->note = "note";
+    s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.marked_ranges.back()->id = 1;
+    s.marked_ranges.push_back(std::make_unique<spectra::doc::fb::MarkedRangeT>());
+    s.marked_ranges.back()->start = 1.5;
+    s.marked_ranges.back()->end = 1.5;
+    s.marked_ranges.back()->name = "name";
+    s.marked_ranges.back()->note = "note";
+    s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.marked_ranges.back()->id = 1;
     check_reset(s);
 }
 

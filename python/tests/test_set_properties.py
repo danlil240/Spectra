@@ -247,6 +247,17 @@ def test_axes_remembers_limits():
     assert ax.get_xlim() == (0.0, 1.0)
 
 
+def test_marked_ranges_need_only_what_is_given():
+    session = RecordingSession()
+    ax = Axes(session, 7, 0)
+    session.changes.clear()
+    ax.set(marked_ranges=[{"start": 0.5, "end": 0.8, "name": "Take-off"}])
+    sent = session.changes[0]["values"]["marked_ranges"]
+    assert [(r["start"], r["end"], r["name"]) for r in sent] == [(0.5, 0.8, "Take-off")]
+    with pytest.raises(ValueError, match="no key 'begin'"):
+        ax.set(marked_ranges=[{"begin": 0.5}])
+
+
 def test_axes_bar_mode_refits_the_bars(monkeypatch):
     from spectra import _easy
 

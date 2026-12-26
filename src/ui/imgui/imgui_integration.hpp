@@ -34,6 +34,7 @@
     #include "ui/overlay/fit_dialog.hpp"
     #include "ui/overlay/plot_overlay_dialog.hpp"
     #include "ui/overlay/cursor_panel.hpp"
+    #include "ui/overlay/events_panel.hpp"
     #include "ui/overlay/limits_panel.hpp"
     #include "ui/overlay/statistics_panel.hpp"
     #include "ui/overlay/data_editor.hpp"
@@ -707,7 +708,7 @@ class ImGuiIntegration
     // Opens the CSV export options (File > Export > CSV Data) for the active figure.
     void open_csv_export_options();
     // ROI tool: copy (or export to a .csv) the rows of @p axes in [x_min, x_max].
-    void region_csv_action(bool export_csv, const Axes* axes, double x_min, double x_max);
+    void region_action(RegionSelect::Action action, const Axes& axes, double x_min, double x_max);
 
     // Tab drag controller (owned externally by WindowUIContext)
     void set_tab_drag_controller(TabDragController* tdc) { tab_drag_controller_ = tdc; }
@@ -895,7 +896,8 @@ class ImGuiIntegration
     const limits::Monitor& limit_monitor() const { return limit_monitor_; }
     // The Fit window, on this series or, when null, on the selected or first one.
     void open_fit(Series* series);
-    // Closes the Statistics or the Data Bindings window if it has the focus (Esc).
+    ui::EventsPanel& events_panel() { return events_panel_; }
+    // Closes the Statistics, the Events or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
     // The next window opens at the top left of the plot area for the first time.
     void place_tool_window() const;
@@ -1217,6 +1219,9 @@ class ImGuiIntegration
     ui::LimitsPanel limits_panel_;
     void            update_limits(const Figure& shown);
     void            draw_limits_panel();
+    ui::EventsPanel events_panel_;
+    void            draw_events_panel();
+    void            run_event_action(const ui::EventsPanel::Action& action);
 
     std::function<bool(const SpectrumSettings&)>     spectrum_redraw_;
     std::function<bool()>                            spectrum_is_active_;

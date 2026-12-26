@@ -65,28 +65,6 @@ bool same_samples(const data::SampleView& a, const data::SampleView& b, bool sam
     return true;
 }
 
-// The median distance between the samples of a time axis, repeated times left
-// out; of evenly spread samples when there are many.  0 when there is none.
-double usual_spacing(const data::SampleView& x)
-{
-    constexpr size_t    kMost = 100000;
-    std::vector<double> steps;
-    const size_t        intervals = x.empty() ? 0 : x.size() - 1;
-    const size_t        used      = std::min(intervals, kMost);
-    steps.reserve(used);
-    for (size_t k = 0; k < used; ++k)
-    {
-        const size_t j = used == intervals ? k : k * intervals / used;
-        if (x[j + 1] > x[j])
-            steps.push_back(x[j + 1] - x[j]);
-    }
-    if (steps.empty())
-        return 0.0;
-    const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
-    std::nth_element(steps.begin(), mid, steps.end());
-    return *mid;
-}
-
 // "s12_y" -> series 12, component 'y'.  False for any other name.
 bool parse_series_name(const std::string& name, size_t& series, char& component)
 {
@@ -200,6 +178,27 @@ std::vector<double> values_at_times(const ExpressionSeriesData& series,
     for (size_t i = 0; i < x.size(); ++i)
         out[i] = points.evaluate(x[i], kNaN, i, x.size());
     return out;
+}
+
+double usual_spacing(const data::SampleView& x)
+{
+    // Of evenly spread samples when there are many.
+    constexpr size_t    kMost = 100000;
+    std::vector<double> steps;
+    const size_t        intervals = x.empty() ? 0 : x.size() - 1;
+    const size_t        used      = std::min(intervals, kMost);
+    steps.reserve(used);
+    for (size_t k = 0; k < used; ++k)
+    {
+        const size_t j = used == intervals ? k : k * intervals / used;
+        if (x[j + 1] > x[j])
+            steps.push_back(x[j + 1] - x[j]);
+    }
+    if (steps.empty())
+        return 0.0;
+    const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
+    std::nth_element(steps.begin(), mid, steps.end());
+    return *mid;
 }
 
 std::optional<std::vector<double>> merged_times(std::span<const ExpressionSeriesData> series,

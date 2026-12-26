@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <utility>
 #include <vector>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -28,6 +29,7 @@
 #include "draw/axes_frame.hpp"
 #include "draw/axes_labels.hpp"
 #include "draw/image_labels.hpp"
+#include "draw/marked_ranges.hpp"
 #include "text_fit.hpp"
 #include "core/annotation_layout.hpp"
 #include "draw/plot_colors.hpp"
@@ -412,6 +414,40 @@ void Renderer::render_plot_text(Figure& figure)
         if (shows_data)
             text_renderer_.set_clip_rect(vp.x, vp.y, vp.x + vp.w, vp.y + vp.h);
 
+        // ── Names of the marked ranges, readable on the data ──
+        if (shows_data && !axes.marked_ranges().empty())
+        {
+            const auto measure = [&](const std::string& t)
+            { return text_renderer_.measure_text(t, tf.preset, tf.scale); };
+            const float halo = 2.0f * ts;
+            for (const MarkedBand& band : marked_bands(
+                     axes,
+                     map,
+                     {},
+                     {[&](const std::string& t) { return measure(t).width; }, measure("0").height}))
+            {
+                if (band.name.text.empty())
+                    continue;
+                const auto draw = [&](float dx, float dy, uint32_t color)
+                {
+                    text_renderer_.draw_text(band.name.text,
+                                             pixel_centre(band.name.x, px_scale) + dx,
+                                             pixel_centre(band.name.y, px_scale) + dy,
+                                             tf.preset,
+                                             color,
+                                             TextAlign::Left,
+                                             TextVAlign::Top,
+                                             tf.scale);
+                };
+                const uint32_t around = color_to_rgba(colors.bg_canvas);
+                for (int k = 0; k < annotation_layout::HALO_COPIES; ++k)
+                    draw(annotation_layout::HALO_DIR_X[k] * halo,
+                         annotation_layout::HALO_DIR_Y[k] * halo,
+                         around);
+                draw(0.0f, 0.0f, title_col);
+            }
+        }
+
         // ── ShapeSeries text annotations (data-space text labels) ──
         for (const auto& sp : axes.series())
         {
@@ -765,6 +801,94 @@ static void append_lines(std::vector<float>& out, const std::vector<FrameLine>& 
                     static_cast<float>(l.x1),
                     static_cast<float>(l.y1),
                     scale);
+}
+
+void Renderer::render_marked_ranges(Figure& figure)
+{
+    const float    fw     = static_cast<float>(figure.width());
+    const float    fh     = static_cast<float>(figure.height());
+    const uint32_t slot   = backend_.current_flight_frame() % FRAME_BUFFER_SLOTS;
+    const auto&    accent = plot_colors().accent;
+    bool           bound  = false;
+    for (const auto& axes : figure.axes())
+    {
+        if (!axes || axes->marked_ranges().empty() || !stat_fill_pipeline_)
+            continue;
+        const Rect& vp = axes->viewport();
+        const float x0 = std::max(0.0f, vp.x), x1 = std::min(fw, vp.x + vp.w);
+        const float y0 = std::max(0.0f, vp.y), y1 = std::min(fh, vp.y + vp.h);
+        if (!(x1 > x0) || !(y1 > y0))
+            continue;
+        const Color usual{accent.r, accent.g, accent.b, accent.a};
+        const auto  bands = marked_bands(*axes, axes_data_map(*axes), usual, {});
+        if (bands.empty())
+            continue;
+
+        // For each band its area, then the lines at its ends: vertices x, y, alpha.
+        grid_scratch_.clear();
+        const auto quad = [&](float left, float right)
+        {
+            const float top = vp.y, bottom = vp.y + vp.h;
+            for (const auto& [x, y] : {std::pair{left, top},
+                                       std::pair{right, top},
+                                       std::pair{right, bottom},
+                                       std::pair{left, top},
+                                       std::pair{right, bottom},
+                                       std::pair{left, bottom}})
+                grid_scratch_.insert(grid_scratch_.end(), {x, y, 1.0f});
+        };
+        const float px   = 1.0f / backend_.pixel_scale();
+        const float half = 0.5f * std::max(px, std::round(axes->text_scale() / px) * px);
+        for (const MarkedBand& band : bands)
+        {
+            quad(band.x0, band.x1);
+            for (const float at : {band.x0, band.x1})
+            {
+                const float x = pixel_centre(at, backend_.pixel_scale());
+                quad(x - half, x + half);
+            }
+        }
+        const size_t bytes = grid_scratch_.size() * sizeof(float);
+        watch_axes(*axes);
+        auto& gpu = axes_gpu_data_[axes.get()];
+        if (!gpu.marked_buffer[slot] || gpu.marked_capacity[slot] < bytes)
+        {
+            if (gpu.marked_buffer[slot])
+                backend_.destroy_buffer(gpu.marked_buffer[slot]);
+            gpu.marked_buffer[slot]   = backend_.create_buffer(BufferUsage::Vertex, bytes * 2);
+            gpu.marked_capacity[slot] = bytes * 2;
+        }
+        backend_.upload_buffer(gpu.marked_buffer[slot], grid_scratch_.data(), bytes);
+
+        if (!std::exchange(bound, true))
+            bind_screen_space_ubo(fw, fh);
+        const PixelRect clip = covering_pixels(x0, y0, x1, y1);
+        backend_.set_scissor(clip.x, clip.y, clip.w, clip.h);
+        backend_.bind_pipeline(stat_fill_pipeline_);
+        backend_.bind_buffer(gpu.marked_buffer[slot], 0);
+        for (uint32_t i = 0; i < bands.size(); ++i)
+        {
+            const MarkedBand&   band  = bands[i];
+            const Color         shown = axes->marked_ranges()[band.index].color
+                                            ? series_view_color(band.color)
+                                            : band.color;
+            SeriesPushConstants pc{};
+            set_pc_color_geom(pc.color, ui::Color(shown.r, shown.g, shown.b, shown.a), theme_);
+            pc.line_width     = 1.0f;
+            const float alpha = pc.color[3];
+            pc.color[3]       = alpha * MarkedBand::FILL_OPACITY;
+            backend_.push_constants(pc);
+            backend_.draw(6, i * 18);
+            pc.color[3] = alpha * MarkedBand::EDGE_OPACITY;
+            backend_.push_constants(pc);
+            if (band.starts)
+                backend_.draw(6, i * 18 + 6);
+            if (band.ends && band.x1 > band.x0)
+                backend_.draw(6, i * 18 + 12);
+        }
+    }
+    if (bound)
+        backend_.set_scissor(0, 0, figure.width(), figure.height());
 }
 
 // 2D grid lines of every axes in screen space, scissored to each viewport.

@@ -95,6 +95,7 @@ ax.properties()    # {name: type}, for the object at hand
 | `axes_visible` | bool | `True` | The grid, border or box, ticks, labels and arrows; not the title or the data. |
 | `keep_y_fitted` | bool | `False` | The automatic y range fits the samples inside the x range, not all; drops y_limits. |
 | `fitted_y_reversed` | bool | `False` | The range of keep_y_fitted runs from high to low. |
+| `marked_ranges` | list of dict of start, end, name, note, color, id or None | `[]` | Named ranges of x (events), drawn as bands behind the data. |
 
 ## 3D axes
 

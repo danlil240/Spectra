@@ -24,6 +24,34 @@ std::unique_ptr<fb::TicksT> ticks_state(const TickResult* t)
     return out;
 }
 
+std::vector<std::unique_ptr<fb::MarkedRangeT>> ranges_state(const std::vector<MarkedRange>& ranges)
+{
+    std::vector<std::unique_ptr<fb::MarkedRangeT>> out;
+    out.reserve(ranges.size());
+    for (const MarkedRange& r : ranges)
+    {
+        auto o   = std::make_unique<fb::MarkedRangeT>();
+        o->start = r.start;
+        o->end   = r.end;
+        o->name  = r.name;
+        o->note  = r.note;
+        o->color = color_state(r.color);
+        o->id    = r.id;
+        out.push_back(std::move(o));
+    }
+    return out;
+}
+
+std::vector<MarkedRange> ranges_of(const std::vector<std::unique_ptr<fb::MarkedRangeT>>& state)
+{
+    std::vector<MarkedRange> out;
+    out.reserve(state.size());
+    for (const auto& o : state)
+        if (o)
+            out.push_back({o->start, o->end, o->name, o->note, color_of(o->color), o->id});
+    return out;
+}
+
 }   // namespace
 
 fb::AxesStateT capture(const Axes& axes)
@@ -43,6 +71,7 @@ fb::AxesStateT capture(const Axes& axes)
     s.readout_y_name        = axes.readout().y_name;
     s.readout_slope         = axes.readout().slope;
     s.live_window           = axes.presented_buffer_seconds();
+    s.marked_ranges         = ranges_state(axes.marked_ranges());
     if (const auto edge = axes.presented_buffer_right_edge())
         s.live_window_edge = std::make_unique<fb::Coordinate>(*edge);
     return s;
@@ -87,6 +116,7 @@ void apply(const fb::AxesStateT& s, Axes& axes)
         axes.clear_yticks();
     axes.set_series_defaults(s.default_line_width, s.default_marker_size);
     axes.readout({s.readout_x_name, s.readout_y_name, s.readout_slope});
+    axes.marked_ranges(ranges_of(s.marked_ranges));
 }
 
 }   // namespace spectra::doc

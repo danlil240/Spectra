@@ -15,6 +15,7 @@
 #include "core/live_objects.hpp"
 #include "ui/input/view_history.hpp"
 #include "ui/input/view_nav.hpp"
+#include "ui/overlay/marked_events.hpp"
 
 namespace spectra
 {
@@ -255,6 +256,12 @@ class InputHandler
 
     // Clear cached modifiers and cancel in-progress drags when window focus is lost.
     void on_focus_lost();
+
+    // The mouse at @p x, @p y in @p axes takes the end of a marked event, or has one in hand.
+    bool on_event_edge(const Axes* axes, double x, double y) const;
+    bool is_event_edge_dragging() const { return event_edge_.active(); }
+    // From this near, in pixels.
+    static constexpr double EVENT_EDGE_PX = 4.0;
 
     // Select tool rectangle state (for overlay rendering)
     bool               is_select_rect_active() const { return select_rect_active_; }
@@ -570,6 +577,9 @@ class InputHandler
     void handle_mouse_button_cursors(int action, double x, double y);
     void handle_mouse_move_cursors(double x, double y);
     bool cursor_dragging() const;
+    // An end of a marked event, with the tools that leave a press there free
+    // (input_select.cpp).  False: the press is not on one.
+    bool handle_mouse_button_event_edge(int action, double x, double y);
 
     // ─── Annotate helpers (input_annotate.cpp) ───────────────────────────
     void handle_mouse_button_annotate(int button, int action, double x, double y);
@@ -752,6 +762,9 @@ class InputHandler
     // A press that moves less than this is a click.
     static constexpr double CLICK_THRESHOLD_PX = 5.0;
     double click_distance() const { return CLICK_THRESHOLD_PX * std::max(1.0f, ui_scale_); }
+
+    // The end of a marked event that is dragged.
+    events::EdgeDrag event_edge_;
 
     // Annotate tool state
     bool   annotate_dragging_     = false;

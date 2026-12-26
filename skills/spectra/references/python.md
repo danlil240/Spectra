@@ -261,6 +261,7 @@ with ax.batch() as b:                 # one round trip for several changes
 series.set(line_style=":", color="C1", show_in_legend=False)     # any property, one message
 ax.set(minor_grid=False, tick_length=8, tick_color="gray")
 fig.set(legend_position="TopLeft", margin_left=90)
+ax.set(marked_ranges=[{"start": 0.5, "end": 0.8, "name": "Take-off"}])   # named bands behind the data
 print(ax.properties())                # {name: type}; also on figures, series and annotations
 fig.apply_style("talk")
 png = fig.to_png()                    # PNG bytes, to show or send without a file

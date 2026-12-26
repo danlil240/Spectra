@@ -316,10 +316,23 @@ class DataInteraction
     bool                    is_region_dragging() const { return region_.is_dragging(); }
     bool                    has_region_selection() const { return region_.has_selection(); }
     const RegionStatistics& region_statistics() const { return region_.statistics(); }
-    // Copy / Export CSV of the ROI: (export, axes, x_min, x_max) of the selection.
-    using RegionActionCallback =
-        std::function<void(bool export_csv, const Axes* axes, double x_min, double x_max)>;
+    // The x range of the ROI and its plot; nothing without a selection.
+    struct RegionRange
+    {
+        const Axes* axes  = nullptr;
+        double      x_min = 0.0;
+        double      x_max = 0.0;
+    };
+    std::optional<RegionRange> region_range() const;
+    // The buttons for the x range of the ROI.
+    using RegionActionCallback = std::function<void(RegionSelect::Action, const RegionRange&)>;
     void set_region_action_callback(RegionActionCallback cb);
+
+    // A data tip that a press here takes.
+    bool has_tip_at(double screen_x, double screen_y) const
+    {
+        return marker_at(screen_x, screen_y) >= 0;
+    }
     void set_region_zoom_callback(RegionSelect::ZoomCallback cb)
     {
         region_.set_zoom_callback(std::move(cb));

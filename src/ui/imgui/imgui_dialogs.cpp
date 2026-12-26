@@ -2204,6 +2204,33 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         };
         draw_separator();
 
+        // The marked events that the click is in.
+        if (ax_2d && !ax_2d->marked_ranges().empty())
+        {
+            const auto under = events::events_at(figure,
+                                                 *ax_2d,
+                                                 context_menu_press_x_,
+                                                 InputHandler::EVENT_EDGE_PX * scale);
+            for (size_t k = 0; k < under.size(); ++k)
+            {
+                const std::string label = std::format("Event: {}##event{}",
+                                                      visual_order(fit_name(under[k].range().name)),
+                                                      k);
+                if (!ui::begin_row_menu(label.c_str(), item_h))
+                    continue;
+                const auto action = events_panel_.draw_event_items(figure,
+                                                                   under[k],
+                                                                   ax_2d,
+                                                                   axis_link_mgr_,
+                                                                   undo_manager_);
+                ui::end_row_menu(item_h);
+                if (action)
+                    run_event_action(*action);
+            }
+            if (!under.empty())
+                draw_separator();
+        }
+
         // Width: widest label + shortcut column
         const float kShortcutGap = 32.0f * scale;
         const float kItemPadX    = 16.0f * scale;

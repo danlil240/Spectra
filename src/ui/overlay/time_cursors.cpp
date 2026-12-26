@@ -200,6 +200,11 @@ std::string x_unit(const Axes& axes)
     return axes.xaxis_datetime() ? std::string() : x_label(axes).unit;
 }
 
+std::string length_unit(const Axes& axes)
+{
+    return axes.xaxis_datetime() ? "s" : x_unit(axes);
+}
+
 std::vector<std::string> difference_lines(const Axes& axes, double from, double to)
 {
     const std::string unit = x_unit(axes);

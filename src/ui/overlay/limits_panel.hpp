@@ -32,6 +32,7 @@ class LimitsPanel
         Axes*  axes  = nullptr;
         double start = 0.0;
         double end   = 0.0;
+        bool   keep  = false;   // do not show it: keep it as an event
     };
 
     bool is_open() const { return open_; }

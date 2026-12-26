@@ -902,7 +902,11 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->data_interaction->set_undo_manager(&ui->undo_mgr);
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     if (options.window_manager && !options.headless)
+    {
         ui->data_interaction->set_background_search(options.window_manager->waker());
+        if (ui->imgui_ui)
+            ui->imgui_ui->events_panel().set_background_search(options.window_manager->waker());
+    }
     #endif
     ui->data_interaction->set_fit_key(
         [keys = &ui->shortcut_mgr]()
@@ -924,10 +928,11 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     if (ui->imgui_ui)
     {
         ui->imgui_ui->set_data_interaction(ui->data_interaction.get());
-        // ROI mini-toolbar: Copy / Export CSV of the selected x-range.
+        // ROI mini-toolbar: Copy / Export CSV of the selected x-range, or keep it.
         ui->data_interaction->set_region_action_callback(
-            [imgui = ui->imgui_ui.get()](bool export_csv, const Axes* axes, double lo, double hi)
-            { imgui->region_csv_action(export_csv, axes, lo, hi); });
+            [imgui = ui->imgui_ui.get()](RegionSelect::Action                action,
+                                         const DataInteraction::RegionRange& range)
+            { imgui->region_action(action, *range.axes, range.x_min, range.x_max); });
     }
     ui->input_handler.set_data_interaction(ui->data_interaction.get());
 

@@ -157,8 +157,13 @@ class RegionSelect
     {
         Copy,
         ExportCsv,
+        ExportCsvAll,   // of every plot over the same x
+        KeepEvent,
     };
     void set_action_callback(std::function<void(Action)> cb) { on_action_ = std::move(cb); }
+
+    // Other plots have the x axis of this one: the export asks which of them.
+    void set_several_plots(bool several) { several_plots_ = several; }
 
     // "Zoom to ROI": whoever records view changes applies it.
     using ZoomCallback = std::function<void(Axes*, AxisLimits, AxisLimits)>;
@@ -190,6 +195,7 @@ class RegionSelect
 
     bool dragging_      = false;
     bool has_selection_ = false;
+    bool several_plots_ = false;
 
     // Selection rectangle in absolute data coordinates
     double data_x0_ = 0.0, data_y0_ = 0.0;

@@ -74,6 +74,10 @@ std::vector<double> values_at_times(const ExpressionSeriesData& series,
                                     const data::SampleView&     x,
                                     double                      x_offset);
 
+// The median distance between the samples of a time axis; repeated times do not
+// count.  0 when there is none.
+double usual_spacing(const data::SampleView& x);
+
 // The times of every series in one list, each once: where a result made from
 // all of them has its samples.  Relative to `x_offset`; increasing.  Times of
 // two series that are closer than their samples are exact (a float's steps, for

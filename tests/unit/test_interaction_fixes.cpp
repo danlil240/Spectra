@@ -47,6 +47,9 @@ constexpr int kKeyN     = 78;
 constexpr int kKeyI     = 73;
 constexpr int kKeyM     = 77;
 constexpr int kKeyS     = 83;
+constexpr int kKeyX     = 88;
+constexpr int kKeyLeft  = 263;
+constexpr int kKeyRight = 262;
 constexpr int kKeySpace = 32;
 constexpr int kNoMods   = 0;
 constexpr int kCtrlMods = 0x0002;
@@ -60,6 +63,7 @@ TEST(PlotCursor, FollowsTheTool)
     EXPECT_EQ(plot_cursor_for(ToolMode::BoxZoom, true, false), PlotCursor::Crosshair);
     EXPECT_EQ(plot_cursor_for(ToolMode::Measure, true, false), PlotCursor::Crosshair);
     EXPECT_EQ(plot_cursor_for(ToolMode::ROI, true, false), PlotCursor::Crosshair);
+    EXPECT_EQ(plot_cursor_for(ToolMode::Cursors, true, false), PlotCursor::Crosshair);
     EXPECT_EQ(plot_cursor_for(ToolMode::Annotate, true, false), PlotCursor::Text);
     EXPECT_EQ(plot_cursor_for(ToolMode::Select, true, false), PlotCursor::Default);
 }
@@ -82,6 +86,7 @@ TEST(PlotCursor, ToolCommandIds)
     EXPECT_STREQ(tool_command_id(ToolMode::Measure), "tool.measure");
     EXPECT_STREQ(tool_command_id(ToolMode::Annotate), "tool.annotate");
     EXPECT_STREQ(tool_command_id(ToolMode::ROI), "tool.roi");
+    EXPECT_STREQ(tool_command_id(ToolMode::Cursors), "tool.cursors");
 }
 
 // ─── InputHandler: Esc and middle-button pan ────────────────────────────────
@@ -338,6 +343,7 @@ TEST_F(WindowUiFixture, ToolKeysSelectTheToolAndSurviveTheFrameSync)
                           {kKeyS, ToolMode::Select},
                           {kKeyN, ToolMode::Annotate},
                           {kKeyI, ToolMode::ROI},
+                          {kKeyX, ToolMode::Cursors},
                           {kKeyP, ToolMode::Pan}};
     for (const auto& c : cases)
     {
@@ -359,6 +365,49 @@ TEST_F(WindowUiFixture, PaletteToolCommandsDriveTheRailMode)
     EXPECT_EQ(ui_->input_handler.tool_mode(), ToolMode::ROI);
 }
 
+TEST_F(WindowUiFixture, ArrowsMoveTheCursorOnlyWithItsTool)
+{
+    std::vector<float> x;
+    for (int i = 0; i <= 10; ++i)
+        x.push_back(static_cast<float>(i));
+    top()->line(x, x);
+    top()->xlim(0.0, 10.0);
+    top()->ylim(0.0, 10.0);
+    figure_->compute_layout();
+    auto& input = ui_->input_handler;
+    input.set_figure(figure_);
+    ASSERT_TRUE(press(kKeyX));
+    const Rect vp    = top()->viewport();
+    const auto click = [&](double at)
+    {
+        const double sx = vp.x + vp.w * at / 10.0;
+        const double sy = vp.y + vp.h * (1.0 - at / 10.0);
+        input.on_mouse_button(kLeft, kPress, kNoMods, sx, sy);
+        input.on_mouse_button(kLeft, kRelease, kNoMods, sx, sy);
+    };
+    EXPECT_FALSE(ui_->cmd_registry.find("view.zoom_to_cursors")->unavailable_reason().empty());
+    click(2.0);
+    click(6.0);
+    const CursorPair* pair = ui_->data_interaction->cursors_of(*figure_);
+    ASSERT_NE(pair, nullptr);
+    ASSERT_TRUE(pair->both());
+
+    EXPECT_TRUE(press(kKeyRight));
+    EXPECT_DOUBLE_EQ(pair->b->x, 7.0);
+    EXPECT_DOUBLE_EQ(top()->x_limits().min, 0.0);
+    // With another tool they pan the view, and the cursors stay.
+    ASSERT_TRUE(press(kKeyP));
+    EXPECT_TRUE(press(kKeyLeft));
+    EXPECT_DOUBLE_EQ(pair->b->x, 7.0);
+    EXPECT_LT(top()->x_limits().min, 0.0);
+
+    EXPECT_TRUE(ui_->cmd_registry.execute("view.zoom_to_cursors"));
+    EXPECT_NEAR(top()->x_limits().min, 1.75, 1e-6);
+    EXPECT_NEAR(top()->x_limits().max, 7.25, 1e-6);
+    EXPECT_TRUE(ui_->cmd_registry.execute("view.clear_cursors"));
+    EXPECT_EQ(ui_->data_interaction->cursors_of(*figure_), nullptr);
+}
+
 TEST_F(WindowUiFixture, ToolKeysDoNotCollideAndShowInTooltips)
 {
     const auto& sm = ui_->shortcut_mgr;
@@ -370,6 +419,7 @@ TEST_F(WindowUiFixture, ToolKeysDoNotCollideAndShowInTooltips)
     EXPECT_EQ(ui_->imgui_ui->tool_tooltip("Zoom", ToolMode::BoxZoom), "Zoom (Z)");
     EXPECT_EQ(ui_->imgui_ui->tool_tooltip("ROI", ToolMode::ROI), "ROI (I)");
     EXPECT_EQ(ui_->imgui_ui->tool_tooltip("Annotate", ToolMode::Annotate), "Annotate (N)");
+    EXPECT_EQ(ui_->imgui_ui->tool_tooltip("Cursors", ToolMode::Cursors), "Cursors (X)");
 
     // Rebinding the key updates the tooltip; unbinding drops it.
     ui_->shortcut_mgr.unbind_command("tool.pan");

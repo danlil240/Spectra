@@ -609,7 +609,8 @@ void add_axes_rows(std::vector<StatisticsRow>&    rows,
 
 std::vector<StatisticsRow> statistics_rows(const Figure&                  fig,
                                            std::span<const Series* const> only,
-                                           bool                           visible_range)
+                                           bool                           visible_range,
+                                           const CursorRange*             between)
 {
     std::vector<StatisticsRow> rows;
     for (const auto& ap : fig.axes())
@@ -617,7 +618,14 @@ std::vector<StatisticsRow> statistics_rows(const Figure&                  fig,
         if (!ap)
             continue;
         std::optional<XRange> range;
-        if (visible_range)
+        if (between)
+        {
+            if (std::find(between->axes.begin(), between->axes.end(), ap.get())
+                == between->axes.end())
+                continue;
+            range = between->x;
+        }
+        else if (visible_range)
         {
             // A twin shares its host's x axis.
             const AxisLimits lim = ap->x_limits();

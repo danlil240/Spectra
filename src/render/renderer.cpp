@@ -26,6 +26,7 @@
 #include "draw/series3d/modules.hpp"
 #include "core/text_metrics.hpp"
 #include "draw/data_palette.hpp"
+#include "draw/axes_frame.hpp"
 #include "draw/plot_colors.hpp"
 #include "draw/plot_theme.hpp"
 #include "draw/series_look.hpp"
@@ -1568,7 +1569,16 @@ void Renderer::render_axes(AxesBase&   axes,
         // at once); phase 2 issues them.  Same calls, same order as drawing
         // directly.
         series_cmds_.clear();
-        cmd_sink_ = &series_cmds_;
+        cmd_sink_    = &series_cmds_;
+        series_clip_ = clip_px;
+        if (axes2d)
+        {
+            limits_map_       = axes_data_map(*axes2d);
+            limits_map_->vp_x = viewport.x;
+            limits_map_->vp_y = viewport.y;
+            limits_map_->vp_w = viewport.w;
+            limits_map_->vp_h = viewport.h;
+        }
         std::vector<Series*> order;
         order.reserve(axes.series().size());
         for (auto& s : axes.series())
@@ -1654,6 +1664,7 @@ void Renderer::render_axes(AxesBase&   axes,
             render_series(*series_ptr, viewport, vis_ptr, view_cx, view_cy);
         }
         cmd_sink_ = nullptr;
+        limits_map_.reset();
         series_cmds_.replay(backend_);
         // Drop the recorded functions now: a plugin draw holds its registry
         // entry, which must not outlive an unload of the plug-in's module.

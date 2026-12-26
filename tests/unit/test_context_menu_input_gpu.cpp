@@ -456,7 +456,7 @@ TEST_F(ContextMenuInputGpu, ToolsFor2DPlotsAreDimmedInA3DFigure)
     // An empty 2D slot is no plot.
     fig_.axes_mut()[0].reset();
     frame(1.0f, 599.0f);
-    EXPECT_EQ(tools(true, false), "Select Zoom Measure Annotate ROI ");
+    EXPECT_EQ(tools(true, false), "Select Zoom Measure Cursors Annotate ROI ");
     EXPECT_EQ(tools(false, true), "Pan ");
 }
 

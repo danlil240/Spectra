@@ -460,6 +460,108 @@ TEST(SeriesDraws, StemHeadsSitOnTheTips)
     EXPECT_EQ(d[1].pc.line_style, 1u << 16 | 3u);
 }
 
+// The parts beyond a limit: the same line in other colours, cut off where the limit is.
+TEST(SeriesDraws, LimitsSplitALineIntoBandsThatMeet)
+{
+    const auto line  = [](Axes& ax) -> Series& { return ax.line(kX, kY).color(colors::blue); };
+    const auto whole = draws_of([&](Axes& ax) { line(ax); });
+    ASSERT_EQ(pipelines(whole), "line");
+    const auto d = draws_of(
+        [&](Axes& ax)
+        {
+            ax.ylim(0.0, 10.0);
+            line(ax).value_limits({.warning_high = 3.5, .alarm_high = 4.5});
+        });
+    ASSERT_EQ(pipelines(d), "line line line");
+    EXPECT_FLOAT_EQ(d[0].pc.color[2], colors::blue.b);
+    const ui::ThemeManager themes;
+    const auto&            theme = themes.colors();
+    EXPECT_FLOAT_EQ(d[1].pc.color[0], theme.warning.r);
+    EXPECT_FLOAT_EQ(d[2].pc.color[0], theme.error.r);
+    // From the bottom up, each ends where the next begins; together the plot area.
+    EXPECT_EQ(d[0].scissor[1], d[1].scissor[1] + d[1].scissor[3]);
+    EXPECT_EQ(d[1].scissor[1], d[2].scissor[1] + d[2].scissor[3]);
+    EXPECT_EQ(d[2].scissor[1], whole[0].scissor[1]);
+    EXPECT_EQ(d[0].scissor[3] + d[1].scissor[3] + d[2].scissor[3], whole[0].scissor[3]);
+    EXPECT_NEAR(static_cast<double>(d[1].scissor[3]) / static_cast<double>(whole[0].scissor[3]),
+                0.1,
+                0.02);
+}
+
+// A low alarm above the high one: every value is beyond a limit.
+TEST(SeriesDraws, ALineWithNothingWithinItsLimitsIsAllAlarm)
+{
+    const auto d = draws_of(
+        [](Axes& ax) { ax.line(kX, kY).value_limits({.alarm_low = 4.0, .alarm_high = 2.0}); });
+    ASSERT_EQ(pipelines(d), "line");
+    const ui::ThemeManager themes;
+    EXPECT_FLOAT_EQ(d[0].pc.color[0], themes.colors().error.r);
+}
+
+TEST(SeriesDraws, LimitsOutOfViewCostNoDraw)
+{
+    const auto d = draws_of(
+        [](Axes& ax)
+        {
+            ax.ylim(0.0, 3.0);
+            ax.line(kX, kY).value_limits({.alarm_low = -5.0, .alarm_high = 4.5});
+        });
+    EXPECT_EQ(pipelines(d), "line");
+}
+
+TEST(SeriesDraws, LimitsOfAnInvertedAndALogAxis)
+{
+    for (const bool log : {false, true})
+    {
+        SCOPED_TRACE(log);
+        const auto d = draws_of(
+            [&](Axes& ax)
+            {
+                if (log)
+                    ax.yscale(ScaleType::Log10);
+                ax.ylim(log ? 1.0 : 10.0, log ? 100.0 : 0.0);
+                // The middle of the plot area, with the values above it on top (log) or below.
+                ax.line(kX, kY).value_limits({.alarm_high = log ? 10.0 : 5.0});
+            });
+        ASSERT_EQ(d.size(), 2u);
+        EXPECT_NEAR(static_cast<double>(d[0].scissor[3]),
+                    static_cast<double>(d[1].scissor[3]),
+                    1.0);
+        EXPECT_EQ(d[1].scissor[1] < d[0].scissor[1], log);
+    }
+}
+
+TEST(SeriesDraws, AColormappedScatterShowsItsLimits)
+{
+    const auto d = draws_of(
+        [](Axes& ax)
+        {
+            ax.scatter(kX, kY)
+                .color_values(kUp)
+                .colormap(ColormapType::Viridis)
+                .value_limits({.alarm_high = 4.5});
+        });
+    ASSERT_EQ(pipelines(d), "scatter_colormap scatter_colormap");
+    EXPECT_EQ(d[0].pc.dash_count, 1);
+    EXPECT_EQ(d[1].pc.dash_count, 0);   // in one colour
+}
+
+TEST(SeriesDraws, ExportsShowTheLimitsAndLeaveOutEmptyBands)
+{
+    Figure fig({.width = 400, .height = 300});
+    auto&  s = fig.subplot(1, 1, 1).line(kX, kY);
+    s.value_limits({.warning_low = 0.5, .alarm_high = 4.5});
+    fig.compute_layout();
+    SvgStyle          style;
+    const std::string svg = SvgExporter::to_string(fig, style);
+    EXPECT_NE(svg.find("within-limits"), std::string::npos);
+    EXPECT_NE(svg.find("beyond-alarm"), std::string::npos);
+    EXPECT_EQ(svg.find("beyond-warning"), std::string::npos);   // no sample is that low
+    EXPECT_FALSE(PdfExporter::to_string(fig).empty());
+    s.value_limits({});
+    EXPECT_EQ(SvgExporter::to_string(fig, style).find("within-limits"), std::string::npos);
+}
+
 TEST(SeriesDraws, ShapeArrowheadsAreOpaque)
 {
     const auto d = draws_of(

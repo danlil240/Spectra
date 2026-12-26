@@ -2534,6 +2534,34 @@ TEST(DocStateSeries, DataBinding)
     check_property(s, SeriesProp::DataBinding);
 }
 
+TEST(DocStateSeries, WarningLow)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.warning_low = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    check_property(s, SeriesProp::WarningLow);
+}
+
+TEST(DocStateSeries, WarningHigh)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.warning_high = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    check_property(s, SeriesProp::WarningHigh);
+}
+
+TEST(DocStateSeries, AlarmLow)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.alarm_low = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    check_property(s, SeriesProp::AlarmLow);
+}
+
+TEST(DocStateSeries, AlarmHigh)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.alarm_high = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    check_property(s, SeriesProp::AlarmHigh);
+}
+
 TEST(DocStateSeries, AllProperties)
 {
     spectra::doc::fb::SeriesStateT s;
@@ -2550,6 +2578,10 @@ TEST(DocStateSeries, AllProperties)
     s.show_in_legend = false;
     s.reference_line = true;
     s.data_binding = "data_binding";
+    s.warning_low = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    s.warning_high = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    s.alarm_low = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    s.alarm_high = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     check_state(s);
 }
 
@@ -2569,6 +2601,10 @@ TEST(DocStateSeries, ResetsToDefaults)
     s.show_in_legend = false;
     s.reference_line = true;
     s.data_binding = "data_binding";
+    s.warning_low = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    s.warning_high = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    s.alarm_low = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    s.alarm_high = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     check_reset(s);
 }
 

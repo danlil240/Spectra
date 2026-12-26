@@ -47,6 +47,14 @@ struct XRange
     double hi = 0.0;
 };
 
+// The range between the cursors A and B, and the plots (hosts, not twins) whose x
+// it is of.
+struct CursorRange
+{
+    XRange                   x;
+    std::vector<const Axes*> axes;
+};
+
 struct SeriesStatistics
 {
     size_t count       = 0;   // samples looked at (those inside the x range, if any)
@@ -168,10 +176,12 @@ struct StatisticsRow
 
 // One row per visible series of the figure's 2D axes and their right-Y twins (one
 // for each edge of a band, for each box and each violin), in plot order; only the series in `only`
-// when it is not empty.  With `visible_range`, each row covers the x range its axes shows.
+// when it is not empty.  With `visible_range`, each row covers the x range its axes shows;
+// with `between`, that range, and there are rows for its axes only.
 std::vector<StatisticsRow> statistics_rows(const Figure&                  fig,
                                            std::span<const Series* const> only,
-                                           bool                           visible_range);
+                                           bool                           visible_range,
+                                           const CursorRange*             between = nullptr);
 
 // The rows as tab-separated text with a header line, for the clipboard.
 std::string statistics_tsv(const std::vector<StatisticsRow>& rows);

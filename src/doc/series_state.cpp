@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <spectra/chunked_series.hpp>
 #include <spectra/custom_series.hpp>
 #include <spectra/series.hpp>
@@ -92,6 +93,16 @@ void apply_colormap(const S& s, T& series, ColormapType type_default)
         series.clear_colormap_range();
 }
 
+std::unique_ptr<fb::Coordinate> level_state(const std::optional<double>& level)
+{
+    return level ? std::make_unique<fb::Coordinate>(*level) : nullptr;
+}
+
+std::optional<double> level_of(const std::unique_ptr<fb::Coordinate>& level)
+{
+    return level ? std::optional(level->value()) : std::nullopt;
+}
+
 const Color SURFACE_EDGE_COLOR = {0.0f, 0.0f, 0.0f, 0.35f};
 
 }   // namespace
@@ -120,6 +131,11 @@ fb::SeriesStateT capture(const Series& series)
         rgb.rgba = color_state(series.color());
         s.color.Set(std::move(rgb));
     }
+    const ValueLimits& limits = series.value_limits();
+    s.warning_low             = level_state(limits.warning_low);
+    s.warning_high            = level_state(limits.warning_high);
+    s.alarm_low               = level_state(limits.alarm_low);
+    s.alarm_high              = level_state(limits.alarm_high);
     return s;
 }
 
@@ -133,6 +149,10 @@ void apply(const fb::SeriesStateT& s, Series& series)
         series.set_color(color_of(rgb->rgba));
     else
         series.set_color(colors::blue);
+    series.value_limits({.warning_low  = level_of(s.warning_low),
+                         .warning_high = level_of(s.warning_high),
+                         .alarm_low    = level_of(s.alarm_low),
+                         .alarm_high   = level_of(s.alarm_high)});
     apply_generated(s, series);
 }
 

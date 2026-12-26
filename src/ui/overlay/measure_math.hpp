@@ -180,6 +180,9 @@ MeasureFormat measure_format(const Axes& axes, double x_at, double y_at);
 // is in seconds.
 std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFormat& fmt);
 
+// "Δx  3.37 s", with the ratio on a log axis.
+std::string x_difference_line(const Axes& axes, double from, double to, std::string_view unit);
+
 // One end of the Measure tool's line: a data point on @p axes, which is the
 // plot or its right Y axis (twinx).
 struct MeasureEnd

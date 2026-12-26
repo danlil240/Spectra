@@ -417,6 +417,10 @@ OBJECTS = {
         ("show_in_legend", 9, 22, "Bool", None, None),
         ("reference_line", 10, 24, "Bool", None, None),
         ("data_binding", 11, 26, "String", None, None),
+        ("warning_low", 12, 28, "Obj", None, 'Coordinate'),
+        ("warning_high", 13, 30, "Obj", None, 'Coordinate'),
+        ("alarm_low", 14, 32, "Obj", None, 'Coordinate'),
+        ("alarm_high", 15, 34, "Obj", None, 'Coordinate'),
     )),
     "ShapeDef": (False, 1, 0, (
         ("type", 0, 4, "UByte", None, 'ShapeType'),
@@ -851,6 +855,10 @@ PROPERTIES = {
         "show_in_legend": ('bool', True, None, ''),
         "reference_line": ('bool', False, None, 'A line made by hline() / vline().'),
         "data_binding": ('string', '', None, 'Where the data comes from: topic://, csv://, ...'),
+        "warning_low": ('number or None', None, None, 'Absent = no level.  Parts of a line or scatter beyond it are drawn as a warning.'),
+        "warning_high": ('number or None', None, None, 'Absent = no level.'),
+        "alarm_low": ('number or None', None, None, 'Absent = no level.  Parts of a line or scatter beyond it are drawn as an alarm.'),
+        "alarm_high": ('number or None', None, None, 'Absent = no level.'),
     },
     "Shapes3DState": {
         "shapes": ('list of dict of type, color, params, segments, arrow_head_length_frac, arrow_head_radius_mult, params64 or None', [], None, ''),

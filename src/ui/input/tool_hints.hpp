@@ -43,6 +43,9 @@ constexpr const char* tool_status_hint(ToolMode mode, bool plot_3d = false)
             return "?: shortcuts  \xC2\xB7  Click the plot to place a note";
         case ToolMode::ROI:
             return "?: shortcuts  \xC2\xB7  Drag to draw a region  \xC2\xB7  Esc: cancel";
+        case ToolMode::Cursors:
+            return "?: shortcuts  \xC2\xB7  Click: place A, then B  \xC2\xB7  Drag: move "
+                   "(Alt: off the samples)  \xC2\xB7  Left / Right: step  \xC2\xB7  Esc: remove";
     }
     return "";
 }
@@ -70,8 +73,9 @@ inline constexpr std::array GESTURE_HINTS = std::to_array<GestureHint>({
     {"Shift + click or box", "Add series to the selection (Select tool)"},
     {"Click a curve", "Pin a data tip"},
     {"Shift + click a curve", "Second data tip, with the difference to the first"},
-    {"Left / Right", "Step the selected data tip one sample"},
-    {"Ctrl + Left / Right", "Jump the data tip to the next peak or trough"},
+    {"Click, drag a line", "Place and move the cursors A and B (Cursors tool)"},
+    {"Left / Right", "Step the selected data tip or cursor one sample"},
+    {"Ctrl + Left / Right", "Jump the data tip or cursor to the next peak or trough"},
     {"Double-click a legend entry", "Show only that series"},
     {"Drag a legend entry", "Move the series to another plot"},
 });

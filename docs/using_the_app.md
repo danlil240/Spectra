@@ -11,6 +11,14 @@ live topics in [topics.md](topics.md).
 **Find anything:** **Ctrl+K** opens the command palette. Type what you want ("grid", "screenshot", "statistics").
 A command that cannot run now says what is missing. **F1** lists every key and mouse gesture.
 
+The palette also finds the signals of the open files and live topics: type part of a name ("speed"), or `@` first to
+see signals only. **Enter** plots the signal in the plot you clicked last, **Shift+Enter** in a new subplot, and with
+**Ctrl** the palette stays open for the next one. A filled dot marks a signal that is already plotted.
+
+**Without a mouse:** a tap of **Alt**, or **F10**, opens the menus; the arrows walk through them and **Enter** runs
+the chosen row. **F6** gives the keyboard to the next panel and **Shift+F6** to the one before; there **Tab** and the
+arrows go from control to control. **Esc** gives it back to the plot. On macOS only F10 opens the menus.
+
 ## Move around in a plot
 
 | Action | 2D plot | 3D plot |
@@ -75,7 +83,48 @@ enough room.
 - **Crosshair:** **C**. Subplots with linked axes show it at the same place.
 - **Compare at X:** **Shift+C** lists the value of every curve at the pointer.
 - **Measure:** **M**, then drag between two points.
+- **Two cursors across the plots:** **X**, see [below](#two-cursors-across-the-plots).
 - **Statistics:** **Tools > Statistics...**
+
+### Two cursors across the plots
+
+Press **X** and click twice: the first click places cursor **A**, the second **B**. Both are lines through
+every plot over the same x axis, so you can click a peak in one plot and its answer in another. The top plot
+shows the time between them, and its frequency when the axis is in seconds, milliseconds or another unit of
+time. The **Cursors** window lists every visible curve with its value at A and at B, the change, and the
+minimum, maximum and mean between them.
+
+| To | Do this |
+|---|---|
+| Move a cursor | Drag its line, or click somewhere else to move the one you used last |
+| Place it off the samples | Hold **Alt**. Without it a cursor goes to the nearest sample of a curve under the pointer |
+| Step it by one sample | **Left**, **Right** (with **Shift** ten samples) |
+| Go to the next peak or trough | **Ctrl+Left**, **Ctrl+Right** |
+| Show only what is between them | **Zoom to** in the window |
+| Take the numbers along | **Copy as TSV** in the window |
+| Remove them | **Esc** while the tool is on, or **View > Remove Cursors** |
+
+The cursors stay when you pick another tool. **Tools > Statistics...** and **File > Export > CSV Data** have a
+choice for the samples between them. A plot over something else, such as the spectrum of a signal, has no
+cursors unless you link its x axis. They are not saved with the figure and are not in exported images.
+
+### Limits and alarms
+
+Right-click a line or a scatter > **Limits...**, or pick **Tools > Limits and Alarms...**, and type any of the four
+levels: low alarm, low warning, high warning, high alarm. An empty field is no limit. A value on a limit is
+still within it.
+
+- **In the plot** the parts of the curve beyond a limit have the warning or the alarm colour, also in exported
+  images.
+- **In the legend** the name has that colour while the last sample is beyond a limit. A dot on the line sample
+  stays when the signal was beyond one earlier. The **Topics** panel colours the topic in the same way.
+- **The Limits window** lists every violation in the figure, the newest first: the signal, the level, when it
+  started, how long it lasted and the peak. Click one to zoom to it. **Copy as TSV** copies the list.
+
+Live signals are checked as their samples arrive, also in tabs that are not in front. Violations stay in the list
+when a live plot has dropped their samples; the newest 1000 of each signal are kept. The list is made
+again when the data or the limits change, and it is not saved. The limits are saved with the figure and in
+[layouts](layouts.md), and undo takes a change back.
 
 ### A region of the plot (ROI)
 

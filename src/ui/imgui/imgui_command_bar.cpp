@@ -12,7 +12,9 @@
     #include "core/bidi.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/series_combine.hpp"
+    #include "ui/commands/transform_commands.hpp"
     #include "ui/commands/series_transform.hpp"
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/input/tool_hints.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/overlay_text_fit.hpp"
@@ -321,8 +323,28 @@ float ImGuiIntegration::menubar_menu_width(const char* label) const
 //   • auto-close on mouse leave
 //   • hover-switch between adjacent menus
 //   • popup anchored to button's bottom-left corner
+void ImGuiIntegration::resolve_menu_move()
+{
+    menu_to_open_.clear();
+    if (menu_move_ == MenuMove::Close && is_menu_open())
+        return;   // its popup does it
+    const MenuMove move = std::exchange(menu_move_, MenuMove::None);
+    const size_t   n    = menu_button_rects_.size();
+    if (n == 0 || move == MenuMove::None || move == MenuMove::Close)
+        return;
+    size_t at = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (move != MenuMove::First && menu_button_rects_[i].first == open_menu_label_)
+            at = (move == MenuMove::Next ? i + 1 : i + n - 1) % n;
+    }
+    menu_to_open_ = menu_button_rects_[at].first;
+}
+
 void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& items)
 {
+    if (menu_button_rects_frame_ != ImGui::GetFrameCount())
+        resolve_menu_move();
     const auto& colors       = theme_colors();
     const float ui_s         = ui::overlay_scale();
     bool        menu_is_open = open_menu_label_ == label;
@@ -360,10 +382,11 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& i
     }
     menu_button_rects_.emplace_back(label, Rect{btn_pos.x, btn_pos.y, btn_size.x, btn_size.y});
 
-    // Click opens this menu
-    if (clicked)
+    // Click opens this menu, and so do Alt, F10 and the arrows from the menu next to it
+    const bool by_key = menu_to_open_ == label;
+    if (clicked || by_key)
     {
-        SPECTRA_LOG_DEBUG("menu", "Click open: " + std::string(label));
+        SPECTRA_LOG_DEBUG("menu", (by_key ? "Key open: " : "Click open: ") + std::string(label));
         ImGui::OpenPopup(label);
         open_menu_label_ = label;
         open_submenu_label_.clear();
@@ -412,9 +435,15 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& i
         const ImVec2 popup_pos  = ImGui::GetWindowPos();
         const ImVec2 popup_size = ImGui::GetWindowSize();
 
-        // Esc closes the menu; Ctrl+K closes it and opens the command
-        // palette (an open popup otherwise keeps the keyboard).
-        const bool esc_pressed  = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        if (by_key)
+            ui::show_keyboard_choice();
+
+        // Esc, F10 and Alt close the menu; Ctrl+K closes it and opens the
+        // command palette (an open popup otherwise keeps the keyboard).
+        const bool opened_now  = ImGui::IsWindowAppearing();   // by the same F10
+        const bool close_asked = std::exchange(menu_move_, MenuMove::None) == MenuMove::Close;
+        const bool esc_pressed = close_asked || ImGui::IsKeyPressed(ImGuiKey_Escape, false)
+                                 || (!opened_now && ImGui::IsKeyPressed(ImGuiKey_F10, false));
         const bool palette_keys = ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift
                                   && !ImGui::GetIO().KeyAlt
                                   && ImGui::IsKeyPressed(ImGuiKey_K, false);
@@ -442,7 +471,17 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& i
                 ui::tokens::RADIUS_LG * ui_s + soff * 0.5f);
         }
 
+        menu_arrow_used_ = false;
         draw_menu_rows(items(), 0);
+
+        // Left and Right go to the menu next to this one.
+        if (!menu_arrow_used_ && !opened_now && is_menu_open())
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false))
+                menu_move_ = MenuMove::Previous;
+            else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, false))
+                menu_move_ = MenuMove::Next;
+        }
 
         ImGui::EndPopup();
     }
@@ -591,8 +630,14 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
             ImGui::Selectable("##menu_item", sub_open, sel_flags, ImVec2(row_w, item_h));
         // The open cascade is a popup above this one: still track hover here so
         // moving to another row switches or closes it.
-        const bool row_hovered = ImGui::IsItemHovered(
-            depth == 0 ? ImGuiHoveredFlags_AllowWhenBlockedByPopup : ImGuiHoveredFlags_None);
+        // With the arrows the choice only passes over a cascade: Right or Enter opens it.
+        const bool row_hovered =
+            !ui::choosing_with_keyboard()
+            && ImGui::IsItemHovered(depth == 0 ? ImGuiHoveredFlags_AllowWhenBlockedByPopup
+                                               : ImGuiHoveredFlags_None);
+        const bool right_pressed = is_submenu && depth == 0 && ImGui::IsItemFocused()
+                                   && ImGui::IsKeyPressed(ImGuiKey_RightArrow, false);
+        menu_arrow_used_ = menu_arrow_used_ || right_pressed;
         const bool tip_hovered =
             item.tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
         ImGui::PopStyleColor(3);
@@ -655,7 +700,7 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
         // hovering another row of this menu closes it.
         if (depth == 0)
         {
-            if (row_hovered || (is_submenu && clicked))
+            if (row_hovered || right_pressed || (is_submenu && clicked))
                 open_submenu_label_ = is_submenu ? item.label : std::string();
             if (is_submenu)
             {
@@ -667,6 +712,13 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
                     ImGui::SetNextWindowPos(ImVec2(rmax.x + gap, rmin.y - gap));
                     if (ImGui::BeginPopup(sub_id))
                     {
+                        if (ImGui::IsWindowFocused()
+                            && ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false))
+                        {
+                            ImGui::CloseCurrentPopup();
+                            open_submenu_label_.clear();
+                            menu_arrow_used_ = true;
+                        }
                         if (draw_menu_rows(item.children, depth + 1))
                         {
                             ImGui::CloseCurrentPopup();
@@ -1158,8 +1210,76 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
     return axes_items;
 }
 
+ImGuiIntegration::MenuItem ImGuiIntegration::command_menu_item(const std::string&    label,
+                                                               const std::string&    command_id,
+                                                               std::function<void()> direct,
+                                                               bool                  enabled)
+{
+    MenuItem item(label);
+    if (!command_registry_ || !command_registry_->find(command_id))
+    {
+        if (enabled)
+            item.callback = std::move(direct);
+        return item;
+    }
+    if (enabled)
+        item.callback = [this, command_id]() { command_registry_->execute(command_id); };
+    if (shortcut_manager_)
+        item.shortcut = menu_shortcut_text(shortcut_manager_, command_registry_, command_id);
+    return item;
+}
+
+void ImGuiIntegration::open_lowpass_dialog()
+{
+    open_transform_dialog();
+    custom_transform_dialog_.set_formula("lowpass(y, 5)");
+}
+
+void ImGuiIntegration::sync_transform_commands()
+{
+    if (!command_registry_)
+        return;
+    std::vector<std::string> names = TransformRegistry::instance().available_transforms();
+    if (transform_commands_in_ == command_registry_ && names == transform_command_names_)
+        return;
+
+    TransformCommandActions actions;
+    actions.apply             = [this](const std::string& name) { apply_menu_transform(name); };
+    actions.apply_unavailable = [this]() -> std::string
+    {
+        if (!current_figure_)
+            return "No figure is open";
+        const auto targets = transform_targets();
+        if (targets.targets.empty())
+            return "No line or scatter series in the current plot";
+        return targets.needs_selection() ? "Select a series first" : "";
+    };
+    actions.combine             = [this](SeriesCombineOp op) { apply_menu_combine(op); };
+    actions.combine_unavailable = [this](SeriesCombineOp op) -> std::string
+    {
+        if (!current_figure_)
+            return "No figure is open";
+        const auto targets = transform_targets();
+        const auto entries = combine_menu_entries(
+            targets.from_selection ? targets.targets : std::vector<SeriesTransformTarget>{});
+        for (const auto& entry : entries)
+            if (entry.op == op && !entry.enabled)
+                return entry.tooltip;
+        return {};
+    };
+    actions.low_pass           = [this]() { open_lowpass_dialog(); };
+    actions.custom_formula     = [this]() { open_transform_dialog(); };
+    actions.dialog_unavailable = [this]() -> std::string
+    { return current_figure_ ? "" : "No figure is open"; };
+    spectra::sync_transform_commands(*command_registry_, names, actions);
+    transform_command_names_ = std::move(names);
+    transform_commands_in_   = command_registry_;
+}
+
 std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items()
 {
+    sync_transform_commands();
+
     // Target and mode are shown at the top so the user knows what a
     // click changes; every apply is one undoable step.
     const auto targets =
@@ -1245,10 +1365,11 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
         MenuItem combine("Combine Selected Series");
         for (const auto& entry : combine_menu_entries(selected))
         {
-            MenuItem item(entry.label,
-                          entry.enabled ? std::function<void()>([this, op = entry.op]()
-                                                                { apply_menu_combine(op); })
-                                        : nullptr);
+            MenuItem item = command_menu_item(
+                entry.label,
+                combine_command_id(entry.op),
+                [this, op = entry.op]() { apply_menu_combine(op); },
+                entry.enabled);
             item.tooltip = [tip = entry.tooltip]() { return tip; };
             combine.children.push_back(std::move(item));
         }
@@ -1264,10 +1385,11 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
         xform_items.push_back(std::move(heading));
         for (const auto& entry : group.entries)
         {
-            MenuItem item(entry.label,
-                          has_targets ? std::function<void()>([this, name = entry.name]()
-                                                              { apply_menu_transform(name); })
-                                      : nullptr);
+            MenuItem item = command_menu_item(
+                entry.label,
+                transform_command_id(entry.name),
+                [this, name = entry.name]() { apply_menu_transform(name); },
+                has_targets);
             if (targets.needs_selection())
                 item.tooltip = []() -> std::string
                 { return "Select the series to transform first (click a line)"; };
@@ -1281,19 +1403,18 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
         MenuItem heading("Filter", nullptr);
         heading.heading = true;
         xform_items.push_back(std::move(heading));
-        MenuItem lowpass("Low-pass...",
-                         [this]()
-                         {
-                             open_transform_dialog();
-                             custom_transform_dialog_.set_formula("lowpass(y, 5)");
-                         });
-        lowpass.tooltip = []() -> std::string
+        MenuItem lowpass = command_menu_item("Low-pass...",
+                                             TRANSFORM_LOWPASS_COMMAND,
+                                             [this]() { open_lowpass_dialog(); });
+        lowpass.tooltip  = []() -> std::string
         { return "First-order low-pass, cutoff in Hz: Custom Formula lowpass(y, 5)"; };
         xform_items.push_back(std::move(lowpass));
     }
 
     xform_items.emplace_back("", nullptr);
-    xform_items.emplace_back("Custom Formula...", [this]() { open_transform_dialog(); });
+    xform_items.push_back(command_menu_item("Custom Formula...",
+                                            TRANSFORM_FORMULA_COMMAND,
+                                            [this]() { open_transform_dialog(); }));
 
     // Spectrum / spectrogram of the one target in a new figure (S5-14).
     if (command_registry_ && command_registry_->find("data.show_spectrum"))
@@ -2009,6 +2130,7 @@ void ImGuiIntegration::draw_nav_rail()
 
         // ── Group 2: Analysis tools ──
         tool_btn(ui::Icon::Ruler, "Measure", ToolMode::Measure);
+        tool_btn(ui::Icon::Cursors, "Cursors", ToolMode::Cursors);
         tool_btn(ui::Icon::Comment, "Annotate", ToolMode::Annotate);
         tool_btn(ui::Icon::VectorSquare, "ROI", ToolMode::ROI);
 

@@ -31,6 +31,8 @@
     #include "ui/commands/series_combine.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
     #include "ui/overlay/plot_overlay_dialog.hpp"
+    #include "ui/overlay/cursor_panel.hpp"
+    #include "ui/overlay/limits_panel.hpp"
     #include "ui/overlay/statistics_panel.hpp"
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -242,6 +244,17 @@ class ImGuiIntegration
     bool               is_tab_interacting() const;
     bool               is_menu_open() const { return !open_menu_label_.empty(); }
     const std::string& open_menu_label() const { return open_menu_label_; }
+    // Opens the first menu of the menu bar with the next frame (F10), or closes the open one.
+    void toggle_menu_bar();
+    // The same for a tap of Alt, unless a text field, a dialog or another list has the keyboard.
+    void on_alt_tapped();
+    // Gives the keyboard to the next panel (F6) or the one before (-1) with the next frame.
+    // After the last panel comes the plot.
+    void focus_panel(int step);
+    // A panel got the keyboard with F6: Tab, the arrows, Enter and the letters are its own.
+    bool panel_has_keys() const { return panel_keys_ != 0; }
+    // Gives the keyboard back to the plot.  False when no panel had it.
+    bool leave_panel();
     // Screen rect of a command-bar menu button as drawn last frame (automation
     // uses it to point at and click a menu).  Returns false when not drawn.
     bool menu_button_rect(std::string_view label, Rect& out) const;
@@ -312,6 +325,11 @@ class ImGuiIntegration
     void apply_menu_transform(const std::string& name);
     // Transforms > Combine: one series from the selected ones.
     void apply_menu_combine(SeriesCombineOp op);
+    // Transforms > Low-pass...: the Custom Formula dialog with that formula.
+    void open_lowpass_dialog();
+    // Keeps the registry's "transform." commands (transform_commands.hpp) in
+    // step with the transforms there are; cheap when nothing changed.
+    void sync_transform_commands();
     // The Transforms menu: targets caption, transforms, Custom Formula and
     // Show Spectrum / Spectrogram of the selected series.
     std::vector<MenuItem> transforms_menu_items();
@@ -609,7 +627,7 @@ class ImGuiIntegration
     // The panel is owned externally (WindowUIContext); ImGuiIntegration only
     // calls draw() on it during the UI pass.  May be nullptr when no
     // transport is wired (e.g. in-process mode for now).
-    void set_topics_panel(ui::topics::TopicsPanel* p) { topics_panel_ = p; }
+    void set_topics_panel(ui::topics::TopicsPanel* p);
     void set_layout_session(LayoutSession* s)
     {
         layout_session_ = s;
@@ -866,6 +884,10 @@ class ImGuiIntegration
     // series, or the selection.
     void                 open_statistics() { statistics_panel_.set_open(true); }
     ui::StatisticsPanel& statistics_panel() { return statistics_panel_; }
+    ui::CursorPanel&     cursor_panel() { return cursor_panel_; }
+    // The Limits window, on @p series or, when null, on one with limits.
+    void                   open_limits(Series* series) { limits_panel_.open(series); }
+    const limits::Monitor& limit_monitor() const { return limit_monitor_; }
     // Closes the Statistics or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
     // The next window opens at the top left of the plot area for the first time.
@@ -1174,6 +1196,13 @@ class ImGuiIntegration
     bool             spectrum_options_open_ = false;
     std::string      spectrum_options_status_;
     ui::StatisticsPanel statistics_panel_;
+    ui::CursorPanel     cursor_panel_;
+    void                draw_cursor_panel();
+    // Limits of series: read once per frame, for all figures of the window.
+    limits::Monitor limit_monitor_;
+    ui::LimitsPanel limits_panel_;
+    void            update_limits(const Figure& shown);
+    void            draw_limits_panel();
 
     std::function<bool(const SpectrumSettings&)>     spectrum_redraw_;
     std::function<bool()>                            spectrum_is_active_;
@@ -1255,6 +1284,15 @@ class ImGuiIntegration
     // Command palette & productivity (not owned)
     CommandPalette*  command_palette_  = nullptr;
     CommandRegistry* command_registry_ = nullptr;
+    // What sync_transform_commands() registered last, and where.
+    std::vector<std::string> transform_command_names_;
+    const CommandRegistry*   transform_commands_in_ = nullptr;
+    // A menu row that runs a command and shows its keys; without a registry
+    // (headless) it calls `direct`.
+    MenuItem         command_menu_item(const std::string&    label,
+                                       const std::string&    command_id,
+                                       std::function<void()> direct,
+                                       bool                  enabled = true);
     ShortcutManager* shortcut_manager_ = nullptr;
     UndoManager*     undo_manager_     = nullptr;
 
@@ -1543,9 +1581,15 @@ class ImGuiIntegration
 
    public:
     // Figure pointer resolver (set by WindowManager, used for split-mode legend drawing)
-    std::function<Figure*(FigureId)> get_figure_ptr_;
+    std::function<Figure*(FigureId)>            get_figure_ptr_;
+    std::function<std::vector<const Figure*>()> get_figures_;
 
    public:
+    // Every figure of this window, shown or not.
+    void set_figures_callback(std::function<std::vector<const Figure*>()> cb)
+    {
+        get_figures_ = std::move(cb);
+    }
     void set_figure_ptr_callback(std::function<Figure*(FigureId)> cb)
     {
         get_figure_ptr_ = std::move(cb);
@@ -1664,6 +1708,24 @@ class ImGuiIntegration
     // Command-bar menu button rects drawn last frame (label -> screen rect).
     std::vector<std::pair<std::string, Rect>> menu_button_rects_;
     int                                       menu_button_rects_frame_ = -1;
+    // What a key asked of the menu bar, done when its first button is drawn: by then the
+    // buttons of the last frame are all known.
+    enum class MenuMove : uint8_t
+    {
+        None,
+        First,
+        Previous,
+        Next,
+        Close,
+    };
+    void        resolve_menu_move();
+    MenuMove    menu_move_ = MenuMove::None;
+    std::string menu_to_open_;              // the menu a key opens this frame
+    bool        menu_arrow_used_ = false;   // Left or Right acted on a submenu
+
+    void         update_panel_keys();
+    unsigned int panel_keys_ = 0;   // ImGuiID of the panel that got the keyboard with F6
+    int          panel_step_ = 0;   // see focus_panel()
 
     // Deferred tooltip rendering to ensure tooltips appear above all UI elements
     const char* deferred_tooltip_ = nullptr;

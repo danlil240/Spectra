@@ -1,7 +1,7 @@
 # Shareable layouts
 
 A **layout file** saves a dashboard — figures, subplot grid, axes limits and
-labels, series styles and colours, transform presets and how the window is split
+labels, series styles, colours and limits, transform presets and how the window is split
 between them — together with **where each series' data comes from**, but not the
 data itself. A teammate opens the same file against their own CSV files or
 their own live system.
@@ -39,6 +39,9 @@ extra top-level keys:
   ]
 }
 ```
+
+A series with [limits](using_the_app.md#limits-and-alarms) also has the ones that are set: `"warning_low"`,
+`"warning_high"`, `"alarm_low"` and `"alarm_high"`, as numbers.
 
 The keys are optional, so older builds open a layout as an ordinary
 workspace, and existing v1–v4 workspaces still load. Layouts leave out

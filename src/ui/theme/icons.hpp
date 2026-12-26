@@ -35,6 +35,7 @@ enum class Icon : uint16_t
     ZoomIn    = 0xF00E,   // fa-magnifying-glass-plus
     Hand      = 0xF256,   // fa-hand
     Ruler     = 0xF546,   // fa-ruler
+    Cursors   = 0xF7A5,   // fa-grip-lines-vertical
     Crosshair = 0xF05B,   // fa-crosshairs
     Pin       = 0xF08D,   // fa-thumbtack
     Type      = 0xF031,   // fa-font

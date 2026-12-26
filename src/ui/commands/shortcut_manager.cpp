@@ -513,10 +513,22 @@ int layout_shortcut_key(int key, const char* printed, const char* printed_by_a)
     return key;
 }
 
+bool is_function_key(int key)
+{
+    return key >= glfw_keys::KEY_F1 && key <= glfw_keys::KEY_F12;
+}
+
+bool is_shortcut_in_panel(int key, int glfw_mods, bool mac)
+{
+    constexpr int escape = 256;
+    return key == escape || is_function_key(key)
+           || has_mod(Shortcut::platform_mods(glfw_mods, mac), KeyMod::Control);
+}
+
 bool is_shortcut_in_text_field(int key, int glfw_mods, bool mac)
 {
     constexpr int escape = 256;   // GLFW key codes
-    if (key == escape)
+    if (key == escape || is_function_key(key))
         return true;
     const KeyMod mods = Shortcut::platform_mods(glfw_mods, mac);
     if (!has_mod(mods, KeyMod::Control) || has_mod(mods, KeyMod::Alt))
@@ -603,6 +615,11 @@ void ShortcutManager::register_defaults()
     // Command palette
     bind({KEY_K, KeyMod::Control}, "app.command_palette");
 
+    // The menu bar and the panels without a mouse; a tap of Alt opens the menus too (AltTap)
+    bind({KEY_F1 + 9, KeyMod::None}, "app.menu_bar");
+    bind({KEY_F1 + 5, KeyMod::None}, "app.next_panel");
+    bind({KEY_F1 + 5, KeyMod::Shift}, "app.previous_panel");
+
     // File operations: Ctrl+S saves the workspace; exports moved to Ctrl+E.
     bind({KEY_O, KeyMod::Control}, "file.open");
     bind({KEY_S, KeyMod::Control}, "file.save");
@@ -663,6 +680,7 @@ void ShortcutManager::register_defaults()
     bind({KEY_S, KeyMod::None}, "tool.select");
     bind({KEY_Z, KeyMod::None}, "tool.box_zoom");
     bind({KEY_M, KeyMod::None}, "tool.measure");
+    bind({KEY_X, KeyMod::None}, "tool.cursors");    // X = a place on the x axis
     bind({KEY_N, KeyMod::None}, "tool.annotate");   // N = note
     bind({KEY_I, KeyMod::None}, "tool.roi");        // I = region of interest
 

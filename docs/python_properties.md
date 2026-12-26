@@ -170,6 +170,10 @@ These, and the ones of the series' type below.
 | `show_in_legend` | bool | `True` |  |
 | `reference_line` | bool | `False` | A line made by hline() / vline(). |
 | `data_binding` | string | `""` | Where the data comes from: topic://, csv://, ... |
+| `warning_low` | number or None | `None` | Absent = no level.  Parts of a line or scatter beyond it are drawn as a warning. |
+| `warning_high` | number or None | `None` | Absent = no level. |
+| `alarm_low` | number or None | `None` | Absent = no level.  Parts of a line or scatter beyond it are drawn as an alarm. |
+| `alarm_high` | number or None | `None` | Absent = no level. |
 
 ## `line` series
 

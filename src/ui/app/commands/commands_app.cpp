@@ -89,17 +89,50 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                     static_cast<uint16_t>(ui::Icon::Search),
                     [&]() { cmd_palette.toggle(); }});
 
+    // Without a mouse: the menus, and the keyboard for one panel after the other.
+    cmds.push_back({"app.menu_bar",
+                    "Open Menu Bar",
+                    "F10",
+                    "App",
+                    0,
+                    [&]()
+                    {
+                        if (ui_ctx.imgui_ui)
+                            ui_ctx.imgui_ui->toggle_menu_bar();
+                    }});
+    cmds.push_back({"app.next_panel",
+                    "Next Panel",
+                    "F6",
+                    "App",
+                    0,
+                    [&]()
+                    {
+                        if (ui_ctx.imgui_ui)
+                            ui_ctx.imgui_ui->focus_panel(1);
+                    }});
+    cmds.push_back({"app.previous_panel",
+                    "Previous Panel",
+                    "Shift+F6",
+                    "App",
+                    0,
+                    [&]()
+                    {
+                        if (ui_ctx.imgui_ui)
+                            ui_ctx.imgui_ui->focus_panel(-1);
+                    }});
+
     // One Esc undoes one level, innermost first:
     //   1. the gesture in progress (box zoom / ROI / select drag, measurement
     //      being placed, annotation drag or pending annotation);
     //   2. the command palette, the shortcut sheet, or an ImGui popup / menu;
     //   3. the Statistics or Data Bindings window, if it has the focus;
-    //   4. finished tool results left on screen (measurement, ROI selection);
-    //   5. the series selection;
-    //   6. the active tool, back to Pan.
-    // Only a series selection counts in step 5: the Inspector keeps a figure,
+    //   4. the keyboard given to a panel with F6, back to the plot;
+    //   5. finished tool results left on screen (measurement, ROI selection);
+    //   6. the series selection;
+    //   7. the active tool, back to Pan.
+    // Only a series selection counts in step 6: the Inspector keeps a figure,
     // axes or series-browser context selected while it is open, and Esc can't
-    // clear that, so it must not stop Esc from reaching step 6.
+    // clear that, so it must not stop Esc from reaching step 7.
     cmds.push_back({"app.cancel",
                     "Cancel / Close",
                     "Escape",
@@ -138,6 +171,8 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                                 return;
                             }
                             if (ui_ctx.imgui_ui && ui_ctx.imgui_ui->close_focused_tool_window())
+                                return;
+                            if (ui_ctx.imgui_ui && ui_ctx.imgui_ui->leave_panel())
                                 return;
                         }
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)

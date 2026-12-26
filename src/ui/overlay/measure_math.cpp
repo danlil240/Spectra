@@ -471,6 +471,18 @@ std::string slope_text(float dy_dx, double reach, const Axes* axes)
     return text;
 }
 
+std::string x_difference_line(const Axes& axes, double from, double to, std::string_view unit)
+{
+    MeasureFormat fmt = measure_format(axes, from, 0.0);
+    fmt.x_resolution  = 0.0;
+    fmt.x_unit        = unit;
+    const Measurement m =
+        compute_measurement(from, 0.0, to, 0.0, fmt.xscale, ScaleType::Linear, fmt.x_unit, {});
+    std::vector<std::string> lines;
+    add_dx_lines(m, fmt, lines);
+    return lines.front();
+}
+
 std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFormat& fmt)
 {
     std::vector<std::string> lines;

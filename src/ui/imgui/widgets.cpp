@@ -17,6 +17,7 @@
     #include <vector>
 
     #include "field_layout.hpp"
+    #include "popup_keys.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -108,9 +109,9 @@ bool section_header(const char* label, bool* open, ImFont* font, bool as_written
     const float  hdr_h  = tokens::INSPECTOR_HEADER_H * s;
 
     // Invisible hit target — avoids ImGui Header colors that render an opaque accent bar.
-    ImGui::InvisibleButton("##hdr", ImVec2(avail, hdr_h));
+    ImGui::InvisibleButton("##hdr", ImVec2(avail, hdr_h), ImGuiButtonFlags_EnableNav);
     const bool hovered = ImGui::IsItemHovered();
-    const bool clicked = ImGui::IsItemClicked();
+    const bool clicked = ImGui::IsItemClicked() || item_pressed_with_key();
     if (clicked && open)
     {
         log_ui_action("widget", label, "ok", "section_header");
@@ -449,7 +450,7 @@ bool color_field(const char* label, spectra::Color& color)
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     // Invisible button for interaction
-    if (ImGui::InvisibleButton("##swatch", ImVec2(swatch_sz, row_h)))
+    if (ImGui::InvisibleButton("##swatch", ImVec2(swatch_sz, row_h), ImGuiButtonFlags_EnableNav))
     {
         log_ui_action("widget", label, "ok", "color_swatch");
         ImGui::OpenPopup("##color_popover");
@@ -1154,7 +1155,8 @@ bool toggle_field(const char* label, bool& value)
     float       radius = height * 0.5f;
 
     // Invisible button for interaction
-    bool clicked = ImGui::InvisibleButton("##toggle", ImVec2(width, height));
+    bool clicked =
+        ImGui::InvisibleButton("##toggle", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
     if (clicked)
     {
         log_ui_action("widget", label, "ok", "toggle");
@@ -1678,7 +1680,7 @@ bool chip(const char* label, bool active)
     float       h       = tokens::CHIP_HEIGHT * s;
     ImVec2      pos     = ImGui::GetCursorScreenPos();
 
-    bool clicked = ImGui::InvisibleButton("##chip", ImVec2(w, h));
+    bool clicked = ImGui::InvisibleButton("##chip", ImVec2(w, h), ImGuiButtonFlags_EnableNav);
     if (clicked)
         log_ui_action("widget", label, "ok", "chip");
     bool hovered = ImGui::IsItemHovered();

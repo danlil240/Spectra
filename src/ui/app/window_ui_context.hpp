@@ -52,6 +52,7 @@
     #include "ui/animation/animation_controller.hpp"
     #include "ui/input/gesture_recognizer.hpp"
     #include "ui/input/input.hpp"
+    #include "ui/window/alt_tap.hpp"
 #endif
 
 namespace spectra
@@ -192,6 +193,7 @@ struct WindowUIContext
     AnimationController anim_controller;
     GestureRecognizer   gesture;
     InputHandler        input_handler;
+    AltTap              alt_tap;   // opens the menu bar
 
     bool                                  needs_resize = false;
     uint32_t                              new_width    = 0;

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <spectra/color.hpp>
 #include <spectra/colormap.hpp>
@@ -234,6 +235,19 @@ class SeriesDirtyFlag
 ///
 /// Setters return a reference so calls can be chained, e.g.
 /// `ax.plot(x, y).label("signal").color(spectra::colors::red);`
+/// @brief Values that the samples of a series should stay between: a warning and an
+/// alarm level on each side.  Every one is optional.
+struct ValueLimits
+{
+    std::optional<double> warning_low{};
+    std::optional<double> warning_high{};
+    std::optional<double> alarm_low{};
+    std::optional<double> alarm_high{};
+
+    bool any() const { return warning_low || warning_high || alarm_low || alarm_high; }
+    bool operator==(const ValueLimits&) const = default;
+};
+
 class Series
 {
    public:
@@ -345,6 +359,12 @@ class Series
     /// File > Save Layout so the layout can be reopened against other data.
     const std::string& data_binding() const { return data_binding_; }
     void               set_data_binding(std::string uri) { data_binding_ = std::move(uri); }
+
+    /// @brief Warning and alarm levels.  The parts of a 2D line or scatter beyond one are
+    /// drawn in the theme's warning or error colour, and the app lists every time the
+    /// samples went beyond.  A level that is not finite counts as none.
+    const ValueLimits& value_limits() const { return value_limits_; }
+    Series&            value_limits(const ValueLimits& limits);
 
     /// Control whether this series appears in the legend.
     bool show_in_legend() const { return show_in_legend_; }
@@ -529,6 +549,7 @@ class Series
     bool                 show_in_legend_          = true;
     bool                 is_reference_line_       = false;
     std::string          data_binding_;   ///< layout binding URI, "" = none
+    ValueLimits          value_limits_;
     SeriesDirtyFlag      dirty_{true};
     static std::uint64_t next_instance_id();
     std::uint64_t        instance_id_ = next_instance_id();   // not copied: see instance_id()

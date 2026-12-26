@@ -11,10 +11,12 @@
 #include "data/line_density.hpp"
 #include "data/sample_view.hpp"
 #include "draw/axes3d_view.hpp"
+#include "draw/data_map.hpp"
 #include "draw/series3d_module.hpp"
 #include "draw/series_module.hpp"
 #include "gpu_command_list.hpp"
 #include "line_geometry.hpp"
+#include "pixel_scale.hpp"
 #include "series_type_registry.hpp"
 #include "shape3d_sort.hpp"
 #include "text_fit.hpp"
@@ -454,13 +456,17 @@ class Renderer
     Backend& backend_;
     // Where render_2d.cpp's draw calls go: the Backend, or series_cmds_ while
     // render_axes() records an axes' 2D series (built first, issued after).
-    GpuCommandSink*      cmd_sink_ = nullptr;
-    GpuCommandSink&      cmd() { return cmd_sink_ ? *cmd_sink_ : backend_; }
-    GpuCommandList       series_cmds_;
-    const ui::PlotTheme& theme_;
-    TextRenderer         text_renderer_;
-    SeriesTypeRegistry*  series_type_registry_    = nullptr;
-    uint64_t             series_type_listener_id_ = 0;
+    GpuCommandSink* cmd_sink_ = nullptr;
+    GpuCommandSink& cmd() { return cmd_sink_ ? *cmd_sink_ : backend_; }
+    GpuCommandList  series_cmds_;
+    // While render_axes() draws the series of 2D axes: where their values are and
+    // what they are cut off at.  For series with limits.
+    std::optional<DataMap2D> limits_map_;
+    PixelRect                series_clip_;
+    const ui::PlotTheme&     theme_;
+    TextRenderer             text_renderer_;
+    SeriesTypeRegistry*      series_type_registry_    = nullptr;
+    uint64_t                 series_type_listener_id_ = 0;
 
     // Labels ellipsized during the current frame (see truncated_text_regions()).
     std::vector<TruncatedTextRegion> truncated_text_regions_;
@@ -903,6 +909,14 @@ class Renderer
                                               const Axes3DView& view,
                                               double            period);
     bool         upload_dash_phases(SeriesGpuData& gpu, uint32_t slot);
+    // The parts of a series with limits, each cut off at its band of values.
+    // True when a line was drawn as its density texture.
+    bool draw_limit_bands(const Series&              series,
+                          SeriesGpuData&             gpu,
+                          const SeriesPushConstants& base,
+                          const VisibleRange*        visible,
+                          double                     view_cx,
+                          double                     view_cy);
     // Draw segments [first_seg, first_seg + seg_count) of the series' point
     // buffer with the line pipeline as one joined polyline (a dashed one with
     // a continuous dash phase).

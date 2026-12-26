@@ -3,10 +3,14 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <cmath>
+    #include <cstddef>
     #include <functional>
     #include <string>
+    #include <string_view>
     #include <utility>
     #include <vector>
+
+    #include "ui/commands/palette_signal.hpp"
 
 struct ImFont;
 
@@ -15,12 +19,18 @@ namespace spectra
 
 class CommandRegistry;
 class ShortcutManager;
-struct CommandSearchResult;
+struct Command;
 struct CommandListingOptions;
 
 // ImGui-based command palette overlay (Ctrl+K).
 // Renders a centered floating search box with fuzzy-matched command results.
 // Arrow keys navigate, Enter executes, Escape closes.
+//
+// It also finds signals, the fields of the open files and the live topics
+// (set_signal_source()).  Typing lists them between the commands; "@" as the
+// first character lists signals only.  Enter plots one into the active plot,
+// Shift+Enter into a new subplot, and with Ctrl the palette stays open for the
+// next one; a click does the same with the same keys held.
 class CommandPalette
 {
    public:
@@ -42,14 +52,15 @@ class CommandPalette
 
     // Read-only state for automation / QA assertions.
     const char* query() const { return search_buf_; }
-    size_t result_count() const;   // defined out of line: CommandSearchResult is incomplete here
-    std::string result_id(
-        size_t i) const;   // command id of the i-th listed result, "" past the end
-    int   selected_index() const { return selected_index_; }
-    float scroll_offset() const { return scroll_offset_; }
+    size_t      result_count() const { return results_.size(); }
+    // Of the i-th listed result: the command id, or "signal:<source>/<name>";
+    // "" past the end.
+    std::string result_id(size_t i) const;
+    int         selected_index() const { return selected_index_; }
+    float       scroll_offset() const { return scroll_offset_; }
 
     // Draw the palette UI. Call each frame inside an ImGui context.
-    // Returns true if a command was executed this frame.
+    // Returns true if a command was executed or a signal plotted this frame.
     bool draw(float window_width, float window_height);
 
     // Set fonts for rendering (optional — uses defaults if null).
@@ -72,15 +83,52 @@ class CommandPalette
     // commands.
     void set_before_open(std::function<void()> fn) { before_open_ = std::move(fn); }
 
+    // Lists the signals; asked by open() and after each plot.
+    void set_signal_source(std::function<std::vector<PaletteSignal>()> fn)
+    {
+        signal_source_ = std::move(fn);
+    }
+    // Plots a signal and reports a failure to the user itself.
+    void set_signal_plotter(std::function<void(const PaletteSignal&, PaletteSignalPlace)> fn)
+    {
+        signal_plotter_ = std::move(fn);
+    }
+
    private:
+    // One line of the list: a command or a signal.
+    struct Result
+    {
+        const Command*   command = nullptr;
+        size_t           signal  = 0;   // index into signals_, when command is null
+        int              score   = 0;
+        std::string_view section{};
+    };
+
     void update_search();
+    void search_signals_only(std::string_view query);
+    void search_all(const std::string& query);
+    void load_signals();
     bool handle_keyboard();
+    // Runs the i-th result as Enter and a click do; `mods` are the ImGuiMod_ keys
+    // held with it.  False when it cannot run.
+    bool activate(size_t i, int mods);
+    // The signal's marker, name and file; the row's selection is drawn already.
+    void draw_signal_row(const PaletteSignal& signal,
+                         float                left,
+                         float                right,
+                         float                top,
+                         float                height) const;
+    bool lists_signals() const;
+    // What Enter does with a signal, below the list.
+    void draw_signal_footer() const;
 
     CommandRegistry* registry_  = nullptr;
     ShortcutManager* shortcuts_ = nullptr;
 
-    std::function<bool()> has_figure_fn_;
-    std::function<void()> before_open_;
+    std::function<bool()>                                         has_figure_fn_;
+    std::function<void()>                                         before_open_;
+    std::function<std::vector<PaletteSignal>()>                   signal_source_;
+    std::function<void(const PaletteSignal&, PaletteSignalPlace)> signal_plotter_;
 
     bool        open_            = false;
     bool        focus_input_     = false;   // Focus the input field next frame
@@ -88,9 +136,12 @@ class CommandPalette
     std::string last_query_;
 
     // Cached search results
-    std::vector<CommandSearchResult> results_;
-    int                              selected_index_     = 0;
-    bool                             scroll_to_selected_ = false;   // Set true only on keyboard nav
+    std::vector<Result>        results_;
+    std::vector<PaletteSignal> signals_;                  // as listed when the palette opened
+    size_t                     signals_found_      = 0;   // may be more than are listed
+    size_t                     signals_listed_     = 0;
+    int                        selected_index_     = 0;
+    bool                       scroll_to_selected_ = false;   // Set true only on keyboard nav
 
     // Returns true when the palette is open and should consume all mouse input
     bool wants_mouse() const { return open_ && opacity_ > 0.01f; }

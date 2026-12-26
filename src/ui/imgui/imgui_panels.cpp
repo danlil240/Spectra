@@ -615,7 +615,9 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
 
                 ImGui::SetCursorScreenPos(seg_min);
                 const std::string btn_id = std::format("##insp_tab_{}", i);
-                if (ImGui::InvisibleButton(btn_id.c_str(), ImVec2(tab_w, seg_max.y - seg_min.y)))
+                if (ImGui::InvisibleButton(btn_id.c_str(),
+                                           ImVec2(tab_w, seg_max.y - seg_min.y),
+                                           ImGuiButtonFlags_EnableNav))
                 {
                     active_section_ = tabs[i].section;
                 }
@@ -680,7 +682,10 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
         }
 
         // Scrollable content area
-        ImGui::BeginChild("##inspector_content", ImVec2(0, 0), 0, ImGuiWindowFlags_NoBackground);
+        ImGui::BeginChild("##inspector_content",
+                          ImVec2(0, 0),
+                          ImGuiChildFlags_NavFlattened,
+                          ImGuiWindowFlags_NoBackground);
 
         if (panel_open_ || panel_anim_ > 0.01f)
         {
@@ -960,6 +965,7 @@ void ImGuiIntegration::draw_tool_menu_items()
         {"Box Zoom", ToolMode::BoxZoom},
         {"Select", ToolMode::Select},
         {"Measure", ToolMode::Measure},
+        {"Cursors", ToolMode::Cursors},
         {"Annotate", ToolMode::Annotate},
         {"ROI", ToolMode::ROI},
     };
@@ -1120,6 +1126,10 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                          break;
                      case ToolMode::Measure:
                          mode_label = "Measure";
+                         mode_color = colors.success;
+                         break;
+                     case ToolMode::Cursors:
+                         mode_label = "Cursors";
                          mode_color = colors.success;
                          break;
                      case ToolMode::Annotate:

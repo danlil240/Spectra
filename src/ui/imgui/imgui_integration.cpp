@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
+    #include "core/axis_scale.hpp"
     #include "core/bidi.hpp"
 
     #include <filesystem>
@@ -8,7 +9,9 @@
     #include <cmath>
     #include <cstdio>
     #include <format>
+    #include <limits>
     #include <span>
+    #include <utility>
 
     #define GLFW_INCLUDE_NONE
     #define GLFW_INCLUDE_VULKAN
@@ -39,8 +42,10 @@
     #include "ui/figures/subplot_ops.hpp"
     #include "ui/data/csv_runs.hpp"
     #include "ui/imgui/nav_request.hpp"
+    #include "ui/imgui/panel_focus.hpp"
     #include "ui/imgui/platform_windows.hpp"
     #include "ui/imgui/popup_keys.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/measure_math.hpp"
     #include "ui/overlay/submenu_placement.hpp"
@@ -560,11 +565,85 @@ bool ImGuiIntegration::close_focused_tool_window()
     const std::string_view name = g->NavWindow->RootWindow->Name;
     if (statistics_panel_.is_open() && name == ui::StatisticsPanel::TITLE)
         statistics_panel_.set_open(false);
+    else if (cursor_panel_.is_open() && name == ui::CursorPanel::TITLE)
+        cursor_panel_.close_by_user();
+    else if (limits_panel_.is_open() && name == ui::LimitsPanel::TITLE)
+        limits_panel_.set_open(false);
     else if (layout_session_ && layout_session_->is_visible() && name == LayoutSession::TITLE)
         layout_session_->set_visible(false);
     else
         return false;
     return true;
+}
+
+void ImGuiIntegration::draw_cursor_panel()
+{
+    if (!data_interaction_ || !current_figure_ || !layout_manager_)
+        return;
+    if (data_interaction_->take_cursor_placed())
+        cursor_panel_.cursor_placed();
+    const Rect canvas = layout_manager_->canvas_rect();
+    const auto action = cursor_panel_.draw(current_figure_,
+                                           data_interaction_->cursors_of(*current_figure_),
+                                           data_interaction_->axis_link_manager(),
+                                           data_interaction_->compare_mode(),
+                                           canvas.x + canvas.w - ui::tokens::SPACE_3,
+                                           canvas.y + canvas.h - ui::tokens::SPACE_3);
+    switch (action)
+    {
+        case ui::CursorPanel::Action::None:
+            break;
+        case ui::CursorPanel::Action::ZoomTo:
+            if (command_registry_)
+                command_registry_->execute("view.zoom_to_cursors");
+            break;
+        case ui::CursorPanel::Action::Clear:
+            data_interaction_->clear_cursors(*current_figure_);
+            break;
+        case ui::CursorPanel::Action::Copied:
+            if (toasts_)
+                toasts_->success(
+                    "Copied the cursors",
+                    std::to_string(cursor_panel_.table().rows().size()) + " series, tab-separated");
+            break;
+    }
+}
+
+void ImGuiIntegration::set_topics_panel(ui::topics::TopicsPanel* p)
+{
+    topics_panel_ = p;
+    if (topics_panel_)
+        topics_panel_->set_level_callback([this](const std::string& topic)
+                                          { return limit_monitor_.topic_level(topic); });
+}
+
+void ImGuiIntegration::update_limits(const Figure& shown)
+{
+    limit_monitor_.update(get_figures_ ? get_figures_() : std::vector<const Figure*>{&shown});
+    if (data_interaction_)
+        data_interaction_->legend().set_limit_monitor(&limit_monitor_);
+}
+
+void ImGuiIntegration::draw_limits_panel()
+{
+    if (!limits_panel_.is_open() || !current_figure_)
+        return;
+    place_tool_window();
+    const auto go = limits_panel_.draw(current_figure_, limit_monitor_, undo_manager_);
+    if (limits_panel_.take_copied() && toasts_)
+        toasts_->success("Copied the violations", "Tab-separated");
+    if (!go || !input_handler_)
+        return;
+    // It takes up the middle third of the plot, or is a twentieth of the view long.
+    const AxisLimits view    = go->axes->x_limits();
+    const double     least   = std::abs(view.max - view.min) / 20.0;
+    const double     missing = std::max(0.0, least - (go->end - go->start)) * 0.5;
+    const ScaleType  scale   = go->axes->xscale();
+    AxisLimits       x{go->start - missing, go->end + missing};
+    if (is_log_scale(scale) && x.min <= 0.0)
+        x.min = go->start * 0.9;
+    x = zoom_limits_centered(scale, x, std::numeric_limits<double>::quiet_NaN(), 3.0);
+    input_handler_->zoom_x({go->axes}, x.min, x.max, "Zoom to violation");
 }
 
 void ImGuiIntegration::place_tool_window() const
@@ -627,6 +706,11 @@ bool ImGuiIntegration::has_active_chrome_animations() const
         return true;
     // Its numbers follow once the view rests.
     if (statistics_panel_.is_open() && statistics_panel_.waiting())
+        return true;
+    if (cursor_panel_.wants_frame())
+        return true;
+    // A long series is read in parts, one per frame.
+    if (limit_monitor_.behind())
         return true;
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
@@ -694,12 +778,13 @@ void ImGuiIntegration::new_frame()
     #endif
     restyle_if_theme_changed();
     enable_docking_for_panels();
-    ui::update_popup_navigation();
+    ui::update_popup_navigation(panel_keys_ != 0 && panel_keys_ != ImHashStr("##data_sidebar"));
     ui::platform_windows_new_frame();
     {
         const ui::shell::PanelDocking::HostStyle panel_headers;
         ImGui::NewFrame();
     }
+    update_panel_keys();
     ui::keep_windows_in_main();
     frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
     if (export_dialog_)
@@ -870,8 +955,9 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     ImGui_ImplVulkan_NewFrame();
     restyle_if_theme_changed();
     enable_docking_for_panels();
-    ui::update_popup_navigation();
+    ui::update_popup_navigation(panel_keys_ != 0 && panel_keys_ != ImHashStr("##data_sidebar"));
     ImGui::NewFrame();
+    update_panel_keys();
     frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
     if (export_dialog_)
         export_dialog_->poll_exports();
@@ -949,6 +1035,8 @@ void ImGuiIntegration::add_headless_key_event(int key, bool down, int mods)
                 ik = ImGuiKey_Space;
                 break;
             default:
+                if (key >= 290 && key <= 301)   // F1 to F12
+                    ik = static_cast<ImGuiKey>(ImGuiKey_F1 + (key - 290));
                 break;
         }
     }
@@ -1101,6 +1189,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         if (app_shell_)
             app_shell_->set_panel_visible("core.data", true);
     }
+    sync_transform_commands();   // a plugin was loaded, or a formula saved
     inspector_.set_figure_view_model(vm);
     inspector_.set_command_registry(command_registry_);
     inspector_.set_input_handler(input_handler_);
@@ -1325,12 +1414,15 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         ImGui::End();
         ImGui::PopStyleVar(2);
     }
+    update_limits(figure);
     if (data_interaction_)
     {
         ImGuiIO& io = ImGui::GetIO();
         // Measure turns the crosshair on for its own readout: no compare tooltip.
         data_interaction_->set_compare_suppressed(
             input_handler_ && input_handler_->tool_mode() == ToolMode::Measure);
+        data_interaction_->set_cursors_editing(input_handler_
+                                               && input_handler_->tool_mode() == ToolMode::Cursors);
         // The legend marks the rows of the series selected on the canvas.
         std::vector<const Series*> selected;
         if (selection_ctx_.type == ui::SelectionType::Series)
@@ -1445,6 +1537,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     if (spectrum_options_open_)
         draw_spectrum_options_dialog();
 
+    draw_cursor_panel();
+    draw_limits_panel();
+
     // Statistics of the selection (when it is in this figure) or of every
     // visible series (S5-27).
     if (statistics_panel_.is_open())
@@ -1463,7 +1558,11 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                 selected.push_back(selection_ctx_.series);
         }
         place_tool_window();
-        if (statistics_panel_.draw(current_figure_, selected) && toasts_)
+        const auto between = data_interaction_ && current_figure_
+                                 ? data_interaction_->cursor_range(*current_figure_)
+                                 : std::nullopt;
+        if (statistics_panel_.draw(current_figure_, selected, between ? &*between : nullptr)
+            && toasts_)
         {
             const size_t rows = statistics_panel_.rows().size();
             toasts_->success(
@@ -1736,6 +1835,8 @@ void ImGuiIntegration::set_interaction_mode(ToolMode mode)
         *shared_tool_mode_ = mode;
     if (input_handler_)
         input_handler_->set_tool_mode(mode);
+    if (mode == ToolMode::Cursors)
+        cursor_panel_.tool_picked();
 }
 
 void ImGuiIntegration::set_shared_tool_mode(std::shared_ptr<ToolMode> cell)
@@ -1806,6 +1907,22 @@ void ImGuiIntegration::update_plot_cursor()
         && !wants_capture_mouse() && ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow)
     {
         gutter = input_handler_->hit_test_gutter(mouse.x, mouse.y);
+    }
+    if (input_handler_->tool_mode() == ToolMode::Cursors && data_interaction_ && current_figure_)
+    {
+        // Over a line, or with one in hand.
+        const auto* plot =
+            over ? dynamic_cast<const Axes*>(input_handler_->hit_test_all_axes(mouse.x, mouse.y))
+                 : nullptr;
+        const double reach =
+            InputHandler::MEASURE_SNAP_PX * 0.5 * std::max(1.0f, ui::overlay_scale());
+        if (data_interaction_->is_cursor_dragging()
+            || (plot && data_interaction_->cursor_at(*current_figure_, *plot, mouse.x, reach)))
+        {
+            plot_cursor_ = PlotCursor::Default;
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            return;
+        }
     }
     if (gutter != AxisGutter::None)
     {
@@ -1964,7 +2081,8 @@ void ImGuiIntegration::build_empty_ui()
         return;
 
     current_figure_ = nullptr;
-    plot_cursor_    = PlotCursor::Default;   // no plot: hand the cursor back
+    limit_monitor_.update(get_figures_ ? get_figures_() : std::vector<const Figure*>{});
+    plot_cursor_ = PlotCursor::Default;   // no plot: hand the cursor back
     if (layout_manager_)
         layout_manager_->set_bottom_panel_height(0.0f);   // the Timeline needs a figure
 
@@ -3170,6 +3288,52 @@ bool ImGuiIntegration::popup_open() const
     return initialized_ && (ui::list_or_menu_open() || ui::dialog_has_keys());
 }
 
+void ImGuiIntegration::toggle_menu_bar()
+{
+    // Not while the command bar is hidden: nothing would draw the menu.
+    if (!initialized_ || ImGui::GetFrameCount() - menu_button_rects_frame_ > 1)
+        return;
+    menu_move_ = is_menu_open() ? MenuMove::Close : MenuMove::First;
+}
+
+void ImGuiIntegration::on_alt_tapped()
+{
+    // Not in a text field or a dialog, and not over another list.
+    if (!initialized_ || modal_open() || ImGui::GetIO().WantTextInput
+        || (popup_open() && !is_menu_open()))
+        return;
+    toggle_menu_bar();
+}
+
+void ImGuiIntegration::focus_panel(int step)
+{
+    panel_step_ = step;
+}
+
+bool ImGuiIntegration::leave_panel()
+{
+    if (!initialized_ || panel_keys_ == 0)
+        return false;
+    panel_keys_ = 0;
+    ImGui::FocusWindow(nullptr);
+    return true;
+}
+
+void ImGuiIntegration::update_panel_keys()
+{
+    const int step = std::exchange(panel_step_, 0);
+    if (step == 0)
+    {
+        if (panel_keys_ != 0 && !ui::panel_keeps_keyboard(panel_keys_))
+            panel_keys_ = 0;
+        return;
+    }
+    panel_keys_ = ui::focus_next_panel(panel_keys_, step);
+    // Its list has keys of its own, which work from the search field.
+    if (data_sidebar_ && panel_keys_ == ImHashStr("##data_sidebar"))
+        data_sidebar_->focus_search();
+}
+
 bool ImGuiIntegration::wants_capture_keyboard() const
 {
     return initialized_ && ImGui::GetIO().WantCaptureKeyboard;
@@ -3200,10 +3364,11 @@ void ImGuiIntegration::load_fonts()
     ImGuiIO& io = ImGui::GetIO();
 
     // Font Awesome 6 Free Solid — only the codepoints we actually use.
-    // Two coalesced ranges covering our Icon enum values:
+    // Ranges covering our Icon enum values:
     //   U+E473–U+E522  (supplemental: chart-simple, magnifying-glass-chart)
-    //   U+F002–U+F698  (main FA6 block — covers all our icons)
-    static const ImWchar icon_ranges[] = {0xE473, 0xE522, 0xF002, 0xF698, 0};
+    //   U+F002–U+F698  (main FA6 block — covers nearly all our icons)
+    //   U+F7A5         (grip-lines-vertical, the Cursors tool)
+    static const ImWchar icon_ranges[] = {0xE473, 0xE522, 0xF002, 0xF698, 0xF7A5, 0xF7A5, 0};
 
     // Text glyphs baked from Inter: Latin + Latin-1, Greek, General
     // Punctuation (en/em dash, curly quotes, ellipsis, bullet), super/

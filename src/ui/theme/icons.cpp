@@ -250,6 +250,7 @@ void IconFont::build_icon_map()
         Icon::Layout,
         Icon::SplitHorizontal,
         Icon::SplitVertical,
+        Icon::Cursors,
         Icon::Tab,
         Icon::LineChart,
         Icon::BarChart,

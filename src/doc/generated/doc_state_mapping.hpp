@@ -52,7 +52,7 @@ void apply_generated(const spectra::doc::fb::Scatter3DStateT& s, spectra::Scatte
 void capture_generated(const spectra::ScatterSeries& obj, spectra::doc::fb::ScatterStateT& s);
 void apply_generated(const spectra::doc::fb::ScatterStateT& s, spectra::ScatterSeries& obj);
 
-// SeriesState; manual: color
+// SeriesState; manual: color, warning_low, warning_high, alarm_low, alarm_high
 void capture_generated(const spectra::Series& obj, spectra::doc::fb::SeriesStateT& s);
 void apply_generated(const spectra::doc::fb::SeriesStateT& s, spectra::Series& obj);
 

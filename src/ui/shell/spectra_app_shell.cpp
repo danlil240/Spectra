@@ -144,6 +144,7 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
     out.push_back(std::move(sep1));
 
     add_tool(Icon::Ruler, "Measure", ToolMode::Measure);
+    add_tool(Icon::Cursors, "Cursors", ToolMode::Cursors);
     add_tool(Icon::Comment, "Annotate", ToolMode::Annotate);
     add_tool(Icon::VectorSquare, "ROI", ToolMode::ROI);
 
@@ -1563,6 +1564,8 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                                                    *imgui->current_figure_)
                                  .empty();
               }});
+    view.add(command("Remove Cursors", "view.clear_cursors"));
+    view.add(command("Zoom to Cursors", "view.zoom_to_cursors"));
     {
         // Colour vision deficiency preview: view only, never exported.
         MenuAction cvd;
@@ -1671,6 +1674,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     tools.add(figure_command("Screenshot (Window)...", "tools.screenshot_window"));
     tools.add_separator();
     tools.add(command("Statistics...", "data.statistics"));
+    tools.add(command("Limits and Alarms...", "series.limits"));
     tools.add_separator();
     {
         // Appearance (theme, palette, colour vision preview, glass) lives in

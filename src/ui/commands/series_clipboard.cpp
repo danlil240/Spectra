@@ -87,6 +87,7 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
     snap.auto_color_index = series.auto_color_index();
     snap.color_letter     = series.color_letter();
     snap.style            = series.plot_style();
+    snap.limits           = series.value_limits();
     snap.visible          = series.visible();
     snap.x_offset         = series.x_offset();
     snap.y_offset         = series.y_offset();
@@ -161,6 +162,7 @@ static void apply_style(Series& s, const SeriesSnapshot& snap)
     s.marker_size(snap.style.marker_size);
     s.opacity(snap.style.opacity);
     s.visible(snap.visible);
+    s.value_limits(snap.limits);
     s.x_offset(snap.x_offset);
     s.y_offset(snap.y_offset);
 }

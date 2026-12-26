@@ -646,6 +646,10 @@ impl Sampled for SeriesProp {
             (9, Self::ShowInLegend(false)),
             (10, Self::ReferenceLine(true)),
             (11, Self::DataBinding("data_binding".into())),
+            (12, Self::WarningLow(Some(0.25))),
+            (13, Self::WarningHigh(Some(0.25))),
+            (14, Self::AlarmLow(Some(0.25))),
+            (15, Self::AlarmHigh(Some(0.25))),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -661,6 +665,10 @@ impl Sampled for SeriesProp {
             Self::ShowInLegend(v) => v.same(s.show_in_legend()),
             Self::ReferenceLine(v) => v.same(s.reference_line()),
             Self::DataBinding(v) => v.same(s.data_binding()),
+            Self::WarningLow(v) => v.same(s.warning_low()),
+            Self::WarningHigh(v) => v.same(s.warning_high()),
+            Self::AlarmLow(v) => v.same(s.alarm_low()),
+            Self::AlarmHigh(v) => v.same(s.alarm_high()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {

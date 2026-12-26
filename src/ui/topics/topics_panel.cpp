@@ -49,16 +49,19 @@ std::string fit_name(const std::string& name, float width)
 }
 
 // Everything the list knows about a topic; the row may show a shortened name.
-void topic_tooltip(const ipc::TopicInfoEntry& t)
+void topic_tooltip(const ipc::TopicInfoEntry& t, LimitLevel level)
 {
-    ImGui::SetTooltip("%s\n%s%s%s, %.1f Hz, %llu samples%s",
+    ImGui::SetTooltip("%s\n%s%s%s, %.1f Hz, %llu samples%s%s",
                       t.name.c_str(),
                       t.kind == ipc::TopicKind::Scalar3D ? "3D" : "2D",
                       t.unit.empty() ? "" : ", ",
                       t.unit.c_str(),
                       t.estimated_hz,
                       static_cast<unsigned long long>(t.total_samples),
-                      t.publisher_online ? "" : "\nPublisher is offline");
+                      t.publisher_online ? "" : "\nPublisher is offline",
+                      level == LimitLevel::Alarm     ? "\nBeyond an alarm limit"
+                      : level == LimitLevel::Warning ? "\nBeyond a warning limit"
+                                                     : "");
 }
 #endif
 
@@ -344,9 +347,12 @@ bool TopicsPanel::draw(Figure* figure)
 
             // Status dot
             ImGui::TableSetColumnIndex(0);
-            const ImU32 dot =
-                t.publisher_online ? to_imu32(theme().success) : to_imu32(theme().text_tertiary);
-            ImVec2 p = ImGui::GetCursorScreenPos();
+            const LimitLevel level  = level_cb_ ? level_cb_(t.name) : LimitLevel::Normal;
+            const ui::Color& beyond = level == LimitLevel::Alarm ? theme().error : theme().warning;
+            const ImU32      dot    = level != LimitLevel::Normal ? to_imu32(beyond)
+                                      : t.publisher_online        ? to_imu32(theme().success)
+                                                                  : to_imu32(theme().text_tertiary);
+            ImVec2           p      = ImGui::GetCursorScreenPos();
             ImGui::GetWindowDrawList()->AddCircleFilled(
                 ImVec2(p.x + 7.0f, p.y + ImGui::GetTextLineHeight() * 0.5f + 2.0f),
                 4.0f,
@@ -360,11 +366,15 @@ bool TopicsPanel::draw(Figure* figure)
                 is_3d ? ImGui::CalcTextSize("3D").x + ImGui::GetStyle().ItemSpacing.x : 0.0f;
             const float       name_w = std::max(ImGui::GetContentRegionAvail().x - tag_w, 1.0f);
             const std::string shown  = fit_name(t.name, name_w);
-            if (ImGui::Selectable((shown + "###name").c_str(),
-                                  false,
-                                  ImGuiSelectableFlags_AllowDoubleClick,
-                                  ImVec2(name_w, 0.0f))
-                && ImGui::IsMouseDoubleClicked(0) && can_sub)
+            if (level != LimitLevel::Normal)
+                ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(beyond));
+            const bool pressed = ImGui::Selectable((shown + "###name").c_str(),
+                                                   false,
+                                                   ImGuiSelectableFlags_AllowDoubleClick,
+                                                   ImVec2(name_w, 0.0f));
+            if (level != LimitLevel::Normal)
+                ImGui::PopStyleColor();
+            if (pressed && ImGui::IsMouseDoubleClicked(0) && can_sub)
             {
                 if (submit_subscribe(t.name, target_figure_id_, 0))
                     committed_subscribe = true;
@@ -378,7 +388,7 @@ bool TopicsPanel::draw(Figure* figure)
             }
             else if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
             {
-                topic_tooltip(t);
+                topic_tooltip(t, level);
             }
             if (is_3d)
             {

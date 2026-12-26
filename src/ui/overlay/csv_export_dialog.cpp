@@ -3,11 +3,15 @@
     #include "csv_export_dialog.hpp"
 
     #include <imgui.h>
+    #include <spectra/axes.hpp>
     #include <spectra/figure.hpp>
+    #include <spectra/series.hpp>
 
     #include <algorithm>
     #include <bit>
     #include <filesystem>
+    #include <initializer_list>
+    #include <limits>
 
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/imgui/popup_keys.hpp"
@@ -25,6 +29,7 @@ void CsvExportDialog::open(const Figure& figure)
     open_          = true;
     first_frame_   = true;
     visible_only_  = figure_is_x_zoomed(figure);
+    cursors_only_  = false;
     selected_only_ = false;
     pending_path_.clear();
 }
@@ -36,6 +41,31 @@ CsvExportOptions CsvExportDialog::options() const
     o.shared_x           = shared_x_;
     if (selected_only_ && host_.selected_series)
         o.only_series = host_.selected_series();
+    const auto between = cursors_only_ && host_.cursor_range ? host_.cursor_range() : std::nullopt;
+    if (!between)
+        return o;
+    o.visible_range_only = false;
+    o.x_range_set        = true;
+    o.x_min              = between->x.lo;
+    o.x_max              = between->x.hi;
+    // Only what is in the plots the cursors cross: the x of another one is no time.
+    std::vector<const Series*> crossed;
+    for (const Axes* host : between->axes)
+        for (const Axes* side : std::initializer_list<const Axes*>{host, host->twin()})
+            if (side)
+                for (const auto& s : side->series())
+                    if (s
+                        && (o.only_series.empty()
+                            || std::ranges::find(o.only_series, s.get()) != o.only_series.end()))
+                        crossed.push_back(s.get());
+    if (crossed.empty())
+    {
+        // None of the selected ones is there: no rows (an empty list would mean all).
+        o.x_min = std::numeric_limits<double>::infinity();
+        o.x_max = -o.x_min;
+    }
+    else
+        o.only_series = std::move(crossed);
     return o;
 }
 
@@ -161,6 +191,8 @@ const SeriesTableStats& CsvExportDialog::table_stats(const Figure& figure)
     // Finding the series that share their x reads every row.
     const CsvExportOptions o = options();
     std::vector<uint64_t>  key{o.visible_range_only, o.shared_x};
+    if (o.x_range_set)
+        key.insert(key.end(), {std::bit_cast<uint64_t>(o.x_min), std::bit_cast<uint64_t>(o.x_max)});
     for (const Series* s : o.only_series)
         key.push_back(s->instance_id());
     figure.for_each_axes(
@@ -210,7 +242,11 @@ void CsvExportDialog::draw(Figure* figure)
     {
         const std::string path = std::move(pending_path_);
         pending_path_.clear();
-        if (export_to(*figure, path, options(), visible_only_ ? " (visible x-range)" : ""))
+        const CsvExportOptions o    = options();
+        const char*            what = o.x_range_set          ? " (between the cursors)"
+                                      : o.visible_range_only ? " (visible x-range)"
+                                                             : "";
+        if (export_to(*figure, path, o, what))
         {
             close();
             return;
@@ -244,7 +280,14 @@ void CsvExportDialog::draw(Figure* figure)
         if (n_selected == 0)
             selected_only_ = false;
 
-        ui::widgets::checkbox_field("Visible x-range only", visible_only_);
+        const bool has_cursors = host_.cursor_range && host_.cursor_range().has_value();
+        cursors_only_          = cursors_only_ && has_cursors;
+        if (ui::widgets::checkbox_field("Visible x-range only", visible_only_) && visible_only_)
+            cursors_only_ = false;
+        ImGui::BeginDisabled(!has_cursors);
+        if (ui::widgets::checkbox_field("Between cursors only", cursors_only_) && cursors_only_)
+            visible_only_ = false;
+        ImGui::EndDisabled();
         ui::widgets::checkbox_field("Shared x column", shared_x_);
         ImGui::BeginDisabled(n_selected == 0);
         ui::widgets::checkbox_field("Selected series only", selected_only_);
@@ -255,7 +298,9 @@ void CsvExportDialog::draw(Figure* figure)
         ImGui::Text("%zu series in %zu columns%s",
                     stats.series,
                     stats.columns,
-                    visible_only_ ? ", rows inside the current x-range" : ", all rows");
+                    cursors_only_   ? ", rows between the cursors"
+                    : visible_only_ ? ", rows inside the current x-range"
+                                    : ", all rows");
         ImGui::PopStyleColor();
         ImGui::Spacing();
 

@@ -264,7 +264,10 @@ CsvProvider* install_builtin_providers(DataSidebarModel& model, const BuiltinPro
 // Plot target for a window: its active figure's first axes (the figure and a
 // 1x1 subplot are created when missing, as the "New plot" undo step when
 // `undo` is set), with that figure's id and the axes index for topic
-// subscriptions.  Used as every window's TargetFn.
-PlotTarget active_figure_target(FigureManager& figures, UndoManager* undo);
+// subscriptions.  Used as every window's TargetFn.  `preferred` (the plot
+// clicked last) is taken instead of the first when it is one of that figure's.
+PlotTarget active_figure_target(FigureManager& figures,
+                                UndoManager*   undo,
+                                const Axes*    preferred = nullptr);
 
 }   // namespace spectra::ui::data_sidebar

@@ -13,6 +13,22 @@ summarise the main changes rather than listing every commit.
 
 ### Added
 
+- The command palette (Ctrl+K) finds the signals of the open files and live topics, with their file and
+  unit. Enter plots a signal in the plot clicked last, Shift+Enter in a new subplot, and with Ctrl the
+  palette stays open for the next one. `@` shows signals only.
+- Every transform, the two-series combinations, Low-Pass Filter and Custom Formula are commands: the palette
+  finds them, **Settings > Shortcuts** gives them a key and automation can run them.
+- Menus and panels without a mouse: a tap of Alt or F10 opens the menu bar, Left and Right go to the menu
+  next to the open one, and F6 / Shift+F6 give the keyboard to the next or previous panel. Esc gives it back
+  to the plot. The switches, section headers and colour fields of the Inspector and of dialogs can be
+  reached with Tab.
+- Two cursors, A and B, through every plot over the same x axis (**X**, or **Cursors** in the toolbar). They show the
+  time between them and its frequency, and for each visible curve the value at both, the change, and the
+  minimum, maximum and mean between them. The arrow keys step a cursor by a sample or to the next peak.
+  Statistics and the CSV export can take only the samples between the cursors.
+- Limits on a signal: right-click it > **Limits...** and set a low and high warning and alarm. The curve has the
+  warning or alarm colour beyond them, the legend and the Topics panel mark a signal that is out of its limits,
+  and the **Limits** window lists each violation with its time, duration and peak. Layouts keep the limits.
 - **Spectrum Options** has the scale **Amplitude (unit)**, on which the peak of a sine is its amplitude, and
   **Remove first** takes the mean, a linear trend or nothing off every segment.
 - A series is renamed by typing over its name at the top of the inspector.
@@ -23,6 +39,8 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- With the arrow keys the choice in a menu passes over a submenu; Right or Enter opens it and Left closes it.
+- F1 to F12 work while a text field has the caret.
 - With two ULogs compared, the lines of the second log are dashed and have the colours of the lines they are
   compared with.
 - The same field of two logs in one plot is named by its file: `gps/alt (flight1)`, `gps/alt (flight2)`. In

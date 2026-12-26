@@ -83,8 +83,9 @@ Series::Series(const Series& other)
       x_offset_(other.x_offset_), y_offset_(other.y_offset_),
       excluded_from_autoscale_(other.excluded_from_autoscale_),
       show_in_legend_(other.show_in_legend_), is_reference_line_(other.is_reference_line_),
-      data_binding_(other.data_binding_), dirty_(other.dirty_.load(std::memory_order_relaxed)),
-      event_system_(other.event_system_), owning_axes_(other.owning_axes_), pending_(nullptr)
+      data_binding_(other.data_binding_), value_limits_(other.value_limits_),
+      dirty_(other.dirty_.load(std::memory_order_relaxed)), event_system_(other.event_system_),
+      owning_axes_(other.owning_axes_), pending_(nullptr)
 {
 }
 
@@ -104,11 +105,26 @@ Series& Series::operator=(const Series& other)
         show_in_legend_          = other.show_in_legend_;
         is_reference_line_       = other.is_reference_line_;
         data_binding_            = other.data_binding_;
+        value_limits_            = other.value_limits_;
         // The content changes even when the source is clean (already uploaded).
         dirty_        = true;
         event_system_ = other.event_system_;
         owning_axes_  = other.owning_axes_;
         // Thread-safe state is NOT copied — must be re-enabled explicitly.
+    }
+    return *this;
+}
+
+Series& Series::value_limits(const ValueLimits& limits)
+{
+    ValueLimits kept = limits;
+    for (auto* level : {&kept.warning_low, &kept.warning_high, &kept.alarm_low, &kept.alarm_high})
+        if (*level && !std::isfinite(**level))
+            level->reset();
+    if (!(kept == value_limits_))
+    {
+        value_limits_ = kept;
+        dirty_.restyle();
     }
     return *this;
 }

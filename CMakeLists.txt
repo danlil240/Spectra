@@ -448,6 +448,8 @@ foreach(_ui_src
     src/ui/overlay/axes3d_pick.cpp
     src/ui/overlay/nearest_search.cpp
     src/ui/overlay/measure_math.cpp
+    src/ui/overlay/time_cursors.cpp
+    src/ui/overlay/limit_monitor.cpp
     src/ui/overlay/offview_hint.cpp
     src/adapters/data_source_registry.cpp
     src/adapters/data_source_topics.cpp
@@ -908,6 +910,9 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/tooltip.cpp
         src/ui/overlay/crosshair.cpp
         src/ui/overlay/compare_readout.cpp
+        src/ui/overlay/cursor_overlay.cpp
+        src/ui/overlay/cursor_panel.cpp
+        src/ui/overlay/limits_panel.cpp
         src/ui/overlay/data_marker.cpp
         src/ui/overlay/marker_actions.cpp
         src/ui/overlay/annotation.cpp
@@ -919,6 +924,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/submenu_placement.cpp
         src/ui/commands/command_palette.cpp
         src/ui/commands/command_registry.cpp
+        src/ui/commands/palette_signal.cpp
         src/ui/imgui/axes_context_menu_model.cpp
         src/ui/commands/welcome_actions.cpp
         src/ui/commands/shortcut_manager.cpp
@@ -927,6 +933,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/commands/doc_edit.cpp
         src/ui/commands/series_transform.cpp
         src/ui/commands/series_combine.cpp
+        src/ui/commands/transform_commands.cpp
         src/ui/workspace/workspace.cpp
         src/ui/workspace/addon_settings.cpp
         src/ui/workspace/workspace_autosave.cpp
@@ -975,6 +982,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/logs/log_browser_panel.cpp
         src/ui/data_sidebar/data_sidebar_model.cpp
         src/ui/data_sidebar/builtin_providers.cpp
+        src/ui/data_sidebar/palette_signals.cpp
         src/ui/data_sidebar/data_sidebar.cpp
         src/ui/settings/settings_store.cpp
         src/ui/settings/settings_panel.cpp

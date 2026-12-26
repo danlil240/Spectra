@@ -572,6 +572,15 @@ table SeriesState (node: "spectra::Series")
         (save, undo, affects: "none", get: "is_reference_line", set: "set_reference_line");
     /// Where the data comes from: topic://, csv://, ...
     data_binding: string (save, undo, affects: "none", set: "set_data_binding");
+    // Series::value_limits(), all four together
+    /// Absent = no level.  Parts of a line or scatter beyond it are drawn as a warning.
+    warning_low: Coordinate (save, undo, affects: "style", map: "manual");
+    /// Absent = no level.
+    warning_high: Coordinate (save, undo, affects: "style", map: "manual");
+    /// Absent = no level.  Parts of a line or scatter beyond it are drawn as an alarm.
+    alarm_low: Coordinate (save, undo, affects: "style", map: "manual");
+    /// Absent = no level.
+    alarm_high: Coordinate (save, undo, affects: "style", map: "manual");
 }
 
 table LineState (node: "spectra::LineSeries")

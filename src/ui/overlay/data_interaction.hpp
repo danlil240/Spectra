@@ -7,6 +7,7 @@
     #include <memory>
     #include <optional>
     #include <string>
+    #include <utility>
     #include <vector>
     #include <spectra/figure.hpp>
     #include <spectra/fwd.hpp>
@@ -16,6 +17,7 @@
     #include "compare_readout.hpp"
     #include "core/live_objects.hpp"
     #include "crosshair.hpp"
+    #include "cursor_overlay.hpp"
     #include "data_marker.hpp"
     #include "marker_actions.hpp"
     #include "measure_math.hpp"
@@ -23,6 +25,7 @@
     #include "legend_interaction.hpp"
     #include "offview_hint.hpp"
     #include "nearest_search.hpp"
+    #include "time_cursors.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/input/region_select.hpp"
     #include "tooltip.hpp"
@@ -70,7 +73,7 @@ class DataInteraction
     bool wants_frame() const
     {
         return search_.wants_frame() || tool_search_.wants_frame() || compare_.wants_frame()
-               || offview_.wants_frame();
+               || offview_.wants_frame() || cursor_overlay_.wants_frame();
     }
 
     // measure::snap_to_data(), without a search that takes long: nothing is found
@@ -254,6 +257,42 @@ class DataInteraction
     // Deselect all tips; true when something was selected.
     bool   clear_marker_selection() { return markers_.clear_selection(); }
     size_t selected_marker_count() const { return markers_.selected_count(); }
+
+    // ── The cursors A and B (Cursors tool, see time_cursors.hpp) ─────────
+    // Each figure has its own, and they stay when another tool is picked.
+
+    // The cursors that cross the plots of @p figure: its own, else those of a
+    // figure with a linked x axis; nullptr when there are none.
+    const CursorPair* cursors_of(const Figure& figure) const;
+    // The range between them, with the plots of @p figure it holds for.
+    std::optional<CursorRange> cursor_range(const Figure& figure) const;
+    // Removes them.  False when there were none.
+    bool clear_cursors(const Figure& figure);
+    // A press at a screen position on @p axes: takes the cursor whose line is there, else
+    // puts one there (A, then B, then the one used last).  A cursor goes to the sample
+    // within @p reach_px, unless @p free.
+    void press_cursor(const Figure& figure,
+                      const Axes&   axes,
+                      double        screen_x,
+                      double        screen_y,
+                      double        reach_px,
+                      bool          free);
+    void drag_cursor(double screen_x, double screen_y, bool free);
+    void end_cursor_drag(double screen_x, double screen_y, bool free);
+    void cancel_cursor_drag();   // put them back as they were
+    bool is_cursor_dragging() const { return cursor_drag_.has_value(); }
+    // The cursor whose line is within @p reach_px of a screen position on @p axes.
+    std::optional<CursorId> cursor_at(const Figure& figure,
+                                      const Axes&   axes,
+                                      double        screen_x,
+                                      double        reach_px) const;
+    // Move the cursor used last @p steps samples along its curve (with Shift ten times as
+    // far), or to the next peak or trough.  False when @p figure has no cursors.
+    bool step_cursor(const Figure& figure, int steps, bool to_extremum = false);
+    // Which one keys move is shown while the Cursors tool is on.
+    void set_cursors_editing(bool on) { cursors_editing_ = on; }
+    // True once after a new cursor was put down.
+    bool take_cursor_placed() { return std::exchange(cursor_placed_, false); }
 
     // Boxed multi-line readout (measure tool, tip deltas) centred above @p x, @p y.
     static void draw_measurement_label(ImDrawList*                     dl,
@@ -525,6 +564,30 @@ class DataInteraction
             return AxisMapping(*active_axes_);
         return AxisMapping(active_viewport_, {xlim_min_, xlim_max_}, {ylim_min_, ylim_max_});
     }
+
+    struct FigureCursors
+    {
+        const Figure* figure = nullptr;   // compared, never read
+        CursorPair    pair;
+    };
+    std::vector<FigureCursors> cursors_;
+    struct CursorDrag
+    {
+        const Figure*       owner = nullptr;   // of the pair
+        AxesRef<const Axes> axes;              // the plot it was pressed in
+        CursorPair          before;
+        bool                fresh   = false;   // put down by this press
+        bool                holding = false;   // took a line and has not moved it yet
+        double              press_x = 0.0;
+        double              offset  = 0.0;   // of the pointer from the line
+        double              reach   = 0.0;
+    };
+    std::optional<CursorDrag> cursor_drag_;
+    CursorOverlay             cursor_overlay_;
+    bool                      cursors_editing_ = false;
+    bool                      cursor_placed_   = false;
+    FigureCursors*            cursors_owned_by(const Figure* figure);
+    void                      move_cursor_to(double screen_x, double screen_y, bool free, bool now);
 
     NearestPointResult           nearest_;
     Tooltip                      tooltip_;

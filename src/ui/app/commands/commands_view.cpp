@@ -420,6 +420,43 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                                           { return active_figure; });
                     }});
 
+    // ─── Cursors A and B ─────────────────────────────────────────────────
+    cmds.push_back({"view.clear_cursors",
+                    "Remove Cursors",
+                    "",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        if (data_interaction && active_figure)
+                            data_interaction->clear_cursors(*active_figure);
+                    }});
+    cmds.push_back({"view.zoom_to_cursors",
+                    "Zoom to Cursors",
+                    "",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        const auto range = data_interaction && active_figure
+                                               ? data_interaction->cursor_range(*active_figure)
+                                               : std::nullopt;
+                        if (!range || range->x.lo >= range->x.hi)
+                            return;
+                        std::vector<Axes*> plots;
+                        for (const auto& ax : active_figure->axes())
+                            if (std::ranges::find(range->axes, ax.get()) != range->axes.end())
+                                plots.push_back(ax.get());
+                        // With a margin, so that both lines are in view.
+                        constexpr double MARGIN = 1.1;
+                        const AxisLimits x =
+                            zoom_limits_centered(plots.front()->xscale(),
+                                                 {range->x.lo, range->x.hi},
+                                                 std::numeric_limits<double>::quiet_NaN(),
+                                                 MARGIN);
+                        input_handler.zoom_x(plots, x.min, x.max, "Zoom to cursors");
+                    }});
+
     cmds.push_back({"view.compare_toggle_nearest",
                     "Compare at X: Toggle Nearest Sample / Interpolate",
                     "",
@@ -683,6 +720,13 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
 
     // Pan by `fx` / `fy` of the visible span, in axis space: a log axis moves
     // by a ratio (never to zero or below), like a mouse drag.
+    // With the Cursors tool Left and Right move the cursor used last.
+    auto step_cursor = [&input_handler, &data_interaction, &active_figure](int steps, bool extremum)
+    {
+        return input_handler.tool_mode() == ToolMode::Cursors && data_interaction && active_figure
+               && data_interaction->step_cursor(*active_figure, steps, extremum);
+    };
+
     auto pan_view = [&input_handler, &axis_link_mgr, set_view_limits](double fx, double fy)
     {
         if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
@@ -756,15 +800,18 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
 
     // ─── Pan commands ────────────────────────────────────────────────────
     // Left / Right step the selected data tip(s) along their series when
-    // there are any (Esc deselects), and pan the view otherwise.  With Shift
+    // there are any (Esc deselects), the cursor with the Cursors tool, and pan the
+    // view otherwise.  With Shift
     // (also bound) a tip steps 10 samples.
     cmds.push_back({"view.pan_left",
                     "Pan Left",
                     "Left",
                     "View",
                     0,
-                    [pan_view, &data_interaction]()
+                    [pan_view, step_cursor, &data_interaction]()
                     {
+                        if (step_cursor(-1, false))
+                            return;
                         if (data_interaction && data_interaction->step_selected_markers(-1))
                             return;
                         pan_view(-0.1, 0.0);
@@ -775,8 +822,10 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     "Right",
                     "View",
                     0,
-                    [pan_view, &data_interaction]()
+                    [pan_view, step_cursor, &data_interaction]()
                     {
+                        if (step_cursor(1, false))
+                            return;
                         if (data_interaction && data_interaction->step_selected_markers(1))
                             return;
                         pan_view(0.1, 0.0);
@@ -789,9 +838,9 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     "Ctrl+Left",
                     "View",
                     0,
-                    [&data_interaction]()
+                    [step_cursor, &data_interaction]()
                     {
-                        if (data_interaction)
+                        if (!step_cursor(-1, true) && data_interaction)
                             data_interaction->step_selected_markers(-1, true);
                     }});
     cmds.push_back({"view.tip_next_extremum",
@@ -799,9 +848,9 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     "Ctrl+Right",
                     "View",
                     0,
-                    [&data_interaction]()
+                    [step_cursor, &data_interaction]()
                     {
-                        if (data_interaction)
+                        if (!step_cursor(1, true) && data_interaction)
                             data_interaction->step_selected_markers(1, true);
                     }});
 

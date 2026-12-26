@@ -431,6 +431,9 @@ void DataInteraction::draw_pinned_overlays(Figure& figure, ImDrawList* dl)
     const PaneClip clip(dl, &figure);
     offview_hints_drawn_ += draw_offview_hints(figure, dl);
 
+    if (const CursorPair* pair = cursors_of(figure))
+        cursor_overlay_.draw(figure, *pair, axis_link_mgr_, compare_.mode(), cursors_editing_, dl);
+
     // Draw markers (data tips) — always visible, even when cursor is outside the figure.
     // Each marker is drawn using its owning axes' viewport and limits so that
     // markers stay in their correct subplot regardless of cursor position.
@@ -500,6 +503,7 @@ void DataInteraction::draw_overlays(float       window_width,
     // Draw legend interaction for each axes (gated on figure legend visibility)
     offview_hints_drawn_ = 0;
     offview_.begin_frame();
+    cursor_overlay_.begin_frame();
     if (overlay_figure)
     {
         draw_legend_for_figure(*overlay_figure);
@@ -856,8 +860,14 @@ void DataInteraction::clear_figure_cache(Figure* fig)
         markers_.clear();
         annotations_.clear();
         drag_marker_ = -1;
+        cursors_.clear();
+        cursor_drag_.reset();
         return;
     }
+
+    std::erase_if(cursors_, [fig](const FigureCursors& c) { return c.figure == fig; });
+    if (cursor_drag_ && !cursors_owned_by(cursor_drag_->owner))
+        cursor_drag_.reset();
 
     // The legend keys its state and pooled ImGui window by figure address.
     legend_.forget_figure(reinterpret_cast<uintptr_t>(fig));
@@ -1771,6 +1781,202 @@ bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
                                     &UI_STATE_OWNER}));
     }
     return any;
+}
+
+// ─── Cursors A and B ────────────────────────────────────────────────────────
+
+DataInteraction::FigureCursors* DataInteraction::cursors_owned_by(const Figure* figure)
+{
+    const auto it = std::ranges::find(cursors_, figure, &FigureCursors::figure);
+    return it != cursors_.end() ? &*it : nullptr;
+}
+
+const CursorPair* DataInteraction::cursors_of(const Figure& figure) const
+{
+    for (const FigureCursors& c : cursors_)
+        if (c.figure == &figure && c.pair.any())
+            return &c.pair;
+    for (const FigureCursors& c : cursors_)
+        if (c.figure != &figure && c.pair.any() && c.pair.home
+            && cursors::reference_axes(figure, c.pair, axis_link_mgr_))
+            return &c.pair;
+    return nullptr;
+}
+
+std::optional<CursorRange> DataInteraction::cursor_range(const Figure& figure) const
+{
+    const CursorPair* pair = cursors_of(figure);
+    return pair ? cursors::between(figure, *pair, axis_link_mgr_) : std::nullopt;
+}
+
+bool DataInteraction::clear_cursors(const Figure& figure)
+{
+    const CursorPair* pair = cursors_of(figure);
+    if (!pair)
+        return false;
+    std::erase_if(cursors_, [pair](const FigureCursors& c) { return &c.pair == pair; });
+    cursor_drag_.reset();
+    return true;
+}
+
+std::optional<CursorId> DataInteraction::cursor_at(const Figure& figure,
+                                                   const Axes&   axes,
+                                                   double        screen_x,
+                                                   double        reach_px) const
+{
+    const CursorPair* pair = cursors_of(figure);
+    if (!pair)
+        return std::nullopt;
+    const std::vector<const Axes*> crossed = cursors::crossed_axes(figure, *pair, axis_link_mgr_);
+    if (std::ranges::find(crossed, &axes) == crossed.end())
+        return std::nullopt;
+    const AxisMapping       map(axes);
+    std::optional<CursorId> hit;
+    double                  nearest = reach_px;
+    // Of two at the same distance, the one used last.
+    const CursorId other = pair->active == CursorId::A ? CursorId::B : CursorId::A;
+    for (const CursorId id : {other, pair->active})
+        if (const auto& c = pair->at(id); c && map.x_drawable(c->x))
+            if (const double d = std::abs(map.to_screen_x(c->x) - screen_x); d <= nearest)
+            {
+                nearest = d;
+                hit     = id;
+            }
+    return hit;
+}
+
+void DataInteraction::press_cursor(const Figure& figure,
+                                   const Axes&   axes,
+                                   double        screen_x,
+                                   double        screen_y,
+                                   double        reach_px,
+                                   bool          free)
+{
+    drop_dead_targets();
+    // The cursors that cross this plot, else new ones: a plot with another x axis
+    // than theirs takes the cursors of its figure over.
+    FigureCursors* own = nullptr;
+    if (const CursorPair* pair = cursors_of(figure))
+    {
+        const Axes* ref = cursors::reference_axes(figure, *pair, axis_link_mgr_);
+        if (ref && cursors::same_x(*ref, axes, axis_link_mgr_))
+            for (FigureCursors& c : cursors_)
+                if (&c.pair == pair)
+                    own = &c;
+    }
+    if (!own)
+        own = cursors_owned_by(&figure);
+    if (!own)
+        own = &cursors_.emplace_back(FigureCursors{&figure, {}});
+    CursorDrag  drag{.owner = own->figure, .axes = &axes, .before = own->pair};
+    CursorPair& pair = own->pair;
+    const Axes* ref  = cursors::reference_axes(figure, pair, axis_link_mgr_);
+    if (!pair.any() || !ref || !cursors::same_x(*ref, axes, axis_link_mgr_))
+    {
+        pair      = {};
+        pair.home = &axes;
+    }
+    drag.press_x = screen_x;
+    drag.reach   = reach_px;
+    if (const auto taken = cursor_at(figure, axes, screen_x, reach_px * 0.5))
+    {
+        pair.active  = *taken;
+        drag.holding = true;
+        drag.offset  = screen_x - AxisMapping(axes).to_screen_x(pair.at(*taken)->x);
+        cursor_drag_ = drag;
+        return;
+    }
+    if (!pair.a)
+        pair.active = CursorId::A;
+    else if (!pair.b)
+        pair.active = CursorId::B;
+    drag.fresh   = !pair.at(pair.active);
+    cursor_drag_ = drag;
+    move_cursor_to(screen_x, screen_y, free, true);
+}
+
+void DataInteraction::move_cursor_to(double screen_x, double screen_y, bool free, bool now)
+{
+    const Axes*    axes = cursor_drag_ ? cursor_drag_->axes.get() : nullptr;
+    FigureCursors* own  = cursor_drag_ ? cursors_owned_by(cursor_drag_->owner) : nullptr;
+    if (!axes || !own)
+        return;
+    TimeCursor cursor;
+    const Rect vp = axes->viewport();
+    // Not out of the plot, where it could not be taken again.
+    const double             x = std::clamp(screen_x - cursor_drag_->offset,
+                                static_cast<double>(vp.x),
+                                static_cast<double>(vp.x + vp.w));
+    const measure::SnapPoint snap =
+        free ? measure::SnapPoint{} : snap_to_data(*axes, x, screen_y, cursor_drag_->reach, now);
+    if (snap.found)
+    {
+        cursor.x      = snap.x;
+        cursor.series = snap.series;
+    }
+    else
+        cursor.x = AxisMapping(*axes).to_data_x(x);
+    own->pair.at(own->pair.active) = cursor;
+}
+
+void DataInteraction::drag_cursor(double screen_x, double screen_y, bool free)
+{
+    if (!cursor_drag_)
+        return;
+    // A click on a line picks that cursor and leaves it where it is.
+    if (cursor_drag_->holding && std::abs(screen_x - cursor_drag_->press_x) < 3.0)
+        return;
+    cursor_drag_->holding = false;
+    move_cursor_to(screen_x, screen_y, free, false);
+}
+
+void DataInteraction::end_cursor_drag(double screen_x, double screen_y, bool free)
+{
+    if (!cursor_drag_)
+        return;
+    if (!cursor_drag_->holding)
+        move_cursor_to(screen_x, screen_y, free, true);
+    cursor_placed_ = cursor_placed_ || cursor_drag_->fresh;
+    cursor_drag_.reset();
+}
+
+void DataInteraction::cancel_cursor_drag()
+{
+    if (!cursor_drag_)
+        return;
+    if (FigureCursors* own = cursors_owned_by(cursor_drag_->owner))
+        own->pair = cursor_drag_->before;
+    cursor_drag_.reset();
+}
+
+bool DataInteraction::step_cursor(const Figure& figure, int steps, bool to_extremum)
+{
+    drop_dead_targets();
+    const CursorPair* shown = cursors_of(figure);
+    if (!shown)
+        return false;
+    CursorPair* pair = nullptr;
+    for (FigureCursors& c : cursors_)
+        if (&c.pair == shown)
+            pair = &c.pair;
+    const Axes* axes   = cursors::reference_axes(figure, *pair, axis_link_mgr_);
+    auto&       cursor = pair->at(pair->active);
+    if (!axes || !cursor)
+        return true;
+    if (ImGui::GetCurrentContext() && ImGui::GetIO().KeyShift)
+        steps *= 10;
+    if (const Series* s = cursors::followed_series(*cursor, *axes))
+    {
+        if (const auto x = cursors::step(*s, cursor->x, steps, to_extremum))
+            *cursor = TimeCursor{*x, s};
+    }
+    else if (!to_extremum)
+    {
+        // No curve to follow: a pixel.
+        const AxisMapping map(*axes);
+        cursor->x = map.to_data_x(map.to_screen_x(cursor->x) + steps);
+    }
+    return true;
 }
 
 void DataInteraction::draw_measurement_label(ImDrawList*                     dl,
@@ -2702,6 +2908,14 @@ OverlaySnapshot DataInteraction::capture_overlay_snapshot(const Figure& figure) 
         snap.markers.push_back(std::move(me));
     }
 
+    for (const FigureCursors& c : cursors_)
+        if (c.figure == &figure)
+        {
+            snap.cursor_a    = c.pair.a ? std::optional(c.pair.a->x) : std::nullopt;
+            snap.cursor_b    = c.pair.b ? std::optional(c.pair.b->x) : std::nullopt;
+            snap.cursor_axes = resolve_axes_index(c.pair.home.get());
+        }
+
     // Annotations
     for (const auto& ann : annotations_.annotations())
     {
@@ -2788,6 +3002,20 @@ void DataInteraction::append_overlay_snapshot(const OverlaySnapshot& snapshot, F
             return figure.axes()[idx].get();
         return nullptr;
     };
+
+    if (snapshot.cursor_a || snapshot.cursor_b)
+    {
+        FigureCursors* own = cursors_owned_by(&figure);
+        if (!own)
+            own = &cursors_.emplace_back(FigureCursors{&figure, {}});
+        own->pair = {};
+        if (snapshot.cursor_a)
+            own->pair.a = TimeCursor{*snapshot.cursor_a, {}};
+        if (snapshot.cursor_b)
+            own->pair.b = TimeCursor{*snapshot.cursor_b, {}};
+        own->pair.active = snapshot.cursor_b ? CursorId::B : CursorId::A;
+        own->pair.home   = resolve_axes_ptr(snapshot.cursor_axes);
+    }
 
     // Restore markers
     for (const auto& me : snapshot.markers)

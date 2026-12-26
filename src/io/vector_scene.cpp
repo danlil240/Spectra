@@ -20,6 +20,7 @@
 #include <format>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -58,6 +59,7 @@
 #include "draw/axes3d_labels.hpp"
 #include "draw/axes_frame.hpp"
 #include "draw/axes_labels.hpp"
+#include "draw/limit_draws.hpp"
 #include "draw/data_map.hpp"
 #include "draw/draw_list.hpp"
 #include "draw/image_labels.hpp"
@@ -1393,6 +1395,20 @@ std::span<const float> floats_for_view(const data::SampleView& samples,
     return owned;
 }
 
+const char* limit_class(LimitLevel level)
+{
+    switch (level)
+    {
+        case LimitLevel::Warning:
+            return "beyond-warning";
+        case LimitLevel::Alarm:
+            return "beyond-alarm";
+        case LimitLevel::Normal:
+            break;
+    }
+    return "within-limits";
+}
+
 // A series drawn by its module (draw/series_module.hpp): the primitives the
 // renderer draws, from the same geometry on the CPU.
 void emit_module_series(SceneContext&       c,
@@ -1415,6 +1431,7 @@ void emit_module_series(SceneContext&       c,
                             .px_per_x   = px_per_unit(m.xscale, m.vp_w, m.x_max - m.x_min),
                             .px_per_y   = px_per_unit(m.yscale, m.vp_h, m.y_max - m.y_min)},
                  draws);
+    split_at_limits(s, {.warning = c.style.warning, .alarm = c.style.alarm}, draws);
 
     const double         x0   = from_axis_space(m.xscale, m.x_min);
     const double         x1   = from_axis_space(m.xscale, m.x_max);
@@ -1440,8 +1457,27 @@ void emit_module_series(SceneContext&       c,
         (x ? gx : gy)            = ends;
     }
     const bool borrowed = !copy && g.owned[0].empty() && owned_x.empty() && owned_y.empty();
+    // The values it has: a band without any would only make the file longer.
+    double y_low  = std::numeric_limits<double>::infinity();
+    double y_high = -y_low;
+    if (!draws.items().empty() && draws.items().front().band)
+        for (const float v : gy)
+            if (std::isfinite(v))
+            {
+                y_low  = std::min(y_low, v + yoff);
+                y_high = std::max(y_high, v + yoff);
+            }
     for (const SeriesPrimitive& p : draws.items())
     {
+        if (p.band)
+        {
+            const BandRows rows = band_rows(m, *p.band);
+            if (rows.empty() || p.band->lo > y_high || p.band->hi < y_low)
+                continue;
+            VectorGroup part = named_group(6, limit_class(p.band->level));
+            part.clip = c.w.define_clip_rect(m.vp_x, rows.top, m.vp_w, rows.bottom - rows.top);
+            c.w.begin_group(part);
+        }
         const bool outliers = p.points == SeriesPrimitive::Points::Outliers;
         const auto xs       = outliers ? g.outlier_x : gx;
         const auto ys       = outliers ? g.outlier_y : gy;
@@ -1515,6 +1551,8 @@ void emit_module_series(SceneContext&       c,
                 emit_image_series(c, *p.image, m, p.color.a);
                 break;
         }
+        if (p.band)
+            c.w.end_group();
     }
 }
 
@@ -3605,6 +3643,8 @@ SvgStyle default_svg_style_for(const Figure& figure)
     s.text_secondary = hexc(0xCBD5E1);
     s.legend_bg      = hexc(0x35414A);
     s.legend_border  = {0.25f, 0.32f, 0.38f, 0.38f};
+    s.warning        = hexc(0xD7A439);
+    s.alarm          = hexc(0xFF8A8A);
     return s;
 }
 

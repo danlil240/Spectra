@@ -1890,6 +1890,33 @@ void InputHandler::zoom_view(Axes* ax, AxisLimits x, AxisLimits y, const char* l
     record_view_change(figure_, label, before, std::move(after));
 }
 
+void InputHandler::zoom_x(const std::vector<Axes*>& plots, double lo, double hi, const char* label)
+{
+    finalize_pending_view();
+    ViewState before;
+    for (Axes* ax : plots)
+        for (const AxesView& v : capture_view(ax))
+            if (!find_axes_view(before, v.axes))
+                before.push_back(v);
+    if (before.empty())
+        return;
+    for (Axes* ax : plots)
+    {
+        cancel_view_animations(ax);
+        const AxisLimits now = ax->x_limits();
+        if (now.min <= now.max)
+            set_axes_xlim(ax, lo, hi);
+        else
+            set_axes_xlim(ax, hi, lo);
+        if (axis_link_mgr_)
+            axis_link_mgr_->propagate_limits(ax, ax->x_limits(), ax->y_limits());
+    }
+    ViewState after;
+    for (const AxesView& v : before)
+        after.push_back(axes_view_of(*v.axes));
+    record_view_change(figure_, label, std::move(before), std::move(after));
+}
+
 bool InputHandler::fit_axes(Axes* ax, ViewState& after, const HomeView* home)
 {
     if (ax && ax->is_twin())

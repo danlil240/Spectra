@@ -3,6 +3,7 @@
 
 #include "ui/commands/command_registry.hpp"
 #include "ui/commands/shortcut_manager.hpp"
+#include "ui/window/alt_tap.hpp"
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/commands/command_palette.hpp"
 #endif
@@ -496,6 +497,71 @@ TEST(ShortcutInTextField, WhatTheFieldDoesNotUse)
     EXPECT_FALSE(is_shortcut_in_text_field('B', 0, false));
     EXPECT_FALSE(is_shortcut_in_text_field('B', shift, false));
     EXPECT_FALSE(is_shortcut_in_text_field('E', ctrl | alt, false));
+    EXPECT_TRUE(is_shortcut_in_text_field(295, 0, false));       // F6
+    EXPECT_TRUE(is_shortcut_in_text_field(295, shift, false));   // Shift+F6
     EXPECT_FALSE(is_shortcut_in_text_field('B', super, false));
     EXPECT_TRUE(is_shortcut_in_text_field('B', super, true));
+}
+
+// While a panel has the keyboard (F6) the letters, Tab and Delete are its own.
+TEST(ShortcutInPanel, WhatThePanelDoesNotUse)
+{
+    constexpr int ctrl  = 0x02;
+    constexpr int super = 0x08;
+    EXPECT_TRUE(is_shortcut_in_panel(256, 0, false));   // Escape
+    EXPECT_TRUE(is_shortcut_in_panel(290, 0, false));   // F1
+    EXPECT_TRUE(is_shortcut_in_panel(301, 0, false));   // F12
+    EXPECT_TRUE(is_shortcut_in_panel('S', ctrl, false));
+    EXPECT_TRUE(is_shortcut_in_panel('S', super, true));
+    for (int key : {int{'G'}, int{' '}, 257, 258, 261, 262, 265})
+        EXPECT_FALSE(is_shortcut_in_panel(key, 0, false)) << key;
+}
+
+TEST(ShortcutManager, MenuBarAndPanelsHaveTheUsualKeys)
+{
+    ShortcutManager mgr;
+    mgr.register_defaults();
+    EXPECT_EQ(mgr.command_for_shortcut({299, KeyMod::None}), "app.menu_bar");
+    EXPECT_EQ(mgr.command_for_shortcut({295, KeyMod::None}), "app.next_panel");
+    EXPECT_EQ(mgr.command_for_shortcut({295, KeyMod::Shift}), "app.previous_panel");
+}
+
+TEST(AltTap, OnlyAShortPressOfLeftAltAlone)
+{
+    constexpr int ALT = 342, RIGHT_ALT = 346, SHIFT = 340, TAB = 258;
+    constexpr int UP = 0, DOWN = 1, REPEAT = 2;
+    constexpr int MOD_SHIFT = 1, MOD_CTRL = 2, MOD_ALT = 4, CAPS_LOCK = 16;
+
+    AltTap tap;
+    EXPECT_FALSE(tap.on_key(ALT, DOWN, 0, 1.0));
+    EXPECT_TRUE(tap.on_key(ALT, UP, MOD_ALT, 1.1));
+    EXPECT_FALSE(tap.on_key(ALT, UP, 0, 1.2)) << "a release alone";
+    tap.on_key(ALT, DOWN, MOD_ALT | CAPS_LOCK, 2.0);
+    tap.on_key(ALT, REPEAT, MOD_ALT, 2.1);
+    EXPECT_TRUE(tap.on_key(ALT, UP, 0, 2.2));
+
+    tap.on_key(ALT, DOWN, 0, 3.0);
+    EXPECT_FALSE(tap.on_key(ALT, UP, 0, 4.0)) << "held, as for Measure";
+
+    tap.on_key(ALT, DOWN, 0, 5.0);
+    tap.on_key(TAB, DOWN, MOD_ALT, 5.1);
+    tap.on_key(TAB, UP, MOD_ALT, 5.15);
+    EXPECT_FALSE(tap.on_key(ALT, UP, 0, 5.2)) << "Alt+Tab";
+
+    // The language switch, in either order.
+    tap.on_key(ALT, DOWN, 0, 6.0);
+    tap.on_key(SHIFT, DOWN, MOD_ALT, 6.05);
+    EXPECT_FALSE(tap.on_key(ALT, UP, MOD_SHIFT, 6.1));
+    tap.on_key(SHIFT, DOWN, 0, 7.0);
+    tap.on_key(ALT, DOWN, MOD_SHIFT, 7.05);
+    EXPECT_FALSE(tap.on_key(ALT, UP, MOD_SHIFT, 7.1));
+    tap.on_key(ALT, DOWN, MOD_CTRL, 8.0);
+    EXPECT_FALSE(tap.on_key(ALT, UP, MOD_CTRL, 8.1));
+
+    tap.on_key(ALT, DOWN, 0, 9.0);
+    tap.cancel();   // a click, the wheel, the focus
+    EXPECT_FALSE(tap.on_key(ALT, UP, 0, 9.1));
+
+    tap.on_key(RIGHT_ALT, DOWN, 0, 10.0);
+    EXPECT_FALSE(tap.on_key(RIGHT_ALT, UP, 0, 10.1)) << "AltGr types";
 }

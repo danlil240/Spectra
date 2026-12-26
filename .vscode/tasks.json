@@ -188,6 +188,32 @@
 				"cwd": "${workspaceFolder}"
 			}
 		},
+		{
+			"label": "Build: Windows (MSVC, build-msvc/)",
+			"type": "shell",
+			"command": "$ErrorActionPreference = 'Stop'; $env:PATH += ';C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer'; $vs = vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.CMake.Project -property installationPath; if (-not $vs) { throw 'No Visual Studio install with the C++ x64 tools and CMake components' }; & (Join-Path $vs 'Common7\\Tools\\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation; cmake -B build-msvc -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPECTRA_USE_ROS2=OFF -DSPECTRA_BUILD_EXAMPLES=ON -DSPECTRA_BUILD_TESTS=ON -DSPECTRA_BUILD_GOLDEN_TESTS=OFF; if ($LASTEXITCODE -eq 0) { cmake --build build-msvc }; exit $LASTEXITCODE",
+			"group": "build",
+			"problemMatcher": [
+				"$msCompile"
+			],
+			"detail": "Windows only: load the MSVC environment, configure and build Release with Ninja (BUILD_ENVIRONMENT.md §13)",
+			"presentation": {
+				"reveal": "always",
+				"panel": "shared"
+			},
+			"options": {
+				"cwd": "${workspaceFolder}",
+				"shell": {
+					"executable": "powershell.exe",
+					"args": [
+						"-NoProfile",
+						"-ExecutionPolicy",
+						"Bypass",
+						"-Command"
+					]
+				}
+			}
+		},
 		// ─── Test ─────────────────────────────────────────────────────────────
 		{
 			"label": "Test: ASAN unit (no GPU, parallel)",

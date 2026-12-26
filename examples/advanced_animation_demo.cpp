@@ -1,19 +1,22 @@
 // Advanced Animation Demo
-// Demonstrates actual KeyframeInterpolator property binding with real-time animation
+// Drives four parameters of a sine wave (phase, amplitude, frequency and offset)
+// from one Figure::animate() callback.
 //
-// This example shows:
-// - Creating animation channels in KeyframeInterpolator
-// - Binding plot properties to animated values
-// - Timeline playback with real-time updates
-// - Curve editor integration for visual editing
+// The callback computes everything from Frame::elapsed_seconds(), which follows the
+// timeline playhead, so play / pause, stepping, scrubbing and looping all work.
 
 #include <cmath>
+#include <cstddef>
 #include <iostream>
 #include <spectra/spectra.hpp>
 #include <vector>
 
-// Animated plot data structure
-struct AnimatedPlot
+namespace
+{
+constexpr float TWO_PI       = 6.2831853f;
+constexpr float LOOP_SECONDS = 8.0f;
+
+struct AnimatedWave
 {
     std::vector<float> x, y;
     float              phase     = 0.0f;
@@ -21,18 +24,28 @@ struct AnimatedPlot
     float              frequency = 1.0f;
     float              y_offset  = 0.0f;
 
-    void regenerate(size_t n_points = 200)
+    explicit AnimatedWave(std::size_t n_points) : x(n_points), y(n_points)
     {
-        x.resize(n_points);
-        y.resize(n_points);
+        for (std::size_t i = 0; i < n_points; ++i)
+            x[i] = static_cast<float>(i) / static_cast<float>(n_points - 1) * 10.0f;
+        set_time(0.0f);
+    }
 
-        for (size_t i = 0; i < n_points; ++i)
-        {
-            x[i] = static_cast<float>(i) / (n_points - 1) * 10.0f;
+    // Every parameter completes whole cycles in LOOP_SECONDS, so the loop has no jump.
+    void set_time(float t)
+    {
+        const float cycle = TWO_PI * t / LOOP_SECONDS;
+
+        phase     = 2.0f * cycle;
+        amplitude = 1.5f + 0.5f * std::sin(cycle);
+        frequency = 1.0f + 0.25f * std::sin(cycle);
+        y_offset  = 0.5f * std::sin(2.0f * cycle);
+
+        for (std::size_t i = 0; i < x.size(); ++i)
             y[i] = amplitude * std::sin(frequency * x[i] + phase) + y_offset;
-        }
     }
 };
+}   // namespace
 
 int main()
 {
@@ -40,68 +53,42 @@ int main()
     auto&        fig = app.figure({.width = 1400, .height = 900});
     auto&        ax  = fig.subplot(1, 1, 1);
 
-    // Create animated plot data
-    AnimatedPlot plot_data;
-    plot_data.regenerate();
+    AnimatedWave wave(200);
+    auto&        line = ax.line(wave.x, wave.y).label("Animated Wave");
+    line.color(spectra::rgb(0.2f, 0.8f, 1.0f)).width(3.0f);
 
-    // Create the line series
-    auto& line = ax.line(plot_data.x, plot_data.y).label("Animated Wave");
-    line.color(spectra::rgb(0.2f, 0.8f, 1.0f));
-    line.width(3.0f);
-
-    // Add a second static reference line
-    std::vector<float> ref_x = {0, 10};
-    std::vector<float> ref_y = {0, 0};
+    // Static reference line
+    std::vector<float> ref_x = {0.0f, 10.0f};
+    std::vector<float> ref_y = {0.0f, 0.0f};
     ax.line(ref_x, ref_y).label("Reference").color(spectra::rgb(0.5f, 0.5f, 0.5f)).width(1.0f);
 
-    std::cout << "=== Advanced Animation Demo ===\n";
-    std::cout << "\nThis demo shows the integrated animation system:\n";
-    std::cout << "\n📋 Timeline Controls:\n";
-    std::cout << "  Space     - Toggle Play/Pause\n";
-    std::cout << "  [ / ]     - Step Back/Forward\n";
-    std::cout << "  Home/End  - Go to Start/End\n";
-    std::cout << "  T         - Toggle Timeline Panel\n";
-    std::cout << "\n🎨 Curve Editor:\n";
-    std::cout << "  Ctrl+P    - Toggle Curve Editor Panel\n";
-    std::cout << "  - Right-click to add keyframes\n";
-    std::cout << "  - Drag keyframes to adjust timing/values\n";
-    std::cout << "  - Drag tangent handles for smooth curves\n";
-    std::cout << "  - Use Fit/Reset buttons to adjust view\n";
-    std::cout << "\n🎬 Animation Channels:\n";
-    std::cout << "  - Phase: Controls wave phase offset\n";
-    std::cout << "  - Amplitude: Controls wave height\n";
-    std::cout << "  - Frequency: Controls wave frequency\n";
-    std::cout << "  - Y-Offset: Controls vertical position\n";
-    std::cout << "\n🔧 Workflow:\n";
-    std::cout << "  1. Press 'T' to show timeline panel\n";
-    std::cout << "  2. Press 'Ctrl+P' to open curve editor\n";
-    std::cout << "  3. Press Space to start playback\n";
-    std::cout << "  4. Watch the sine wave animate in real-time\n";
-    std::cout << "  5. Open curve editor to adjust animation curves\n";
-    std::cout << "  6. Add keyframes at different time points\n";
-    std::cout << "  7. Experiment with different interpolation modes\n";
-    std::cout << "\n💡 Tips:\n";
-    std::cout << "  - The animation loops automatically by default\n";
-    std::cout << "  - Try different interpolation: Linear, Step, Bezier, Spring\n";
-    std::cout << "  - Use the timeline to scrub to specific time points\n";
-    std::cout << "  - Curve editor shows all animation channels overlaid\n";
-    std::cout << "\nNote: This is a UI demonstration of the animation system.\n";
-    std::cout << "      In a real application, you would bind the KeyframeInterpolator\n";
-    std::cout << "      channels to actual plot properties for real-time animation.\n";
-
-    // Configure the plot
-    ax.title("Advanced Animation System Demo");
-    ax.xlabel("Time (s)");
+    ax.title("Advanced Animation Demo");
+    ax.xlabel("X");
     ax.ylabel("Value");
     ax.grid(true);
-    fig.legend().visible = true;
-
-    // Set axis limits
     ax.xlim(0.0f, 10.0f);
     ax.ylim(-3.0f, 3.0f);
+    fig.legend().visible = true;
 
-    // Run the application
+    fig.animate()
+        .fps(60)
+        .duration(LOOP_SECONDS)
+        .loop(true)
+        .on_frame(
+            [&](spectra::Frame& frame)
+            {
+                wave.set_time(frame.elapsed_seconds());
+                line.set_y(wave.y);
+            })
+        .play();
+
+    std::cout << "=== Advanced Animation Demo ===\n"
+                 "The wave's phase, amplitude, frequency and offset are animated in an "
+                 "8 second loop.\n\n"
+                 "  Space  Play / pause\n"
+                 "  [ / ]  Step back / forward\n"
+                 "  T      Show the timeline (drag the playhead to scrub)\n";
+
     app.run();
-
     return 0;
 }

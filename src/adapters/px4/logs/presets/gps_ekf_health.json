@@ -1,7 +1,7 @@
 {
  "version": 1,
  "name": "GPS / EKF Health",
- "description": "GPS fix, satellites and accuracy, the EKF position accuracy and its innovation test ratios.",
+ "description": "GPS fix, satellites, accuracy, noise, jamming and spoofing, the EKF position accuracy, its innovation test ratios, its resets and its GPS checks.",
  "groups": [
   {
    "title": "GPS fix and satellites",
@@ -66,6 +66,65 @@
    ]
   },
   {
+   "title": "GPS noise and jamming",
+   "ylabel": "noise, jamming",
+   "ylabel_right": "1 = OK",
+   "fields": [
+    {
+     "any_of": [
+      {
+       "topic": "vehicle_gps_position"
+      },
+      {
+       "topic": "sensor_gps"
+      }
+     ],
+     "field": "noise_per_ms",
+     "label": "noise per ms"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "vehicle_gps_position"
+      },
+      {
+       "topic": "sensor_gps"
+      }
+     ],
+     "field": "jamming_indicator",
+     "label": "jamming indicator"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "vehicle_gps_position"
+      },
+      {
+       "topic": "sensor_gps"
+      }
+     ],
+     "field": "jamming_state",
+     "label": "jamming state",
+     "right_axis": true,
+     "steps": true
+    },
+    {
+     "any_of": [
+      {
+       "topic": "vehicle_gps_position"
+      },
+      {
+       "topic": "sensor_gps"
+      }
+     ],
+     "field": "spoofing_state",
+     "label": "spoofing state",
+     "right_axis": true,
+     "steps": true
+    }
+   ]
+  },
+  {
    "title": "EKF position accuracy (m)",
    "ylabel": "m",
    "fields": [
@@ -104,6 +163,56 @@
      "topic": "estimator_status",
      "field": "mag_test_ratio",
      "label": "mag"
+    }
+   ]
+  },
+  {
+   "title": "EKF resets",
+   "ylabel": "resets so far",
+   "fields": [
+    {
+     "topic": "vehicle_local_position",
+     "field": "xy_reset_counter",
+     "label": "horizontal position",
+     "steps": true
+    },
+    {
+     "topic": "vehicle_local_position",
+     "field": "z_reset_counter",
+     "label": "height",
+     "steps": true
+    },
+    {
+     "topic": "vehicle_local_position",
+     "field": "heading_reset_counter",
+     "label": "heading",
+     "steps": true
+    }
+   ]
+  },
+  {
+   "title": "GPS checks of the EKF",
+   "ylabel": "0 = no, 1 = yes",
+   "ylabel_right": "bits",
+   "fields": [
+    {
+     "topic": "estimator_gps_status",
+     "field": "checks_passed",
+     "label": "all passed",
+     "steps": true
+    },
+    {
+     "topic": "estimator_gps_status",
+     "field": "check_fail_*",
+     "label": "fails: *",
+     "steps": true
+    },
+    {
+     "topic": "estimator_status",
+     "field": "gps_check_fail_flags",
+     "label": "failed checks (bits)",
+     "right_axis": true,
+     "steps": true
     }
    ]
   }

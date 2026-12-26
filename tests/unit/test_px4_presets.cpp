@@ -1038,3 +1038,74 @@ TEST(Px4PresetsTest, ChangingFieldsLookAtBothLogs)
     ASSERT_EQ(groups[0].fields.size(), 2u);
     EXPECT_EQ(groups[0].fields[1].label, "wind limit exceeded");
 }
+
+TEST(Px4PresetsTest, GpsPresetShowsNoiseJammingResetsAndFailedChecks)
+{
+    TempDir dir("gps");
+    // Both topics are logged by current PX4: the one the EKF uses comes first.
+    const auto write = [&](bool both, const char* file)
+    {
+        LogBuilder b;
+        for (const char* topic : {"sensor_gps", "vehicle_gps_position"})
+            b.format(std::string(topic)
+                     + ":uint64_t timestamp;float noise_per_ms;float jamming_indicator;"
+                       "float jamming_state;float spoofing_state");
+        b.format("vehicle_local_position:uint64_t timestamp;float xy_reset_counter;"
+                 "float z_reset_counter;float heading_reset_counter");
+        b.format("estimator_gps_status:uint64_t timestamp;float checks_passed;"
+                 "float check_fail_max_pdop;float check_fail_max_drift");
+        b.format("estimator_status:uint64_t timestamp;float gps_check_fail_flags");
+        b.subscribe(0, 1, "sensor_gps");
+        if (both)
+            b.subscribe(0, 2, "vehicle_gps_position");
+        b.subscribe(0, 3, "vehicle_local_position");
+        b.subscribe(0, 4, "estimator_gps_status");
+        b.subscribe(0, 5, "estimator_status");
+        for (uint64_t t = 1; t <= 4; ++t)
+        {
+            const float late       = t > 2 ? 1.0f : 0.0f;
+            const float sensor[4]  = {10.0f, 20.0f, 1.0f, 1.0f};
+            const float vehicle[4] = {110.0f, 120.0f, 1.0f + late, 1.0f};
+            const float resets[3]  = {late, 2.0f, 3.0f};
+            const float checks[3]  = {1.0f - late, late, 0.0f};
+            const float bits       = 32.0f * late;
+            b.data(1, t * 1000000, sensor, 4);
+            if (both)
+                b.data(2, t * 1000000, vehicle, 4);
+            b.data(3, t * 1000000, resets, 3);
+            b.data(4, t * 1000000, checks, 3);
+            b.data(5, t * 1000000, &bits, 1);
+        }
+        return b.write_to(dir.path(file));
+    };
+    for (const bool both : {true, false})
+    {
+        spectra::logs::ULogLogReader reader;
+        ASSERT_TRUE(reader.open(write(both, both ? "both.ulg" : "sensor.ulg")));
+        spectra::Figure fig({.width = 800, .height = 800});
+        draw(fig, "GPS / EKF Health", Px4LogFields(reader));
+        ASSERT_EQ(fig.axes().size(), 3u);
+
+        const spectra::Axes& noise = *fig.axes()[0];
+        EXPECT_EQ(noise.title(), "GPS noise and jamming");
+        ASSERT_EQ(series_labels(noise),
+                  (std::vector<std::string>{"noise per ms", "jamming indicator"}));
+        const auto* line = dynamic_cast<const spectra::LineSeries*>(noise.series()[0].get());
+        ASSERT_NE(line, nullptr);
+        EXPECT_EQ(line->y_offset() + line->y_data()[0], both ? 110.0 : 10.0);
+        ASSERT_NE(noise.twin(), nullptr);
+        EXPECT_EQ(series_labels(*noise.twin()),
+                  (std::vector<std::string>{"jamming state", "spoofing state"}));
+
+        EXPECT_EQ(fig.axes()[1]->title(), "EKF resets");
+        EXPECT_EQ(series_labels(*fig.axes()[1]),
+                  (std::vector<std::string>{"horizontal position", "height", "heading"}));
+        // Of the checks, the one that failed; the bits of all have their own axis.
+        const spectra::Axes& checks = *fig.axes()[2];
+        EXPECT_EQ(series_labels(checks),
+                  (std::vector<std::string>{"all passed", "fails: max PDOP"}));
+        ASSERT_NE(checks.twin(), nullptr);
+        EXPECT_EQ(series_labels(*checks.twin()),
+                  (std::vector<std::string>{"failed checks (bits)"}));
+    }
+}

@@ -765,9 +765,10 @@ class Axes : public AxesBase
         y = auto_limits(false);
     }
     /// @brief Limits that fit the samples of the visible series inside @p x to the
-    /// height, with the room fitted_limits() leaves.  False, and @p y as it was,
-    /// without such a sample.
-    bool fitted_y_limits(const AxisLimits& x, AxisLimits& y) const;
+    /// height, with the room fitted_limits() leaves; the part of it for strips of
+    /// states only with @p strip_room.  False, and @p y as it was, without such a
+    /// sample.
+    bool fitted_y_limits(const AxisLimits& x, AxisLimits& y, bool strip_room = true) const;
 
     // ── Continuous topic-driven auto-zoom ──
     //

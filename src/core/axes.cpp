@@ -2029,7 +2029,7 @@ AxisLimits Axes::x_limits_unclamped() const
     return auto_limits(true);
 }
 
-bool Axes::fitted_y_limits(const AxisLimits& x, AxisLimits& y) const
+bool Axes::fitted_y_limits(const AxisLimits& x, AxisLimits& y, bool strip_room) const
 {
     const auto [lo, hi] = std::minmax(x.min, x.max);
     std::lock_guard lock(extent_mutex_);
@@ -2047,7 +2047,7 @@ bool Axes::fitted_y_limits(const AxisLimits& x, AxisLimits& y) const
     }
     // The room for strips depends on more: the height of the plot, and the other axis.
     if (c.fit_found)
-        y = with_strip_room(*this, c.fit);
+        y = strip_room ? with_strip_room(*this, c.fit) : c.fit;
     return c.fit_found;
 }
 
@@ -2055,18 +2055,24 @@ bool Axes::fitted_y_limits(const AxisLimits& x, AxisLimits& y) const
 AxisLimits Axes::kept_y_fit() const
 {
     std::optional<AxisLimits> all;
-    const auto                add = [&all](const Axes& m)
+    const auto                each = [this](const auto& f)
     {
-        AxisLimits y;
-        if (m.fitted_y_limits(m.x_limits(), y))
-            all = all ? AxisLimits{std::min(all->min, y.min), std::max(all->max, y.max)} : y;
+        f(*this);
+        if (share_y_)
+            for (const Axes* m : share_y_->members)
+                if (m != this)
+                    f(*m);
     };
-    add(*this);
-    if (share_y_)
-        for (const Axes* m : share_y_->members)
-            if (m != this)
-                add(*m);
+    each(
+        [&all](const Axes& m)
+        {
+            AxisLimits y;
+            if (m.fitted_y_limits(m.x_limits(), y, false))
+                all = all ? AxisLimits{std::min(all->min, y.min), std::max(all->max, y.max)} : y;
+        });
     AxisLimits y = all ? *all : auto_limits(false);
+    if (all)   // the strips of each stand below the data of all
+        each([&](const Axes& m) { y.min = std::min(y.min, with_strip_room(m, *all).min); });
     if (fitted_y_reversed_)
         std::swap(y.min, y.max);
     return y;

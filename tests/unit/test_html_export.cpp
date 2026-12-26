@@ -740,6 +740,14 @@ TEST(HtmlExport, AStripHasItsBandsAndNotItsSamples)
     EXPECT_FALSE(strip.has("n"));
     EXPECT_EQ(page.remarks(), "");
     EXPECT_LT(page.html.size(), 250000u);
+    // The legend, which is there with a curve, shows the colours of its bands.
+    fig.axes_mut()[0]->line(t, t).label("time");
+    const Page   both(fig);
+    const Value& entry = both.plot()["legend"]["rows"][0];
+    EXPECT_EQ(entry["k"].text, "states");
+    ASSERT_EQ(entry["cs"].size(), 3u);
+    for (size_t i = 0; i < 3; ++i)
+        EXPECT_EQ(entry["cs"][i].text, strip["states"][i][1].text);
 }
 
 TEST(HtmlExport, AStripWithVeryManyBandsIsReducedAndThePageSaysSo)
@@ -747,12 +755,15 @@ TEST(HtmlExport, AStripWithVeryManyBandsIsReducedAndThePageSaysSo)
     const size_t             n = 2 * HTML_MAX_POINTS;
     std::vector<double>      x(n);
     std::vector<std::string> states(n);
-    double                   at = 0.0;
+    double                   at     = 0.0;
+    size_t                   alarms = 0;
     for (size_t i = 0; i < n; ++i)
     {
-        x[i]      = at;
-        states[i] = i % 2 == 0 ? "off" : i == 1001 ? "alarm" : "on";
-        at += i == 1001 ? 5000.0 : i % 2 == 0 ? 1.0 : 3.0;
+        const bool alarm = i % 1009 == 4;   // after any number of short ones
+        x[i]             = at;
+        states[i]        = alarm ? "alarm" : i % 2 == 0 ? "off" : "on";
+        at += alarm ? 5000.0 : i % 2 == 0 ? 1.0 : 3.0;
+        alarms += alarm ? 1 : 0;
     }
     Figure fig({.width = 800, .height = 600});
     fig.subplot(1, 1, 1).states(x, states).label("power");
@@ -767,11 +778,10 @@ TEST(HtmlExport, AStripWithVeryManyBandsIsReducedAndThePageSaysSo)
     ASSERT_EQ(state.size(), begin.size());
     EXPECT_LE(begin.size(), HTML_MAX_POINTS);
     EXPECT_GT(begin.size(), HTML_MAX_POINTS / 10);
-    // None is lost, they do not overlap, and the longest is still itself.
+    // None is lost, they do not overlap, and the longest are still themselves.
     EXPECT_EQ(std::accumulate(count.begin(), count.end(), 0.0), static_cast<double>(n));
     EXPECT_EQ(begin.front(), 0.0);
     EXPECT_EQ(end.back(), x.back());
-    bool alarm = false;
     for (size_t i = 0; i < begin.size(); ++i)
     {
         EXPECT_LE(begin[i], end[i]);
@@ -781,7 +791,7 @@ TEST(HtmlExport, AStripWithVeryManyBandsIsReducedAndThePageSaysSo)
         }
         if (strip["states"][state[i]][0].text == "alarm")
         {
-            alarm = true;
+            --alarms;
             EXPECT_EQ(end[i] - begin[i], 5000.0);
             EXPECT_EQ(count[i], 1.0);
         }
@@ -791,7 +801,7 @@ TEST(HtmlExport, AStripWithVeryManyBandsIsReducedAndThePageSaysSo)
             ASSERT_EQ(strip["states"][state[i]][0].text, "on");
         }
     }
-    EXPECT_TRUE(alarm);
+    EXPECT_EQ(alarms, 0u);
     EXPECT_NE(page.remarks().find("\"power\" has 400000 bands"), std::string::npos)
         << page.remarks();
 }
@@ -821,6 +831,19 @@ TEST(HtmlExport, TheRangeOfYIsWrittenWithoutTheRoomForStrips)
         EXPECT_EQ(with[2], 1.0);
         EXPECT_EQ(range(true, true, scale), (std::array{2.0, 14.0, 0.0}));
     }
+
+    // Plots that share y all have the room that the strip of one of them needs.
+    Figure fig({.width = 800, .height = 600});
+    auto&  a = fig.subplot(1, 2, 1);
+    auto&  b = fig.subplot(1, 2, 2);
+    a.line(ramp(11), ramp(11));
+    b.line(ramp(11), ramp(11));
+    on_off(b, 5);
+    b.sharey(a);
+    const Page page(fig);
+    ASSERT_LT(a.y_limits().min, -0.6);
+    for (const size_t i : {0u, 1u})
+        EXPECT_NEAR(page.plot(i)["left"]["y"]["min"].number, -0.5, 1e-6) << i;
 }
 
 TEST(HtmlExport, TheClockOfTheFigureIsInThePage)
@@ -1028,6 +1051,8 @@ TEST(HtmlExport, TicksAreThoseOfTheApp)
         bool        time;
         double      lo, hi;
         const char* zone = "";
+        // Fixed ticks.
+        std::vector<double> own = {};
     };
     std::vector<Case> cases = {
         {ScaleType::Linear, false, 0.0, 1.0},
@@ -1056,6 +1081,12 @@ TEST(HtmlExport, TicksAreThoseOfTheApp)
         {ScaleType::Linear, true, 1.8e9 + 86400.0 * 3, 1.8e9},
         {ScaleType::Linear, true, 0.0, 5000.0},
         {ScaleType::Linear, true, 0.0, 5000.0, "+02:00"},
+        // Times of the day have no zone.
+        {ScaleType::Linear, true, 0.0, 5000.0, "+05:45"},
+        {ScaleType::Linear, true, 0.0, 40000.0, "+05:45"},
+        {ScaleType::Linear, true, 0.0, 5000.0, "+05:45", {600.0, 1800.0, 4000.0}},
+        {ScaleType::Linear, true, 1.8e9, 1.8e9 + 9000.0, "+05:45", {1.8e9, 1.8e9 + 1800.0}},
+        {ScaleType::Linear, true, 1.8e9, 1.8e9 + 9000.0, "", {1.8e9, 1.8e9 + 1800.0}},
     };
     // Over both changes to and from daylight saving, one at midnight, and none.
     constexpr double                     SPRING  = 1774746000.0;   // 29 March 2026, 1:00 UTC
@@ -1082,6 +1113,14 @@ TEST(HtmlExport, TicksAreThoseOfTheApp)
                                                                   {4000.0 * DAY, 9000.0 * DAY},
                                                                   {-0.3 * DAY, -0.4 * DAY}})
                 cases.push_back({ScaleType::Linear, true, at - before, at + after, zone});
+    if (TimeZone::find("Europe/Berlin"))
+        for (const double at : {SPRING, AUTUMN})
+            cases.push_back({ScaleType::Linear,
+                             true,
+                             at - 9000.0,
+                             at + 9000.0,
+                             "Europe/Berlin",
+                             {at - 7200.0, at - 3600.0, at, at + 3600.0, at + 5400.0}});
     Figure      fig({.width = 800, .height = 600});
     std::string script = "const cases = [\n";
     for (const Case& c : cases)
@@ -1095,6 +1134,14 @@ TEST(HtmlExport, TicksAreThoseOfTheApp)
                 const TimeZone* zone = TimeZone::of_figure(c.zone);
                 ax.date_zone(zone);
                 (x_axis ? ax.xlim(c.lo, c.hi) : ax.ylim(c.lo, c.hi));
+                std::string own;
+                if (!c.own.empty())
+                {
+                    (x_axis ? ax.xticks(c.own) : ax.yticks(c.own));
+                    for (const double v : c.own)
+                        own += js_number(v) + ",";
+                    own = ", ticks: {at: [" + own + "]}";
+                }
                 const auto side = static_cast<float>(px);
                 ax.set_viewport({0.0f, 0.0f, side, side});
                 const AxisLimits lim   = x_axis ? ax.x_limits() : ax.y_limits();
@@ -1103,9 +1150,10 @@ TEST(HtmlExport, TicksAreThoseOfTheApp)
                                          : c.scale == ScaleType::Log2 ? "'log2'"
                                          : c.scale == ScaleType::Sqrt ? "'sqrt'"
                                                                       : "undefined";
-                script += std::format("[{{scale: {}, time: {}}}, {}, {}, {}, {}, {}, [",
+                script += std::format("[{{scale: {}, time: {}{}}}, {}, {}, {}, {}, {}, [",
                                       scale,
                                       c.time ? 1 : 0,
+                                      own,
                                       js_number(lim.min),
                                       js_number(lim.max),
                                       px,
@@ -1564,6 +1612,64 @@ TEST(HtmlExport, StripsAndRangesAreDrawnAndRead)
     EXPECT_EQ(result, ".");
 }
 
+TEST(HtmlExport, WordsNamesAndSamplesOfStripsAreDrawn)
+{
+    Figure fig({.width = 800, .height = 600});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.line(std::vector<double>{0.0, 1000.0}, std::vector<double>{0.0, 1.0}).label("level");
+    // "run" is there for less than a pixel, and nothing follows it.
+    ax.states(std::vector<double>{0.0, 400.0, 700.0, 700.5, 900.0, 1000.0},
+              std::vector<std::string>{"idle", "warm", "run", "", "idle", "idle"})
+        .label("motor");
+    ax.marked_ranges({{.start = 100.0, .end = 300.0, .name = "gusts", .note = {}, .color = {}}});
+    const std::string script = R"(
+    const [base, over] = document.querySelectorAll('#stage > canvas'), g = base.getContext('2d');
+    const p = V.plots[0], tip = document.getElementById('tip'), r = over.getBoundingClientRect();
+    const check = (what, ok) => { if (!ok) out += what + '\n'; };
+
+    // The word is on its band when it has the room, the name of the range in the range.
+    const texts = [], fill = g.fillText;
+    g.fillText = function (t, x, ...more) {
+      const m = this.getTransform();
+      texts.push([t, (m.e + m.a * x) / window.devicePixelRatio]);
+      return fill.call(this, t, x, ...more);
+    };
+    V.refresh();
+    const within = (t, a, b) => texts.some(([s, x]) => s === t && x > p.x.px(a) && x < p.x.px(b));
+    check('words ' + JSON.stringify(texts), within('idle', 0, 400) && within('warm', 400, 700) && within('idle', 900, 1000));
+    check('no room for run', !texts.some(([s]) => s === 'run'));
+    check('name of the range', within('gusts', 100, 300));
+
+    // The second pixel of the narrow band is beyond its end, and is still the band.
+    const strip = p.sides[0].series[1].d.strip, row = V.stripRows(p)[0];
+    const band = V.stripBands(p, strip).find((b) => strip.states[b.state][0] === 'run');
+    const read = (x) => {
+      over.dispatchEvent(new PointerEvent('pointermove', { clientX: x + r.left, clientY: row.y + row.h / 2 + r.top, pointerType: 'mouse' }));
+      return tip.hidden ? '' : tip.textContent;
+    };
+    check('it is narrow', band.x1 - band.x0 === 2 && p.x.px(700.5) < band.x0 + 1);
+    check('run: ' + read(band.x0 + 1.1), read(band.x0 + 1.1) === 'motorState' + 'run' + 'From700' + 'To700.5');
+    check('nothing: ' + read(band.x0 + 4), !read(band.x0 + 4).includes('State'));
+
+    // The entry of the legend has a piece of each colour.
+    const entry = Array.from(document.querySelectorAll('.legend button')).find((b) => b.textContent === 'motor');
+    const c = entry.querySelector('canvas'), q = c.getContext('2d'), k = c.height / 16, W = c.width / k - 6;
+    const colours = p.d.legend.rows[1].cs, shade = document.createElement('canvas').getContext('2d');
+    check('three colours: ' + colours, colours.length === 3 && new Set(colours).size === 3);
+    colours.forEach((colour, i) => {
+      shade.fillStyle = colour;
+      shade.fillRect(0, 0, 1, 1);
+      const want = shade.getImageData(0, 0, 1, 1).data.join();
+      const got = q.getImageData(Math.round((3 + W / 2 - 9 + 18 * (i + 0.5) / colours.length) * k), c.height >> 1, 1, 1).data.join();
+      check('sample ' + got + ' is not ' + want, got === want);
+    });
+    )";
+    const std::string result = script_result(fig, script);
+    if (result.empty())
+        GTEST_SKIP() << "no browser";
+    EXPECT_EQ(result, ".");
+}
+
 TEST(HtmlExport, ABandThatStandsForManySaysSo)
 {
     const size_t             n = 2 * HTML_MAX_POINTS;
@@ -1693,6 +1799,62 @@ TEST(HtmlExport, YFollowsXAsInTheApp)
             GTEST_SKIP() << "no browser";
         EXPECT_EQ(result, ".");
     }
+}
+
+TEST(HtmlExport, PlotsThatShareYAreThoseOfTheApp)
+{
+    for (const bool kept : {false, true})
+        for (const bool strip : {false, true})
+        {
+            SCOPED_TRACE(std::format("kept {}, strip {}", kept, strip));
+            Figure fig({.width = 800, .height = 600});
+            auto&  a = fig.subplot(1, 2, 1);
+            auto&  b = fig.subplot(1, 2, 2);
+            a.line(ramp(101), ramp(101)).label("wide");
+            b.line(std::vector<float>{0.0f, 100.0f}, std::vector<float>{10.0f, 30.0f});
+            if (strip)
+                on_off(b, 90);
+            b.sharey(a);
+            a.keep_y_fitted(kept);
+            fig.compute_layout();
+            a.set_viewport({60.0f, 20.0f, 300.0f, 400.0f});
+            b.set_viewport({420.0f, 20.0f, 300.0f, 400.0f});
+            std::string script = "const cases = [\n";
+            for (const auto& [a0, a1, b0, b1] : {std::array{0.0, 100.0, 0.0, 100.0},
+                                                 std::array{40.0, 60.0, 0.0, 100.0},
+                                                 std::array{0.0, 5.0, 0.0, 100.0},
+                                                 std::array{0.0, 100.0, 0.0, 10.0}})
+            {
+                a.xlim(a0, a1);
+                b.xlim(b0, b1);
+                const AxisLimits y = a.y_limits();
+                EXPECT_EQ(b.y_limits().min, y.min);
+                script += std::format("[{}, {}, {}, {}, {}, {}],\n",
+                                      a0,
+                                      a1,
+                                      b0,
+                                      b1,
+                                      js_number(y.min),
+                                      js_number(y.max));
+            }
+            a.xlim(0.0, 100.0);
+            b.xlim(0.0, 100.0);
+            script += R"(];
+            const [p, q] = V.plots;
+            for (const [a0, a1, b0, b1, lo, hi] of cases) {
+              p.x.set(a0, a1);
+              q.x.set(b0, b1);
+              p.setViewport(60, 20, 300, 400);
+              q.setViewport(420, 20, 300, 400);
+              V.setAutoRanges();
+              for (const { y } of [p.sides[0], q.sides[0]])
+                if (Math.abs(y.min - lo) + Math.abs(y.max - hi) > 1e-5 * (hi - lo)) out += [a0, a1, b0, b1] + ': ' + [y.min, y.max] + ' is not ' + [lo, hi] + '\n';
+            })";
+            const std::string result = script_result(fig, script);
+            if (result.empty())
+                GTEST_SKIP() << "no browser";
+            EXPECT_EQ(result, ".");
+        }
 }
 
 TEST(HtmlExport, GesturesOnAPlotWhoseYFollowsX)

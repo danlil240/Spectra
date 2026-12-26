@@ -1114,7 +1114,7 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
     std::vector<MenuItem> axes_items;
 
     // Commands that act on the current plot (the last one clicked).
-    auto command = [this, &axes_items](const char* label, const char* id)
+    auto command_in = [this](std::vector<MenuItem>& items, const char* label, const char* id)
     {
         const Command* cmd = command_registry_->find(id);
         if (!cmd)
@@ -1131,11 +1131,19 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
             item.tooltip = [reason]() { return reason; };
         if (cmd->checked)
             item.checked = [on = cmd->checked()]() { return on; };
-        axes_items.push_back(std::move(item));
+        items.push_back(std::move(item));
     };
+    auto command = [&](const char* label, const char* id) { command_in(axes_items, label, id); };
     if (command_registry_ && command_registry_->find("axes.toggle_x_datetime"))
     {
         command("X Axis as Date/Time", "axes.toggle_x_datetime");
+        MenuItem zones("Time Zone");
+        command_in(zones.children, "As in the Data", "axes.time_zone_data");
+        command_in(zones.children, "UTC", "axes.time_zone_utc");
+        command_in(zones.children, "Local Time", "axes.time_zone_local");
+        zones.children.emplace_back("", nullptr);
+        command_in(zones.children, "Other...", "axes.edit_properties");
+        axes_items.push_back(std::move(zones));
         command("Log Scale (X Axis)", "axes.toggle_x_log");
         command("Log Scale (Y Axis)", "axes.toggle_y_log");
         command("Add Subplot Below", "figure.add_subplot_below");

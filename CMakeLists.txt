@@ -378,6 +378,7 @@ foreach(_ui_src
     src/ui/input/input_select.cpp
     src/ui/input/input_measure.cpp
     src/ui/input/input_annotate.cpp
+    src/ui/input/input_fit_y.cpp
     src/ui/input/view_history.cpp
     src/ui/layout/layout_manager.cpp
     src/ui/figures/tab_bar.cpp
@@ -397,6 +398,7 @@ foreach(_ui_src
     src/ui/shell/panel.cpp
     src/ui/shell/dock_slot.cpp
     src/ui/shell/panel_docking.cpp
+    src/ui/shell/docking_text.cpp
     src/ui/shell/panel_registry.cpp
     src/ui/shell/menu_bar.cpp
     src/ui/shell/app_menu_skeleton.cpp
@@ -925,6 +927,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/fit_dialog.cpp
         src/ui/overlay/data_marker.cpp
         src/ui/overlay/marker_actions.cpp
+        src/ui/overlay/marker_table.cpp
         src/ui/overlay/annotation.cpp
         src/ui/overlay/data_interaction.cpp
         src/ui/input/region_select.cpp
@@ -964,6 +967,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/workspace/native_plugin_loader.cpp
         src/ui/workspace/builtin_native_plugins.cpp
         src/ui/app/window_host.cpp
+        src/ui/app/window_memory.cpp
         src/ui/figures/tab_drag_controller.cpp
         src/ui/app/register_commands.cpp
         src/ui/app/commands/command_descriptor.cpp

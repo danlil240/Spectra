@@ -12,6 +12,7 @@
 
 #include "axis_mapping.hpp"
 #include "core/datetime_ticks.hpp"
+#include "core/time_zone.hpp"
 #include "readout_format.hpp"
 
 namespace spectra::ui
@@ -60,7 +61,9 @@ inline std::string format_axis_value(const Axes* axes,
                                      int         sig_digits = 6)
 {
     if (axis_is_datetime(axes, which))
-        return format_datetime_readout(v, std::min(1.0, axis_pixel_resolution(*axes, which)));
+        return format_datetime_readout(v,
+                                       std::min(1.0, axis_pixel_resolution(*axes, which)),
+                                       axes->date_zone());
     return format_readout_value(v, sig_digits);
 }
 
@@ -74,8 +77,16 @@ inline std::string format_axis_cursor(const Axes* axes,
                                       size_t      max_chars = 12)
 {
     if (axis_is_datetime(axes, which))
-        return format_datetime_readout(v, resolution);
+        return format_datetime_readout(v, resolution, axes->date_zone());
     return format_compact_value(v, resolution, max_chars);
+}
+
+/// What the times from @p lo to @p hi of a date-time axis are in, "UTC+2"; empty
+/// without a time zone.
+inline std::string zone_label(const Axes* axes, double lo, double hi)
+{
+    const TimeZone* zone = axes ? axes->date_zone() : nullptr;
+    return zone ? zone->label(lo, hi) : std::string();
 }
 
 /// Status-bar cursor readout: "X: …  Y: …" (date-time aware, pixel-resolution

@@ -634,12 +634,15 @@ void InprocTopicServer::subscribe_from_panel(const ui::topics::SubscribeRequest&
     {
         const size_t stride = daemon::TopicRegistry::stride_for(kind);
         const size_t n      = retained_samples.size() / stride;
+        daemon::start_date_axis(*fig, *ax, retained_samples.front());
         for (size_t k = 0; k < n; ++k)
             ls.append(retained_samples[k * stride], retained_samples[k * stride + 1]);
         if (subscribed)
             bindings_[sub_id].last = {retained_samples[(n - 1) * stride],
                                       retained_samples[(n - 1) * stride + 1]};
     }
+    else if (subscribed)
+        bindings_[sub_id].starts_axis = true;
 
     // Without a live window, enable continuous auto-zoom on the subscribed
     // axes so the user can see all incoming samples without manually pressing
@@ -899,6 +902,11 @@ void InprocTopicServer::drain_pending()
             dropped_any = true;
             continue;
         }
+        if (batch.xy.size() >= 2 && std::exchange(it->second.starts_axis, false))
+            if (auto* plot = dynamic_cast<Axes*>(live_axes(it->second.axes)))
+                daemon::start_date_axis(*fig_registry_->get(it->second.figure_id),
+                                        *plot,
+                                        batch.xy.front());
         for (size_t k = 0; k + 1 < batch.xy.size(); k += 2)
             s->append(batch.xy[k], batch.xy[k + 1]);
         if (batch.xy.size() >= 2)

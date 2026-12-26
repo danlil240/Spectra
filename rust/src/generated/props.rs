@@ -270,6 +270,10 @@ pub enum AxesProp {
     LiveWindowEdge(Option<f64>),
     /// `axes_visible`, default `true`. The grid, border or box, ticks, labels and arrows; not the title or the data.
     AxesVisible(bool),
+    /// `keep_y_fitted`, default `false`. The automatic y range fits the samples inside the x range, not all; drops y_limits.
+    KeepYFitted(bool),
+    /// `fitted_y_reversed`, default `false`. The range of keep_y_fitted runs from high to low.
+    FittedYReversed(bool),
 }
 
 impl Prop for AxesProp {
@@ -316,6 +320,8 @@ impl Prop for AxesProp {
             Self::LiveWindow(v) => Field::new("live_window", doc::AxesState::VT_LIVE_WINDOW, Value::Float(*v), Some((0.0, 1e+30))),
             Self::LiveWindowEdge(v) => Field::new("live_window_edge", doc::AxesState::VT_LIVE_WINDOW_EDGE, Value::Coordinate(*v), None),
             Self::AxesVisible(v) => Field::new("axes_visible", doc::AxesState::VT_AXES_VISIBLE, Value::Bool(*v), None),
+            Self::KeepYFitted(v) => Field::new("keep_y_fitted", doc::AxesState::VT_KEEP_Y_FITTED, Value::Bool(*v), None),
+            Self::FittedYReversed(v) => Field::new("fitted_y_reversed", doc::AxesState::VT_FITTED_Y_REVERSED, Value::Bool(*v), None),
         }
     }
 }
@@ -506,6 +512,8 @@ pub enum FigureProp {
     LegendBorder(Option<Color>),
     /// `spectrum`, default `None`. How a spectrum figure was made. `None` = not a spectrum figure.
     Spectrum(Option<Spectrum>),
+    /// `time_zone`, default empty. The clock of the date axes: "UTC", "+02:00" or "Europe/Berlin". Empty = times as they are in the data.
+    TimeZone(String),
 }
 
 impl Prop for FigureProp {
@@ -536,6 +544,7 @@ impl Prop for FigureProp {
             Self::LegendFill(v) => Field::new("legend_fill", doc::FigureState::VT_LEGEND_FILL, Value::Color(*v), None),
             Self::LegendBorder(v) => Field::new("legend_border", doc::FigureState::VT_LEGEND_BORDER, Value::Color(*v), None),
             Self::Spectrum(v) => Field::new("spectrum", doc::FigureState::VT_SPECTRUM, Value::SpectrumState(v.as_ref()), None),
+            Self::TimeZone(v) => Field::new("time_zone", doc::FigureState::VT_TIME_ZONE, Value::Str(v), None),
         }
     }
 }

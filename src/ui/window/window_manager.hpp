@@ -197,6 +197,12 @@ class WindowManager
     // tab dropped near an edge does not leave a window mostly off screen.
     void place_window(WindowContext& wctx, int screen_x, int screen_y);
 
+    // The window opened at @p at (the App's first one, as it was left).
+    void placed_at(WindowContext& wctx, const WindowPlacement& at);
+    // Where a window is; when it is maximised or minimised, the place it goes
+    // back to.  Nothing for a hidden one.
+    std::optional<WindowPlacement> placement_of(const WindowContext& wctx);
+
     // Pass as create_window_with_ui()'s screen_x/screen_y to cascade the new
     // window from the existing ones instead of placing it explicitly.
     static constexpr int WINDOW_POS_AUTO = INT_MIN;
@@ -492,6 +498,9 @@ class WindowManager
     static void glfw_window_focus_callback(GLFWwindow* window, int focused);
     static void glfw_window_refresh_callback(GLFWwindow* window);
     static void glfw_content_scale_callback(GLFWwindow* window, float x, float y);
+    static void glfw_window_pos_callback(GLFWwindow* window, int x, int y);
+    static void glfw_window_size_callback(GLFWwindow* window, int width, int height);
+    static void glfw_window_maximize_callback(GLFWwindow* window, int maximized);
 
     // Framebuffer/close/focus/refresh — shared by all GLFW windows.
     void install_glfw_lifecycle_callbacks(GLFWwindow* glfw_win);
@@ -520,6 +529,8 @@ class WindowManager
 
     // Asks the window system for the scale of the display the window is on.
     void update_display_scale(WindowContext& wctx);
+    // The window was moved, resized or maximised.
+    void note_place(const WindowContext& wctx);
 
     // Initialize the full UI subsystem bundle (ImGui, FigureManager, etc.)
     bool init_window_ui(WindowContext& wctx, FigureId initial_figure_id);
@@ -530,6 +541,8 @@ class WindowManager
     bool init_minimal_window_imgui(WindowContext& wctx);
 
     void wire_tab_drag_handlers(WindowUIContext& ui);
+
+    std::unordered_map<uint32_t, NormalWindowRect> normal_rects_;   // by window id
 
     // OS windows of panels (GLFWwindow* / SDL_Window*) -> the window they belong to.
     std::unordered_map<void*, uint32_t> panel_windows_;

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/text_metrics.hpp"
+#include "core/time_zone.hpp"
 
 namespace spectra
 {
@@ -112,8 +113,14 @@ std::string month_day(const CivilTime& c)
     return std::format("{} {:02}", MONTHS[static_cast<size_t>(c.month - 1)], c.day);
 }
 
-// Ticks of one candidate step inside [lo, hi].
-std::vector<double> tick_positions(double lo, double hi, const Candidate& c)
+// The date and time a clock of @p zone shows at @p t.
+CivilTime clock_at(double t, const TimeZone* zone)
+{
+    return civil_from_epoch(zone && !is_time_of_day(t) ? zone->to_wall(t) : t);
+}
+
+// Ticks of one candidate step inside [lo, hi], in the clock of UTC.
+std::vector<double> utc_tick_positions(double lo, double hi, const Candidate& c)
 {
     std::vector<double> out;
     switch (c.unit)
@@ -191,17 +198,64 @@ std::vector<double> tick_positions(double lo, double hi, const Candidate& c)
     return out;
 }
 
-std::string year_span(const std::vector<double>& pos)
+// The same in the clock of @p zone.
+std::vector<double> tick_positions(double lo, double hi, const Candidate& c, const TimeZone* zone)
+{
+    if (!zone)
+        return utc_tick_positions(lo, hi, c);
+    std::vector<double> out;
+    const auto          add = [&](double t)
+    {
+        if (out.size() < MAX_TICKS && (out.empty() || t > out.back()))
+            out.push_back(t);
+    };
+    if (c.unit == Unit::Day || c.unit == Unit::Month || c.unit == Unit::Year)
+    {
+        // The start of the day, also where the clock skips midnight.
+        for (double wall : utc_tick_positions(zone->to_wall(lo), zone->to_wall(hi), c))
+            if (const double t = zone->from_wall(wall); t >= lo - 1e-6 && t <= hi + 1e-6)
+                add(t);
+        return out;
+    }
+    // Whole hours of the clock before each change and of the one after it.
+    std::vector<double> ends = zone->changes(lo, hi);
+    ends.push_back(hi);
+    double from = lo;
+    for (size_t i = 0; i < ends.size(); ++i)
+    {
+        const bool   last   = i + 1 == ends.size();
+        const double offset = zone->offset(from);
+        bool         first  = i > 0;
+        for (double wall : utc_tick_positions(from + offset, ends[i] + offset, c))
+        {
+            const double t = wall - offset;
+            if (!last && t >= ends[i])
+                break;
+            // Room for the label that names the change.
+            if (first && !out.empty() && t - out.back() < 0.75 * c.nominal)
+                out.pop_back();
+            first = false;
+            add(t);
+        }
+        from = ends[i];
+    }
+    return out;
+}
+
+std::string year_span(const std::vector<double>& pos, const TimeZone* zone)
 {
     if (pos.empty())
         return {};
-    const int64_t y0 = civil_from_epoch(pos.front()).year;
-    const int64_t y1 = civil_from_epoch(pos.back()).year;
+    const int64_t y0 = clock_at(pos.front(), zone).year;
+    const int64_t y1 = clock_at(pos.back(), zone).year;
     return y0 == y1 ? std::format("{}", y0) : std::format("{}\xE2\x80\x93{}", y0, y1);
 }
 
 // `reversed`: the axis runs from the latest time to the earliest.
-TickResult label_ticks(std::vector<double> pos, const Candidate& c, bool reversed)
+TickResult label_ticks(std::vector<double> pos,
+                       const Candidate&    c,
+                       bool                reversed,
+                       const TimeZone*     zone)
 {
     TickResult r;
     r.positions = std::move(pos);
@@ -209,7 +263,7 @@ TickResult label_ticks(std::vector<double> pos, const Candidate& c, bool reverse
     bool any_january = false;
     for (double t : r.positions)
     {
-        const CivilTime ct = civil_from_epoch(t);
+        const CivilTime ct = clock_at(t, zone);
         switch (c.unit)
         {
             case Unit::Fraction:
@@ -265,14 +319,25 @@ TickResult label_ticks(std::vector<double> pos, const Candidate& c, bool reverse
     }
     if (r.positions.empty())
         return r;
+    const auto [first, last] = std::ranges::minmax(r.positions);
+    if (zone && c.unit != Unit::Day && c.unit != Unit::Month && c.unit != Unit::Year)
+        for (double at : zone->changes(first, last))
+        {
+            size_t next = r.positions.size();   // the first tick after the change
+            for (size_t i = 0; i < r.positions.size(); ++i)
+                if (r.positions[i] >= at
+                    && (next == r.positions.size() || r.positions[i] < r.positions[next]))
+                    next = i;
+            if (next < r.positions.size())
+                r.labels[next] += " " + utc_offset_label(zone->offset(at));
+        }
 
     // Coarser context in the axis corner: that of the tick it stands at, the
     // last one on screen.
-    const double corner_t =
-        reversed ? *std::ranges::min_element(r.positions) : *std::ranges::max_element(r.positions);
+    const double corner_t = reversed ? first : last;
     // Half a step on: 12:00 stays 12:00 when its tick is a rounding error early.
     const CivilTime corner =
-        civil_from_epoch(c.unit == Unit::Fraction ? corner_t + c.count * 0.5 : corner_t);
+        clock_at(c.unit == Unit::Fraction ? corner_t + c.count * 0.5 : corner_t, zone);
     const bool dated = !is_time_of_day(corner_t);
     switch (c.unit)
     {
@@ -288,15 +353,17 @@ TickResult label_ticks(std::vector<double> pos, const Candidate& c, bool reverse
                 r.offset_label = date_iso(corner);
             break;
         case Unit::Day:
-            r.offset_label = year_span(r.positions);
+            r.offset_label = year_span(r.positions, zone);
             break;
         case Unit::Month:
             if (!any_january)
-                r.offset_label = year_span(r.positions);
+                r.offset_label = year_span(r.positions, zone);
             break;
         case Unit::Year:
             break;
     }
+    if (zone && dated)
+        r.offset_label += (r.offset_label.empty() ? "" : " ") + zone->label(first, last);
     return r;
 }
 
@@ -316,6 +383,23 @@ double min_gap(const std::vector<double>& pos)
     return g;
 }
 
+// Whether labels side by side do not touch.  `each`: every pair by its own
+// widths, as the one label that names a clock change is wider than the others.
+bool labels_fit(const TickResult& r, double px_per_s, bool each)
+{
+    if (r.positions.size() < 2)
+        return true;
+    if (!each)
+        return min_gap(r.positions) * px_per_s >= max_label_px(r.labels) + TICK_LABEL_GAP_PX;
+    const auto half = [&r](size_t i)
+    { return 0.5 * static_cast<double>(inter_text_width(r.labels[i], TICK_LABEL_FONT_PX)); };
+    for (size_t i = 1; i < r.positions.size(); ++i)
+        if ((r.positions[i] - r.positions[i - 1]) * px_per_s
+            < half(i - 1) + half(i) + TICK_LABEL_GAP_PX)
+            return false;
+    return true;
+}
+
 }   // namespace
 
 int64_t days_from_civil(int64_t y, int m, int d)
@@ -329,14 +413,14 @@ int64_t days_from_civil(int64_t y, int m, int d)
     return era * 146097 + doe - 719468;
 }
 
-TickResult label_datetime_ticks(std::vector<double> positions, bool reversed)
+TickResult label_datetime_ticks(std::vector<double> positions, bool reversed, const TimeZone* zone)
 {
     // The coarsest unit that names every position exactly.
     const auto fits = [&](auto&& on_unit)
     {
         return std::all_of(positions.begin(),
                            positions.end(),
-                           [&](double t) { return on_unit(civil_from_epoch(t)); });
+                           [&](double t) { return on_unit(clock_at(t, zone)); });
     };
     const auto midnight = [](const CivilTime& c)
     { return c.hour == 0 && c.minute == 0 && c.second == 0.0; };
@@ -369,19 +453,19 @@ TickResult label_datetime_ticks(std::vector<double> positions, bool reversed)
             }
         }
     }
-    TickResult r = label_ticks(std::move(positions), c, reversed);
+    TickResult r = label_ticks(std::move(positions), c, reversed, zone);
     if (r.positions.empty() || c.unit == Unit::Year || c.unit == Unit::Month || c.unit == Unit::Day)
         return r;
 
     // The corner names one tick only: a tick of another day (or minute, where
     // the label holds just the seconds) says which one it is.
-    const CivilTime first      = civil_from_epoch(r.positions.front());
-    const CivilTime last       = civil_from_epoch(r.positions.back());
+    const CivilTime first      = clock_at(r.positions.front(), zone);
+    const CivilTime last       = clock_at(r.positions.back(), zone);
     const bool      one_day    = date_iso(first) == date_iso(last);
     const bool      one_minute = one_day && first.hour == last.hour && first.minute == last.minute;
     for (size_t i = 0; i < r.positions.size(); ++i)
     {
-        const CivilTime t = civil_from_epoch(r.positions[i]);
+        const CivilTime t = clock_at(r.positions[i], zone);
         const bool      is_named =
             is_time_of_day(r.positions[i])
             || (c.unit != Unit::Fraction && t.hour == 0 && t.minute == 0 && t.second < 1.0);
@@ -390,9 +474,16 @@ TickResult label_datetime_ticks(std::vector<double> positions, bool reversed)
         if (!one_day && !is_named)
             r.labels[i] = month_day(t) + " " + r.labels[i];
     }
-    if (c.unit == Unit::Fraction && !one_minute)
-        r.offset_label =
-            is_time_of_day(r.positions.front()) ? std::string() : date_iso(reversed ? first : last);
+    if (c.unit == Unit::Fraction && !one_minute && !r.offset_label.empty())
+    {
+        const bool dated = !is_time_of_day(r.positions.front());
+        r.offset_label   = dated ? date_iso(reversed ? first : last) : std::string();
+        if (zone && dated)
+        {
+            const auto [lo, hi] = std::ranges::minmax(r.positions);
+            r.offset_label += " " + zone->label(lo, hi);
+        }
+    }
     return r;
 }
 
@@ -423,7 +514,7 @@ CivilTime civil_from_epoch(double t)
     return c;
 }
 
-std::string format_datetime_readout(double t, double resolution)
+std::string format_datetime_readout(double t, double resolution, const TimeZone* zone)
 {
     if (std::isnan(t))
         return "nan";
@@ -450,6 +541,15 @@ std::string format_datetime_readout(double t, double resolution)
         decimals          = frac >= 5e-4 ? 3 : 0;
     }
 
+    const bool  timed = is_time_of_day(t);
+    std::string suffix;
+    if (zone && !timed)
+    {
+        if (zone->repeats(t))
+            suffix = " " + utc_offset_label(zone->offset(t));
+        t = zone->to_wall(t);
+    }
+
     // Round to the printed precision first so 59.9996 s cannot print as "60".
     const double    scale   = std::pow(10.0, decimals);
     const double    rounded = show_seconds ? std::round(t * scale) / scale
@@ -460,16 +560,18 @@ std::string format_datetime_readout(double t, double resolution)
     if (!show_time)
         return out;
     const std::string time = std::format("{:02}:{:02}", c.hour, c.minute);
-    out                    = is_time_of_day(t) ? time : out + " " + time;
-    if (!show_seconds)
-        return out;
-    if (decimals == 0)
-        return out + std::format(":{:02}", static_cast<int>(std::floor(c.second + 1e-9)));
-    // Width = 2 integer digits + point + decimals, zero padded ("05.250").
-    return out + std::format(":{:0{}.{}f}", c.second, decimals + 3, decimals);
+    out                    = timed ? time : out + " " + time;
+    if (show_seconds)
+        out += decimals == 0 ? std::format(":{:02}", static_cast<int>(std::floor(c.second + 1e-9)))
+                             // Width = 2 integer digits + point + decimals, zero padded ("05.250").
+                             : std::format(":{:0{}.{}f}", c.second, decimals + 3, decimals);
+    return out + suffix;
 }
 
-TickResult generate_datetime_ticks(double lo, double hi, const LinearTickOptions& opt)
+TickResult generate_datetime_ticks(double                   lo,
+                                   double                   hi,
+                                   const LinearTickOptions& opt,
+                                   const TimeZone*          zone)
 {
     if (!std::isfinite(lo) || !std::isfinite(hi))
         return {};
@@ -482,6 +584,9 @@ TickResult generate_datetime_ticks(double lo, double hi, const LinearTickOptions
         || range < CANDS.front().nominal)
         return generate_linear_ticks(lo, hi, opt);
 
+    if (is_time_of_day(lo) && is_time_of_day(hi))
+        zone = nullptr;
+
     const double axis_px   = opt.axis_px > 1.0 ? opt.axis_px : DEFAULT_TICK_AXIS_PX;
     const double target_px = opt.target_px > 1.0 ? opt.target_px : Y_TICK_TARGET_PX;
     const double px_per_s  = axis_px / range;
@@ -493,25 +598,23 @@ TickResult generate_datetime_ticks(double lo, double hi, const LinearTickOptions
 
     // Short axes: step down until at least two ticks are visible, as long as
     // they stay reasonably far apart.
-    std::vector<double> pos = tick_positions(lo, hi, CANDS[idx]);
+    std::vector<double> pos = tick_positions(lo, hi, CANDS[idx], zone);
     while (pos.size() < 2 && idx > 0
            && CANDS[idx - 1].nominal * px_per_s >= MIN_STEP_FRACTION * target_px)
     {
         --idx;
-        pos = tick_positions(lo, hi, CANDS[idx]);
+        pos = tick_positions(lo, hi, CANDS[idx], zone);
     }
 
-    TickResult result = label_ticks(std::move(pos), CANDS[idx], reversed);
+    TickResult result = label_ticks(std::move(pos), CANDS[idx], reversed, zone);
     // Wider steps until side-by-side labels no longer collide.
     while (idx + 1 < CANDS.size())
     {
-        const bool fits = !opt.labels_side_by_side || result.positions.size() < 2
-                          || min_gap(result.positions) * px_per_s
-                                 >= max_label_px(result.labels) + TICK_LABEL_GAP_PX;
+        const bool fits = !opt.labels_side_by_side || labels_fit(result, px_per_s, zone != nullptr);
         if (fits && result.positions.size() < MAX_TICKS)
             break;
         ++idx;
-        result = label_ticks(tick_positions(lo, hi, CANDS[idx]), CANDS[idx], reversed);
+        result = label_ticks(tick_positions(lo, hi, CANDS[idx], zone), CANDS[idx], reversed, zone);
     }
     if (result.positions.empty())
         return generate_linear_ticks(lo, hi, opt);

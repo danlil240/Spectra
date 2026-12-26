@@ -67,6 +67,7 @@ int start(const std::vector<std::string>& args)
 
     spectra::AppConfig cfg;
     cfg.install_signal_handlers = true;   // Ctrl+C / SIGTERM → graceful shutdown
+    cfg.remember_window         = true;
     cfg.addon_args              = {spectra::px4::kPx4PluginName};
     cfg.addon_args.insert(cfg.addon_args.end(), args.begin(), args.end());
     spectra::App app(cfg);

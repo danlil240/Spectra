@@ -9,6 +9,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/series.hpp>
 
+#include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
 
 namespace spectra
@@ -178,6 +179,23 @@ void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on)
 void set_x_axis_datetime(Axes& ax, bool on)
 {
     set_x_axis_datetime(std::vector<Axes*>{&ax}, on);
+}
+
+bool has_unix_times(const Axes& ax)
+{
+    const double origin = ax.xaxis_time_origin();
+    const double first  = min_x(ax) + origin;
+    if (ax.xaxis_datetime() || !(first * epoch_unit(first) >= EPOCH_SECONDS_MIN))
+        return false;
+    return origin == 0.0
+           || std::ranges::all_of(ax.series(),
+                                  [](const auto& s)
+                                  {
+                                      if (!s || s->is_reference_line())
+                                          return true;
+                                      const auto b = parse_data_binding(s->data_binding());
+                                      return b && b->scheme != BindingScheme::Csv;
+                                  });
 }
 
 double log_time_shift(Axes& ax, double first_time)

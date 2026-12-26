@@ -6018,6 +6018,7 @@ impl<'a> FigureState<'a> {
   pub const VT_LEGEND_FILL: flatbuffers::VOffsetT = 46;
   pub const VT_LEGEND_BORDER: flatbuffers::VOffsetT = 48;
   pub const VT_SPECTRUM: flatbuffers::VOffsetT = 50;
+  pub const VT_TIME_ZONE: flatbuffers::VOffsetT = 52;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -6029,6 +6030,7 @@ impl<'a> FigureState<'a> {
     args: &'args FigureStateArgs<'args>
   ) -> flatbuffers::WIPOffset<FigureState<'bldr>> {
     let mut builder = FigureStateBuilder::new(_fbb);
+    if let Some(x) = args.time_zone { builder.add_time_zone(x); }
     if let Some(x) = args.spectrum { builder.add_spectrum(x); }
     if let Some(x) = args.legend_border { builder.add_legend_border(x); }
     if let Some(x) = args.legend_fill { builder.add_legend_fill(x); }
@@ -6238,6 +6240,15 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<SpectrumState>>(FigureState::VT_SPECTRUM, None)}
   }
+  /// The clock of the date axes: "UTC", "+02:00" or "Europe/Berlin".
+  /// Empty = times as they are in the data.
+  #[inline]
+  pub fn time_zone(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(FigureState::VT_TIME_ZONE, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for FigureState<'_> {
@@ -6271,6 +6282,7 @@ impl flatbuffers::Verifiable for FigureState<'_> {
      .visit_field::<Color>("legend_fill", Self::VT_LEGEND_FILL, false)?
      .visit_field::<Color>("legend_border", Self::VT_LEGEND_BORDER, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<SpectrumState>>("spectrum", Self::VT_SPECTRUM, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<&str>>("time_zone", Self::VT_TIME_ZONE, false)?
      .finish();
     Ok(())
   }
@@ -6300,6 +6312,7 @@ pub struct FigureStateArgs<'a> {
     pub legend_fill: Option<&'a Color>,
     pub legend_border: Option<&'a Color>,
     pub spectrum: Option<flatbuffers::WIPOffset<SpectrumState<'a>>>,
+    pub time_zone: Option<flatbuffers::WIPOffset<&'a str>>,
 }
 impl<'a> Default for FigureStateArgs<'a> {
   #[inline]
@@ -6329,6 +6342,7 @@ impl<'a> Default for FigureStateArgs<'a> {
       legend_fill: None,
       legend_border: None,
       spectrum: None,
+      time_zone: None,
     }
   }
 }
@@ -6435,6 +6449,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> FigureStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<SpectrumState>>(FigureState::VT_SPECTRUM, spectrum);
   }
   #[inline]
+  pub fn add_time_zone(&mut self, time_zone: flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(FigureState::VT_TIME_ZONE, time_zone);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> FigureStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     FigureStateBuilder {
@@ -6476,6 +6494,7 @@ impl core::fmt::Debug for FigureState<'_> {
       ds.field("legend_fill", &self.legend_fill());
       ds.field("legend_border", &self.legend_border());
       ds.field("spectrum", &self.spectrum());
+      ds.field("time_zone", &self.time_zone());
       ds.finish()
   }
 }
@@ -6535,6 +6554,8 @@ impl<'a> AxesState<'a> {
   pub const VT_LIVE_WINDOW: flatbuffers::VOffsetT = 78;
   pub const VT_LIVE_WINDOW_EDGE: flatbuffers::VOffsetT = 80;
   pub const VT_AXES_VISIBLE: flatbuffers::VOffsetT = 82;
+  pub const VT_KEEP_Y_FITTED: flatbuffers::VOffsetT = 84;
+  pub const VT_FITTED_Y_REVERSED: flatbuffers::VOffsetT = 86;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -6569,6 +6590,8 @@ impl<'a> AxesState<'a> {
     if let Some(x) = args.ylabel { builder.add_ylabel(x); }
     if let Some(x) = args.xlabel { builder.add_xlabel(x); }
     if let Some(x) = args.title { builder.add_title(x); }
+    builder.add_fitted_y_reversed(args.fitted_y_reversed);
+    builder.add_keep_y_fitted(args.keep_y_fitted);
     builder.add_axes_visible(args.axes_visible);
     builder.add_readout_slope(args.readout_slope);
     builder.add_colorbar_visible(args.colorbar_visible);
@@ -6889,6 +6912,22 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(AxesState::VT_AXES_VISIBLE, Some(true)).unwrap()}
   }
+  /// The automatic y range fits the samples inside the x range, not all; drops y_limits.
+  #[inline]
+  pub fn keep_y_fitted(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(AxesState::VT_KEEP_Y_FITTED, Some(false)).unwrap()}
+  }
+  /// The range of keep_y_fitted runs from high to low.
+  #[inline]
+  pub fn fitted_y_reversed(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(AxesState::VT_FITTED_Y_REVERSED, Some(false)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for AxesState<'_> {
@@ -6938,6 +6977,8 @@ impl flatbuffers::Verifiable for AxesState<'_> {
      .visit_field::<f32>("live_window", Self::VT_LIVE_WINDOW, false)?
      .visit_field::<Coordinate>("live_window_edge", Self::VT_LIVE_WINDOW_EDGE, false)?
      .visit_field::<bool>("axes_visible", Self::VT_AXES_VISIBLE, false)?
+     .visit_field::<bool>("keep_y_fitted", Self::VT_KEEP_Y_FITTED, false)?
+     .visit_field::<bool>("fitted_y_reversed", Self::VT_FITTED_Y_REVERSED, false)?
      .finish();
     Ok(())
   }
@@ -6983,6 +7024,8 @@ pub struct AxesStateArgs<'a> {
     pub live_window: f32,
     pub live_window_edge: Option<&'a Coordinate>,
     pub axes_visible: bool,
+    pub keep_y_fitted: bool,
+    pub fitted_y_reversed: bool,
 }
 impl<'a> Default for AxesStateArgs<'a> {
   #[inline]
@@ -7028,6 +7071,8 @@ impl<'a> Default for AxesStateArgs<'a> {
       live_window: 0.0,
       live_window_edge: None,
       axes_visible: true,
+      keep_y_fitted: false,
+      fitted_y_reversed: false,
     }
   }
 }
@@ -7198,6 +7243,14 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> AxesStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot::<bool>(AxesState::VT_AXES_VISIBLE, axes_visible, true);
   }
   #[inline]
+  pub fn add_keep_y_fitted(&mut self, keep_y_fitted: bool) {
+    self.fbb_.push_slot::<bool>(AxesState::VT_KEEP_Y_FITTED, keep_y_fitted, false);
+  }
+  #[inline]
+  pub fn add_fitted_y_reversed(&mut self, fitted_y_reversed: bool) {
+    self.fbb_.push_slot::<bool>(AxesState::VT_FITTED_Y_REVERSED, fitted_y_reversed, false);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> AxesStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     AxesStateBuilder {
@@ -7255,6 +7308,8 @@ impl core::fmt::Debug for AxesState<'_> {
       ds.field("live_window", &self.live_window());
       ds.field("live_window_edge", &self.live_window_edge());
       ds.field("axes_visible", &self.axes_visible());
+      ds.field("keep_y_fitted", &self.keep_y_fitted());
+      ds.field("fitted_y_reversed", &self.fitted_y_reversed());
       ds.finish()
   }
 }

@@ -73,6 +73,18 @@ class SpectraAppShell : public AppShell
 
     std::map<std::string, bool> capture_panel_visibility() const;
 
+    // ── Panels as they were left ───────────────────────────────────────
+    // The open panels, the ones beside the canvas oldest first.
+    std::vector<std::string> open_panels() const;
+    // Where the panels are that can be moved (docking_text()).
+    std::string docking() const;
+    // Opens @p open and puts the panels where @p docking has them.  Of Spectra's
+    // own panels only these stay open.  Before the first frame, in the ImGui
+    // context of the window.
+    void restore_panels(const std::vector<std::string>& open, const std::string& docking);
+    // Opens @p open only; every panel goes to its usual side, as large as at first.
+    void reset_panels(const std::vector<std::string>& open);
+
     // Command that toggles a core panel ("core.timeline" -> "panel.toggle_timeline").
     static std::string panel_command_id(const std::string& panel_id);
 
@@ -134,6 +146,7 @@ class SpectraAppShell : public AppShell
     // Gives a panel that ImGui does not know yet its place at the side of its slot.
     // False while it has none: draw it from the next frame on.
     bool prepare_dock(const Panel& panel);
+    void open_only(const std::vector<std::string>& open, bool addons_too);
     // Closes the side panels that were opened first when a new one leaves the
     // canvas no room.
     void make_room_for_new_panels();
@@ -154,6 +167,8 @@ class SpectraAppShell : public AppShell
     CanvasRoom   canvas_room_;
     // Panels with a dock_share() that were put in their place.
     std::unordered_set<std::string> placed_panels_;
+    // Panels that go to their usual side when they are drawn next.
+    std::unordered_set<std::string> reset_panels_;
     std::vector<std::string>        side_panels_;   // ids of the open ones, oldest first
 };
 

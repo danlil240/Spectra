@@ -11,6 +11,7 @@
 
 #include "core/axes_data_extent.hpp"
 #include "core/axis_scale.hpp"
+#include "core/time_zone.hpp"
 #include "doc/doc_state.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/camera/view_presets.hpp"
@@ -128,6 +129,25 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         }
                     }});
 
+    cmds.push_back({"view.fit_y_visible", "Fit Y to Visible", "Shift+A", "View", 0, [&]() {
+                        input_handler.fit_y_visible(input_handler.keyboard_axes());
+                    }});
+    cmds.push_back({"view.keep_y_fitted",
+                    "Keep Y Fitted",
+                    "",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        Axes* ax = input_handler.keyboard_axes();
+                        input_handler.set_keep_y_fitted(ax, ax && !ax->keep_y_fitted());
+                    },
+                    [&]()
+                    {
+                        const Axes* ax = input_handler.keyboard_axes();
+                        return ax && ax->keep_y_fitted();
+                    }});
+
     // The 2D axes a menu or palette command acts on: the hovered / right-
     // clicked one, else the last one clicked, else the figure's first.
     auto command_axes = [&]() -> Axes*
@@ -182,7 +202,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         {
                             axes.push_back(target);
                         }
-                        const bool on = !target->xaxis_datetime();
+                        const bool        on          = !target->xaxis_datetime();
+                        const std::string zone_before = active_figure->time_zone();
+                        if (on && has_unix_times(*target))
+                            use_default_time_zone(*active_figure);
+                        const std::string zone = active_figure->time_zone();
                         set_x_axis_datetime(axes, on);
 
                         // Not an edit(): the toggle shifts each series' x_offset, which
@@ -197,7 +221,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         std::vector<uint64_t> ids;
                         for (const Axes* ax : axes)
                             ids.push_back(ax->node_id());
-                        auto run = [registry, fig_id, ids](bool value)
+                        auto run = [=](bool value)
                         {
                             Figure* fig = registry->get(fig_id);
                             if (!fig)
@@ -209,6 +233,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                     found.push_back(a.get());
                             }
                             set_x_axis_datetime(found, value);
+                            if (zone != zone_before)
+                                fig->time_zone(value ? zone : zone_before);
                         };
                         // An owner that is no figure: a window keeps the callbacks
                         // instead of turning the step into ops.
@@ -224,6 +250,31 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         const Axes* ax = command_axes();
                         return ax && ax->xaxis_datetime();
                     }});
+
+    // ─── Time zone of the date axes ──────────────────────────────────────
+    const auto add_time_zone = [&](const char* id, const char* label, auto zone_name)
+    {
+        cmds.push_back({id,
+                        label,
+                        "",
+                        "Axes",
+                        static_cast<uint16_t>(ui::Icon::Clock),
+                        [&, zone_name]()
+                        {
+                            if (!active_figure)
+                                return;
+                            const std::string zone = zone_name();
+                            edit(&undo_mgr,
+                                 *active_figure,
+                                 "Time zone",
+                                 [&]() { active_figure->time_zone(zone); });
+                        },
+                        [&, zone_name]()
+                        { return active_figure && active_figure->time_zone() == zone_name(); }});
+    };
+    add_time_zone("axes.time_zone_data", "Times as in the Data", []() { return std::string(); });
+    add_time_zone("axes.time_zone_utc", "Times in UTC", []() { return std::string("UTC"); });
+    add_time_zone("axes.time_zone_local", "Times in Local Time", TimeZone::local_name);
 
     // ─── Add subplot ─────────────────────────────────────────────────────
     cmds.push_back({"figure.add_subplot_below",
@@ -708,9 +759,13 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
         [&input_handler,
          &axis_link_mgr](Axes& ax, AxisLimits new_x, AxisLimits new_y, const char* label)
     {
-        auto before = input_handler.capture_view(&ax);
+        auto             before = input_handler.capture_view(&ax);
+        const AxisLimits old_x  = ax.x_limits();
+        const bool       y_only = new_x.min == old_x.min && new_x.max == old_x.max;
         ax.xlim(new_x.min, new_x.max);
-        ax.ylim(new_y.min, new_y.max);
+        // A y range that is kept fitted follows x; moving it alone ends that.
+        if (y_only || !ax.keep_y_fitted())
+            ax.ylim(new_y.min, new_y.max);
         axis_link_mgr.propagate_limits(&ax, ax.x_limits(), ax.y_limits());
         input_handler.record_view_change(nullptr,
                                          label,

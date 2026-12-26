@@ -4,6 +4,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/style.hpp>
 
+#include <algorithm>
 #include <initializer_list>
 #include <string>
 
@@ -14,6 +15,7 @@
 #include "ui/figures/figure_manager.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/overlay/data_interaction.hpp"
+#include "ui/overlay/marker_actions.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/commands/series_clipboard.hpp"
@@ -124,6 +126,28 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
     for (const std::string& name : style::available())
         registry.set_unavailable("style." + name, needs_figure);
 
+    set({"view.fit_y_visible", "view.keep_y_fitted"},
+        [figure]()
+        {
+            const Figure* fig = figure();
+            if (!fig)
+                return Reason("No figure is open");
+            return first_plot(*fig) ? Reason() : Reason("This works on 2D plots only");
+        });
+
+    set({"axes.time_zone_data", "axes.time_zone_utc", "axes.time_zone_local"},
+        [figure]()
+        {
+            const Figure* fig = figure();
+            if (!fig)
+                return Reason("No figure is open");
+            const bool dates = std::ranges::any_of(
+                fig->axes(),
+                [](const auto& ax)
+                { return ax && (ax->xaxis_datetime() || ax->yaxis_datetime()); });
+            return dates ? Reason() : Reason("No axis of the figure shows dates");
+        });
+
     set({"file.data_bindings"},
         [ui]()
         {
@@ -216,6 +240,15 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
                 && ui->data_interaction->cursors_of(*fig))
                 return Reason();
             return Reason("No data tip is selected");
+        });
+    set({"data.copy_data_tips", "data.export_data_tips"},
+        [ui, figure]()
+        {
+            const Figure* fig = figure();
+            return fig && ui->data_interaction
+                           && !figure_marker_indices(ui->data_interaction->markers(), *fig).empty()
+                       ? Reason()
+                       : Reason("The figure has no data tips: click a point to pin one");
         });
     set({"view.clear_cursors"},
         [ui, figure]()

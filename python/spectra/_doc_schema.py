@@ -122,6 +122,8 @@ OBJECTS = {
         ("live_window", 37, 78, "Float", None, None),
         ("live_window_edge", 38, 80, "Obj", None, 'Coordinate'),
         ("axes_visible", 39, 82, "Bool", None, None),
+        ("keep_y_fitted", 40, 84, "Bool", None, None),
+        ("fitted_y_reversed", 41, 86, "Bool", None, None),
     )),
     "BandData": (False, 1, 0, (
         ("x", 0, 4, "Vector", 'Float', None),
@@ -256,6 +258,7 @@ OBJECTS = {
         ("legend_fill", 21, 46, "Obj", None, 'Color'),
         ("legend_border", 22, 48, "Obj", None, 'Color'),
         ("spectrum", 23, 50, "Obj", None, 'SpectrumState'),
+        ("time_zone", 24, 52, "String", None, None),
     )),
     "HistogramData": (False, 1, 0, (
         ("values", 0, 4, "Vector", 'Float', None),
@@ -716,6 +719,8 @@ PROPERTIES = {
         "live_window": ('number', 0.0, (0.0, 1e+30), 'Show the latest seconds of x data and follow new data; 0 = none.'),
         "live_window_edge": ('number or None', None, None, "The live window's pinned right edge. Absent = the latest sample."),
         "axes_visible": ('bool', True, None, 'The grid, border or box, ticks, labels and arrows; not the title or the data.'),
+        "keep_y_fitted": ('bool', False, None, 'The automatic y range fits the samples inside the x range, not all; drops y_limits.'),
+        "fitted_y_reversed": ('bool', False, None, 'The range of keep_y_fitted runs from high to low.'),
     },
     "BandState": {
         "fill_opacity": ('number', 0.25, (0.0, 1.0), ''),
@@ -786,6 +791,7 @@ PROPERTIES = {
         "legend_fill": ('colour or None', None, None, "Absent = the theme's."),
         "legend_border": ('colour or None', None, None, "Absent = the theme's."),
         "spectrum": ('dict of view, window, nperseg, overlap, linear, unit, source, live, taken, amplitude, detrend or None', None, None, 'How a spectrum figure was made. Absent = not a spectrum figure.'),
+        "time_zone": ('string', '', None, 'The clock of the date axes: "UTC", "+02:00" or "Europe/Berlin". Empty = times as they are in the data.'),
     },
     "HistogramState": {
         "bins": ('int', 30, (1, 1000000), ''),

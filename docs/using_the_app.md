@@ -34,6 +34,9 @@ arrows go from control to control. **Esc** gives it back to the plot. On macOS o
 | Drag, wheel or double-click on an axis | Pan, zoom or fit that axis only | |
 
 - **A** fits the active plot and **R** all plots. **Home** goes back to the original view.
+- **Shift+A** fits only the y axes, to what is in view: zoom in on a moment, press it, and every plot with a linked
+  x axis uses its whole height. Turn on **View > Keep Y Fitted** and it happens after each zoom and pan. Setting the
+  y range of an axis by hand takes that axis out of it. The setting is saved with the figure.
 - The arrow keys pan, **+** and **-** zoom.
 - A figure with more subplots than fit the window scrolls: turn the wheel beside the plots, or press **PageUp**
   and **PageDown**.
@@ -72,6 +75,11 @@ Topics, Log Browser, Plugins and the panels of add-ons can be moved:
 Fields can be dragged from a panel outside the window onto a plot. On native Wayland and in the browser a panel
 floats inside the Spectra window instead of leaving it.
 
+Spectra opens as you left it: the size and place of the window, the open panels, their sides and widths. When the
+monitor it was on is gone, the window opens on one that is there. A second Spectra opens a little beside the first.
+On native Wayland the desktop decides where a window goes. **View > Reset Layout** puts the panels back at their
+usual places, and **Settings > UI Defaults > Remember window and panels** switches all of this off.
+
 In a small window, opening a panel can close the side panel that was opened first, so that the plots keep
 enough room.
 
@@ -80,11 +88,29 @@ enough room.
 - **Data tip:** click a curve. **Left** and **Right** step the selected tip by one sample, **Ctrl+Left** and
   **Ctrl+Right** jump to the next peak or trough. **Shift + click** another point for a second tip with the
   difference to the first. **D** adds a tip in the middle of the view, **Shift+Escape** removes all tips.
+  The **Data Tips** button at the left lists them. **Copy as TSV** and **Export CSV...** there give the series, x and
+  y of each tip, and its difference to the first tip or to the one you choose at **Differences from**.
 - **Crosshair:** **C**. Subplots with linked axes show it at the same place.
 - **Compare at X:** **Shift+C** lists the value of every curve at the pointer.
 - **Measure:** **M**, then drag between two points.
 - **Two cursors across the plots:** **X**, see [below](#two-cursors-across-the-plots).
 - **Statistics:** **Tools > Statistics...**
+
+### Dates and time zones
+
+An x axis with dates says which time it shows: **UTC**, or for example **UTC+2**. Nothing there means that the file has
+no time zone; the dates are then as in the file.
+
+- **Axes > Time Zone** (or right-click a plot) switches the figure to local time, to UTC or back to the times of the
+  data. **Time Zone** in the Inspector has all time zones. The choice is saved with the figure, so it looks the same on
+  another computer.
+- The tooltip, cursors, data tips, the status bar, copied tables and exported images have the same zone. A **CSV** file
+  has it too, so that Spectra reads the same moments again.
+- When the clocks go back, an hour comes twice: the tick where the second one starts says its offset, as in
+  **02:00 UTC+1**.
+- **Settings > UI Defaults > Time zone of dates** is for figures without a choice of their own.
+
+A live plot starts with a date axis when the time of its samples is Unix time. **Axes > X Axis as Date/Time** switches it off.
 
 ### Two cursors across the plots
 
@@ -317,7 +343,8 @@ If the x axis shows dates, the file has dates as well.
 - **Motion:** *As the system asks*, *Full* or *Reduced*. With *Reduced*, views and panels go to their end at once
   instead of gliding.
 - **Shortcuts:** change any key.
-- **UI Defaults:** the panels that open at the start; line width, text size, legend position and number format of new plots.
+- **UI Defaults:** whether Spectra opens as it was left; the panels that more windows open with; line width, text size,
+  legend position and number format of new plots; the time zone of dates.
 
 **Undo:** Ctrl+Z takes back changes to plots, data and layout; Ctrl+Y or Ctrl+Shift+Z does them again.
 **Edit** names the step. Choosing a theme or palette is not an undo step.

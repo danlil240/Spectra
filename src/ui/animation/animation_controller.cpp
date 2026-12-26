@@ -175,14 +175,18 @@ void AnimationController::update(float dt)
 
         const AxisLimits x = lerp_limits(live->xscale(), a.start_x, a.target_x, eased);
         const AxisLimits y = lerp_limits(live->yscale(), a.start_y, a.target_y, eased);
+        // A y range that is kept fitted has its own way to go.
+        const bool with_y = !live->keep_y_fitted();
         live->xlim(x.min, x.max);
-        live->ylim(y.min, y.max);
+        if (with_y)
+            live->ylim(y.min, y.max);
 
         if (t >= 1.0f)
         {
             // Snap to exact target
             live->xlim(a.target_x.min, a.target_x.max);
-            live->ylim(a.target_y.min, a.target_y.max);
+            if (with_y)
+                live->ylim(a.target_y.min, a.target_y.max);
             a.finished = true;
         }
     }
@@ -212,7 +216,8 @@ void AnimationController::update(float dt)
         const AxisLimits ylim =
             translate_limits(live->yscale(), live->y_limits(), a.vy_data * travel);
         live->xlim(xlim.min, xlim.max);
-        live->ylim(ylim.min, ylim.max);
+        if (!live->keep_y_fitted())
+            live->ylim(ylim.min, ylim.max);
 
         if (t >= 1.0f)
         {
@@ -301,6 +306,19 @@ bool AnimationController::get_pending_target(const Axes* axes,
         }
     }
     return false;
+}
+
+std::optional<AxisLimits> AnimationController::x_target(const Axes& axes) const
+{
+    for (const auto& a : limit_anims_)
+        if (!a.finished && a.axes.is(&axes))
+            return a.target_x;
+    for (const auto& a : inertial_anims_)
+        if (!a.finished && a.axes.is(&axes))
+            return translate_limits(axes.xscale(),
+                                    axes.x_limits(),
+                                    a.vx_data * glide_travel(a.elapsed, a.duration, a.duration));
+    return std::nullopt;
 }
 
 // ─── GC ─────────────────────────────────────────────────────────────────────

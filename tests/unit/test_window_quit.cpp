@@ -20,12 +20,18 @@
 #include <vector>
 
 #include "doc_fixture.hpp"
+#include "env_guard.hpp"
+#include "platform/file_lock.hpp"
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/session_runtime.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/docking/split_view.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/imgui/imgui_integration.hpp"
+#include "ui/layout/layout_manager.hpp"
+#include "ui/settings/settings_store.hpp"
+#include "ui/shell/spectra_app_shell.hpp"
 #include "ui/window/window_manager.hpp"
 #include "ui/workspace/document_session.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -798,6 +804,249 @@ TEST_F(WindowQuit, ExitBySignalKeepsTheLastEdits)
     EXPECT_TRUE(fs::exists(file));
     fs::remove(file);
     fs::remove(DocumentSession::recovery_info_path(file));
+}
+
+// Starts Spectra again and again with settings of its own.
+class WindowAsItWasLeft : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        if (!has_display())
+            GTEST_SKIP() << "No display (run under xvfb-run)";
+        dir_ = std::filesystem::temp_directory_path() / "spectra_window_as_left";
+        std::filesystem::remove_all(dir_);
+        std::filesystem::create_directories(dir_);
+        env_.set(dir_.string());
+        start();
+    }
+
+    void TearDown() override
+    {
+        end();
+        std::error_code ec;
+        std::filesystem::remove_all(dir_, ec);
+    }
+
+    void start(bool remember = true)
+    {
+        app_ = std::make_unique<App>(
+            AppConfig{.headless = false, .socket_path = "", .remember_window = remember});
+        app_->figure({.width = 640, .height = 480}).subplot(1, 1, 1);
+        app_->init_runtime();
+        if (!app_->backend() || app_->backend()->swapchain_width() == 0 || !app_->session()
+            || !app_->window_manager())
+            GTEST_SKIP() << "No windowed Vulkan backend";
+        steps(4);
+    }
+
+    void end()
+    {
+        if (app_)
+            app_->shutdown_runtime();
+        app_.reset();
+    }
+
+    void steps(int n)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            app_->session()->redraw_tracker().mark_dirty("window as left test");
+            app_->step();
+        }
+    }
+
+    WindowContext&              window() { return *app_->window_manager()->windows().front(); }
+    LayoutManager&              layout() { return window().ui_ctx->imgui_ui->get_layout_manager(); }
+    ui::shell::SpectraAppShell& shell() { return *window().ui_ctx->app_shell; }
+
+    void place(int x, int y, int w, int h)
+    {
+        auto* os = static_cast<GLFWwindow*>(window().glfw_window);
+        glfwSetWindowSize(os, w, h);
+        glfwSetWindowPos(os, x, y);
+        steps(4);
+    }
+
+    // Until the panels have stopped sliding.
+    void settle()
+    {
+        steps(4);
+        for (int i = 0; i < 2000 && layout().is_animating(); ++i)
+            steps(1);
+        EXPECT_FALSE(layout().is_animating());
+        steps(2);
+    }
+
+    // Where it is; the window system may need a moment.
+    void expect_at(int x, int y, int w, int h)
+    {
+        WindowRect  at;
+        const auto* os = static_cast<GLFWwindow*>(window().glfw_window);
+        for (int i = 0; i < 50; ++i)
+        {
+            glfwGetWindowPos(const_cast<GLFWwindow*>(os), &at.x, &at.y);
+            glfwGetWindowSize(const_cast<GLFWwindow*>(os), &at.w, &at.h);
+            if (at == WindowRect{x, y, w, h})
+                break;
+            steps(1);
+        }
+        EXPECT_EQ(at, (WindowRect{x, y, w, h}))
+            << at.x << "," << at.y << " " << at.w << "x" << at.h;
+    }
+
+    ui::settings::SettingsData saved() const
+    {
+        ui::settings::SettingsStore store;
+        store.load((dir_ / "settings.json").string());
+        return store.data();
+    }
+
+    test::EnvGuard        env_{"SPECTRA_CONFIG_DIR"};
+    std::filesystem::path dir_;
+    std::unique_ptr<App>  app_;
+};
+
+TEST_F(WindowAsItWasLeft, SizePlaceAndPanelsComeBack)
+{
+    place(90, 70, 1300, 700);   // room for two panels
+    layout().set_left_panel_width(311.0f);
+    layout().set_inspector_width(333.0f);
+    shell().set_panel_visible("core.data", true);
+    shell().set_panel_visible("core.logs", true);
+    layout().set_nav_rail_expanded(true);
+    settle();
+    end();
+    EXPECT_TRUE(saved().window);
+
+    start();
+    expect_at(90, 70, 1300, 700);
+    EXPECT_FLOAT_EQ(layout().left_panel_width(), 311.0f);
+    EXPECT_FLOAT_EQ(layout().inspector_width(), 333.0f);
+    EXPECT_TRUE(layout().is_nav_rail_expanded());
+    EXPECT_EQ(shell().open_panels(), (std::vector<std::string>{"core.data", "core.logs"}));
+    // Nothing moves by itself, start after start.
+    settle();
+    end();
+    const auto once = saved().window;
+    start();
+    settle();
+    end();
+    EXPECT_EQ(saved().window, once);
+}
+
+// The very first window, closed where it opened.
+TEST_F(WindowAsItWasLeft, AWindowThatWasNotMovedIsRememberedToo)
+{
+    shell().set_panel_visible("core.data", true);
+    steps(2);
+    end();
+    EXPECT_TRUE(saved().window);
+    start();
+    EXPECT_EQ(shell().open_panels(), (std::vector<std::string>{"core.data"}));
+}
+
+// "Reset all settings" forgets the window, also one that opened as it was left.
+TEST_F(WindowAsItWasLeft, AWindowThatWasForgottenIsRememberedWhenItCloses)
+{
+    place(90, 70, 900, 610);
+    end();
+    start();
+    window().ui_ctx->settings_store->data_mut().window = {};
+    end();
+    EXPECT_EQ(saved().window.at.rect, (WindowRect{90, 70, 900, 610}));
+}
+
+TEST_F(WindowAsItWasLeft, ASecondSpectraOpensBesideTheFirst)
+{
+    place(90, 70, 900, 610);
+    end();
+    // What the first program holds while it runs.
+    const auto first = platform::FileLock::take(dir_ / "window-0.lock");
+    ASSERT_TRUE(first);
+    start();
+    expect_at(120, 100, 900, 610);
+    // It was not moved, so the next one opens where the first is.
+    end();
+    EXPECT_EQ(saved().window.at.rect, (WindowRect{90, 70, 900, 610}));
+}
+
+TEST_F(WindowAsItWasLeft, OnlyWhenTheSettingIsOn)
+{
+    place(90, 70, 900, 610);
+    end();
+    ui::settings::SettingsStore store;
+    ASSERT_TRUE(store.load((dir_ / "settings.json").string()));
+    store.data_mut().remember_window = false;
+    ASSERT_TRUE(store.save());
+    start();
+    int w = 0;
+    int h = 0;
+    glfwGetWindowSize(static_cast<GLFWwindow*>(window().glfw_window), &w, &h);
+    EXPECT_NE(w, 900);
+    place(20, 20, 700, 500);
+    end();
+    EXPECT_EQ(saved().window.at.rect.w, 900);
+}
+
+// A C++ program that shows a figure with the library.
+TEST_F(WindowAsItWasLeft, NotForAProgramThatUsesTheLibrary)
+{
+    place(90, 70, 900, 610);
+    end();
+    start(/*remember=*/false);
+    int w = 0;
+    int h = 0;
+    glfwGetWindowSize(static_cast<GLFWwindow*>(window().glfw_window), &w, &h);
+    EXPECT_NE(w, 900);
+    place(20, 20, 700, 500);
+    end();
+    EXPECT_EQ(saved().window.at.rect.w, 900);
+}
+
+TEST_F(WindowAsItWasLeft, TheFullscreenCanvasIsNotTheLayout)
+{
+    shell().set_panel_visible("core.data", true);
+    steps(2);
+    ASSERT_TRUE(window().ui_ctx->cmd_registry.execute("view.fullscreen"));
+    steps(2);
+    EXPECT_FALSE(layout().is_left_panel_visible());
+    end();
+    EXPECT_EQ(saved().window.panels, (std::vector<std::string>{"core.data"}));
+}
+
+TEST_F(WindowAsItWasLeft, ResetLayoutGoesBackToTheUsualPanels)
+{
+    shell().set_panel_visible("core.data", true);
+    layout().set_left_panel_width(420.0f);
+    layout().set_nav_rail_expanded(true);
+    steps(2);
+    ASSERT_TRUE(window().ui_ctx->cmd_registry.execute("panel.reset_layout"));
+    steps(2);
+    EXPECT_TRUE(shell().open_panels().empty());
+    EXPECT_FLOAT_EQ(layout().left_panel_width(), LayoutManager::LEFT_PANEL_DEFAULT_WIDTH);
+    EXPECT_FALSE(layout().is_nav_rail_expanded());
+}
+
+// With several windows the one that was used last counts.
+TEST_F(WindowAsItWasLeft, ExitRemembersTheWindowUsedLast)
+{
+    place(90, 70, 900, 610);
+    ASSERT_TRUE(window().ui_ctx->cmd_registry.execute("app.new_window"));
+    steps(6);
+    ASSERT_EQ(app_->window_manager()->windows().size(), 2u);
+    WindowContext* second = app_->window_manager()->windows().back();
+    auto*          os     = static_cast<GLFWwindow*>(second->glfw_window);
+    glfwSetWindowSize(os, 720, 520);
+    glfwSetWindowPos(os, 200, 150);
+    glfwFocusWindow(os);
+    steps(6);
+    if (second->z_order <= window().z_order)
+        GTEST_SKIP() << "the window system gave no focus";
+    ASSERT_TRUE(second->ui_ctx->cmd_registry.execute("app.quit"));
+    steps(6);
+    end();
+    EXPECT_EQ(saved().window.at.rect, (WindowRect{200, 150, 720, 520}));
 }
 
 #endif   // SPECTRA_USE_GLFW && SPECTRA_USE_IMGUI

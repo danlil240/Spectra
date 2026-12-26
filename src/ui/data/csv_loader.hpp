@@ -80,6 +80,8 @@ struct CsvData
     // time alone counts from 1970-01-01): plot them with
     // Axes::xaxis_datetime(true).
     std::vector<uint8_t> column_is_datetime;
+    // 1 where every one of those texts says which zone it is in ("...Z", "+02:00").
+    std::vector<uint8_t> column_has_zone;
     // How the dates of a column were read.  The whole column decides: one 13
     // or more settles it.  When nothing does (every date reads both ways) the
     // column is ambiguous: the order is a guess that the user has to see and
@@ -122,6 +124,11 @@ struct CsvData
     bool is_datetime(size_t column) const
     {
         return column < column_is_datetime.size() && column_is_datetime[column] != 0;
+    }
+    bool has_zone(size_t column) const
+    {
+        return is_datetime(column) && column < column_has_zone.size()
+               && column_has_zone[column] != 0;
     }
     CsvDateOrder date_order(size_t column) const
     {

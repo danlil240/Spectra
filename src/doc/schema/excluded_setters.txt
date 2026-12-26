@@ -21,6 +21,10 @@ Axes3D::minor_grid  not drawn for 3D axes
 Axes3D::minor_ticks  not drawn for 3D axes
 Axes3D::tick_direction  not drawn for 3D axes
 
+# ─── Set by the figure or a view that moves ──────────────────────────────────
+Axes::date_zone  given by the layout from Figure::time_zone(), which is saved
+Axes::hold_fitted_y  for the time of a gesture; keep_y_fitted() is saved
+
 # ─── Aliases of mapped setters ───────────────────────────────────────────────
 AxesBase::set_grid_enabled  deprecated alias of grid()
 AxesBase::set_border_enabled  deprecated alias of show_border()

@@ -4,6 +4,7 @@
 #include <iterator>
 
 #include "core/axis_ticks.hpp"
+#include "core/time_zone.hpp"
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
@@ -317,6 +318,35 @@ TEST(PlotDefaults, NewAxesAndSeriesStartWithThem)
     EXPECT_FALSE(plain.style_sheet().has_value());
 }
 
+TEST(PlotDefaults, TimeZoneIsSavedAndTheDefaultOfNewDateAxes)
+{
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_time_zone_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed())
+           + ".json");
+    SettingsStore store;
+    EXPECT_EQ(store.data().plot.time_zone, "UTC");
+    store.data_mut().plot.time_zone = "+02:00";
+    ASSERT_TRUE(store.save(path.string()));
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    std::filesystem::remove(path);
+    EXPECT_EQ(loaded.data().plot.time_zone, "+02:00");
+
+    spectra::ui::settings::apply_tick_label_settings(loaded.data().plot);
+    spectra::Figure fig;
+    spectra::use_default_time_zone(fig);
+    EXPECT_EQ(fig.time_zone(), "+02:00");
+    spectra::ui::settings::apply_tick_label_settings({});
+
+    // One this computer does not know, and "local".
+    spectra::ui::settings::PlotDefaults p;
+    p.time_zone = "Nowhere/Town";
+    EXPECT_EQ(spectra::ui::settings::sanitize_plot_defaults(p).time_zone, "UTC");
+    p.time_zone = "local";
+    EXPECT_EQ(spectra::ui::settings::sanitize_plot_defaults(p).time_zone, "local");
+}
+
 // Tick number format and decimal separator: saved, sanitized, and applied as
 // the process-wide tick label style.
 TEST(PlotDefaults, TickNumberFormatAndDecimalSeparator)
@@ -473,6 +503,9 @@ TEST(SettingsFile, NoSettingOfAnotherProcessIsLost)
     d.last_light_theme        = "paper";
     d.inspector_visible       = true;
     d.nav_rail_visible        = false;
+    d.remember_window         = false;
+    d.window.at.rect          = {10, 20, 800, 600};
+    d.window.panels           = {"core.data"};
     d.ui_scale                = 1.5f;
     d.motion                  = spectra::ui::settings::Motion::Reduced;
     d.transform_output        = static_cast<spectra::SeriesTransformMode>(2);
@@ -497,6 +530,54 @@ TEST(SettingsFile, NoSettingOfAnotherProcessIsLost)
     EXPECT_EQ(read(path), read(want));
     std::filesystem::remove(path);
     std::filesystem::remove(want);
+}
+
+TEST(SettingsFile, TheWindowIsSavedAsItWasLeft)
+{
+    const auto    path = std::filesystem::temp_directory_path() / "spectra_settings_window.json";
+    SettingsStore s;
+    EXPECT_TRUE(s.data().remember_window);
+    EXPECT_FALSE(s.data().window);   // nothing to open like
+    auto& w             = s.data_mut().window;
+    w.at.rect           = {-1920, 37, 1280, 800};   // on a display at the left
+    w.at.scale          = 1.25f;
+    w.at.positioned     = true;
+    w.at.maximized      = true;
+    w.nav_rail          = false;
+    w.nav_rail_expanded = true;
+    w.panels            = {"core.logs", "core.data", "say \"hi\""};
+    w.data_width        = 312.5f;
+    w.inspector_width   = 400.0f;
+    w.docking           = "[Window][Topics]\nDockId=0x5,0\n\n[Docking][Data]\nDockSpace ID=0x1\n";
+    w.docking_scale     = 1.5f;
+    ASSERT_TRUE(s.save(path.string()));
+
+    SettingsStore back;
+    ASSERT_TRUE(back.load(path.string()));
+    EXPECT_EQ(back.data().window, w);
+    EXPECT_TRUE(back.data().window);
+    std::filesystem::remove(path);
+}
+
+// A file that was edited by hand, or by a program that went wrong.
+TEST(SettingsFile, NonsenseForTheWindowDoesNotReachTheScreen)
+{
+    const auto path = std::filesystem::temp_directory_path() / "spectra_settings_window_bad.json";
+    {
+        std::ofstream f(path);
+        f << R"({"window": {"window_x": 1e300, "window_width": -5, "window_height": 1e12,
+                 "window_scale": 0, "window_docking_scale": -3, "window_data_width": -1}})";
+    }
+    SettingsStore s;
+    ASSERT_TRUE(s.load(path.string()));
+    const auto& w = s.data().window;
+    EXPECT_FALSE(w);
+    EXPECT_LE(w.at.rect.x, 1000000);
+    EXPECT_LE(w.at.rect.h, 1000000);
+    EXPECT_FLOAT_EQ(w.at.scale, 1.0f);
+    EXPECT_FLOAT_EQ(w.docking_scale, 1.0f);
+    EXPECT_FLOAT_EQ(w.data_width, 0.0f);
+    std::filesystem::remove(path);
 }
 
 TEST(SettingsFile, AFileRemovedHereDoesNotComeBack)

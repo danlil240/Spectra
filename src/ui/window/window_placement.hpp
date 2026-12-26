@@ -7,10 +7,15 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 namespace spectra
 {
@@ -186,5 +191,146 @@ inline std::pair<int, int> cascade_window_position(int            base_x,
     const int k         = index % positions;
     return {base_x + k * step, base_y + k * step};
 }
+
+// The client area of a window, in screen coordinates.
+struct WindowRect
+{
+    int x = 0;
+    int y = 0;
+    int w = 0;
+    int h = 0;
+
+    bool operator==(const WindowRect&) const = default;
+};
+
+// How a window was left, or where one opens.
+struct WindowPlacement
+{
+    WindowRect rect;                 // when it is not maximised
+    float      scale      = 1.0f;    // of its display, which the size includes
+    bool       positioned = false;   // Wayland does not say where a window is
+    bool       maximized  = false;
+
+    bool operator==(const WindowPlacement&) const = default;
+};
+
+struct DisplayArea
+{
+    ScreenWorkArea work;
+    float          scale = 1.0f;   // that the size of a window there includes
+};
+
+// Room for a title bar above a window that is moved: its real height is not
+// known before the window is shown.
+inline constexpr int WINDOW_TITLE_ROOM = 32;
+
+// Where a window that was left at @p was opens on the displays there are now
+// (the primary one first): on the display that showed most of it, and not larger
+// than that.  Without that display its place is up to the window system, as on
+// Wayland always; there it is not larger than the largest display.
+// @p others windows were opened there before it: it gets a place beside theirs,
+// and is not maximised over them.
+inline WindowPlacement place_window_again(WindowPlacement              was,
+                                          std::span<const DisplayArea> displays,
+                                          int                          others = 0)
+{
+    std::vector<ScreenWorkArea> areas;
+    areas.reserve(displays.size());
+    for (const DisplayArea& d : displays)
+        areas.push_back(d.work);
+    was.maximized = was.maximized && others <= 0;
+    if (areas.empty())
+    {
+        was.positioned = false;
+        return was;
+    }
+    WindowRect& r  = was.rect;
+    int         on = 0;
+    if (was.positioned)
+        on = work_area_with_most_overlap(r.x, r.y, r.w, r.h, areas);
+    else
+        for (size_t i = 1; i < areas.size(); ++i)
+            if (areas[i].w > areas[static_cast<size_t>(on)].w)
+                on = static_cast<int>(i);
+    was.positioned             = was.positioned && on >= 0;
+    const DisplayArea& display = displays[static_cast<size_t>(std::max(on, 0))];
+    if (display.scale > 0.0f && was.scale > 0.0f && display.scale != was.scale)
+    {
+        const double change = static_cast<double>(display.scale) / static_cast<double>(was.scale);
+        r.w                 = static_cast<int>(std::lround(r.w * change));
+        r.h                 = static_cast<int>(std::lround(r.h * change));
+        was.scale           = display.scale;
+    }
+    const ScreenWorkArea& a = display.work;
+    if (a.w <= 0 || a.h <= 0)
+        return was;
+    const int  step   = std::max(others, 0) * WINDOW_CASCADE_STEP;
+    const bool inside = was.positioned && r.x >= a.x && r.y >= a.y && r.x + r.w <= a.x + a.w
+                        && r.y + r.h <= a.y + a.h;
+    if (!inside)
+    {
+        r.w = std::min(r.w, a.w);
+        r.h = std::min(r.h, std::max(1, a.h - WINDOW_TITLE_ROOM));
+    }
+    if (!was.positioned)
+        return was;
+    if (!inside)
+        std::tie(r.x, r.y) =
+            keep_window_in_work_area(r.x, r.y, r.w, r.h, 0, WINDOW_TITLE_ROOM, 0, 0, a);
+    if (step > 0)
+    {
+        // Down and to the right, or the other way where there is no room for that.
+        const auto beside = [step](int at, int& length, int from, int room)
+        {
+            length = std::max(1, std::min(length, room - step));
+            return at + step + length <= from + room ? at + step : std::max(from, at - step);
+        };
+        r.x = beside(r.x, r.w, a.x, a.w);
+        r.y = beside(r.y, r.h, a.y, a.h);
+    }
+    return was;
+}
+
+// The place a window goes back to when it is no longer maximised.  Window systems
+// report the new size and "maximised" in either order, some time apart: a place
+// counts once the window stayed there.
+class NormalWindowRect
+{
+   public:
+    using Clock = std::chrono::steady_clock;
+
+    void set(const WindowRect& r)
+    {
+        normal_ = r;
+        last_.reset();
+    }
+    void seen(const WindowRect& r, bool maximized, Clock::time_point now)
+    {
+        settle(now);
+        if (maximized)
+            last_.reset();
+        else if (!last_ || *last_ != r)
+        {
+            last_  = r;
+            since_ = now;
+        }
+    }
+    std::optional<WindowRect> get(Clock::time_point now)
+    {
+        settle(now);
+        return normal_;
+    }
+
+   private:
+    void settle(Clock::time_point now)
+    {
+        if (last_ && now - since_ >= std::chrono::milliseconds(300))
+            normal_ = last_;
+    }
+
+    std::optional<WindowRect> normal_;
+    std::optional<WindowRect> last_;
+    Clock::time_point         since_{};
+};
 
 }   // namespace spectra

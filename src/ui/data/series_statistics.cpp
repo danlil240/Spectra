@@ -470,9 +470,9 @@ bool is_date(const Axes* axes, char axis)
            || (axis == 'y' && ui::axis_is_datetime(axes, ui::ReadoutAxis::Y));
 }
 
-bool whole_day(double t)
+bool whole_day(double t, const TimeZone* zone)
 {
-    return std::fmod(t, SECONDS_PER_DAY) == 0.0 && !is_time_of_day(t);
+    return std::fmod(zone ? zone->to_wall(t) : t, SECONDS_PER_DAY) == 0.0 && !is_time_of_day(t);
 }
 
 }   // namespace
@@ -482,9 +482,10 @@ std::string statistics_text(const Axes* axes, char axis, double v, const XRange&
     const double span = range.hi - range.lo;
     if (is_date(axes, axis))
     {
-        if (whole_day(v) && whole_day(range.lo) && whole_day(range.hi))
-            return format_datetime_readout(v, SECONDS_PER_DAY);
-        return format_datetime_readout(v, span > 0.0 ? std::min(1.0, span * 1e-3) : 0.0);
+        const TimeZone* zone = axes->date_zone();
+        if (whole_day(v, zone) && whole_day(range.lo, zone) && whole_day(range.hi, zone))
+            return format_datetime_readout(v, SECONDS_PER_DAY, zone);
+        return format_datetime_readout(v, span > 0.0 ? std::min(1.0, span * 1e-3) : 0.0, zone);
     }
     constexpr int LEAST   = 6;
     constexpr int MOST    = 15;
@@ -501,7 +502,7 @@ std::string statistics_text(const Axes* axes, char axis, double v, const XRange&
 std::string exact_text(const Axes* axes, char axis, double v)
 {
     if (is_date(axes, axis))
-        return format_datetime_readout(v, v == std::floor(v) ? 1.0 : 1e-6);
+        return format_datetime_readout(v, v == std::floor(v) ? 1.0 : 1e-6, axes->date_zone());
     // 47 + 0.3977419 is not exactly 47.3977419, but as near as a sum gets.
     std::string  text = std::format("{:.15g}", v);
     const double read = std::strtod(text.c_str(), nullptr);

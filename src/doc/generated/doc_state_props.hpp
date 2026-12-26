@@ -594,9 +594,11 @@ enum class AxesProp : uint16_t
     LiveWindow = 37,
     LiveWindowEdge = 38,
     AxesVisible = 39,
+    KeepYFitted = 40,
+    FittedYReversed = 41,
 };
 
-inline constexpr std::array<PropInfo, 40> AXES_PROPS = {{
+inline constexpr std::array<PropInfo, 42> AXES_PROPS = {{
     {0, "title", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {1, "xlabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "ylabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
@@ -637,6 +639,8 @@ inline constexpr std::array<PropInfo, 40> AXES_PROPS = {{
     {37, "live_window", PROP_SAVE | PROP_UNDO, Affects::View},
     {38, "live_window_edge", PROP_SAVE | PROP_UNDO, Affects::View},
     {39, "axes_visible", PROP_SAVE | PROP_UNDO, Affects::Layout},
+    {40, "keep_y_fitted", PROP_SAVE | PROP_UNDO, Affects::View},
+    {41, "fitted_y_reversed", PROP_SAVE | PROP_UNDO, Affects::View},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -723,6 +727,10 @@ inline std::vector<AxesProp> diff(const spectra::doc::fb::AxesStateT& a, const s
         out.push_back(AxesProp::LiveWindowEdge);
     if (!detail::same_value(a.axes_visible, b.axes_visible))
         out.push_back(AxesProp::AxesVisible);
+    if (!detail::same_value(a.keep_y_fitted, b.keep_y_fitted))
+        out.push_back(AxesProp::KeepYFitted);
+    if (!detail::same_value(a.fitted_y_reversed, b.fitted_y_reversed))
+        out.push_back(AxesProp::FittedYReversed);
     return out;
 }
 
@@ -853,6 +861,12 @@ inline void copy_props(spectra::doc::fb::AxesStateT& dst, const spectra::doc::fb
             break;
         case AxesProp::AxesVisible:
             detail::copy_value(dst.axes_visible, src.axes_visible);
+            break;
+        case AxesProp::KeepYFitted:
+            detail::copy_value(dst.keep_y_fitted, src.keep_y_fitted);
+            break;
+        case AxesProp::FittedYReversed:
+            detail::copy_value(dst.fitted_y_reversed, src.fitted_y_reversed);
             break;
         }
     }
@@ -1328,9 +1342,10 @@ enum class FigureProp : uint16_t
     LegendFill = 21,
     LegendBorder = 22,
     Spectrum = 23,
+    TimeZone = 24,
 };
 
-inline constexpr std::array<PropInfo, 24> FIGURE_PROPS = {{
+inline constexpr std::array<PropInfo, 25> FIGURE_PROPS = {{
     {0, "width", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {1, "height", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "tab_title", PROP_SAVE | PROP_UNDO, Affects::None},
@@ -1355,6 +1370,7 @@ inline constexpr std::array<PropInfo, 24> FIGURE_PROPS = {{
     {21, "legend_fill", PROP_SAVE | PROP_UNDO, Affects::Style},
     {22, "legend_border", PROP_SAVE | PROP_UNDO, Affects::Style},
     {23, "spectrum", PROP_SAVE | PROP_UNDO, Affects::None},
+    {24, "time_zone", PROP_SAVE | PROP_UNDO, Affects::Layout},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -1409,6 +1425,8 @@ inline std::vector<FigureProp> diff(const spectra::doc::fb::FigureStateT& a, con
         out.push_back(FigureProp::LegendBorder);
     if (!detail::same_value(a.spectrum, b.spectrum))
         out.push_back(FigureProp::Spectrum);
+    if (!detail::same_value(a.time_zone, b.time_zone))
+        out.push_back(FigureProp::TimeZone);
     return out;
 }
 
@@ -1491,6 +1509,9 @@ inline void copy_props(spectra::doc::fb::FigureStateT& dst, const spectra::doc::
             break;
         case FigureProp::Spectrum:
             detail::copy_value(dst.spectrum, src.spectrum);
+            break;
+        case FigureProp::TimeZone:
+            detail::copy_value(dst.time_zone, src.time_zone);
             break;
         }
     }

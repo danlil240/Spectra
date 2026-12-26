@@ -6,6 +6,7 @@
 #include "ui/app/window_ui_context.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/app/window_memory.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/topics/topics_panel.hpp"
@@ -181,6 +182,18 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
                             else
                                 imgui_ui->get_layout_manager().set_inspector_visible(true);
                         }
+                    }});
+
+    cmds.push_back({"panel.reset_layout",
+                    "Reset Layout",
+                    "",
+                    "Panel",
+                    0,
+                    [&ui_ctx]()
+                    {
+                        reset_window_layout(ui_ctx);
+                        ui_ctx.toasts.info("Layout reset",
+                                           "The panels are at their usual places and sizes");
                     }});
 #else
     (void)ctx;

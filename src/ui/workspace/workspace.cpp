@@ -164,6 +164,8 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
             os << "      \"legend_position\": " << fig.legend_position << ",\n";
         if (!fig.plot_style.empty())
             os << R"(      "plot_style": ")" << escape_json(fig.plot_style) << "\",\n";
+        if (!fig.time_zone.empty())
+            os << R"(      "time_zone": ")" << escape_json(fig.time_zone) << "\",\n";
         if (fig.has_layout)
         {
             os << "      \"margin_top\": " << fig.margin_top << ",\n";
@@ -203,6 +205,8 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
             os << "          \"y_scale\": " << ax.y_scale << ",\n";
             os << "          \"x_datetime\": " << (ax.x_datetime ? "true" : "false") << ",\n";
             os << "          \"y_datetime\": " << (ax.y_datetime ? "true" : "false") << ",\n";
+            if (ax.keep_y)
+                os << "          \"keep_y_fitted\": true,\n";
             os << "          \"minor_grid\": " << (ax.minor_grid ? "true" : "false") << ",\n";
             os << "          \"minor_ticks\": " << (ax.minor_ticks ? "true" : "false") << ",\n";
             os << "          \"despine\": " << (ax.despine ? "true" : "false") << ",\n";
@@ -852,6 +856,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
         // Optional key (any version); -1 = absent
         fig.legend_position = static_cast<int>(read_number_value(fig_json, "legend_position", -1));
         fig.plot_style      = read_string_value(fig_json, "plot_style");
+        fig.time_zone       = read_string_value(fig_json, "time_zone");
 
         // Optional figure layout keys (any version)
         if (read_number_value(fig_json, "subplot_hgap", -1.0) >= 0.0)
@@ -896,6 +901,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             ax.y_scale     = static_cast<int>(read_number_value(ax_json, "y_scale", 0));
             ax.x_datetime  = read_bool_value(ax_json, "x_datetime", false);
             ax.y_datetime  = read_bool_value(ax_json, "y_datetime", false);
+            ax.keep_y      = read_bool_value(ax_json, "keep_y_fitted", false);
             ax.minor_grid  = read_bool_value(ax_json, "minor_grid", true);
             ax.minor_ticks = read_bool_value(ax_json, "minor_ticks", false);
             ax.despine     = read_bool_value(ax_json, "despine", false);
@@ -1223,6 +1229,7 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
         fs.grid_cols            = fig->grid_cols();
         fs.legend_position      = static_cast<int>(fig->legend().position);
         fs.plot_style           = fig->style_name();
+        fs.time_zone            = fig->time_zone();
         {
             const auto& st        = fig->style();
             fs.has_layout         = true;
@@ -1305,6 +1312,7 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                 as.y_scale      = static_cast<int>(ax2d->yscale());
                 as.x_datetime   = ax2d->xaxis_datetime();
                 as.y_datetime   = ax2d->yaxis_datetime();
+                as.keep_y       = ax2d->keep_y_fitted();
                 as.bar_mode     = static_cast<int>(ax2d->bar_mode());
 
                 for (const auto& ann : ax2d->annotations())
@@ -1700,6 +1708,7 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
         // Plot style first; the per-axes state below then applies on top.
         if (!fs.plot_style.empty() && fs.plot_style != fig->style_name())
             fig->apply_style(fs.plot_style);
+        fig->time_zone(fs.time_zone);
         // Files without layout keys keep the figure's layout.
         if (fs.has_layout)
         {
@@ -1779,6 +1788,8 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
                     return;
                 ax2d->xlim(as.x_min, as.x_max);
                 ax2d->ylim(as.y_min, as.y_max);
+                if (as.keep_y)   // and runs the way those limits do
+                    ax2d->keep_y_fitted(true);
                 ax2d->set_grid_enabled(as.grid_visible);
                 auto to_scale = [](int v)
                 { return v >= 0 && v <= 3 ? static_cast<ScaleType>(v) : ScaleType::Linear; };

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "app/inproc_topic_server.hpp"
+#include "core/time_zone.hpp"
 #include "daemon/daemon_server.hpp"
 #include "daemon/figure_store.hpp"
 #include "daemon/process_manager.hpp"
@@ -106,6 +107,53 @@ TEST_F(TopicPlot, OpensWithTheLatestTenSecondsAndFollows)
     run("a", 30.1, 35.0);
     frame();
     expect_x(25.0, 35.0);
+}
+
+// A topic with Unix times opens with dates, in the default time zone; other times
+// stay seconds.
+TEST_F(TopicPlot, UnixTimesStartADateAxis)
+{
+    constexpr double T = 1766750000.0;
+    set_default_time_zone("+02:00");
+    run("a", T, T + 30.0);
+    plot("a");
+    frame();
+    set_default_time_zone("UTC");
+    EXPECT_TRUE(ax_->xaxis_datetime());
+    EXPECT_EQ(fig_->time_zone(), "+02:00");
+    expect_x(T + 20.0, T + 30.0);
+
+    // Switched off by the user: later topics leave it off.
+    ax_->xaxis_datetime(false);
+    run("b", T, T + 31.0);
+    plot("b");
+    frame();
+    EXPECT_FALSE(ax_->xaxis_datetime());
+}
+
+TEST_F(TopicPlot, OtherTimesAreNoDates)
+{
+    run("since_start", 0.0, 30.0);
+    plot("since_start");
+    frame();
+    EXPECT_FALSE(ax_->xaxis_datetime());
+    // Milliseconds are no Unix time in seconds.
+    fig_->subplot(2, 1, 2);
+    publish("ms", 1766750000000.0, 1.0);
+    ASSERT_TRUE(panel_.submit_subscribe("ms", fig_id_, 1));
+    frame();
+    EXPECT_FALSE(fig_->axes()[1]->xaxis_datetime());
+    EXPECT_EQ(fig_->time_zone(), "");
+}
+
+// A plot with data keeps its axis: its x may be anything.
+TEST_F(TopicPlot, APlotWithDataKeepsItsAxis)
+{
+    ax_->line(std::vector<float>{0.0f, 9.0f}, std::vector<float>{0.0f, 1.0f});
+    run("a", 1766750000.0, 1766750001.0);
+    plot("a");
+    frame();
+    EXPECT_FALSE(ax_->xaxis_datetime());
 }
 
 TEST_F(TopicPlot, ReplacesTheFixedLimitsOfAPlot)
@@ -475,6 +523,28 @@ TEST(BackendTopicWindow, ShowsTheLatestSecondsAndFollows)
     b.run(30.1, 35.0);
     EXPECT_NEAR(b.x().min, 25.0, 1e-6);
     EXPECT_NEAR(b.x().max, 35.0, 1e-6);
+}
+
+TEST(BackendTopicWindow, UnixTimesStartADateAxis)
+{
+    FakeBackend b;
+    b.run(1766750000.0, 1766750030.0);
+    b.subscribe(10.0f);
+    const Figure* fig = b.store.live_figure(b.figure);
+    ASSERT_NE(fig, nullptr);
+    EXPECT_TRUE(fig->axes()[0]->xaxis_datetime());
+    EXPECT_EQ(fig->time_zone(), "UTC");
+}
+
+TEST(BackendTopicWindow, TheFirstSampleOfAWaitingTopicStartsADateAxis)
+{
+    FakeBackend b;
+    b.subscribe(10.0f);
+    const Figure* fig = b.store.live_figure(b.figure);
+    ASSERT_NE(fig, nullptr);
+    EXPECT_FALSE(fig->axes()[0]->xaxis_datetime());
+    b.run(1766750000.0, 1766750003.0);
+    EXPECT_TRUE(fig->axes()[0]->xaxis_datetime());
 }
 
 TEST(BackendTopicWindow, WithoutAWindowTheAxesFitsAllData)

@@ -257,6 +257,10 @@ class DataInteraction
     // Deselect all tips; true when something was selected.
     bool   clear_marker_selection() { return markers_.clear_selection(); }
     size_t selected_marker_count() const { return markers_.selected_count(); }
+    void   set_reference_marker(const std::vector<size_t>& rows, size_t idx)
+    {
+        markers_.set_reference(rows, idx);
+    }
 
     // ── The cursors A and B (Cursors tool, see time_cursors.hpp) ─────────
     // Each figure has its own, and they stay when another tool is picked.

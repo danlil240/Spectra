@@ -1015,6 +1015,39 @@ void Px4LogFileView::fit_columns(Figure& figure)
 #endif
 }
 
+namespace
+{
+struct ClosedLogPlots final : ui::logs::LogFileView::PlotState
+{
+    std::shared_ptr<Px4LogView::Plots> plots;
+    TimeOrigin                         origin        = TimeOrigin::Boot;
+    double                             manual_offset = 0.0;
+    uint32_t                           compare_id    = 0;
+};
+}   // namespace
+
+std::unique_ptr<ui::logs::LogFileView::PlotState> Px4LogFileView::take_plot_state()
+{
+    auto state           = std::make_unique<ClosedLogPlots>();
+    state->plots         = view_.take_plots();
+    state->origin        = origin_;
+    state->manual_offset = manual_offset_;
+    state->compare_id    = compare_id_;
+    return state;
+}
+
+void Px4LogFileView::give_plot_state(std::unique_ptr<PlotState> state)
+{
+    auto* closed = dynamic_cast<ClosedLogPlots*>(state.get());
+    if (!closed)
+        return;
+    view_.give_plots(*closed->plots);
+    origin_        = closed->origin;
+    manual_offset_ = closed->manual_offset;
+    compare_id_    = closed->compare_id;
+    apply_time_offset();
+}
+
 bool Px4LogFileView::shows(const Figure& figure) const
 {
     for (const auto& f : browser_.files())

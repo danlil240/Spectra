@@ -16,7 +16,8 @@ summarise the main changes rather than listing every commit.
 - **Spectrum Options** has the scale **Amplitude (unit)**, on which the peak of a sine is its amplitude, and
   **Remove first** takes the mean, a linear trend or nothing off every segment.
 - A series is renamed by typing over its name at the top of the inspector.
-- Closing a log in the Data sidebar can be undone with Ctrl+Z, as closing a CSV file can.
+- Closing a log in the Data sidebar can be undone with Ctrl+Z, as closing a CSV file can. A ULog gets
+  its plots back, with their flight modes and time origin.
 - `get_figure_info` of the automation server marks event lines and flight-mode bands with
   `"reference_line": true`.
 
@@ -24,7 +25,8 @@ summarise the main changes rather than listing every commit.
 
 - With two ULogs compared, the lines of the second log are dashed and have the colours of the lines they are
   compared with.
-- The same field of two logs in one plot is named by its file: `gps/alt (flight1)`, `gps/alt (flight2)`.
+- The same field of two logs in one plot is named by its file: `gps/alt (flight1)`, `gps/alt (flight2)`. In
+  the Log Browser of the PX4 add-on, that of the second log starts with `B:` as before.
 - From the 41st series on, the colours are new hues instead of those of series 11 to 40 again.
 - Legends beside a plot show longer names where there is room, and in narrow plots shorten the names instead
   of moving onto the curves.

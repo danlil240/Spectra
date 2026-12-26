@@ -171,6 +171,8 @@ class Px4LogFileView final : public ui::logs::LogFileView
     // Not when it is only drawn against another log there.
     bool shows(const Figure& figure) const override;
     void before_undo(Figure& figure) override { view_.take_marks_off(figure); }
+    std::unique_ptr<PlotState> take_plot_state() override;
+    void                       give_plot_state(std::unique_ptr<PlotState> state) override;
 
    private:
     // A layout whose samples are being read.

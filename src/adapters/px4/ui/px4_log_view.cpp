@@ -15,6 +15,7 @@
 #include <numbers>
 #include <sstream>
 #include <unordered_set>
+#include <utility>
 
 #include "adapters/px4/logs/px4_csv_export.hpp"
 #include "adapters/px4/logs/px4_derived.hpp"
@@ -368,6 +369,48 @@ void Px4LogView::compare_group(Axes& ax, Px4LogView* comparison)
     remove_series_from(ax, old);
     add_group(ax, groups.front(), std::move(data), comparison);
     ax.auto_fit();
+}
+
+struct Px4LogView::Plots
+{
+    decltype(Px4LogView::decor_)        decor;
+    decltype(Px4LogView::plotted_)      plotted;
+    decltype(Px4LogView::images_)       images;
+    decltype(Px4LogView::derived_)      derived;
+    decltype(Px4LogView::derived_seen_) derived_seen;
+    decltype(Px4LogView::foreign_)      foreign;
+    decltype(Px4LogView::unmarked_)     unmarked;
+    decltype(Px4LogView::mark_)         mark;
+    bool                                show_modes{true};
+    bool                                show_events{true};
+};
+
+std::shared_ptr<Px4LogView::Plots> Px4LogView::take_plots()
+{
+    return std::make_shared<Plots>(Plots{std::exchange(decor_, {}),
+                                         std::exchange(plotted_, {}),
+                                         std::exchange(images_, {}),
+                                         std::exchange(derived_, {}),
+                                         std::exchange(derived_seen_, {}),
+                                         std::exchange(foreign_, {}),
+                                         std::exchange(unmarked_, {}),
+                                         mark_,
+                                         show_modes_,
+                                         show_events_});
+}
+
+void Px4LogView::give_plots(Plots& plots)
+{
+    decor_        = std::move(plots.decor);
+    plotted_      = std::move(plots.plotted);
+    images_       = std::move(plots.images);
+    derived_      = std::move(plots.derived);
+    derived_seen_ = std::move(plots.derived_seen);
+    foreign_      = std::move(plots.foreign);
+    unmarked_     = std::move(plots.unmarked);
+    mark_         = plots.mark;
+    show_modes_   = plots.show_modes;
+    show_events_  = plots.show_events;
 }
 
 void Px4LogView::adopt(Axes&         ax,

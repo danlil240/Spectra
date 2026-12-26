@@ -286,8 +286,10 @@ class LogBrowserPanel
     // Logs closed lately, the newest last (see reopen_file()).
     struct ClosedFile
     {
-        uint32_t    id = 0;
-        std::string path;
+        uint32_t                                id = 0;
+        std::string                             path;
+        uint64_t                                view_factory = 0;   // that made `plots`
+        std::unique_ptr<LogFileView::PlotState> plots;
     };
     std::vector<ClosedFile>   closed_;
     std::optional<ClosedFile> reopening_;

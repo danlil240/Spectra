@@ -1230,6 +1230,55 @@ TEST_F(Px4LogFileViewTest, AFieldFitsYWhenOnlyTheTimeWasZoomed)
     EXPECT_LE(ax.y_limits().min, 5.0);
 }
 
+// ─── Undo of closing the log ─────────────────────────────────────────────
+
+// The plots belong to the log again: their flight modes have names, a second field brings no
+// second set of marks, and the time origin is the one that was chosen.
+TEST_F(Px4LogFileViewTest, AReopenedLogHasItsPlotsBack)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+    ASSERT_TRUE(view_->set_time_origin(spectra::px4::TimeOrigin::Arming));
+    view_->update_figure(fig);
+    const size_t bands = band_count(ax);
+    const size_t lines = event_line_count(ax);
+    const double x0    = first_x(*fields_of(ax)[0]);
+    ASSERT_GT(bands, 0u);
+    ASSERT_EQ(view_->log().mode_bands(ax).size(), bands);
+
+    panel_.close_file(id_);
+    ASSERT_TRUE(panel_.reopen_file(id_));
+    view_ = find_px4_file_view(panel_, id_);
+    ASSERT_NE(view_, nullptr);
+    view_->update_figure(fig);
+
+    EXPECT_TRUE(view_->shows(fig));
+    EXPECT_EQ(view_->log().mode_bands(ax).size(), bands);
+    EXPECT_EQ(view_->time_origin(), spectra::px4::TimeOrigin::Arming);
+    EXPECT_DOUBLE_EQ(first_x(*fields_of(ax)[0]), x0);
+    EXPECT_EQ(view_->log().csv_columns(fig).size(), 1u);
+
+    ASSERT_NE(view_->plot_field("battery_status", "current_a", 0, &ax), nullptr);
+    view_->update_figure(fig);
+    EXPECT_EQ(band_count(ax), bands);
+    EXPECT_EQ(event_line_count(ax), lines);
+}
+
+// The add-on went while the log was closed: the log comes back without its view.
+TEST_F(Px4LogFileViewTest, AReopenedLogWithoutTheAddOnIsAPlainLog)
+{
+    LogBrowserPanel panel;
+    const uint64_t  views =
+        panel.add_file_view(spectra::px4::make_ulog_file_view_factory(presets_dir_));
+    ASSERT_TRUE(panel.open_file(path_)) << panel.status();
+    const uint32_t id = panel.files().front().id;
+    panel.close_file(id);
+    panel.remove_file_view(views);
+    ASSERT_TRUE(panel.reopen_file(id));
+    EXPECT_EQ(panel.file_view(id), nullptr);
+}
+
 // A log of another time next to the first one.
 class Px4LogFileViewCompared : public Px4LogFileViewLoading
 {

@@ -135,6 +135,12 @@ class Px4LogView
     // update() of its figure adopts it, or takes the marks of this log off its plot.
     void filled(const Series& s, bool mine, std::string topic, std::string path, uint8_t multi_id);
 
+    // What this view knows about the plots, without the log: taken from it when the log is
+    // closed, and given to the view of the same log when that is undone.
+    struct Plots;
+    std::shared_ptr<Plots> take_plots();
+    void                   give_plots(Plots& plots);
+
     // The field a series of this log shows, when `s` is one this view plotted.
     struct PlottedField
     {

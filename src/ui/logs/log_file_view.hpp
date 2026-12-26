@@ -60,6 +60,16 @@ class LogFileView
     // the view put on the plots by itself (a subplot goes only when it is empty).  Later
     // update_figure() calls put it back where lines are left.
     virtual void before_undo(Figure& /*figure*/) {}
+
+    // What ties the plots on screen to the file, without its data.
+    struct PlotState
+    {
+        virtual ~PlotState() = default;
+    };
+    // The file is being closed: its plots stay, and undo opens it again with a new view, made
+    // by the same factory, which gets this.
+    virtual std::unique_ptr<PlotState> take_plot_state() { return nullptr; }
+    virtual void                       give_plot_state(std::unique_ptr<PlotState> /*state*/) {}
 };
 
 // The file a factory is offered.  `reader` outlives the view.

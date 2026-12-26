@@ -292,6 +292,9 @@ void LogBrowserPanel::add_file(const std::string& path, std::unique_ptr<sl::LogR
 
     files_.push_back(std::move(f));
     make_view(files_.back());
+    if (OpenFile& added = files_.back(); reopening_ && reopening_->id == added.id && added.view
+                                         && added.view_factory == reopening_->view_factory)
+        added.view->give_plot_state(std::move(reopening_->plots));
     std::string hint;
     if (const auto text = addon_hint(path); !files_.back().view && !text.empty())
         hint.append(". ").append(text);
@@ -338,6 +341,12 @@ uint64_t LogBrowserPanel::add_file_view(LogFileViewFactory factory)
 void LogBrowserPanel::remove_file_view(uint64_t id)
 {
     std::erase_if(view_factories_, [id](const ViewFactory& f) { return f.id == id; });
+    // The code of the add-on may be unloaded next.
+    for (auto& f : closed_)
+        if (f.view_factory == id)
+            f.plots.reset();
+    if (reopening_ && reopening_->view_factory == id)
+        reopening_->plots.reset();
     for (auto& f : files_)
     {
         if (f.view_factory == id)
@@ -396,13 +405,14 @@ void LogBrowserPanel::ask_save_path(const std::string&                      defa
 
 void LogBrowserPanel::close_file(uint32_t file_id)
 {
-    if (const OpenFile* f = find_file(file_id))
+    if (OpenFile* f = find_file(file_id))
     {
         // Only the most recent closes can be undone.
         static constexpr size_t KEEP_CLOSED = 8;
         if (closed_.size() >= KEEP_CLOSED)
             closed_.erase(closed_.begin());
-        closed_.push_back({f->id, f->path});
+        closed_.push_back(
+            {f->id, f->path, f->view_factory, f->view ? f->view->take_plot_state() : nullptr});
     }
     files_.erase(std::remove_if(files_.begin(),
                                 files_.end(),
@@ -418,19 +428,20 @@ bool LogBrowserPanel::reopen_file(uint32_t file_id)
         std::ranges::find_if(closed_, [&](const ClosedFile& f) { return f.id == file_id; });
     if (it == closed_.end())
         return false;
-    const ClosedFile file = std::move(*it);
+    ClosedFile file = std::move(*it);
     closed_.erase(it);
     if (is_loading(file.path)
         || std::ranges::any_of(files_, [&](const OpenFile& f) { return f.path == file.path; }))
         return false;
-    reopening_              = file;
+    const std::string path  = file.path;
+    reopening_              = std::move(file);
     const bool      visible = visible_;
-    const OpenState state   = open(file.path);
+    const OpenState state   = open(path);
     visible_                = visible;
+    if (state == OpenState::Failed)
+        closed_.push_back(std::move(*reopening_));   // it may be back later
     if (state != OpenState::Loading)
         reopening_.reset();
-    if (state == OpenState::Failed)
-        closed_.push_back(file);   // it may be back later
     return state != OpenState::Failed;
 }
 

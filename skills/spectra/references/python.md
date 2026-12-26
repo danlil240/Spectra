@@ -12,7 +12,7 @@ sp.figure("Report")
 sp.errorbar(x[::20], np.sin(x[::20]), yerr=0.1, label="measured")
 sp.plot(x, np.sin(x), "k--", label="model")
 sp.savefig("report.png", width=1920, height=1080)
-sp.savefig("report.pdf")             # transparent=True: no background
+sp.savefig("report.pdf")             # transparent=True: no background; vectors_only=True: no pictures of large series
 ```
 
 Call `sp.figure()` before each new chart in a script. Otherwise the next plot call draws into
@@ -32,7 +32,7 @@ Each also takes `color=` ("red", "#1f77b4", "tab:orange" or an RGB tuple) and `l
 | `bar(x, heights, stacked=)`, `barh(...)` | Bars. `x` may be names |
 | `hist(data, bins=, density=, cumulative=)` | Histogram |
 | `boxplot([a, b])`, `violin_plot([a, b])` | Distributions |
-| `imshow(grid, cmap=, vmin=, vmax=, extent=)`, `heatmap(grid, col_names=, row_names=)` | Grids |
+| `imshow(grid, cmap=, vmin=, vmax=, extent=)` (row `i` at `y = rows - 1 - i`; in `spectra.pyplot` at `y = i`), `heatmap(grid, col_names=, row_names=)` | Grids |
 | `contour(X, Y, Z, levels=)`, `contourf(...)` | Contours |
 | `fplot(func, xmin, xmax)` | A Python function |
 | `hline(y)`, `vline(x)` | Reference lines |
@@ -42,7 +42,7 @@ Each also takes `color=` ("red", "#1f77b4", "tab:orange" or an RGB tuple) and `l
 Axes and figures: `title`, `suptitle`, `xlabel`, `ylabel`, `xlim`, `ylim`, `xticks`, `yticks`,
 `xscale("log")`, `yscale`, `grid`, `legend`, `colorbar(label=)`, `twinx()`, `subplot`,
 `subplots(rows, cols, sharex=)`, `subplot3d`, `figure`, `tab`, `gcf`, `gca`, `clear`, `close`,
-`close_all`. Labels accept mathtext such as `$\alpha_1$`. Datetime x values give a date axis in UTC;
+`close_all`. `xlim` and `ylim` take two numbers or one pair. Labels accept mathtext such as `$\alpha_1$`. Datetime x values give a date axis in UTC;
 a `datetime` or `date` without a time zone is shown as given. Limits read back are Unix seconds.
 
 ```python

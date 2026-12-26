@@ -99,6 +99,9 @@ pub.publish([t0, t1], [a0, a1])    # batched: one sequence per component
 
 `kind` is `"2d"` (x, y — the default) or `"3d"` (x, y, z).
 
+`dropped` counts the samples that were lost because no Spectra app or backend took them (`pub.dropped` in Python,
+`dropped()` in C++). NumPy arrays are sent as they are, so publish batches at high rates.
+
 To plot a topic from a script instead of dragging it from the Topics panel
 (a publisher must have declared the topic already):
 

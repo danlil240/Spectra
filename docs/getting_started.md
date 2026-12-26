@@ -149,6 +149,10 @@ spectra::App app({.headless = true, .theme = "light", .data_palette = "colorblin
 spectra::App user({.headless = true, .use_user_settings = true});   // honour settings.json
 ```
 
+With windows open, `save_png()`, `save_svg()` and `save_pdf()` only ask for the file: it is written while the app
+runs, and may not exist yet when the next frame starts. `App::flush_exports()` writes what is still waiting and
+returns when it is done. Closing the app waits too.
+
 Windowed apps keep using the user's saved theme unless `AppConfig::theme` /
 `data_palette` are set.  `settings.json` lives in Spectra's config directory:
 `$SPECTRA_CONFIG_DIR` if set, else `$XDG_CONFIG_HOME/spectra`, else `~/.config/spectra`.
@@ -218,6 +222,35 @@ fig.animate()
 app.run();
 ```
 
+### Long and Precise Data
+
+Series keep `double` samples exactly when `float` cannot hold them, for example Unix times at 1 kHz. Pass doubles, and
+read the samples back with `x_at()` and `y_at()`. `x_data()` and `y_data()` give one `float` array, which for doubles
+and very long series is a rounded copy.
+
+A `ChunkedLineSeries` is for streams that run for hours: it stores its samples in chunks and can limit its memory. A long line is
+drawn from a summary that keeps every peak; `enable_lod(false)` draws from all samples.
+
+```cpp
+#include <spectra/chunked_series.hpp>
+
+auto& line = ax.chunked_line();
+line.set_memory_budget(64 * 1024 * 1024);           // bytes; the oldest points go first
+line.append_batch(times, values);                   // two std::vector<double>, or float
+
+double t0 = line.x_at(0);                           // stored value, relative to x_offset()
+double absolute = line.x_offset() + t0;
+
+for (std::size_t c = 0; c < line.storage_chunk_count(); ++c)
+{
+    const auto y = line.y_chunk(c);                 // a ChunkView: use y[k], or y.floats() / y.doubles()
+    for (std::size_t k = 0; k < y.size(); ++k)
+        sum += y[k];
+}
+```
+
+A `ChunkView` is empty in `floats()` when the chunk holds doubles, and the other way round.
+
 ## Running Tests
 
 ```bash
@@ -275,16 +308,17 @@ In the Spectra app the **File** menu works on the window's `.spectra` file:
 | Open Recent | | Recently opened or saved files: `.spectra` workspaces and data files (CSV/TSV, ULog, MCAP). |
 | Save | Ctrl+S | Saves every figure tab of the window, with its data, to the window's `.spectra` file (asks for a name the first time). |
 | Save As... | Ctrl+Shift+S | Saves under a new name. |
-| Export > PNG | Ctrl+E | Image of the active figure. |
-| Export > SVG / PDF | Ctrl+Shift+E (SVG) | Vector export of the active figure. |
-| Export > CSV Data | | The active figure's 2D line and scatter series as CSV. |
+| Export > Export Figure... | Ctrl+Shift+E | PNG, SVG or PDF of the active figure, with size, DPI, theme and a preview. |
+| Export > Export Again | Ctrl+E | Repeats the last export; the first time it opens the dialog. |
+| Export > CSV Data... | | The active figure's 2D line and scatter series as CSV. |
 | Export > Layout | | Data bindings only (topics, CSV columns), no data. |
 | Close Figure | Ctrl+W | Closes the active figure; the last one returns to the start page. |
 | Exit | Ctrl+Q | Quits. |
 
 `spectra-px4` and `spectra-ros` start this app with their add-on, so its menus and keys are the ones
 above. F12 takes a screenshot of the window, and **Help > Keyboard Shortcuts and Mouse
-Gestures** (F1) lists every key.
+Gestures** (F1) lists every key. What else the app can do (panels, reading values, the Data Editor, transforms,
+export options, settings) is in [Using the App](using_the_app.md).
 
 A dot in the window title and on a tab marks unsaved changes. Closing the window or
 quitting with unsaved changes asks Save / Don't Save / Cancel. While there are unsaved
@@ -411,7 +445,8 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
   renders offscreen. Without a display and without this setting, `show()` raises an error that
   says so.
 - **Files**: `savefig("plot.png" | ".svg" | ".pdf")` renders offscreen and returns once the file
-  is written. Files use the light theme unless you pass `theme=` (`"dark"`, a theme name, or `""`
+  is written. In SVG and PDF files a series of more than 100,000 shapes is embedded as a picture, because viewers open
+  such files slowly; `vectors_only=True` keeps the shapes. Files use the light theme unless you pass `theme=` (`"dark"`, a theme name, or `""`
   for the theme saved in the Spectra settings) or applied a plot style to the figure.
 - A series with a `label=` shows the legend; no `legend()` call is needed.
 - `savefig` also takes a binary file object (`io.BytesIO()`), and string x values
@@ -431,7 +466,9 @@ fig.savefig("quadratic.png")              # no window is opened
 
 `plt.subplots(subplot_kw={"projection": "3d"})` gives axes with `plot`, `scatter`, `plot_surface`,
 `set_zlabel` and `view_init`. Of `plt.rcParams` the figure size and dpi, `lines.linewidth`,
-`lines.markersize` and `font.size` have an effect. Arguments that Spectra ignores give one
+`lines.markersize` and `font.size` have an effect. `plt.imshow` puts row `i` at `y = i`
+like matplotlib: with row 0 at the top the y axis runs downwards. Up to 0.8.1 it did not, so remove code that turned
+the rows round. (`sp.imshow` keeps y pointing up: row `i` is at `y = rows - 1 - i`.) Arguments that Spectra ignores give one
 `UserWarning`, and whole features it lacks (`pie`, `quiver`, polar axes) `NotImplementedError`.
 
 The matplotlib names are the canonical ones in every language (`hist`, `boxplot`, `violinplot`,
@@ -565,6 +602,8 @@ session.close()
 ```
 
 [All properties, with their defaults](python_properties.md).
+
+Limits also take one pair: `sp.xlim((0, 5))`, `ax.set_ylim((-1, 1))`.
 
 `ax.show_axes(False)` leaves only the data and the title, without frame, grid, ticks and labels.
 

@@ -54,7 +54,7 @@
               <tr><th>Domain</th><th>Highlights</th><th>API / Components</th></tr>
             </thead>
             <tbody>
-              <tr><td>Core Rendering</td><td>Vulkan backend, anti-aliased lines, 17 marker shapes, dash patterns, GPU text, MSAA 4x</td><td><code>Renderer</code>, Vulkan pipelines, format strings</td></tr>
+              <tr><td>Core Rendering</td><td>Vulkan backend, anti-aliased lines, 19 marker shapes, dash patterns, GPU text, MSAA 4x</td><td><code>Renderer</code>, Vulkan pipelines, format strings</td></tr>
               <tr><td>2D Plot Types</td><td>Lines, scatter, step, error bars, bands, <code>twinx</code>, log and date-time axes, <code>imshow</code>, labelled heatmaps, <code>contour</code> / <code>contourf</code>, colorbars</td><td><a href="#plot-types">Plot types</a></td></tr>
               <tr><td>3D Visualization</td><td>Line3D / Scatter3D / Surface / Mesh, Blinn-Phong lighting, transparency, wireframe</td><td><code>Axes3D</code>, <code>series3d</code>, camera controls</td></tr>
               <tr><td>Easy API</td><td>MATLAB-style one-liners, progressive complexity (7 levels)</td><td><code>plot</code>, <code>scatter</code>, <code>subplot</code>, <code>plot3</code>, <code>surf</code></td></tr>
@@ -83,9 +83,9 @@
         <div class="container">
           <h2>Core Rendering</h2>
           <ul>
-            <li><strong>Vulkan-powered rendering</strong> — Explicit GPU control, multi-buffered frames, async buffer uploads, depth buffer, MSAA up to 4x</li>
+            <li><strong>Vulkan-powered rendering</strong> — Explicit GPU control, multi-buffered frames, async buffer uploads, depth buffer, MSAA (4x by default, up to 8x)</li>
             <li><strong>Anti-aliased lines</strong> — Screen-space quad expansion with SDF smoothing, resolution-independent</li>
-            <li><strong>17 marker shapes</strong> — SDF-based markers (circle, square, diamond, triangles, pentagon, hexagon, star, plus, cross, filled variants)</li>
+            <li><strong>19 marker shapes</strong> — SDF-based markers (circle, square, diamond, triangles, pentagon, hexagon, star, plus, cross, horizontal and vertical stroke, filled variants)</li>
             <li><strong>Dash patterns</strong> — GPU-accelerated dash rendering with 8 customizable dash values</li>
             <li><strong>GPU text rendering</strong> — Vulkan text pipeline with stb_truetype atlas (Inter font), depth-tested 3D labels, ImGui fallback</li>
             <li><strong>Mathtext</strong> — <code>$\alpha_1 = 10^{-3}$</code> in titles, labels, legends and annotations, on screen and in SVG / PDF</li>
@@ -138,7 +138,7 @@
                 <li><strong>Blinn-Phong lighting</strong> — Configurable light direction, ambient / specular / shininess per series</li>
                 <li><strong>Transparency &amp; painter's sort</strong> — Alpha blending with opaque front-to-back, transparent back-to-front</li>
                 <li><strong>Wireframe rendering</strong> — Toggle wireframe mode on surfaces and meshes</li>
-                <li><strong>MSAA 4x</strong> — Opt-in multisample anti-aliasing for 3D scenes</li>
+                <li><strong>MSAA 4x</strong> — On by default, in windows and exports: smooth outlines of surfaces, meshes and filled shapes. <code>AppConfig::msaa</code> or <code>SPECTRA_MSAA=1</code> turns it off for slow graphics hardware</li>
               </ul>
             </article>
             <article class="card">
@@ -202,14 +202,17 @@
       <section class="section" id="ui-productivity">
         <div class="container">
           <h2>UI &amp; Productivity</h2>
+          <p>How to use all this: <a href="https://github.com/danlil240/Spectra/blob/main/docs/using_the_app.md">Using the App</a>.</p>
           <ul>
             <li><strong>Command palette</strong> — Fuzzy search (Ctrl+K), 30+ registered commands, recent tracking, category headers</li>
             <li><strong>Configurable shortcuts</strong> — Rebindable keybindings with JSON persistence (<code>~/.config/spectra/keybindings.json</code>)</li>
             <li><strong>Undo/redo system</strong> — Full property change history with grouped operations, undoable property helpers</li>
             <li><strong>Multi-figure tabs</strong> — Tab switching (Ctrl+Tab), duplication, context menus (rename, close others, close to right), per-figure state</li>
             <li><strong>Docking &amp; split view</strong> — Horizontal / vertical splits (Ctrl+\\), drag-to-dock with edge detection, splitter handles with grip dots, max 8 panes</li>
+            <li><strong>Movable panels</strong> — Drag Topics, Log Browser, Plugins and add-on panels out of the window, also to another monitor, and dock them again</li>
+            <li><strong>Data Editor</strong> — Edit samples in a table; an empty cell makes a gap</li>
             <li><strong>Inspector panel</strong> — Series statistics (min / max / mean / median / std / percentiles / count), sparkline preview, style editing, axes aggregate stats</li>
-            <li><strong>CSV data loading</strong> — File→Data→Load from CSV with column picker, delimiter auto-detection, data preview</li>
+            <li><strong>CSV data loading</strong> — File → Open or drag and drop, with column picker, delimiter auto-detection and data preview; <strong>Replace File</strong>, reload after a change, and one plot of several files with the same columns</li>
             <li><strong>Workspace management</strong> — Save / load full state (v4 format with 3D support), autosave, backward compat (v1–v3)</li>
             <li><strong>Plugin architecture</strong> — C ABI for binary-compatible extensions, <code>PluginManager</code> with dlopen / LoadLibrary, auto-discovery</li>
           </ul>
@@ -224,11 +227,11 @@
             <li><strong>Hover tooltips</strong> — Nearest-point query with series name, coordinates, color swatch</li>
             <li><strong>Crosshair overlay</strong> — Shared across linked subplots with Y-value interpolation from series data</li>
             <li><strong>Data markers</strong> — Pin / remove persistent markers that survive zoom and pan</li>
-            <li><strong>Region selection</strong> — Shift-drag rectangular selection with statistics mini-toolbar</li>
+            <li><strong>Region selection</strong> — ROI tool (<code>I</code>): drag a box for its statistics, zoom to it, copy or export its x range</li>
             <li><strong>Legend interaction</strong> — Click-to-toggle visibility, drag-to-reposition, animated opacity</li>
             <li><strong>Multi-axis linking</strong> — Link X / Y / Both axes across subplots, synchronized zoom / pan / box-zoom / auto-fit</li>
             <li><strong>Shared cursor</strong> — Linked subplots show interpolated crosshair values from source axes</li>
-            <li><strong>Data transforms</strong> — 14 built-in types: Identity, Log10, Ln, Abs, Negate, Normalize, Standardize, Derivative, CumulativeSum, Diff, Scale, Offset, Clamp, Custom — with pipeline chaining and transform registry. Combine several series into one (difference, sum, mean, ratio, magnitude, ...), matched by time, and put any result in a new subplot</li>
+            <li><strong>Data transforms</strong> — math (logarithms, root, square, ...), scale (Normalize, Standardize, Scale, Offset, Clamp), calculus (Derivative, Step Difference, Cumulative Sum), FFT, low-pass and Custom Formula with a live preview, with pipeline chaining and transform registry. Combine several series into one (difference, sum, mean, ratio, magnitude, ...), matched by time, and put any result in a new subplot</li>
           </ul>
         </div>
       </section>
@@ -269,11 +272,11 @@
             <article class="card">
               <h3>Architecture</h3>
               <ul>
-                <li><strong>IPC bridge</strong> — Python ↔ <code>spectra-backend</code> daemon over a Unix socket with a versioned FlatBuffers protocol</li>
+                <li><strong>IPC bridge</strong> — Python ↔ <code>spectra-backend</code> daemon over a local socket with a versioned FlatBuffers protocol</li>
                 <li><strong>Session-based</strong> — <code>Session</code> object manages connection, handshake, request/response, event handling</li>
                 <li><strong>Auto-launch</strong> — Backend auto-started on first connection</li>
                 <li><strong>NumPy fast path</strong> — arrays sent as one contiguous float32 block; pandas, datetime and any <code>__array__</code> object accepted</li>
-                <li><strong>Platforms</strong> — Linux and macOS wheels for Python 3.9–3.13; on Windows, use WSL2</li>
+                <li><strong>Platforms</strong> — wheels for Linux, macOS and Windows, Python 3.9 or newer (the Windows wheel does not contain the desktop app)</li>
               </ul>
             </article>
             <article class="card">
@@ -343,7 +346,7 @@ plt.savefig("flight.pdf")</code></pre>
           <h2>Export &amp; Integration</h2>
           <ul>
             <li><strong>Headless mode</strong> — Offscreen rendering without a window (CI, servers, batch export)</li>
-            <li><strong>PNG, SVG and PDF export</strong> — vector output for papers; an export dialog sets format, size in pixels or inches, DPI, theme and transparent background</li>
+            <li><strong>PNG, SVG and PDF export</strong> — vector output for papers; an export dialog sets format, size in pixels or inches, DPI, theme and transparent background; a series of more than 100,000 shapes is embedded as a picture unless <code>vectors_only</code> is set</li>
             <li><strong>GIF recording</strong> — In spectra-ros: custom GIF89a writer with LZW encoding and median-cut quantization</li>
             <li><strong>MP4 recording</strong> — From code (<code>animate().record("out.mp4")</code>; <code>.webm</code> and <code>.gif</code> too) and in spectra-ros: frame piping to ffmpeg (behind <code>SPECTRA_USE_FFMPEG</code> flag)</li>
             <li><strong>Subplot layouts</strong> — Grid-based multi-axes figures with automatic margin / tick layout</li>

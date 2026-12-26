@@ -48,7 +48,7 @@ apps, Jupyter notebooks or your own tools.
   <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/screenshots/app_flight_log.png" alt="The Spectra app with a flight log: altitude, attitude and ground speed share one cursor, with the tool bar on the left and the inspector on the right" width="100%">
 </p>
 
-- **GPU rendering** — Vulkan 1.2+. Anti-aliased lines, 17 marker shapes, dash patterns and text
+- **GPU rendering** — Vulkan 1.2+. Anti-aliased lines, 19 marker shapes, dash patterns and text
   are drawn on the GPU.
 - **Real-time** — stream live data at display rate with cheap appends; NumPy arrays are sent
   without per-element copies.
@@ -284,7 +284,7 @@ target_link_libraries(my_app PRIVATE spectra::spectra)
 
 | Area | What you get |
 |---|---|
-| **Core rendering** | Vulkan pipeline, MSAA, GPU text, SDF anti-aliasing, 17 marker shapes, MATLAB-style format strings (`"r--o"`), mathtext (`$\alpha_1$`) in labels |
+| **Core rendering** | Vulkan pipeline, MSAA, GPU text, SDF anti-aliasing, 19 marker shapes, MATLAB-style format strings (`"r--o"`), mathtext (`$\alpha_1$`) in labels |
 | **2D plots** | Lines, scatter, step, error bars, bands, second y axis (`twinx`), log and date-time axes, `imshow`, labelled heatmaps, `contour` / `contourf`, colorbars |
 | **Statistics** | Histograms, box plots, violins, bars (grouped, stacked, horizontal), stems |
 | **3D** | Surface, mesh, scatter and line plots with lighting, transparency, wireframe, colormaps, depth cues, view cube and ortho/perspective camera |
@@ -299,7 +299,7 @@ target_link_libraries(my_app PRIVATE spectra::spectra)
 | **Export** | Headless PNG/SVG/PDF/GIF/MP4 with an export dialog (size, DPI, theme), plugin API, CMake `find_package` |
 | **Add-ons and integrations** (preview) | Spectra ROS (topic monitor, bag player, TF tree) and Spectra PX4 (ULog, live MAVLink) as separate add-ons, Qt6 widgets and PyQt/PySide, WebGPU (2D) |
 
-> **Full breakdown →** [Feature Guide](https://danlil240.github.io/Spectra/features.html)
+> **Full breakdown →** [Feature Guide](https://danlil240.github.io/Spectra/features.html) · **The desktop app →** [Using the App](https://github.com/danlil240/Spectra/blob/main/docs/using_the_app.md)
 
 ---
 

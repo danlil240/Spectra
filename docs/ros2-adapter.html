@@ -288,7 +288,8 @@
             <code>sessions/presets/</code>. Load at startup with
             <code>--session</code>, or open them with <em>File &gt; Open</em>. Layouts and
             workspaces of Spectra keep ROS plots and settings too. One that was saved with a bag
-            opens that bag again.
+            opens that bag again. The plots of a saved workspace show their saved samples until you
+            choose <em>ROS &gt; Reconnect Saved Plots</em>.
             <div class="cmd-block" style="margin-top:0.6rem">
               ./build/spectra-ros --session sessions/presets/tuning.spectra-ros-session
             </div>
@@ -476,6 +477,7 @@
                 <li>Active (green) / stale (gray) / not measured (hollow) status dots</li>
                 <li>Publisher and subscriber counts, and hidden topics, from the settings button</li>
                 <li>Search / filter bar</li>
+                <li>Favorites: topics marked with the star stand first, and are remembered</li>
                 <li>Topic echo: last 100 messages expandable</li>
                 <li>Per-topic statistics: avg/min/max Hz, latency, drop detection</li>
               </ul>
@@ -888,7 +890,7 @@
                   again for the one before
                 </li>
                 <li>Save current values as a named YAML preset</li>
-                <li>Load preset → applies saved values to current node</li>
+                <li>Load preset → lists the values that would change, and writes them when you press <em>Apply</em></li>
                 <li>YAML format compatible with <code>ros2 param load</code></li>
               </ul>
             </article>

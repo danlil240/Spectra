@@ -157,8 +157,6 @@
           </p>
         </div>
       </section>
-        </div>
-      </section>
 
       <section class="section" id="architecture-diagrams">
         <div class="container">
@@ -212,6 +210,11 @@
               <h3>Getting Started</h3>
               <p>Install, build, and run your first C++, Python and Rust plots.</p>
               <a href="getting-started.html">Open guide →</a>
+            </article>
+            <article class="card link-card">
+              <h3>Using the App</h3>
+              <p>Tabs, panels, reading values, editing data, transforms, export and settings in the desktop app.</p>
+              <a href="https://github.com/danlil240/Spectra/blob/main/docs/using_the_app.md">Open guide →</a>
             </article>
             <article class="card link-card">
               <h3>Feature Guide</h3>
@@ -281,14 +284,14 @@
               <ul>
                 <li>Explicit Vulkan resource and frame management</li>
                 <li>Asynchronous uploads and multi-buffered rendering</li>
-                <li>Depth-tested rendering with optional 4x MSAA</li>
+                <li>Depth-tested rendering, smoothed with 4x MSAA by default</li>
               </ul>
             </article>
             <article class="card">
               <h3>2D Plot Quality</h3>
               <ul>
                 <li>Anti-aliased lines with SDF smoothing</li>
-                <li>17 marker shapes and dash patterns</li>
+                <li>19 marker shapes and dash patterns</li>
                 <li>MATLAB-style format strings (e.g., <code>"r--o"</code>)</li>
               </ul>
             </article>
@@ -578,7 +581,7 @@ int main() {
     spectra::show();
 }</code></pre>
           <p class="muted">
-            Python (Linux and macOS; on Windows use WSL2):
+            Python (Linux, macOS and Windows; the Windows wheel does not contain the desktop app):
           </p>
           <pre><code>pip install spectra-plot
 spectra    # the desktop app comes with the wheel</code></pre>

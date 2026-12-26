@@ -216,6 +216,10 @@ spectra_set_string(spectra_figure_node(fig), "legend_position", "TopLeft");
 spectra_set_default(spectra_axes_node(ax), "x_limits");   /* automatic again */
 ```
 
+The C functions that take data also have a version for `double`, with `_f64` at the end of the name, such as
+`spectra_axes_line_f64()`, `spectra_series_append_xy_f64()` and `spectra_axes3d_surf_f64()`. Use them for Unix times and
+other values that a `float` cannot hold exactly.
+
 ## Format Strings
 
 MATLAB-style format strings control line style, color, and markers:

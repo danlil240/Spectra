@@ -118,6 +118,9 @@ class RosPanels
     // Echo follows the bag (playhead in seconds from the bag start).
     void set_bag_mode(bool on);
     void set_bag_playhead(double sec);
+    // Whether Topic Echo is open, also behind another tab.  While a bag plays, an open one
+    // gets every message of its topic.
+    void set_echo_open(bool open) { echo_open_ = open; }
 #ifdef SPECTRA_ROS2_BAG
     void ingest_bag_message(const BagMessage& msg, int64_t bag_start_ns);
     // The topics whose messages ingest_bag_message() shows now.
@@ -233,6 +236,7 @@ class RosPanels
     TopicMonitorPolicy                             monitor_policy_;
     std::unordered_map<std::string, TopicConsumer> topic_monitors_;
     double                                         echo_last_shown_s_{-1.0};
+    bool                                           echo_open_{false};
     double                                         diagnostics_last_shown_s_{-1.0};
     bool                                           diagnostics_wanted_{false};
 

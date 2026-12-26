@@ -771,6 +771,7 @@ bool RosPluginWindow::background_tick()
     if (last_poll_s_ > 0.0)
         video_->tick(now_s - last_poll_s_);
     last_poll_s_ = now_s;
+    panels_->set_echo_open(panel_visible("ros.topic_echo"));
     panels_->poll(now_s, dt);
     state_tick(now_s);
     update_frame_menu(now_s);

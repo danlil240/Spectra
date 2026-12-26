@@ -26,6 +26,7 @@ summarise the main changes rather than listing every commit.
   hidden one, and Ctrl+Z brings it back.
 - Adding a ULog field keeps the zoom, and one of the compared log no longer makes the linked plots jump to
   the time range of both logs.
+- Topic Echo gets every message of a bag that is played while the panel is behind another tab.
 
 ## [0.9.0] - 2026-12-26
 

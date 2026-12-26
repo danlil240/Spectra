@@ -390,6 +390,11 @@ DragPayload TopicProvider::drag_payload(uint64_t /*source_key*/, uint64_t field_
     return make_payload(topics::TOPIC_DRAG_TYPE, topics::TopicsPanel::make_payload(it->second));
 }
 
+bool TopicProvider::plots_at_once() const
+{
+    return panel_ && panel_->subscribes_at_once();
+}
+
 bool TopicProvider::set_source_running(uint64_t source_key, bool run)
 {
     const auto it = source_names_.find(source_key);

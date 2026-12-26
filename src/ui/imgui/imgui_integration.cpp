@@ -2157,6 +2157,7 @@ void ImGuiIntegration::build_empty_ui()
     // Welcome-state drop target: allows dragging a topic to auto-create a new figure.
     draw_topic_drop_target_welcome();
     draw_log_field_drop_target_welcome();
+    draw_data_field_drop_target_welcome();
     draw_plugin_drop_targets_welcome();
 
     // Toasts, unsaved-changes and recovery prompts (imgui_file_model.cpp).

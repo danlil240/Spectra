@@ -75,6 +75,17 @@ floats inside the Spectra window instead of leaving it.
 In a small window, opening a panel can close the side panel that was opened first, so that the plots keep
 enough room.
 
+### Plot several signals at once
+
+In the Data panel, **Ctrl + click** and **Shift + click** select more fields, and so do **Shift+Up** and
+**Shift+Down**. **Ctrl+A** selects all shown fields of the file. Then:
+
+- **Enter** plots them all in the active plot. When all of them are plotted already, it removes them.
+- **Drag** one of them onto a plot to put them all there. Hold **Shift** at the drop to get a new subplot for each.
+- **Right-click** one of them for the same and more, such as **Plot in New Figure**.
+
+One **Ctrl+Z** takes all of it back. **Esc** ends the selection.
+
 ## Read values
 
 - **Data tip:** click a curve. **Left** and **Right** step the selected tip by one sample, **Ctrl+Left** and

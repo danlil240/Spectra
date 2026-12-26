@@ -4,8 +4,9 @@
 // canvas) when the "core.data" shell panel is visible.  Lists the sources and
 // fields of every registered DataProvider with a live search box; a field is
 // plotted by double-click, Enter, the "Plot" context-menu item, or by dragging
-// it onto a plot.  The floating panels (Log Browser, Topics) stay available
-// through each provider's context menu.
+// it onto a plot.  Ctrl+click, Shift+click, Shift+arrows and Ctrl+A select
+// several fields for the same actions.  The floating panels (Log Browser,
+// Topics) stay available through each provider's context menu.
 
 #pragma once
 
@@ -83,7 +84,8 @@ class DataSidebar
     CsvProvider* csv_provider() const { return csv_; }
 
     // Window undo stack: closing a CSV file is one undo step.  Not owned.
-    void set_undo_manager(UndoManager* undo) { undo_ = undo; }
+    // Plotting several fields is one step too.
+    void set_undo_manager(UndoManager* undo);
 
     // Context menu > Close on a source row: close it, and for a CSV file
     // push an undo step that brings it back.  The series already plotted
@@ -108,7 +110,9 @@ class DataSidebar
 
    private:
     void draw_rows(ImFont* icon_font);
+    void draw_selection_menu();
     void run_pending_actions();
+    void run_selection_action();
 
     DataSidebarModel model_;
     LayoutManager*   layout_ = nullptr;
@@ -133,7 +137,9 @@ class DataSidebar
         PlotAgain,   // context menu "Plot": always adds a series
         PlotAs,      // context menu "Plot as > <kind>" (pending_kind_)
         PlotInNewSubplot,
+        PlotApart,   // several fields: a new subplot for each
         PlotInNewFigure,
+        Remove,   // several fields
         ToggleRow,
         StartSource,
         StopSource,
@@ -144,6 +150,8 @@ class DataSidebar
     };
     Pending pending_     = Pending::None;
     size_t  pending_row_ = 0;
+    // The action is for all selected fields, not only for pending_row_.
+    bool pending_several_ = false;
 
     PlotKind pending_kind_ = PlotKind::Line;   // for Pending::PlotAs
 };

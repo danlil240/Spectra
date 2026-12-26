@@ -122,6 +122,7 @@ class TopicProvider final : public DataProvider
     void        list_sources(std::vector<DataSource>& out) override;
     PlotResult  plot_field(uint64_t source_key, uint64_t field_key, const PlotTarget& t) override;
     DragPayload drag_payload(uint64_t source_key, uint64_t field_key) const override;
+    bool        plots_at_once() const override;
     bool        set_source_running(uint64_t source_key, bool run) override;
 
     std::string details_label() const override { return "Show Topics Panel"; }

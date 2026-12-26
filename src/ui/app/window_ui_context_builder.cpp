@@ -683,13 +683,15 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 [fm = ui->fig_mgr, undo = &ui->undo_mgr]()
                 { return ui::data_sidebar::active_figure_target(*fm, undo); });
             // "Plot in New Subplot / New Figure" (S2-16).  A new subplot
-            // goes below the last one of the active figure and is taken away
-            // again by the plot's undo step.
+            // goes below the last one of the active figure (or of the one the
+            // field was dropped on) and is taken away again by the plot's
+            // undo step.
             ui->data_sidebar.model().set_placer(
                 [fm    = ui->fig_mgr,
                  imgui = ui->imgui_ui.get(),
                  undo  = &ui->undo_mgr,
-                 logs  = &ui->log_browser_panel](
+                 logs  = &ui->log_browser_panel,
+                 model = &ui->data_sidebar.model()](
                     ui::data_sidebar::DataSidebarModel::PlotPlace     place,
                     const ui::data_sidebar::DataSidebarModel::PlotFn& plot)
                 {
@@ -706,7 +708,9 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                         return plot(t);
                     }
                     const ui::data_sidebar::PlotTarget cur =
-                        ui::data_sidebar::active_figure_target(*fm, undo);
+                        model->place_near().axes
+                            ? model->place_near()
+                            : ui::data_sidebar::active_figure_target(*fm, undo);
                     Figure* fig = fm->registry().get(cur.figure_id);
                     if (!fig || !cur.axes)
                         return ui::data_sidebar::PlotResult{false, "No figure to plot in"};
@@ -733,7 +737,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                                                      ui::data_sidebar::PlotTarget t;
                                                      t.axes      = &made;
                                                      t.figure_id = cur.figure_id;
-                                                     result      = plot(t);
+                                                     // A topic is told the plot by its number.
+                                                     for (size_t i = 0; i < fig->axes().size(); ++i)
+                                                         if (fig->axes()[i].get() == &made)
+                                                             t.axes_index =
+                                                                 static_cast<uint32_t>(i);
+                                                     result = plot(t);
                                                      // Only when the series is in it.
                                                      return result.ok && !made.series().empty();
                                                  });

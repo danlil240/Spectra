@@ -39,16 +39,10 @@ std::optional<DataBinding> time_source(const Series& series)
     return binding;
 }
 
-bool same_file(const DataBinding& a, const DataBinding& b)
-{
-    return a.scheme == b.scheme
-           && (a.scheme == BindingScheme::Csv ? same_csv_source(a.source, b.source)
-                                              : a.file == b.file);
-}
-
 bool same_time(const DataBinding& a, const DataBinding& b)
 {
-    return same_file(a, b) && a.x_field == b.x_field && a.x_formula == b.x_formula;
+    return a.scheme == b.scheme && reads_file(a, binding_file(b)) && a.x_field == b.x_field
+           && a.x_formula == b.x_formula;
 }
 
 // Seconds per x unit of a curve over Unix time; 1 for any other.
@@ -169,21 +163,18 @@ ShiftGroup shift_group_of_file(std::span<Figure* const> figures, const std::stri
     // The curves over each x of the file.
     std::vector<std::pair<Series*, std::size_t>> found;
     std::map<std::string, std::size_t>           by_x;
-    for_each_curve(
-        figures,
-        [&](const ShiftGroup::Curve& curve)
-        {
-            const auto from = time_source(*curve.series);
-            if (!from
-                || !(from->scheme == BindingScheme::Csv ? same_csv_source(from->source, path)
-                                                        : from->file == source))
-                return;
-            const auto [at, added] =
-                by_x.emplace(from->x_field + '\n' + from->x_formula, found.size());
-            if (added)
-                found.emplace_back(curve.series, 0);
-            ++found[at->second].second;
-        });
+    for_each_curve(figures,
+                   [&](const ShiftGroup::Curve& curve)
+                   {
+                       const auto from = time_source(*curve.series);
+                       if (!from || !reads_file(*from, source))
+                           return;
+                       const auto [at, added] =
+                           by_x.emplace(from->x_field + '\n' + from->x_formula, found.size());
+                       if (added)
+                           found.emplace_back(curve.series, 0);
+                       ++found[at->second].second;
+                   });
     const auto most = std::ranges::max_element(found, {}, &std::pair<Series*, std::size_t>::second);
     return most == found.end() ? ShiftGroup{} : shift_group(figures, *most->first);
 }

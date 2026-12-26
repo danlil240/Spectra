@@ -1194,16 +1194,20 @@ void App::init_runtime()
     }
 
     // `spectra --layout file.spectra`: opened on the first frame, once the
-    // topic server is up so topic bindings can subscribe.  The CSV files given with
-    // it (`--layout file.spectra today.csv`) are its data.
+    // topic server is up so topic bindings can subscribe.  The CSV files and logs given
+    // with it (`--layout file.spectra today.csv`) are its data.
     std::vector<std::string> open_files = config_.open_files;
     if (!config_.open_layout.empty() && rt.ui_ctx_ptr)
     {
-        const auto csv = std::ranges::stable_partition(
+        const auto data = std::ranges::stable_partition(
             open_files,
-            [](const std::string& f) { return classify_open_file(f) != OpenFileKind::Csv; });
-        rt.ui_ctx_ptr->layout_session.request_open(config_.open_layout, {csv.begin(), csv.end()});
-        open_files.erase(csv.begin(), csv.end());
+            [](const std::string& f)
+            {
+                const OpenFileKind kind = classify_open_file(f);
+                return kind != OpenFileKind::Csv && kind != OpenFileKind::Log;
+            });
+        rt.ui_ctx_ptr->layout_session.request_open(config_.open_layout, {data.begin(), data.end()});
+        open_files.erase(data.begin(), data.end());
     }
 
     if (!config_.headless && rt.ui_ctx_ptr && rt.ui_ctx_ptr->imgui_ui)

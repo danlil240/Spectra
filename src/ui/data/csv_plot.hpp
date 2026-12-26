@@ -78,8 +78,8 @@ std::vector<Axes*> csv_axes_with_columns(Figure&                 fig,
 
 std::vector<Axes*> csv_axes_with_columns(Figure& fig, const CsvPlotRequest& request);
 
-// The curves of `fig` read from the CSV file that `series` is from, when it shows
-// other CSV files too; empty when not.  `name`: of that file, told apart from the
+// The curves of `fig` read from the CSV file or log that `series` is from, when it shows
+// other files too; empty when not.  `name`: of that file, told apart from the
 // others (csv_short_name()).
 std::vector<Series*> csv_curves_of_file(const Figure& fig,
                                         const Series& series,
@@ -128,6 +128,8 @@ std::string file_label(const std::string&              name,
                        const std::vector<std::string>& sources);
 // True for a label that file_label() made, whatever the other files were.
 bool is_file_label(std::string_view label, std::string_view name, std::string_view source);
+// The name in a label that file_label() made for @p source, else the label.
+std::string label_without_file(const std::string& label, std::string_view source);
 
 // The label of a curve of column `column` that is read from the file `to` instead
 // of `from`: another one when it names the file ("alt (run1)"), else `label`.

@@ -1076,6 +1076,20 @@ bool Px4LogFileView::shows(const Figure& figure) const
     return has_plots_in(figure);
 }
 
+bool Px4LogFileView::shows_computed(const Figure& figure) const
+{
+    const auto computed = [this](const auto& s)
+    { return view_.plotted_field(s.get()) && s->data_binding().empty(); };
+    return std::ranges::any_of(
+        figure.axes(),
+        [&](const auto& ax)
+        {
+            return ax
+                   && (view_.derived_group(*ax) || std::ranges::any_of(ax->series(), computed)
+                       || (ax->twin() && std::ranges::any_of(ax->twin()->series(), computed)));
+        });
+}
+
 bool Px4LogFileView::has_plots_in(const Figure& figure) const
 {
     if (loading_in(figure))

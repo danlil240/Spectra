@@ -32,6 +32,7 @@
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/logs/log_browser_panel.hpp"
+#include "ui/logs/log_plots.hpp"
 #include "ui/overlay/canvas_overlay_layer.hpp"
 #include "ui/theme/theme.hpp"
 #include "core/data_binding.hpp"
@@ -1424,10 +1425,86 @@ class Px4LogFileViewCompared : public Px4LogFileViewLoading
         std::filesystem::remove(other_path_, ec);
         Px4LogFileViewLoading::TearDown();
     }
+    // Replace File... in the Data panel.
+    spectra::ui::logs::LogReplacement replace_with_other(Figure& figure, spectra::UndoManager& undo)
+    {
+        panel_.set_figure_access([&figure] { return std::vector<Figure*>{&figure}; },
+                                 [](const Figure&) { return true; });
+        spectra::px4::Px4UlogBindingProvider provider(
+            [&] { return find_px4_file_view(panel_, other_id_)->log().fields(); },
+            [&](const spectra::Series& s,
+                const std::string&     topic,
+                const std::string&     path,
+                uint8_t                multi_id)
+            {
+                for (const uint32_t id : {id_, other_id_})
+                    if (Px4LogFileView* v = find_px4_file_view(panel_, id))
+                        v->log().filled(s, id == other_id_, topic, path, multi_id);
+            },
+            [&](const std::string& file) -> spectra::px4::Px4UlogBindingProvider::Log
+            {
+                const auto* log = panel_.file_named(file);
+                if (!log)
+                    return {};
+                return {find_px4_file_view(panel_, log->id)->log().fields(), log->source};
+            });
+        using spectra::ui::logs::log_source;
+        return spectra::ui::logs::replace_log(&undo,
+                                              panel_,
+                                              &provider,
+                                              log_source(path_),
+                                              log_source(other_path_),
+                                              false);
+    }
+
     std::string     other_path_;
     uint32_t        other_id_ = 0;
     Px4LogFileView* other_    = nullptr;
 };
+
+// Replace File...: the curves, the flight modes and the name of the time axis are those of the
+// other flight, and undo brings all of the first one back.
+TEST_F(Px4LogFileViewCompared, AnotherLogTakesThePlaceOfOne)
+{
+    Figure      figure{spectra::FigureConfig{}};
+    Axes&       ax    = figure.subplot(1, 1, 1);
+    LineSeries* volts = view_->plot_field("battery_status", "voltage_v", 0, &ax);
+    ASSERT_NE(volts, nullptr);
+    ASSERT_TRUE(view_->set_time_origin(spectra::px4::TimeOrigin::Arming));   // armed at 3 s
+    panel_.update_figure(figure);
+    ASSERT_NEAR(first_x(*volts), -2.0, 1e-9);
+    const std::string label  = ax.xlabel();
+    const size_t      bands  = band_count(ax);
+    const size_t      events = event_line_count(ax);
+    ASSERT_GT(bands, 0u);
+
+    spectra::UndoManager undo;
+    const auto           done = replace_with_other(figure, undo);
+    panel_.update_figure(figure);
+    EXPECT_EQ(done.curves.series, 1u);
+    EXPECT_TRUE(done.closed);
+    EXPECT_EQ(panel_.files().size(), 1u);
+    other_ = find_px4_file_view(panel_, other_id_);
+    ASSERT_NE(other_, nullptr);
+    EXPECT_EQ(other_->time_origin(), spectra::px4::TimeOrigin::Arming);
+    EXPECT_NEAR(first_x(*volts), -2.0, 1e-9) << "counts from the arming of the other flight";
+    EXPECT_EQ(ax.xlabel(), label);
+    EXPECT_EQ(band_count(ax), bands);
+    EXPECT_EQ(event_line_count(ax), events);
+    EXPECT_TRUE(other_->log().decorates(ax));
+
+    undo.undo();
+    panel_.update_figure(figure);
+    ASSERT_EQ(panel_.files().size(), 1u);
+    EXPECT_EQ(panel_.files()[0].path, path_);
+    EXPECT_NEAR(first_x(*volts), -2.0, 1e-9);
+    EXPECT_EQ(band_count(ax), bands);
+    EXPECT_EQ(event_line_count(ax), events);
+    undo.redo();
+    panel_.update_figure(figure);
+    EXPECT_EQ(panel_.files()[0].path, other_path_);
+    EXPECT_EQ(band_count(ax), bands);
+}
 
 // The first log is at 1 to 4 s, the second at 101 to 104 s.
 TEST_F(Px4LogFileViewCompared, AFieldOfTheOtherLogKeepsTheTimeOfTheLinkedPlots)
@@ -1539,6 +1616,40 @@ TEST_F(Px4LogFileViewCompared, TheOtherLogIsDashedInTheColourOfItsPair)
     ASSERT_TRUE(view_->apply_preset("Power")) << panel_.status();
     ASSERT_FALSE(figures_.empty());
     EXPECT_GT(pairs_of(*figures_.back()), 0u);
+}
+
+TEST_F(Px4LogFileViewCompared, AReplacedLogStaysForAFieldThatOnlyItHas)
+{
+    Figure      figure{spectra::FigureConfig{}};
+    Axes&       ax    = figure.subplot(1, 1, 1);
+    LineSeries* volts = view_->plot_field("battery_status", "voltage_v", 0, &ax);
+    LineSeries* gone  = view_->plot_field("battery_status", "current_a", 0, &ax);
+    ASSERT_TRUE(volts && gone);
+    gone->set_data_binding("ulog://battery_status.gone?file="
+                           + spectra::ui::logs::log_source(path_));
+    panel_.update_figure(figure);
+    spectra::UndoManager undo;
+    const auto           done = replace_with_other(figure, undo);
+    EXPECT_EQ(done.curves.series, 1u);
+    EXPECT_EQ(done.curves.missing, std::vector<std::string>{"battery_status.gone"});
+    EXPECT_FALSE(done.closed);
+    EXPECT_FALSE(done.computed) << "that curve is a field";
+}
+
+TEST_F(Px4LogFileViewCompared, AReplacedLogStaysForItsFormulas)
+{
+    Figure figure{spectra::FigureConfig{}};
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &figure.subplot(1, 1, 1)),
+              nullptr);
+    std::string error;
+    ASSERT_TRUE(view_->add_formula("", "battery_status.voltage_v * 2", &figure, error)) << error;
+    panel_.update_figure(figure);
+    spectra::UndoManager undo;
+    const auto           done = replace_with_other(figure, undo);
+    EXPECT_EQ(done.curves.series, 1u);
+    EXPECT_EQ(done.curves.kept, 0u);
+    EXPECT_TRUE(done.computed);
+    EXPECT_FALSE(done.closed);
 }
 
 // ─── Layouts and derived plots ───────────────────────────────────────────

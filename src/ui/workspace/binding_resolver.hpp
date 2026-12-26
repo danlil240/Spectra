@@ -143,8 +143,9 @@ enum class BindingStatus
 struct BindingResult
 {
     BindingStatus status = BindingStatus::Unresolved;
-    std::string   message;   // reason when unresolved, details otherwise
-    std::string   file{};    // csv, logs: path of the file the binding was found in
+    std::string   message;            // reason when unresolved, details otherwise
+    std::string   file{};             // csv, logs: path of the file the binding was found in
+    bool          no_field = false;   // logs: the log is open, but has no such field
 };
 
 // Fills a series from a field of the log a window has open.  Implemented by
@@ -234,7 +235,7 @@ void show_data(Axes& axes, bool fit_view);
 // that were plotted from the CSV file at @p path read it.
 std::string csv_read_options(std::span<Figure* const> figures, const std::string& path);
 
-// How many series of @p figures were plotted from the CSV file at @p path.
+// How many series of @p figures were plotted from the CSV file or the log at @p path.
 size_t count_csv_series(std::span<Figure* const> figures, const std::string& path);
 
 // Which ones: their Series::instance_id().
@@ -246,8 +247,13 @@ struct CsvReload
     size_t      series = 0;   // that have new samples
     size_t      kept   = 0;   // that kept their own
     std::string failed{};     // why the first of those did, if any
-    std::string shift{};      // the time shift ("+1.70 s") that another file does not get
+    // logs: the fields that the new one does not have ("battery_status.current_a").
+    std::vector<std::string> missing{};
+    std::string              shift{};   // the time shift ("+1.70 s") that another file does not get
 };
+
+// "a, b, c and 4 more"
+std::string first_names(const std::vector<std::string>& names);
 
 // Gives those series the samples of @p data, the file read again, as one undo
 // step.  They keep their style, and an axes the user zoomed keeps its view while
@@ -272,6 +278,20 @@ CsvReload replace_csv(UndoManager*                      undo,
                       std::shared_ptr<const CsvData>    data,
                       const CsvData*                    was  = nullptr,
                       const std::vector<std::uint64_t>* only = nullptr);
+
+// Fills a series on @p axes with what the binding @p uri names; one that it cannot fill
+// stays as it is.
+using ReadSeriesFn =
+    std::function<BindingResult(const std::string& uri, Series& series, Axes& axes)>;
+
+// The same for the log @p from: its series get the fields of the same names of the log
+// @p to, which @p read reads.  @p from "": those that name no log.  Plots without other
+// curves that count from the start of the recording count from that of @p to.
+CsvReload replace_log_curves(UndoManager*             undo,
+                             std::span<Figure* const> figures,
+                             const std::string&       from,
+                             const std::string&       to,
+                             const ReadSeriesFn&      read);
 
 // What the csv:// binding @p binding reads and @p data does not have ("no column
 // 'alt'"); "" when nothing is missing.

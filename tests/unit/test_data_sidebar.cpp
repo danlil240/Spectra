@@ -1099,11 +1099,13 @@ TEST(DataSidebar, CloseIsTheLastSourceMenuItemAfterASeparator)
                                         RowMenuItem::Separator,
                                         RowMenuItem::Close}));
 
-    replaceable.can_shift = true;
+    replaceable.can_shift        = true;
+    replaceable.can_add_to_plots = true;
     EXPECT_EQ(row_menu_items(replaceable),
               (std::vector<RowMenuItem>{RowMenuItem::ExpandOrCollapse,
                                         RowMenuItem::Open,
                                         RowMenuItem::Replace,
+                                        RowMenuItem::AddToPlots,
                                         RowMenuItem::Shift,
                                         RowMenuItem::Separator,
                                         RowMenuItem::Close}));

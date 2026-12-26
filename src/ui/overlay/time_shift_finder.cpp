@@ -157,7 +157,10 @@ std::optional<double> shared_level(const Series& moving, const Series* fixed)
     // As few digits as a hundredth of the range needs.
     const double decimals = 2.0 - std::floor(std::log10(high - low));
     const double scale    = std::pow(10.0, std::abs(decimals));
-    return decimals > 0.0 ? std::round(middle * scale) / scale : std::round(middle / scale) * scale;
+    // + 0.0: not "-0".
+    return 0.0
+           + (decimals > 0.0 ? std::round(middle * scale) / scale
+                             : std::round(middle / scale) * scale);
 }
 
 Answer find_shift(const Question& q)

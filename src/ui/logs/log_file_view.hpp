@@ -56,6 +56,10 @@ class LogFileView
     // the figure on screen.
     virtual bool shows(const Figure& /*figure*/) const { return false; }
 
+    // Whether `figure` has curves or plots that the view computed from this file: they have no
+    // binding, so another file cannot take its place there.
+    virtual bool shows_computed(const Figure& /*figure*/) const { return false; }
+
     // An undo step that plotted fields into `figure` is about to be undone: takes away what
     // the view put on the plots by itself (a subplot goes only when it is empty).  Later
     // update_figure() calls put it back where lines are left.

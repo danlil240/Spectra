@@ -124,6 +124,8 @@ class DataSidebarModel
     PlotResult plot_in(PlotPlace place, const PlotFn& plot);
     // Plot field row `row` into a new subplot or figure.
     PlotResult plot_row_in(size_t row, PlotPlace place);
+    // The field of the row and those of the same name of the other sources, in one plot.
+    PlotResult plot_same_fields(size_t row, PlotPlace place);
 
     // Re-list every provider's sources and rebuild the rows.
     void                           refresh();

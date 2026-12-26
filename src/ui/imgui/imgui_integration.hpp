@@ -817,6 +817,10 @@ class ImGuiIntegration
     // columns to every curve that is of the file `from` now, as one undo step:
     // replace_csv().
     void replace_csv_file(const std::string& from, const std::string& to);
+    // The same for the log at `from`, which other logs of its kind can take the place of:
+    // ui::logs::replace_log().  "" as `from`: the curves that name no log.
+    void ask_log_replacement(const std::string& path);
+    void replace_log_file(const std::string& from, const std::string& to);
     // Called inside that undo step once curves show the file `to`.
     using CsvReplacedCallback = std::function<void(const std::string& from, const std::string& to)>;
     void set_csv_replaced_callback(CsvReplacedCallback cb) { csv_replaced_cb_ = std::move(cb); }
@@ -1632,8 +1636,10 @@ class ImGuiIntegration
         std::shared_ptr<const CsvData> was;      // null when the Data panel has not read it
         CsvOptions                     options;
     };
-    std::deque<CsvReplacement>                     pending_csv_replacements_;
-    CsvReplacement                                 csv_replacement_;   // the one being read
+    std::deque<CsvReplacement> pending_csv_replacements_;
+    CsvReplacement             csv_replacement_;   // the one being read
+    // The log at `to` is open now.
+    void finish_log_replacement(const std::string& from, const std::string& to, bool was_open);
     std::map<std::string, std::pair<float, float>> csv_drop_points_;
 
     // Extra draw callback (see set_extra_draw_callback)

@@ -332,6 +332,27 @@ const std::string& binding_file(const DataBinding& binding)
     return binding.scheme == BindingScheme::Csv ? binding.source : binding.file;
 }
 
+std::string binding_field(const DataBinding& binding)
+{
+    if (binding.scheme != BindingScheme::Ulog && binding.scheme != BindingScheme::Log)
+        return binding.field;
+    std::string topic = binding.source;
+    if (const auto at = topic.rfind('/');
+        binding.scheme == BindingScheme::Ulog && at != std::string::npos)
+    {
+        topic[at] = '[';
+        topic += ']';
+    }
+    return topic + "." + binding.field;
+}
+
+bool reads_file(const DataBinding& binding, std::string_view path)
+{
+    if (binding.scheme == BindingScheme::Csv)
+        return same_csv_source(binding.source, path);
+    return binding.scheme != BindingScheme::Topic && binding.file == path;
+}
+
 bool same_csv_binding(std::string_view a, std::string_view b)
 {
     if (a == b)

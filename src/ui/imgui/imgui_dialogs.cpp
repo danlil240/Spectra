@@ -41,6 +41,7 @@
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/input/tool_hints.hpp"
     #include "ui/logs/log_browser_panel.hpp"
+    #include "ui/logs/log_plots.hpp"
     #include "ui/workspace/layout_session.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/commands/transform_steps.hpp"
@@ -1161,6 +1162,121 @@ void ImGuiIntegration::finish_csv_replacement(std::shared_ptr<const CsvData> dat
                              + (done.kept == 1 ? " curve still shows " : " curves still show ")
                              + from_name,
                          done.failed);
+}
+
+void ImGuiIntegration::ask_log_replacement(const std::string& path)
+{
+    const std::filesystem::path file(path);
+    // Another format has other fields.
+    ask_open_path_async("Replace " + file.filename().string(),
+                        {"*" + file.extension().string()},
+                        "Log files",
+                        file.parent_path().string(),
+                        [this, path](const std::string& to) { replace_log_file(path, to); });
+}
+
+void ImGuiIntegration::replace_log_file(const std::string& from, const std::string& to)
+{
+    using OpenState = ui::logs::LogBrowserPanel::OpenState;
+    if (!log_browser_panel_)
+        return;
+    std::error_code   ec;
+    const std::string full   = std::filesystem::absolute(to, ec).lexically_normal().string();
+    const std::string path   = ec ? to : full;
+    const std::string source = ui::logs::log_source(path);
+    const auto&       files  = log_browser_panel_->files();
+    if (std::ranges::find(files, source, &ui::logs::LogBrowserPanel::OpenFile::source)
+        != files.end())
+    {
+        finish_log_replacement(from, path, true);
+        return;
+    }
+    const auto done = [this, from, path](OpenState state)
+    {
+        if (state == OpenState::Opened)
+            finish_log_replacement(from, path, false);
+        else if (state == OpenState::Failed && toasts_)
+            toasts_->error("Could not open " + std::filesystem::path(path).filename().string(),
+                           log_browser_panel_->status());
+    };
+    const bool      shown = log_browser_panel_->is_visible();
+    const OpenState state = log_browser_panel_->open(path, done);
+    log_browser_panel_->set_visible(shown);
+    if (state != OpenState::Loading)
+        done(state);
+}
+
+void ImGuiIntegration::finish_log_replacement(const std::string& from,
+                                              const std::string& to,
+                                              bool               was_open)
+{
+    const std::string source = from.empty() ? from : ui::logs::log_source(from);
+    const std::string target = ui::logs::log_source(to);
+    const std::string from_name =
+        from.empty() ? "the log" : std::filesystem::path(from).filename().string();
+    const std::string to_name = std::filesystem::path(to).filename().string();
+    if (source == target)
+        return;
+    const auto also = [&]
+    {
+        if (csv_replaced_cb_)
+            csv_replaced_cb_(from, target);
+    };
+    const auto done =
+        ui::logs::replace_log(undo_manager_,
+                              *log_browser_panel_,
+                              layout_session_ ? layout_session_->ulog_provider() : nullptr,
+                              source,
+                              target,
+                              was_open,
+                              also);
+    const CsvReload& curves = done.curves;
+    // What is missing, in one message.
+    std::string missing;
+    if (!curves.missing.empty())
+        missing = "Not in " + to_name + ": " + first_names(curves.missing);
+    if (!curves.failed.empty())
+        missing += (missing.empty() ? "" : "\n") + curves.failed;
+    if (curves.series == 0 && curves.kept > 0)
+    {
+        if (!was_open)
+            for (const auto& file : log_browser_panel_->files())
+                if (file.source == target)
+                {
+                    log_browser_panel_->close_file(file.id);
+                    break;
+                }
+        if (toasts_)
+            toasts_->error(to_name + " does not fit the curves of " + from_name, missing);
+        return;
+    }
+    if (layout_session_)
+    {
+        layout_session_->log_replaced(source, target);
+        layout_session_->follow_figures();
+    }
+    if (settings_store_)
+        settings_store_->add_recent_file(to);
+    if (!toasts_)
+        return;
+    toasts_->success(
+        "Replaced " + from_name + " with " + to_name,
+        curves.series == 0
+            ? "No curve was plotted from it"
+            : std::to_string(curves.series) + (curves.series == 1 ? " curve has" : " curves have")
+                  + " the new data"
+                  + (curves.shift.empty()
+                         ? std::string()
+                         : ", without the time shift of " + from_name + " (" + curves.shift + ")"));
+    if (curves.kept > 0)
+        toasts_->warning(std::to_string(curves.kept)
+                             + (curves.kept == 1 ? " curve still shows " : " curves still show ")
+                             + from_name,
+                         missing);
+    if (done.computed)
+        toasts_->warning("Some plots still show " + from_name,
+                         "Formulas, trajectories and spectrograms stay with the log they were "
+                         "made from");
 }
 
 bool ImGuiIntegration::plot_csv_selection()

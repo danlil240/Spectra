@@ -171,6 +171,7 @@ class Px4LogFileView final : public ui::logs::LogFileView
     void update_figure(Figure& figure) override;
     // Not when it is only drawn against another log there.
     bool shows(const Figure& figure) const override;
+    bool shows_computed(const Figure& figure) const override;
     void take_place_of(LogFileView& old) override;
     void before_undo(Figure& figure) override { view_.take_marks_off(figure); }
     std::unique_ptr<PlotState> take_plot_state() override;

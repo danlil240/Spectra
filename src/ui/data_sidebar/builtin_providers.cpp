@@ -18,6 +18,7 @@
 #include "ui/figures/figure_manager.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/logs/log_browser_panel.hpp"
+#include "ui/logs/log_plots.hpp"
 #include "ui/topics/topics_panel.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/csv_x_formula.hpp"
@@ -261,6 +262,49 @@ bool LogFileProvider::close_source(uint64_t source_key)
 bool LogFileProvider::reopen_source(uint64_t source_key)
 {
     return panel_ && panel_->reopen_file(static_cast<uint32_t>(source_key));
+}
+
+void LogFileProvider::replace_source(uint64_t source_key)
+{
+    if (const std::string path = source_path(source_key); replace_file_ && !path.empty())
+        replace_file_(path);
+}
+
+bool LogFileProvider::can_add_to_plots(uint64_t source_key) const
+{
+    const Figure* figure = shown_figure_ && panel_ ? shown_figure_() : nullptr;
+    return figure
+           && !logs::fields_to_add(*panel_,
+                                   ulog_ ? ulog_() : nullptr,
+                                   *figure,
+                                   static_cast<uint32_t>(source_key))
+                   .empty();
+}
+
+std::string LogFileProvider::add_to_plots(uint64_t source_key)
+{
+    Figure*           figure = shown_figure_ && panel_ ? shown_figure_() : nullptr;
+    const std::string name(csv_file_name(source_path(source_key)));
+    if (!figure || name.empty())
+        return {};
+    const size_t added = logs::add_log_to_plots(*panel_,
+                                                ulog_ ? ulog_() : nullptr,
+                                                *figure,
+                                                static_cast<uint32_t>(source_key));
+    return added == 0 ? "No plot shows a field that " + name + " has too"
+                      : "Added " + count_text(added, "curve", "curves") + " of " + name;
+}
+
+std::vector<std::pair<uint64_t, uint64_t>> LogFileProvider::same_fields(uint64_t source_key,
+                                                                        uint64_t field_key) const
+{
+    std::vector<std::pair<uint64_t, uint64_t>> out;
+    if (panel_)
+        for (const auto& f : logs::field_of_all(*panel_,
+                                                static_cast<uint32_t>(source_key),
+                                                static_cast<size_t>(field_key)))
+            out.emplace_back(f.file_id, f.field);
+    return out;
 }
 
 void LogFileProvider::open()
@@ -768,9 +812,13 @@ std::string CsvProvider::empty_hint() const
 CsvProvider* install_builtin_providers(DataSidebarModel& model, const BuiltinProviderHooks& hooks)
 {
     if (hooks.log_panel)
-        model.add_provider(std::make_unique<LogFileProvider>(hooks.log_panel,
-                                                             hooks.open_log_dialog,
-                                                             hooks.open_file));
+    {
+        auto files = std::make_unique<LogFileProvider>(hooks.log_panel,
+                                                       hooks.open_log_dialog,
+                                                       hooks.open_file);
+        files->set_plot_hooks(hooks.replace_log_file, hooks.shown_figure, hooks.ulog_provider);
+        model.add_provider(std::move(files));
+    }
     auto* csv = static_cast<CsvProvider*>(
         model.add_provider(std::make_unique<CsvProvider>(hooks.open_csv_dialog,
                                                          hooks.open_file,

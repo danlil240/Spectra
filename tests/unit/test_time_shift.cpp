@@ -621,6 +621,7 @@ TEST(ShiftFinder, SuggestsAValueOfFewDigits)
     EXPECT_EQ(suggested(1'000'000.0, 1'000'000.5), 1'000'000.25);
     EXPECT_NEAR(suggested(2.0e-7, 9.1e-7), 5.55e-7, 6e-9);
     EXPECT_EQ(suggested(3.25, 3.25), 3.25);
+    EXPECT_FALSE(std::signbit(suggested(-5.02, 5.0)));
 }
 
 TEST(ShiftFinder, TakesTheCursorOnTheMovingCurveToTheOther)

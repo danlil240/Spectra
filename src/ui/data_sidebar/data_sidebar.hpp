@@ -40,10 +40,11 @@ enum class RowMenuItem
     Stop,
     Load,   // a file that is not read yet
     ExpandOrCollapse,
-    Open,      // the provider's open_label(), e.g. "Open CSV..."
-    Details,   // the provider's details_label()
-    Replace,   // another file in place of this one
-    Shift,     // move its curves along x
+    Open,         // the provider's open_label(), e.g. "Open CSV..."
+    Details,      // the provider's details_label()
+    Replace,      // another file in place of this one
+    AddToPlots,   // next to the curves of other files
+    Shift,        // move its curves along x
     Separator,
     Close,
 };
@@ -53,6 +54,7 @@ struct RowMenuState
     DataSource::State state            = DataSource::State::Static;
     bool              can_close        = false;
     bool              can_replace      = false;
+    bool              can_add_to_plots = false;
     bool              can_shift        = false;
     bool              can_expand       = false;   // a container row while not searching
     bool              provider_actions = false;   // a Provider or Source row
@@ -149,6 +151,8 @@ class DataSidebar
         PlotAs,      // context menu "Plot as > <kind>" (pending_kind_)
         PlotInNewSubplot,
         PlotInNewFigure,
+        PlotSameFields,
+        AddToPlots,
         ToggleRow,
         StartSource,
         StopSource,

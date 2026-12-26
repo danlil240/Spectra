@@ -101,5 +101,9 @@ bool same_csv_source(std::string_view a, std::string_view b);
 bool same_csv_binding(std::string_view a, std::string_view b);
 // The file that a binding reads, a CSV file or a log; "" when it names none.
 const std::string& binding_file(const DataBinding& binding);
+// What it reads there, as the Data panel names it: a column, or "gps[1].alt" of a log.
+std::string binding_field(const DataBinding& binding);
+// Whether it reads the file at @p path (with '/'); "": a log that it does not name.
+bool reads_file(const DataBinding& binding, std::string_view path);
 
 }   // namespace spectra

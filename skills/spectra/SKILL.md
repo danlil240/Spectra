@@ -175,6 +175,7 @@ This is for a person to explore by hand, not for scripted plots:
 spectra flight.csv            # opens the column picker; drag columns onto plots
 spectra run.mcap              # opens the log browser
 spectra --layout dash.spectra # reopens a saved dashboard against fresh data
+spectra --layout dash.spectra today.ulg   # draws it from another CSV file, ULog or MCAP recording
 ```
 
 When the user wants a specific chart from a file, read the file yourself (pandas, numpy,

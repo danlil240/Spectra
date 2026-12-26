@@ -38,6 +38,7 @@
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/imgui/platform_windows.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
+    #include "ui/logs/log_plots.hpp"
     #include "ui/workspace/binding_resolver.hpp"
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         #include "ui/window/window_manager.hpp"
@@ -648,15 +649,13 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 const Figure* fig = registry ? registry->get(figure_id) : nullptr;
                 if (!fig || axes_index >= fig->axes().size() || !fig->axes()[axes_index])
                     return BindingResult{BindingStatus::Unresolved, "the plot is gone"};
-                const std::string why =
-                    logs->fill_series(binding, *fig->axes()[axes_index], series);
-                if (!why.empty())
-                    return BindingResult{BindingStatus::Unresolved, why};
-                const auto* file = logs->file_with(binding);
-                return BindingResult{BindingStatus::Bound, "read from " + file->path, file->source};
+                return ui::logs::read_log_field(*logs, binding, *fig->axes()[axes_index], series);
             });
         ui->layout_session.set_replace_handler([imgui = ui->imgui_ui.get()](const std::string& path)
                                                { imgui->ask_csv_replacement(path); });
+        ui->layout_session.set_replace_log_handler(
+            [imgui = ui->imgui_ui.get()](const std::string& path)
+            { imgui->ask_log_replacement(path); });
         ui->layout_session.set_spare_file_handler(
             [imgui = ui->imgui_ui.get()](const std::string& path) { imgui->open_path(path); });
         ui->layout_session.set_log_picker(
@@ -675,6 +674,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             { imgui->open_path(path); };
             hooks.replace_csv_file = [imgui = ui->imgui_ui.get()](const std::string& path)
             { imgui->ask_csv_replacement(path); };
+            hooks.replace_log_file = [imgui = ui->imgui_ui.get()](const std::string& path)
+            { imgui->ask_log_replacement(path); };
+            hooks.shown_figure = [fm = ui->fig_mgr]
+            { return fm->registry().get(fm->active_index()); };
+            hooks.ulog_provider = [session = &ui->layout_session]
+            { return session->ulog_provider(); };
             ui->data_sidebar.set_csv_provider(
                 ui::data_sidebar::install_builtin_providers(ui->data_sidebar.model(), hooks));
             // Every window (inproc, detached, multiproc agent) plots into its

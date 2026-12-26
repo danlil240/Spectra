@@ -12,8 +12,8 @@ their own live system.
 | Open a layout (adds its figures as tabs) | **File > Open...** (or drop the file on the window) |
 | Reopen a recent layout | **File > Open Recent** |
 | Open a layout at startup | `spectra --layout dashboard.spectra` |
-| Open a layout with new data | `spectra --layout dashboard.spectra today.csv` |
-| Put another CSV file in place of one | right-click it in the Data panel > **Replace File...** |
+| Open a layout with new data | `spectra --layout dashboard.spectra today.csv`, or `today.ulg`, `today.mcap` |
+| Put another file in place of one | right-click it in the Data panel > **Replace File...** |
 | See / fix bindings | **File > Data Bindings** |
 
 ## File format
@@ -61,6 +61,10 @@ panes refer to figures by position in the file, not by this session's ids.
 | `csv://<file>?xformula=<formula>#<column>` | Same, with an x computed from several columns, e.g. `csv://imu.csv?xformula=sec + nanosec / 1e9#ax` ([the names of the columns](getting_started.md#an-x-axis-from-several-csv-columns)) |
 | `ulog://<topic>.<field>` | Field of the PX4 ULog that is open, e.g. `ulog://vehicle_attitude.q[0]`; another instance of a topic: `ulog://sensor_gps/1.alt` |
 | `log://<topic>.<field>` | Field of another recording that is open (MCAP, ROS 2 bag), e.g. `log:///imu.angular_velocity.x` |
+
+When the plots show several logs, each `ulog://` and `log://` binding also names its own,
+relative to the layout file: `ulog://sensor_gps.alt?file=flights/monday.ulg`. Without
+`?file=` the field is read from the log that is open.
 
 A series that was changed with the **Transforms** menu, or made by it, has the
 transforms in its binding, and the layout applies them again to the data it
@@ -155,14 +159,20 @@ the others stay empty and are listed in **Data Bindings**. A file that has none 
 opens in the column picker, as it does without a layout. A saved workspace after
 `--layout` gets the new data in the same way.
 
-**Replace File...** does this for plots that are open, with or without a layout:
-right-click a CSV file in the Data panel. Every curve of that file, in all open
-figures, then shows the column of the same name of the new file, and keeps its style and
-transforms. An x computed with a formula is computed again. Curves whose column the new
-file does not have keep their data, and a message names the first of them. It is one undo
-step. **Replace file...** in the **Data Bindings** window does the same.
+Logs work the same way: `spectra --layout flight.spectra today.ulg`. A ULog takes the
+place of a ULog and an MCAP recording that of a recording: the one of the same name
+first, then in order. Fields are matched by topic and field name.
 
-Both are for CSV files. The curves of a log follow **Replace log...** instead.
+**Replace File...** does this for plots that are open, with or without a layout:
+right-click a CSV file or a log in the Data panel. Every curve of that file, in all open
+figures, then shows the column or field of the same name of the new file, and keeps its
+style and transforms. An x computed with a formula is computed again. Curves whose column
+or field the new file does not have keep their data, and a message names them. A log that
+no curve shows any more is closed. It is one undo step. **Replace file...** and
+**Replace log...** in the **Data Bindings** window do the same.
+
+Curves that the PX4 add-on computes from a log, such as formulas and spectrograms, stay with
+the log they were made from, and a message says so.
 
 When a layout is opened in an empty window it also restores the data palette,
 whether the Inspector is open, and how the window was split between figures.

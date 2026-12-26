@@ -47,6 +47,8 @@ std::vector<RowMenuItem> row_menu_items(const RowMenuState& s)
         items.push_back(RowMenuItem::Details);
     if (s.source_row && s.can_replace)
         items.push_back(RowMenuItem::Replace);
+    if (s.source_row && s.can_add_to_plots)
+        items.push_back(RowMenuItem::AddToPlots);
     if (s.source_row && s.can_shift)
         items.push_back(RowMenuItem::Shift);
     if (s.source_row && s.can_close)
@@ -640,6 +642,10 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                         pick(Pending::PlotInNewSubplot);
                     if (ImGui::MenuItem("Plot in New Figure", nullptr, false, !disabled))
                         pick(Pending::PlotInNewFigure);
+                    if (src && prov && !disabled
+                        && prov->same_fields(src->key, src->fields[r.field].key).size() > 1
+                        && ImGui::MenuItem("Plot of All Files in New Subplot"))
+                        pick(Pending::PlotSameFields);
                 }
                 if (plotted && ImGui::MenuItem("Remove from Plot", "Enter"))
                     pick(Pending::PlotRow);
@@ -673,6 +679,8 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             ms.state       = src ? src->state : DataSource::State::Static;
             ms.can_close   = prov && prov->supports_close();
             ms.can_replace = prov && prov->supports_replace();
+            ms.can_add_to_plots =
+                prov && prov->supports_add_to_plots() && ms.state != DataSource::State::NotLoaded;
             const std::string path =
                 ms.source_row && prov && shift_file_ ? prov->source_path(src->key) : std::string();
             ms.can_shift  = !path.empty();
@@ -716,6 +724,18 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                         if (ImGui::MenuItem("Replace File..."))
                             pick(Pending::ReplaceSource);
                         break;
+                    case RowMenuItem::AddToPlots:
+                    {
+                        const bool can = prov->can_add_to_plots(src->key);
+                        if (ImGui::MenuItem("Add to These Plots", nullptr, false, can))
+                            pick(Pending::AddToPlots);
+                        ImGui::SetItemTooltip("%s",
+                                              can ? "Draws the fields that the plots show of "
+                                                    "another file, from this one too"
+                                                  : "The plots on screen show no field of another "
+                                                    "file that this one has too");
+                        break;
+                    }
                     case RowMenuItem::Shift:
                         if (ImGui::MenuItem("Shift in Time...",
                                             nullptr,
@@ -928,6 +948,13 @@ void DataSidebar::run_pending_actions()
                                    what == Pending::PlotInNewFigure
                                        ? DataSidebarModel::PlotPlace::NewFigure
                                        : DataSidebarModel::PlotPlace::NewSubplot);
+            break;
+        case Pending::PlotSameFields:
+            if (r.kind == RowKind::Field)
+                model_.plot_same_fields(pending_row_, DataSidebarModel::PlotPlace::NewSubplot);
+            break;
+        case Pending::AddToPlots:
+            model_.set_status(prov->add_to_plots(src_key), false);
             break;
         case Pending::ToggleRow:
             model_.toggle_expanded(pending_row_);

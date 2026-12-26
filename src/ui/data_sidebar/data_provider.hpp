@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "ui/theme/icons.hpp"
@@ -157,6 +158,19 @@ class DataProvider
     // Asks for another file that takes the place of a source in every plot.
     virtual bool supports_replace() const { return false; }
     virtual void replace_source(uint64_t /*source_key*/) {}
+
+    // Draws the fields of a source next to those of the same names of other sources, in the
+    // plots on screen.  can_...: whether they show any that it has too.
+    virtual bool        supports_add_to_plots() const { return false; }
+    virtual bool        can_add_to_plots(uint64_t /*source_key*/) const { return false; }
+    virtual std::string add_to_plots(uint64_t /*source_key*/) { return {}; }   // what it did
+
+    // The field and those of the same name of the other sources, as (source key, field key).
+    virtual std::vector<std::pair<uint64_t, uint64_t>> same_fields(uint64_t source_key,
+                                                                   uint64_t field_key) const
+    {
+        return {{source_key, field_key}};
+    }
 
     // Optional "open more" action shown on the provider row and in its empty
     // state (e.g. "Open Log..."), and the floating window with more detail.

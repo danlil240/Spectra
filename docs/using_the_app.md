@@ -155,7 +155,20 @@ The Data panel marks a CSV file that is newer than its curves. Open the file aga
 stay. If you zoomed in and the new data has nothing in that view, the plot moves to where the data is.
 
 To load a *different* file into the same plots, right-click the file in the Data panel and choose
-**Replace File...** ([more about it](layouts.md)).
+**Replace File...** ([more about it](layouts.md#the-same-plots-with-new-data)). This works for CSV files, ULog
+flight logs and MCAP recordings.
+
+## Compare several recordings
+
+- **CSV files with the same columns:** open them together (`spectra run1.csv run2.csv`, or drop them on the window).
+  Each column gets a subplot with a curve per file.
+- **Flight logs and MCAP recordings:** plot what you want to see of the first one and open the others. Then right-click
+  each of those in the Data panel > **Add to These Plots**: every plot gets the same field of that log beside the curve
+  that it has. For a single field, right-click it > **Plot of All Files in New Subplot**.
+
+Each file has one color in all plots. When a plot shows several fields of a log, each added log gets one line style
+instead: dashed, then dotted.
+Right-click a curve > **Hide run2.ulg in all plots** hides a whole file.
 
 ## Line up two recordings
 
@@ -276,6 +289,7 @@ samples per pixel by default (1 in windows on a computer without a GPU).
 spectra data.csv flight.ulg                       # open files
 spectra run1.csv run2.csv                         # compare files with the same columns
 spectra --layout dashboard.spectra today.csv      # a saved layout with new data
+spectra --layout flight.spectra today.ulg         # also for flight logs and MCAP recordings
 spectra --addon PX4 flight.ulg                    # the same as spectra-px4 flight.ulg
 spectra --addon "ROS 2" --topics /cmd_vel:linear.x   # the same as spectra-ros --topics ...
 ```

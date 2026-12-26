@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <functional>
+#include <limits>
 #include <spectra/series.hpp>
 #include <system_error>
 
@@ -20,6 +22,7 @@
 #include "ui/commands/transform_steps.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/csv_x_formula.hpp"
+#include "ui/data/time_align.hpp"
 #include "ui/data/time_axis.hpp"
 #include "ui/overlay/offview_hint.hpp"
 
@@ -422,8 +425,7 @@ std::vector<CsvSeries> series_of_csv(std::span<Figure* const> figures, const std
             {
                 const auto binding = series ? parse_data_binding(series->data_binding())
                                             : std::optional<DataBinding>{};
-                if (binding && binding->scheme == BindingScheme::Csv
-                    && same_csv_source(binding->source, source))
+                if (binding && reads_file(*binding, source))
                     found.push_back({figure, axes, series.get()});
             }
     return found;
@@ -515,16 +517,67 @@ void drop_time_shift(std::span<Figure* const> figures, Axes& axes, Series& serie
     take_shift_of_file(figures, axes, series);
 }
 
-// The csv:// sources of the series on @p axes.
-std::vector<std::string> csv_sources(const Axes& axes)
+// The files of the series on @p axes.
+std::vector<std::string> sources_on(const Axes& axes)
 {
     std::vector<std::string> out;
     for (const auto& series : axes.series())
         if (const auto b = series ? parse_data_binding(series->data_binding()) : std::nullopt;
-            b && b->scheme == BindingScheme::Csv)
-            out.push_back(b->source);
+            b && !binding_file(*b).empty())
+            out.push_back(binding_file(*b));
     return out;
 }
+
+// Plots that show the time from the start of a recording (Axes::xaxis_time_origin()) and
+// have no other curves than those of @p found, which are of another one now: they count
+// from its start.
+void count_from_start(const std::vector<CsvSeries>& found)
+{
+    using Stored = detail::StoredSamples;
+    std::vector<Axes*> plots;
+    const auto         only_found = [&](const Axes& axes)
+    {
+        return std::ranges::all_of(
+            axes.series(),
+            [&](const auto& s)
+            {
+                return !s || s->is_reference_line() || detail::stored_x(*s).empty()
+                       || std::ranges::find(found, s.get(), &CsvSeries::series) != found.end();
+            });
+    };
+    for (const CsvSeries& f : found)
+    {
+        const std::vector<Axes*>& linked = f.axes->shared_x_axes();
+        if (!f.axes->is_twin() && !f.axes->twin() && !f.axes->xaxis_datetime()
+            && std::ranges::find(plots, f.axes) == plots.end() && only_found(*f.axes)
+            && std::ranges::all_of(linked, [&](const Axes* a) { return only_found(*a); }))
+            plots.push_back(f.axes);
+    }
+    const auto on_plots = [&](const CsvSeries& f)
+    { return std::ranges::find(plots, f.axes) != plots.end(); };
+    double first = std::numeric_limits<double>::infinity();
+    for (const CsvSeries& f : found)
+        if (const auto x = align::first_x(*f.series); x && on_plots(f))
+            first = std::min(first, *x - f.series->time_shift() + f.axes->xaxis_time_origin());
+    const double origin = std::isfinite(first) && first >= EPOCH_SECONDS_MIN ? first : 0.0;
+    for (const CsvSeries& f : found)
+        if (on_plots(f))
+            Stored::source_x_offset(
+                *f.series,
+                Stored::source_x_offset(*f.series) + (f.axes->xaxis_time_origin() - origin));
+    for (Axes* axes : plots)
+        axes->xaxis_time_origin(origin);
+}
+
+// Gives the series of @p found the data of the file @p to, as one undo step: @p read fills
+// one from the binding that @p rebind made of its own.
+CsvReload replace_data(UndoManager*                             undo,
+                       std::span<Figure* const>                 figures,
+                       const std::vector<CsvSeries>&            found,
+                       const std::string&                       from,
+                       const std::string&                       to,
+                       const ReadSeriesFn&                      read,
+                       const std::function<void(DataBinding&)>& rebind);
 
 }   // namespace
 
@@ -544,17 +597,72 @@ CsvReload replace_csv(UndoManager*                      undo,
                       const CsvData*                    was,
                       const std::vector<std::uint64_t>* only)
 {
-    CsvReload         result;
-    const std::string source  = fs::path(to).generic_string();
-    const bool        another = fs::path(from).generic_string() != source;
-    auto              found   = series_of_csv(figures, from);
+    auto found = series_of_csv(figures, from);
     if (only)
         std::erase_if(found,
                       [&](const CsvSeries& s)
                       { return std::ranges::find(*only, s.series->instance_id()) == only->end(); });
     if (found.empty() || !data || !data->error.empty())
-        return result;
+        return {};
+    OneCsvFile            file(to, std::move(data));
+    const BindingResolver resolver(nullptr, &file);
+    return replace_data(
+        undo,
+        figures,
+        found,
+        from,
+        to,
+        [&](const std::string& uri, Series& series, Axes& axes)
+        { return resolver.resolve(uri, series, 0, 0, {}, &axes); },
+        [&](DataBinding& binding)
+        {
+            binding.source = fs::path(to).generic_string();
+            if (was)
+                keep_date_order(binding, *was);
+        });
+}
 
+std::string first_names(const std::vector<std::string>& names)
+{
+    constexpr size_t MOST = 6;
+    std::string      out;
+    for (size_t i = 0; i < names.size() && i < MOST; ++i)
+        out += (i ? ", " : "") + names[i];
+    if (names.size() > MOST)
+        out += " and " + std::to_string(names.size() - MOST) + " more";
+    return out;
+}
+
+CsvReload replace_log_curves(UndoManager*             undo,
+                             std::span<Figure* const> figures,
+                             const std::string&       from,
+                             const std::string&       to,
+                             const ReadSeriesFn&      read)
+{
+    return replace_data(undo,
+                        figures,
+                        series_of_csv(figures, from),
+                        from,
+                        to,
+                        read,
+                        [&](DataBinding& binding)
+                        { binding.file = fs::path(to).generic_string(); });
+}
+
+namespace
+{
+
+CsvReload replace_data(UndoManager*                             undo,
+                       std::span<Figure* const>                 figures,
+                       const std::vector<CsvSeries>&            found,
+                       const std::string&                       from,
+                       const std::string&                       to,
+                       const ReadSeriesFn&                      read,
+                       const std::function<void(DataBinding&)>& rebind)
+{
+    CsvReload            result;
+    const bool           another = fs::path(from).generic_string() != fs::path(to).generic_string();
+    bool                 from_log = false;
     std::vector<Figure*> changed;
     std::vector<Axes*>   axes;
     std::vector<Axes*>   fitted;   // showing all of their data: they go on doing so
@@ -569,58 +677,65 @@ CsvReload replace_csv(UndoManager*                      undo,
             fitted.push_back(s.axes);
     }
 
-    const std::string     from_name = fs::path(from).filename().string();
-    const std::string     to_name   = fs::path(to).filename().string();
-    OneCsvFile            file(to, std::move(data));
-    const BindingResolver resolver(nullptr, &file);
-    edit_structure(undo,
-                   changed,
-                   another ? "Replace " + from_name + " with " + to_name : "Reload " + from_name,
-                   [&](StructureChange& told)
-                   {
-                       for (const CsvSeries& s : found)
-                       {
-                           std::string uri     = s.series->data_binding();
-                           auto        binding = *parse_data_binding(uri);
-                           const auto  old     = binding.source;
-                           if (another)
-                           {
-                               binding.source = source;
-                               if (was)
-                                   keep_date_order(binding, *was);
-                               uri = format_data_binding(binding);
-                           }
-                           keep_samples(*s.series);
-                           const BindingResult read =
-                               resolver.resolve(uri, *s.series, 0, 0, {}, s.axes);
-                           if (read.status != BindingStatus::Bound)
-                           {
-                               ++result.kept;
-                               if (result.failed.empty())
-                                   result.failed = s.series->label() + ": " + read.message;
-                               continue;
-                           }
-                           told.resampled.push_back(s.series);
-                           ++result.series;
-                           if (!another)
-                               continue;
-                           s.series->set_data_binding(uri);
-                           drop_time_shift(figures, *s.axes, *s.series, result.shift);
-                           s.series->label(csv_label_of_file(s.series->label(),
-                                                             binding.field,
-                                                             old,
-                                                             source,
-                                                             csv_sources(*s.axes)));
-                       }
-                       for (Axes* ax : axes)
-                       {
-                           if (std::find(fitted.begin(), fitted.end(), ax) != fitted.end())
-                               ax->auto_fit();
-                           else
-                               show_data(*ax, false);
-                       }
-                   });
+    const std::string from_name = from.empty() ? "the log" : fs::path(from).filename().string();
+    const std::string to_name   = fs::path(to).filename().string();
+    edit_structure(
+        undo,
+        changed,
+        another ? "Replace " + from_name + " with " + to_name : "Reload " + from_name,
+        [&](StructureChange& told)
+        {
+            for (const CsvSeries& s : found)
+            {
+                std::string uri     = s.series->data_binding();
+                auto        binding = *parse_data_binding(uri);
+                const auto  old     = binding_file(binding);
+                from_log            = binding.scheme != BindingScheme::Csv;
+                if (another)
+                {
+                    rebind(binding);
+                    uri = format_data_binding(binding);
+                }
+                keep_samples(*s.series);
+                const BindingResult got = read(uri, *s.series, *s.axes);
+                if (got.status != BindingStatus::Bound)
+                {
+                    ++result.kept;
+                    if (const std::string name = binding_field(binding); !got.no_field)
+                    {
+                        if (result.failed.empty())
+                            result.failed = s.series->label() + ": " + got.message;
+                    }
+                    else if (std::ranges::find(result.missing, name) == result.missing.end())
+                        result.missing.push_back(name);
+                    continue;
+                }
+                told.resampled.push_back(s.series);
+                ++result.series;
+                if (!another)
+                    continue;
+                s.series->set_data_binding(uri);
+                drop_time_shift(figures, *s.axes, *s.series, result.shift);
+                s.series->label(csv_label_of_file(
+                    s.series->label(),
+                    from_log ? label_without_file(s.series->label(), old) : binding.field,
+                    old,
+                    binding_file(binding),
+                    sources_on(*s.axes)));
+            }
+            if (another && result.kept == 0 && from_log)
+                count_from_start(found);
+            for (Axes* ax : axes)
+            {
+                if (std::find(fitted.begin(), fitted.end(), ax) != fitted.end())
+                    ax->auto_fit();
+                else
+                    show_data(*ax, false);
+            }
+        });
     return result;
 }
+
+}   // namespace
 
 }   // namespace spectra

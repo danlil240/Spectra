@@ -76,8 +76,10 @@ spectra::BindingResult Px4UlogBindingProvider::bind_ulog_of(const std::string& f
     if (!log.read(topic, field, -1, multi_id, times, values))
     {
         const bool has_topic = !log.topic_fields(topic, multi_id).empty();
-        return fail(has_topic ? "no field '" + field + "' in ULog topic " + topic_text
-                              : "no topic " + topic_text + " in the open ULog");
+        auto       none = fail(has_topic ? "no field '" + field + "' in ULog topic " + topic_text
+                                   : "no topic " + topic_text + " in the open ULog");
+        none.no_field   = true;
+        return none;
     }
     const size_t samples = values.size();
     set_field_samples(*line,

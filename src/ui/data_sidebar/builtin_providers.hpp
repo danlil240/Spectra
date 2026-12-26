@@ -16,6 +16,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "ipc/message.hpp"
@@ -24,7 +25,9 @@
 
 namespace spectra
 {
+class Figure;
 class FigureManager;
+class UlogBindingProvider;
 class UndoManager;
 }   // namespace spectra
 
@@ -79,6 +82,16 @@ class LogFileProvider final : public DataProvider
         : panel_(panel), open_dialog_(std::move(open_dialog)), unloaded_(std::move(open_file))
     {
     }
+    // `replace_file` asks for the log that takes the place of one; `shown_figure` is the
+    // one on screen; `ulog` reads the ULog fields (may give null).  Each may be empty.
+    void set_plot_hooks(OpenFileFn                            replace_file,
+                        std::function<Figure*()>              shown_figure,
+                        std::function<UlogBindingProvider*()> ulog)
+    {
+        replace_file_ = std::move(replace_file);
+        shown_figure_ = std::move(shown_figure);
+        ulog_         = std::move(ulog);
+    }
 
     std::string_view id() const override { return "logs"; }
     std::string_view title() const override { return "Log files"; }
@@ -93,6 +106,14 @@ class LogFileProvider final : public DataProvider
     bool supports_reopen() const override { return true; }
     bool reopen_source(uint64_t source_key) override;
 
+    bool        supports_replace() const override { return static_cast<bool>(replace_file_); }
+    void        replace_source(uint64_t source_key) override;
+    bool        supports_add_to_plots() const override { return static_cast<bool>(shown_figure_); }
+    bool        can_add_to_plots(uint64_t source_key) const override;
+    std::string add_to_plots(uint64_t source_key) override;
+    std::vector<std::pair<uint64_t, uint64_t>> same_fields(uint64_t source_key,
+                                                           uint64_t field_key) const override;
+
     std::string open_label() const override { return open_dialog_ ? "Open Log..." : ""; }
     void        open() override;
     void        list_files(std::vector<std::string>& out) const override;
@@ -104,9 +125,12 @@ class LogFileProvider final : public DataProvider
     std::string empty_hint() const override;
 
    private:
-    logs::LogBrowserPanel* panel_ = nullptr;
-    std::function<void()>  open_dialog_;
-    UnloadedFiles          unloaded_;
+    logs::LogBrowserPanel*                panel_ = nullptr;
+    std::function<void()>                 open_dialog_;
+    UnloadedFiles                         unloaded_;
+    OpenFileFn                            replace_file_;
+    std::function<Figure*()>              shown_figure_;
+    std::function<UlogBindingProvider*()> ulog_;
 };
 
 // ─── Live topics ────────────────────────────────────────────────────────────
@@ -256,6 +280,10 @@ struct BuiltinProviderHooks
     std::function<void()>  open_csv_dialog;
     OpenFileFn             open_file;
     OpenFileFn             replace_csv_file;   // asks for another file in place of this one
+    OpenFileFn             replace_log_file;
+    // For the fields of a log next to those of others: LogFileProvider::set_plot_hooks().
+    std::function<Figure*()>              shown_figure;
+    std::function<UlogBindingProvider*()> ulog_provider;
 };
 
 // Register the providers above (CSV always; logs / topics when their panel is

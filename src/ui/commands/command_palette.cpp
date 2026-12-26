@@ -315,7 +315,8 @@ void CommandPalette::draw_signal_row(const PaletteSignal& signal,
     const ImVec2 centre(left + radius, top + height * 0.5f);
     const auto   ring = ui::ensure_contrast(colors.text_tertiary, colors.bg_elevated, 3.0f);
     if (signal.plotted)
-        dl->AddCircleFilled(centre, radius, ui::to_imu32(signal.color, 1.0f));
+        dl->AddCircleFilled(centre, radius, ImGui::ColorConvertFloat4ToU32(
+                                ImVec4(signal.color.r, signal.color.g, signal.color.b, 1.0f)));
     else
         dl->AddCircle(centre, radius - 0.5f * s, ui::to_imu32(ring, 1.0f), 0, s);
 

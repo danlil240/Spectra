@@ -204,6 +204,85 @@ TEST_F(WorkspaceTest, SpecialCharactersInStrings)
     EXPECT_FALSE(loaded.figures[0].title.empty());
 }
 
+// The reader finds the objects of an array by their braces: those in a text do
+// not count.
+TEST_F(WorkspaceTest, BracesInTextsKeepEveryObject)
+{
+    for (const std::string text : {"set {x", "set x}", "}{", "a \"{\" b", "[1", "2]"})
+    {
+        SCOPED_TRACE(text);
+        WorkspaceData data;
+        for (int f = 0; f < 2; ++f)
+        {
+            WorkspaceData::FigureState fig;
+            fig.title            = text;
+            fig.custom_tab_title = "tab " + std::to_string(f);
+            for (int i = 0; i < 2; ++i)
+            {
+                WorkspaceData::AxisState ax;
+                ax.x_label = text;
+                ax.title   = "axes " + std::to_string(i);
+                fig.axes.push_back(ax);
+                WorkspaceData::SeriesState ser;
+                ser.name       = text;
+                ser.type       = "line";
+                ser.line_width = static_cast<float>(i + 1);
+                fig.series.push_back(ser);
+            }
+            data.figures.push_back(fig);
+        }
+        OverlaySnapshot::AnnotationEntry note;
+        note.text = text;
+        data.interaction.annotations.assign(2, note);
+
+        WorkspaceData loaded;
+        ASSERT_TRUE(Workspace::deserialize_json(Workspace::serialize_json(data), loaded));
+        ASSERT_EQ(loaded.figures.size(), 2u);
+        for (int f = 0; f < 2; ++f)
+        {
+            const auto& fig = loaded.figures[f];
+            EXPECT_EQ(fig.title, text);
+            EXPECT_EQ(fig.custom_tab_title, "tab " + std::to_string(f));
+            ASSERT_EQ(fig.axes.size(), 2u);
+            ASSERT_EQ(fig.series.size(), 2u);
+            for (int i = 0; i < 2; ++i)
+            {
+                EXPECT_EQ(fig.axes[i].x_label, text);
+                EXPECT_EQ(fig.axes[i].title, "axes " + std::to_string(i));
+                EXPECT_EQ(fig.series[i].name, text);
+                EXPECT_FLOAT_EQ(fig.series[i].line_width, static_cast<float>(i + 1));
+            }
+        }
+        ASSERT_EQ(loaded.interaction.annotations.size(), 2u);
+        EXPECT_EQ(loaded.interaction.annotations[1].text, text);
+    }
+}
+
+// The quote after an escaped backslash ends the text.
+TEST_F(WorkspaceTest, TextsMayEndWithABackslash)
+{
+    for (const std::string text : {"\\", "D:\\", "two\\\\", "quote\\\""})
+    {
+        SCOPED_TRACE(text);
+        WorkspaceData              data;
+        WorkspaceData::FigureState fig;
+        fig.title = text;
+        WorkspaceData::AxisState ax;
+        ax.y_label = text;
+        fig.axes.push_back(ax);
+        data.figures.push_back(fig);
+        data.last_export_dir = text;
+
+        WorkspaceData loaded;
+        ASSERT_TRUE(Workspace::deserialize_json(Workspace::serialize_json(data), loaded));
+        ASSERT_EQ(loaded.figures.size(), 1u);
+        EXPECT_EQ(loaded.figures[0].title, text);
+        ASSERT_EQ(loaded.figures[0].axes.size(), 1u);
+        EXPECT_EQ(loaded.figures[0].axes[0].y_label, text);
+        EXPECT_EQ(loaded.last_export_dir, text);
+    }
+}
+
 // ─── Paths ───────────────────────────────────────────────────────────────────
 
 TEST(WorkspacePaths, DefaultPathNotEmpty)

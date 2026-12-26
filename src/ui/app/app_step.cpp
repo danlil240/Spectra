@@ -2,7 +2,6 @@
 // Extracts init / step / shutdown from app_inproc.cpp so external
 // drivers (QA agent, test harnesses) can pump frames individually.
 
-#include <spectra/animator.hpp>
 #include <spectra/app.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
@@ -277,7 +276,6 @@ struct App::AppRuntime
 
     CommandQueue   cmd_queue;
     FrameScheduler scheduler;
-    Animator       animator;
     SessionRuntime session;
 
     // Host registries the plugin manager points to: declared before it so
@@ -1473,10 +1471,7 @@ void App::interactive_frame()
     auto& rt = *runtime_;
     rt.cmd_queue.drain();
     deliver_topic_samples();
-    rt.session.pump_interactive_frame(rt.scheduler,
-                                      rt.animator,
-                                      rt.window_mgr.get(),
-                                      rt.frame_state);
+    rt.session.pump_interactive_frame(rt.scheduler, rt.window_mgr.get(), rt.frame_state);
 #endif
 }
 
@@ -1563,7 +1558,6 @@ App::StepResult App::run_frame(double idle_wait_s)
     }
 
     rt.session.tick(rt.scheduler,
-                    rt.animator,
                     rt.cmd_queue,
                     config_.headless,
                     rt.ui_ctx_ptr,

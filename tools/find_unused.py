@@ -237,22 +237,9 @@ def check_specific_unused_modules(all_files):
     # Manual heuristic for known suspicious modules
     findings = []
     
-    # Check Animator/Timeline
-    animator_cpp = PROJECT_ROOT / "src/anim/animator.cpp"
+    # Check Timeline
     timeline_cpp = PROJECT_ROOT / "src/anim/timeline.cpp"
-    
-    # We check if 'Animator' is used in UI code (app.cpp) but 'add_timeline' is NOT.
-    # We scanned app.cpp and found Animator usage, but grep showed add_timeline is only in animator.cpp/hpp.
-    
-    if animator_cpp.exists():
-        findings.append({
-            "path": "src/anim/animator.cpp",
-            "symbol": "Animator::add_timeline",
-            "confidence": "High",
-            "recommendation": "Delete (Obsolete infrastructure, see TimelineEditor)",
-            "evidence": "Method add_timeline is never called in the codebase."
-        })
-        
+
     if timeline_cpp.exists():
         findings.append({
             "path": "src/anim/timeline.cpp",
@@ -350,10 +337,9 @@ def generate_report(unused_files, unused_headers, unused_targets, unused_assets,
         f.write("\n")
         
         f.write("## Next Actions\n")
-        f.write("1. **Remove Animator/Timeline**: These are old animation classes superseded by `TimelineEditor`/`AnimationController`.\n")
-        f.write("2. **Remove Unused Assets**: Delete the reported unused assets (if any remain).\n")
-        f.write("3. **Clean Unused Targets**: Remove unused targets from CMakeLists.txt.\n")
-        f.write("4. **Review Obsolete Blocks**: Check the TODOs and deprecated warnings.\n")
+        f.write("1. **Remove Unused Assets**: Delete the reported unused assets (if any remain).\n")
+        f.write("2. **Clean Unused Targets**: Remove unused targets from CMakeLists.txt.\n")
+        f.write("3. **Review Obsolete Blocks**: Check the TODOs and deprecated warnings.\n")
 
 if __name__ == "__main__":
     print("Loading compile commands...")

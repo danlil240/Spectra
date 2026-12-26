@@ -54,30 +54,8 @@ std::string escape_json(const std::string& s)
     return out;
 }
 
+// A string value with its JSON escapes resolved.
 std::string read_json_string(const std::string& json, const std::string& key)
-{
-    std::string search = "\"" + key + "\"";
-    auto        pos    = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return {};
-    pos = json.find(':', pos + search.size());
-    if (pos == std::string::npos)
-        return {};
-    pos = json.find('"', pos + 1);
-    if (pos == std::string::npos)
-        return {};
-    size_t end = pos + 1;
-    while (end < json.size())
-    {
-        if (json[end] == '"' && json[end - 1] != '\\')
-            break;
-        ++end;
-    }
-    return json.substr(pos + 1, end - pos - 1);
-}
-
-// A string value with its JSON escapes resolved (paths: backslashes, quotes).
-std::string read_json_escaped_string(const std::string& json, const std::string& key)
 {
     auto pos = json_find_key(json, key);
     if (pos == std::string::npos)
@@ -480,7 +458,7 @@ bool SettingsStore::load(const std::string& path)
         }
     }
 
-    data_.last_export_dir = read_json_escaped_string(json, "last_export_dir");
+    data_.last_export_dir = read_json_string(json, "last_export_dir");
 
     data_.recent_files.clear();
     for (const std::string& f : read_json_string_array(json, "recent_files"))

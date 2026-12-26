@@ -31,29 +31,4 @@ inline constexpr CubicBezier ease_in_out_cubic{0.645f, 0.045f, 0.355f, 1.0f};
 
 using EasingFn = float (*)(float);
 
-template <typename T>
-struct Keyframe
-{
-    float    time = 0.0f;
-    T        value{};
-    EasingFn easing = ease::linear;
-};
-
-class Animator
-{
-   public:
-    Animator() = default;
-
-    void evaluate(float time) const;
-
-    void pause();
-    void resume();
-    bool is_paused() const { return paused_; }
-
-    void clear();
-
-   private:
-    bool paused_ = false;
-};
-
 }   // namespace spectra

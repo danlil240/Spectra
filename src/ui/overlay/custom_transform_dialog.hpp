@@ -225,6 +225,7 @@ class CustomTransformDialog
         std::string       insert_name;
         size_t            axes_index = 0;
         bool              usable     = false;   // x-y data, not a reference line
+        bool              states     = false;   // a strip of states, only to compare with
         bool              chosen     = false;   // under APPLY TO
     };
     std::vector<SeriesInfo> series_info_;

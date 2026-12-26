@@ -18,6 +18,10 @@
 //           the same name; the built-in names above always win.
 // Any other name is NaN; unknown_names() lists them.
 //
+// A series of states (ExpressionSeriesData::states) is only compared with the names
+// it has: state == "FAULT" (compile with CompileOptions::state_names).  Between two
+// samples it holds the state of the first one.  errors() says what does not fit.
+//
 // Series are combined by time, not by index: s<k>_y is series k linearly
 // interpolated at the point's x (NaN outside series k's x range, and in a hole
 // more than 10 times as wide as the usual (median) spacing of series k: it has
@@ -61,6 +65,8 @@ struct ExpressionSeriesData
     data::SampleView y;
     double           x_offset = 0.0;   // time of sample k = x_offset + x[k]
     std::string      label{};          // the series' name (may be empty)
+    // A series of states: their names.  y is an index into them, NaN for none.
+    std::vector<std::string> states{};
 };
 
 // The name a formula uses for a series labelled `label`: every run of
@@ -102,6 +108,9 @@ class ExpressionPoints
     // "Unknown name 'yy'. Use x, t, y, i, n, s0_y ... s2_y" or "" when every
     // name is known.
     std::string unknown_names_error() const;
+    // unknown_names_error(), or what is wrong with a comparison with a state:
+    // "state is never FAULTY. It has OK, WARN, FAULT".
+    std::string errors() const;
 
     // The points evaluate() will be called with: point i is at time
     // x_offset + x[i].  The samples must outlive the binding.
@@ -140,6 +149,9 @@ class ExpressionPoints
         ByTime,
     };
 
+    // Tells the engine which numbers the names in quotes are.
+    void bind_state_tests();
+
     Match match(size_t k);
     // Series k's sample at `rel`, a time relative to its x offset
     // (interpolated), or NaN outside its range and in a hole.  `rel` is known
@@ -158,6 +170,7 @@ class ExpressionPoints
     std::vector<Slot>                 slots_;
     std::vector<double>               values_;
     std::vector<std::string>          unknown_;
+    std::string                       state_error_;
 };
 
 }   // namespace spectra

@@ -15,6 +15,8 @@
 //                   CompileOptions::plain_names; see expression_points.hpp)
 //   Operators     : + - * / % ^ (right-associative power; -x^2 is -(x^2))
 //   Comparisons   : < <= > >= == !=   (1 or 0)
+//   States        : state == "FAULT", state != "OK"   (1 or 0, NaN in a gap; one side
+//                   is a variable with names; CompileOptions::state_names only)
 //   Conditional   : cond ? a : b      (cond is true when non-zero and not NaN)
 //   Unary         : -expr  +expr
 //   Functions     : sqrt cbrt abs sign sin cos tan asin acos atan sinh cosh tanh
@@ -87,6 +89,17 @@ struct CompileOptions
     // variable (x, y, s0_y, ...).  Off: such a name is an "Unknown identifier"
     // error, so a missing '$' is reported where it was typed.
     bool plain_names{false};
+    // A name in quotes next to == or != is a state of the variable on the other
+    // side.  state_tests() lists them, and set_state_value() says what number the
+    // variable has then.  Off: an error.
+    bool state_names{false};
+};
+
+// state == "FAULT"
+struct StateTest
+{
+    std::string variable;
+    std::string state;
 };
 
 // ---------------------------------------------------------------------------
@@ -144,6 +157,14 @@ class ExpressionEngine
     // Variable names extracted during compile (e.g. "$imu.acc.x", or "x").
     // Populated only when is_compiled() == true.
     const std::vector<std::string>& variables() const { return variables_; }
+
+    // Every comparison with a name in quotes, in the order of the expression.
+    const std::vector<StateTest>& state_tests() const { return state_tests_; }
+    // The number that state_tests()[test].variable has in that state.  NaN, no
+    // number, before.
+    void set_state_value(size_t test, double value);
+    // Whether variables()[index] is read as a number too, not only compared with names.
+    bool read_as_number(size_t index) const { return read_as_number_[index]; }
 
     // Set the current value of a variable.
     // key must match one of the names in variables() (exact string).
@@ -254,6 +275,7 @@ class ExpressionEngine
         std::string error;
         int         error_col{-1};
         bool        plain_names{false};
+        bool        state_names{false};
         int         depth{0};   // calls of the parser in each other
 
         char peek() const;
@@ -280,6 +302,8 @@ class ExpressionEngine
     AstNodePtr parse_number(ParseState& ps);
     AstNodePtr parse_variable(ParseState& ps);
     AstNodePtr parse_function_call(ParseState& ps, const std::string& name);
+    // "FAULT" or 'FAULT', the reading position is at the quote.
+    AstNodePtr parse_state_name(ParseState& ps);
 
     struct EvalContext;
 
@@ -289,7 +313,7 @@ class ExpressionEngine
     double evaluate_with_map(const std::unordered_map<std::string, double>* overlay) const;
     void   reset_node_state(const AstNode& node) const;
     bool   node_is_stateful(const AstNode& node) const;
-    void   assign_variable_indices(AstNode& node) const;
+    void   assign_variable_indices(AstNode& node);
 
     // Collect all variable name references from the compiled AST.
     void collect_variables(const AstNode& node, std::vector<std::string>& out) const;
@@ -300,6 +324,9 @@ class ExpressionEngine
     std::string              expression_;
     AstNodePtr               root_;
     std::vector<std::string> variables_;
+    std::vector<bool>        read_as_number_;   // per variable
+    std::vector<StateTest>   state_tests_;
+    std::vector<double>      state_values_;   // per test
 
     // Current variable values (set_variable).
     mutable std::unordered_map<std::string, double> var_values_;

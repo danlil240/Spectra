@@ -90,7 +90,8 @@ an empty cell is a gap, and the word stands in the band when it fits. Point at a
 - **Logs:** texts in ULog and MCAP files are in the list too.
 - A column with more than 64 different words cannot be plotted as states.
 
-Statistics, transforms and tools that need numbers leave strips out.
+Statistics, transforms and tools that need numbers leave strips out. A [formula](#custom-formula) can use them:
+`state == "FAULT"`.
 
 ## Read values
 
@@ -215,6 +216,8 @@ interpolated.
 - **Curves by name:** click a curve to put its name in, for example `speed - target`. A formula that names curves and does not use
   `y` gives one result, at the timestamps of all of them. A curve whose name cannot stand in a formula is called `s0_y`,
   `s1_y` and so on.
+- **States:** `state == "FAULT"` is 1 while the strip `state` shows that word and 0 otherwise, `!=` is the opposite.
+  `state == "RUN" ? speed : nan` keeps the speed only while it runs.
 - **Functions and variables** lists everything a formula can use.
 - **Save Preset** adds a named formula to the Transforms menu.
 

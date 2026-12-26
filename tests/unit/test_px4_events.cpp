@@ -241,6 +241,9 @@ TEST(XzDecoderTest, HeadersThatDoNotFitTheData)
     EXPECT_EQ(error({.check = 10}), "an unsupported checksum");   // SHA-256
     EXPECT_EQ(error({.filters = "\x03\x21"}), "an unsupported compression");
     EXPECT_EQ(error({.filters = "\x04"}), "an unsupported compression");
+    // Data that is not compressed decodes whatever is in it: only the checksum tells.
+    EXPECT_EQ(decode(bytes_of(xz_file(lzma2_stored("0123456780"), data))).error,
+              "a wrong checksum");
     // A second file behind the first one would be lost without a word.
     const std::string file = xz_file(lzma2, data);
     EXPECT_EQ(decode(bytes_of(file + file)).error, "more than one stream");
@@ -388,15 +391,20 @@ TEST(Px4MessagesTest, ATextWithoutItsEventStays)
 {
     EventLog log;
     log.event(1'000'000, kLowBatteryLevel);
+    log.log.add_log_message('4', 1'000'050, "[battery] cell 3 is weak");   // no tab
     log.log.add_log_message('4', 1'000'100, "[failsafe] Failsafe activated\t");
-    log.log.add_log_message('4', 1'000'200, "[commander] Kill engaged\t");    // one text per event
-    log.log.add_log_message('4', 1'000'300, "[battery] cell 3 is weak");      // no tab
-    log.log.add_log_message('4', 1'500'000, "[failsafe] Failsafe again\t");   // long after it
+    log.log.add_log_message('4', 1'000'200, "[commander] Kill engaged\t");   // one text per event
+    // Long after an event, also with its words.
+    log.event(2'000'000, kLowBatteryLevel);
+    log.log.add_log_message('4', 2'500'000, "[failsafe] Failsafe again\t");
+    log.log.add_log_message('4', 2'600'000, "[failsafe] Low battery level, return advised");
     EXPECT_EQ(log.lines(),
               (Lines{"1000 WARN [failsafe] Low battery level, return advised",
-                     "1000 WARN [commander] Kill engaged\t",
                      "1000 WARN [battery] cell 3 is weak",
-                     "1500 WARN [failsafe] Failsafe again\t"}));
+                     "1000 WARN [commander] Kill engaged\t",
+                     "2000 WARN Low battery level, return advised",
+                     "2500 WARN [failsafe] Failsafe again\t",
+                     "2600 WARN [failsafe] Low battery level, return advised"}));
 }
 
 // Two events in the same moment: each text goes with its own, whatever the order.

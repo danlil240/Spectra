@@ -433,7 +433,7 @@ TEST_F(FrameLoop, F6GoesThroughThePanelsAndBackToThePlot)
     auto&       ui    = *window().ui_ctx;
     const auto& imgui = *ui.imgui_ui;
     ASSERT_TRUE(ui.cmd_registry.execute("panel.toggle_inspector"));
-    ASSERT_TRUE(ui.cmd_registry.execute("panel.toggle_data_sidebar"));
+    ASSERT_TRUE(ui.cmd_registry.execute("panel.toggle_data"));
     ASSERT_TRUE(ui.cmd_registry.execute("panel.toggle_timeline"));
     settle();
     ImGui::SetCurrentContext(static_cast<ImGuiContext*>(window().imgui_context));

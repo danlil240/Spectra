@@ -5736,6 +5736,8 @@ impl<'a> SpectrumState<'a> {
   pub const VT_SOURCE: flatbuffers::VOffsetT = 16;
   pub const VT_LIVE: flatbuffers::VOffsetT = 18;
   pub const VT_TAKEN: flatbuffers::VOffsetT = 20;
+  pub const VT_AMPLITUDE: flatbuffers::VOffsetT = 22;
+  pub const VT_DETREND: flatbuffers::VOffsetT = 24;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -5751,6 +5753,8 @@ impl<'a> SpectrumState<'a> {
     builder.add_nperseg(args.nperseg);
     if let Some(x) = args.taken { builder.add_taken(x); }
     if let Some(x) = args.source { builder.add_source(x); }
+    builder.add_detrend(args.detrend);
+    builder.add_amplitude(args.amplitude);
     builder.add_live(args.live);
     builder.add_unit(args.unit);
     builder.add_linear(args.linear);
@@ -5823,6 +5827,20 @@ impl<'a> SpectrumState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(SpectrumState::VT_TAKEN, None)}
   }
+  #[inline]
+  pub fn amplitude(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(SpectrumState::VT_AMPLITUDE, Some(false)).unwrap()}
+  }
+  #[inline]
+  pub fn detrend(&self) -> u8 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u8>(SpectrumState::VT_DETREND, Some(0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for SpectrumState<'_> {
@@ -5841,6 +5859,8 @@ impl flatbuffers::Verifiable for SpectrumState<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("source", Self::VT_SOURCE, false)?
      .visit_field::<bool>("live", Self::VT_LIVE, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("taken", Self::VT_TAKEN, false)?
+     .visit_field::<bool>("amplitude", Self::VT_AMPLITUDE, false)?
+     .visit_field::<u8>("detrend", Self::VT_DETREND, false)?
      .finish();
     Ok(())
   }
@@ -5855,6 +5875,8 @@ pub struct SpectrumStateArgs<'a> {
     pub source: Option<flatbuffers::WIPOffset<&'a str>>,
     pub live: bool,
     pub taken: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub amplitude: bool,
+    pub detrend: u8,
 }
 impl<'a> Default for SpectrumStateArgs<'a> {
   #[inline]
@@ -5869,6 +5891,8 @@ impl<'a> Default for SpectrumStateArgs<'a> {
       source: None,
       live: false,
       taken: None,
+      amplitude: false,
+      detrend: 0,
     }
   }
 }
@@ -5915,6 +5939,14 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> SpectrumStateBuilder<'a, 'b, A>
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SpectrumState::VT_TAKEN, taken);
   }
   #[inline]
+  pub fn add_amplitude(&mut self, amplitude: bool) {
+    self.fbb_.push_slot::<bool>(SpectrumState::VT_AMPLITUDE, amplitude, false);
+  }
+  #[inline]
+  pub fn add_detrend(&mut self, detrend: u8) {
+    self.fbb_.push_slot::<u8>(SpectrumState::VT_DETREND, detrend, 0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> SpectrumStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     SpectrumStateBuilder {
@@ -5941,6 +5973,8 @@ impl core::fmt::Debug for SpectrumState<'_> {
       ds.field("source", &self.source());
       ds.field("live", &self.live());
       ds.field("taken", &self.taken());
+      ds.field("amplitude", &self.amplitude());
+      ds.field("detrend", &self.detrend());
       ds.finish()
   }
 }

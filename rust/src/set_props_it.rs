@@ -101,6 +101,8 @@ same! {
             source: s.source().unwrap_or_default().into(),
             live: s.live(),
             taken: s.taken().unwrap_or_default().into(),
+            amplitude: s.amplitude(),
+            detrend: s.detrend(),
         }
     };
     ColorSpec: Option<u8>, |v, s| {

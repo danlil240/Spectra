@@ -134,7 +134,8 @@ RUST_OBJECTS = {
     "Ticks": ("Ticks", "positions labels"),
     "TextBox": ("TextBox", "pad fill edge edge_width"),
     "SpectrumState": ("Spectrum",
-                      "view window nperseg overlap linear unit source live taken"),
+                      "view window nperseg overlap linear unit source live taken amplitude "
+                      "detrend"),
 }
 RUST_SCALARS = {
     "Bool": "bool", "UByte": "u8", "Int": "i32", "UInt": "u32",
@@ -1151,7 +1152,8 @@ RUST_SAMPLES = {
     "TextBox": "TextBox { pad: 5.5, face: Some(Color::rgb(0.25, 0.5, 0.75)), "
                "edge: Some(Color::rgb(0.5, 0.25, 0.0)), edge_width: 2.5 }",
     "SpectrumState": 'Spectrum { view: 1, window: 2, nperseg: 256, overlap: 0.25, linear: true, '
-                     'unit: 3, source: "source".into(), live: true, taken: "taken".into() }',
+                     'unit: 3, source: "source".into(), live: true, taken: "taken".into(), '
+                     'amplitude: true, detrend: 2 }',
 }
 
 

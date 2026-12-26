@@ -13,6 +13,8 @@ summarise the main changes rather than listing every commit.
 
 ### Added
 
+- **Spectrum Options** has the scale **Amplitude (unit)**, on which the peak of a sine is its amplitude, and
+  **Remove first** takes the mean, a linear trend or nothing off every segment.
 - A series is renamed by typing over its name at the top of the inspector.
 - Closing a log in the Data sidebar can be undone with Ctrl+Z, as closing a CSV file can.
 - `get_figure_info` of the automation server marks event lines and flight-mode bands with
@@ -26,6 +28,7 @@ summarise the main changes rather than listing every commit.
 - From the 41st series on, the colours are new hues instead of those of series 11 to 40 again.
 - Legends beside a plot show longer names where there is room, and in narrow plots shorten the names instead
   of moving onto the curves.
+- `Spectrum` in the Rust client has the new fields `amplitude` and `detrend`.
 
 ### Fixed
 

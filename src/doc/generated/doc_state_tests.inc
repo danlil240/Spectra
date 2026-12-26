@@ -1755,6 +1755,8 @@ TEST(DocStateFigure, Spectrum)
     s.spectrum->source = "source";
     s.spectrum->live = true;
     s.spectrum->taken = "taken";
+    s.spectrum->amplitude = true;
+    s.spectrum->detrend = 1;
     check_property(s, FigureProp::Spectrum);
 }
 
@@ -1794,6 +1796,8 @@ TEST(DocStateFigure, AllProperties)
     s.spectrum->source = "source";
     s.spectrum->live = true;
     s.spectrum->taken = "taken";
+    s.spectrum->amplitude = true;
+    s.spectrum->detrend = 1;
     check_state(s);
 }
 
@@ -1833,6 +1837,8 @@ TEST(DocStateFigure, ResetsToDefaults)
     s.spectrum->source = "source";
     s.spectrum->live = true;
     s.spectrum->taken = "taken";
+    s.spectrum->amplitude = true;
+    s.spectrum->detrend = 1;
     check_reset(s);
 }
 

@@ -412,7 +412,7 @@ impl Sampled for FigureProp {
             (20, Self::LegendPadding(9.5)),
             (21, Self::LegendFill(Some(Color::rgba(0.25, 0.5, 0.75, 1.0)))),
             (22, Self::LegendBorder(Some(Color::rgba(0.25, 0.5, 0.75, 1.0)))),
-            (23, Self::Spectrum(Some(Spectrum { view: 1, window: 2, nperseg: 256, overlap: 0.25, linear: true, unit: 3, source: "source".into(), live: true, taken: "taken".into() }))),
+            (23, Self::Spectrum(Some(Spectrum { view: 1, window: 2, nperseg: 256, overlap: 0.25, linear: true, unit: 3, source: "source".into(), live: true, taken: "taken".into(), amplitude: true, detrend: 2 }))),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {

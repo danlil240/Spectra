@@ -310,6 +310,79 @@ TEST(SpectrumFigure, SettingsChangeTheSpectrum)
     EXPECT_EQ(image->rows(), 33u);
 }
 
+// On the amplitude scale the peak of a sine is its amplitude, whatever the window.
+TEST(SpectrumFigure, TheAmplitudeScaleReadsTheAmplitudeOfASine)
+{
+    Figure             source;
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);   // the middle of a bin of 512 samples
+    for (float& v : y)
+        v = 4.0f + 2.5f * v;
+    auto& series = source.subplot(1, 1, 1).line(x, y);
+    series.label("sig");
+    SpectrumSource src;
+    std::string    error;
+    ASSERT_TRUE(
+        spectrum_source(series, SpectrumView::Spectrum, SpectrumTimeUnit::Seconds, src, error))
+        << error;
+    for (const SpectralWindow window :
+         {SpectralWindow::Hann, SpectralWindow::Hamming, SpectralWindow::Rectangular})
+    {
+        SCOPED_TRACE(spectral_window_name(window));
+        SpectrumSettings s;
+        s.window    = window;
+        s.amplitude = true;
+        Figure fig;
+        ASSERT_TRUE(build_spectrum_figure(fig, src, error, s)) << error;
+        const Axes& ax   = *fig.axes().front();
+        const auto* line = dynamic_cast<const LineSeries*>(ax.series().front().get());
+        ASSERT_NE(line, nullptr);
+        EXPECT_NEAR(*std::ranges::max_element(line->y_data()), 2.5f, 0.025f);
+        EXPECT_EQ(ax.ylabel(), "Amplitude [unit]");
+        EXPECT_EQ(spectrum_settings_of(*fig.spectrum()), s);
+    }
+}
+
+// A drifting signal: taking off the mean leaves the drift in the lowest bins, a line takes it
+// off too, and without either the 0 Hz bin holds the offset.
+TEST(SpectrumFigure, DetrendTakesOffTheMeanALineOrNothing)
+{
+    Figure             source;
+    std::vector<float> x(4000), y(4000);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i) / 200.0f;
+        y[i] = 5.0f + 3.0f * x[i];
+    }
+    auto&          series = source.subplot(1, 1, 1).line(x, y);
+    SpectrumSource src;
+    std::string    error;
+    ASSERT_TRUE(
+        spectrum_source(series, SpectrumView::Spectrum, SpectrumTimeUnit::Seconds, src, error))
+        << error;
+    const auto bins = [&](SpectralDetrend detrend)
+    {
+        SpectrumSettings s;
+        s.window  = SpectralWindow::Rectangular;
+        s.linear  = true;
+        s.detrend = detrend;
+        Figure fig;
+        EXPECT_TRUE(build_spectrum_figure(fig, src, error, s)) << error;
+        EXPECT_EQ(spectrum_settings_of(*fig.spectrum()), s);
+        const auto y_data =
+            dynamic_cast<const LineSeries&>(*fig.axes().front()->series().front()).y_data();
+        return std::vector<float>(y_data.begin(), y_data.end());
+    };
+    const auto none = bins(SpectralDetrend::None);
+    const auto mean = bins(SpectralDetrend::Mean);
+    const auto line = bins(SpectralDetrend::Linear);
+    EXPECT_GT(none[0], 100.0f);
+    EXPECT_LT(mean[0], 1e-6f);
+    EXPECT_GT(mean[1], 0.1f);
+    EXPECT_LT(*std::ranges::max_element(line), 1e-6f);
+    EXPECT_EQ(SpectrumSettings{}.detrend, SpectralDetrend::Mean);
+}
+
 // The title tells what of the series the spectrum is made of.
 TEST(SpectrumFigure, TheTitleTellsOfPausesAndUnevenSamples)
 {

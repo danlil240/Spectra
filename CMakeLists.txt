@@ -435,6 +435,7 @@ foreach(_ui_src
     src/ui/workspace/figure_serializer.cpp
     src/ui/workspace/binding_resolver.cpp
     src/ui/commands/transform_steps.cpp
+    src/ui/commands/filter_transform.cpp
     src/ui/commands/series_clipboard.cpp
     src/ui/commands/series_ops.cpp
     src/ui/commands/y_axis_ops.cpp
@@ -913,6 +914,8 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/cursor_overlay.cpp
         src/ui/overlay/cursor_panel.cpp
         src/ui/overlay/limits_panel.cpp
+        src/ui/overlay/preview_plot.cpp
+        src/ui/overlay/filter_dialog.cpp
         src/ui/overlay/data_marker.cpp
         src/ui/overlay/marker_actions.cpp
         src/ui/overlay/annotation.cpp

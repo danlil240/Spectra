@@ -176,10 +176,34 @@ The menu has:
 - **Scale:** Normalize 0-1, Standardize, Scale, Offset, Clamp
 - **Calculus:** Derivative (`dy/dx`), **Step Difference** (each sample minus the one before, without dividing by the
   time between them), Cumulative Sum
-- **Signal:** FFT. **Filter:** Low-pass
+- **Signal:** FFT
+- **Filter:** smooths a curve or takes frequencies out, see below
 - **Show Spectrum** and **Show Spectrogram**, in a new figure
 
 Where a function has no value, such as the logarithm of 0, the curve gets a gap.
+
+### Filters
+
+**Transforms > Filter** has these filters. Each opens a window with a preview of what the plot shows; **Detrend** asks
+nothing.
+
+| Filter | What it does | Delay |
+|---|---|---|
+| **Moving Average** | The mean of the samples in a window around each one | none |
+| **Median** | The median of that window: takes single spikes out and keeps steps | none |
+| **Gaussian** | A mean in which near samples count more. The width is its standard deviation | none |
+| **Exponential** | Follows the signal with a time constant, from the past only | about the time constant |
+| **Low-pass**, **High-pass** | Keep what is slower, or faster, than the cutoff (second order) | none, or as in a real-time filter |
+| **Band-stop** | Takes one frequency out, such as 50 Hz hum. The width says how much around it goes too | none, or as in a real-time filter |
+| **Detrend** | Takes off the straight line that fits the curve best | none |
+
+- The window is a number of samples or of seconds. In seconds it works for samples at uneven times too.
+- **No delay** runs a low-pass, high-pass or band-stop forwards and backwards over the samples, so that peaks stay where
+  they are. Switch it off to see what a filter in a real-time system gives.
+- A gap stays a gap, and the samples on both sides of a long one do not mix.
+- A frequency must be below 0.45 times the sampling rate. The window says so when it is not.
+- The time axis can be in milliseconds or another unit: Spectra reads it from the axis label, and **x is in**
+  changes it.
 
 ### Combine curves
 

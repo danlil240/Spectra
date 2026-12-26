@@ -226,6 +226,38 @@ TEST_F(PopupKeysTest, DialogControlsWorkWithTheKeyboard)
 }
 
 // ImGui closes a list on Esc before the dialog is drawn: the dialog must not take that Esc.
+// Also after Tab, when controls show the frame of the keyboard.
+TEST_F(PopupKeysTest, EnterInAFieldIsTheDialogs)
+{
+    double     number  = 1.0;
+    bool       checked = false;
+    int        applied = 0;
+    ImVec2     field;
+    const auto content = [&]()
+    {
+        spectra::ui::use_keyboard_in_dialog();
+        applied += spectra::ui::dialog_enter_pressed();
+        ImGui::InputDouble("##number", &number, 0.0, 0.0, "%.6g");
+        field = ImVec2(ImGui::GetItemRectMin().x + 5.0f, ImGui::GetItemRectMin().y + 5.0f);
+        ImGui::Checkbox("check", &checked);
+    };
+    frame(content);
+    click(field, content);
+    ImGui::SetNavCursorVisible(true);
+    ASSERT_TRUE(ImGui::GetIO().WantTextInput);
+    press(ImGuiKey_Enter, content);
+    EXPECT_EQ(applied, 1);
+
+    // On the checkbox it is the checkbox's.
+    click(field, content);
+    press(ImGuiKey_Tab, content);
+    frame(content);
+    ASSERT_FALSE(ImGui::GetIO().WantTextInput);
+    press(ImGuiKey_Enter, content);
+    EXPECT_EQ(applied, 1);
+    EXPECT_TRUE(checked);
+}
+
 TEST_F(PopupKeysTest, EscClosesTheListOfADialogFirst)
 {
     int        escapes = 0;

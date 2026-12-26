@@ -53,7 +53,8 @@ SpectrumTimeUnit guess_spectrum_time_unit(std::string_view x_label);
 // The unit the x of a series on `axes` is read in by what works with time
 // (spectra, the FFT transform, deriv / integ / lowpass in a formula): `picked`,
 // or for Auto the one its x axis tells.  A right Y axis has the x axis of its
-// plot; the x of a date axis are seconds.  Never Auto.
+// plot, and of plots that share x often only the lowest has a label; the x of a date
+// axis are seconds.  Never Auto.
 SpectrumTimeUnit x_time_unit(const Axes* axes, SpectrumTimeUnit picked = SpectrumTimeUnit::Auto);
 
 // Spectrum Options (S5-10): how the Welch PSD / STFT is computed and shown.

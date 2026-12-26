@@ -4,6 +4,7 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <cctype>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
@@ -12,18 +13,22 @@
 #include <string>
 #include <vector>
 
+#include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
+#include "ui/commands/filter_transform.hpp"
 #include "ui/commands/ops_undo.hpp"
 #include "ui/commands/series_combine.hpp"
 #include "ui/commands/series_transform.hpp"
 #include "ui/commands/transform_commands.hpp"
+#include "ui/commands/transform_steps.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/input/selection_context.hpp"
 #include "ui/settings/settings_store.hpp"
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/overlay/custom_transform_dialog.hpp"
+    #include "ui/overlay/filter_dialog.hpp"
 #endif
 
 using namespace spectra;
@@ -2084,9 +2089,9 @@ TEST(TransformCommands, OneForEachTransformAndGoneWithIt)
     actions.apply_unavailable   = [&]() { return reason; };
     actions.combine             = [&](SeriesCombineOp) { applied.emplace_back("combine"); };
     actions.combine_unavailable = [](SeriesCombineOp) { return std::string(); };
-    actions.low_pass            = [&]() { applied.emplace_back("low-pass"); };
-    actions.custom_formula      = [] {};
-    actions.dialog_unavailable  = []() { return std::string(); };
+    actions.filter = [&](data::FilterKind kind) { applied.emplace_back(filter_info(kind).name); };
+    actions.custom_formula     = [] {};
+    actions.dialog_unavailable = []() { return std::string(); };
 
     sync_transform_commands(reg, {"Identity", "Scale", "Derivative", "My filter"}, actions);
     EXPECT_EQ(reg.find("transform.identity"), nullptr);
@@ -2103,10 +2108,271 @@ TEST(TransformCommands, OneForEachTransformAndGoneWithIt)
     EXPECT_TRUE(reg.execute("transform.low_pass"));
     EXPECT_TRUE(reg.execute("transform.combine.sum"));
     EXPECT_EQ(applied,
-              (std::vector<std::string>{"Derivative", "My filter", "low-pass", "combine"}));
+              (std::vector<std::string>{"Derivative", "My filter", "Low-pass", "combine"}));
+
+    // Each filter, those that ask for something with three dots.
+    ASSERT_NE(reg.find("transform.moving_average"), nullptr);
+    EXPECT_EQ(reg.find("transform.moving_average")->label, "Transform: Moving Average Filter...");
+    ASSERT_NE(reg.find("transform.detrend"), nullptr);
+    EXPECT_EQ(reg.find("transform.detrend")->label, "Transform: Detrend");
 
     sync_transform_commands(reg, {"Scale", "Derivative"}, actions);
     EXPECT_EQ(reg.find("transform.custom.My filter"), nullptr);
     EXPECT_NE(reg.find("transform.derivative"), nullptr);
     EXPECT_NE(reg.find("transform.combine.sum"), nullptr);
 }
+
+// ─── Filters ─────────────────────────────────────────────────────────────────
+
+namespace
+{
+
+data::FilterSettings window_filter(data::FilterKind kind, double window, bool in_samples)
+{
+    data::FilterSettings f;
+    f.kind       = kind;
+    f.window     = window;
+    f.in_samples = in_samples;
+    return f;
+}
+
+SeriesTransformSpec filter_spec(const data::FilterSettings&    f,
+                                std::shared_ptr<FilterRefusal> refusal = nullptr)
+{
+    return filter_transform_spec(f, refusal ? refusal : std::make_shared<FilterRefusal>());
+}
+
+}   // namespace
+
+TEST(FilterTransform, StepsReadBackTheSame)
+{
+    for (const FilterInfo& info : filter_infos())
+        for (const bool in_samples : {true, false})
+            for (const bool zero_phase : {true, false})
+            {
+                data::FilterSettings f;
+                f.kind       = info.kind;
+                f.window     = 0.1 + 0.2;   // not a short number
+                f.in_samples = in_samples;
+                f.frequency  = 1.0 / 3.0;
+                f.width      = 0.07;
+                f.zero_phase = zero_phase;
+
+                data::FilterSettings read;
+                double               unit = 0.0;
+                const std::string    step = filter_step(f, 1e-3);
+                ASSERT_TRUE(parse_filter_step(step, read, unit)) << step;
+                // What the filter does not have is not in the step.
+                if (!data::filter_has_window(f.kind))
+                {
+                    f.window     = data::FilterSettings{}.window;
+                    f.in_samples = data::FilterSettings{}.in_samples;
+                }
+                if (!data::filter_has_frequency(f.kind))
+                {
+                    f.frequency  = data::FilterSettings{}.frequency;
+                    f.zero_phase = data::FilterSettings{}.zero_phase;
+                }
+                if (f.kind != data::FilterKind::BandStop)
+                    f.width = data::FilterSettings{}.width;
+                EXPECT_EQ(read, f) << step;
+                const bool by_time = data::filter_has_frequency(f.kind)
+                                     || (data::filter_has_window(f.kind) && !in_samples);
+                EXPECT_EQ(unit, by_time ? 1e-3 : 1.0) << step;
+            }
+    data::FilterSettings f;
+    double               unit = 0.0;
+    for (const char* bad : {"Filter",
+                            "Filter:Other",
+                            "Filter:Median",
+                            "Filter:Median:x:samples",
+                            "Filter:LowPass:5",
+                            "Filter:LowPass:5:1:twice",
+                            "Filter:Detrend:1",
+                            "Scale:2"})
+        EXPECT_FALSE(parse_filter_step(bad, f, unit)) << bad;
+}
+
+TEST(FilterTransform, CopiesEachSeriesOnItsOwnAxisAndUndoes)
+{
+    Figure fig;
+    Axes&  ax    = fig.subplot(1, 1, 1);
+    Axes&  right = ax.twinx();
+    ax.line(std::vector<float>{0, 1, 2, 3, 4}, std::vector<float>{0, 0, 9, 0, 0}).label("a");
+    right.line(std::vector<float>{0, 1, 2, 3, 4}, std::vector<float>{0, 0, 90, 0, 0}).label("b");
+    Series& a = *ax.series()[0];
+    Series& b = *right.series()[0];
+
+    UndoManager          undo;
+    SeriesTransformHooks hooks;
+    hooks.figure_of   = [&](Axes*) { return &fig; };
+    const auto result = apply_series_transform(
+        {{&ax, &a}, {&right, &b}},
+        filter_spec(window_filter(data::FilterKind::MovingAverage, 3.0, true)),
+        SeriesTransformMode::Copy,
+        &undo,
+        hooks);
+    EXPECT_EQ(result.applied, 2u);
+    ASSERT_EQ(ax.series().size(), 2u);
+    ASSERT_EQ(right.series().size(), 2u);
+    const auto& made = dynamic_cast<const LineSeries&>(*right.series()[1]);
+    EXPECT_EQ(made.label(), "b \xC2\xB7 moving average 3");
+    EXPECT_FLOAT_EQ(static_cast<float>(detail::stored_y(made)[1] + made.y_offset()), 30.0f);
+    EXPECT_TRUE(undo.undo());
+    EXPECT_EQ(ax.series().size(), 1u);
+    EXPECT_EQ(right.series().size(), 1u);
+}
+
+// One of the series cannot be filtered: none is, and it is said which.
+TEST(FilterTransform, RefusesAllWhenItDoesNotFitOne)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ax.line(std::vector<float>{0, 1, 2}, std::vector<float>{1, 2, 3}).label("a");
+    ax.line(std::vector<float>{0, 2, 1}, std::vector<float>{1, 2, 3}).label("back");
+    UndoManager undo;
+    const auto  refusal = std::make_shared<FilterRefusal>();
+    const auto  result  = apply_series_transform(
+        {{&ax, ax.series()[0].get()}, {&ax, ax.series()[1].get()}},
+        filter_spec(window_filter(data::FilterKind::Median, 2.0, false), refusal),
+        SeriesTransformMode::Overwrite,
+        &undo);
+    EXPECT_EQ(result.applied, 0u);
+    EXPECT_EQ(ax.series().size(), 2u);
+    EXPECT_FALSE(undo.can_undo());
+    EXPECT_EQ(refusal->applied, 1u);
+    EXPECT_EQ(refusal->why, "x goes back at sample 3. Use a window in samples");
+}
+
+// A window of 0.2 s on an axis in milliseconds, and what the layout applies to
+// the same column again.
+TEST(FilterTransform, TheStepGivesTheSameSamples)
+{
+    Figure             fig;
+    Axes&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x;
+    std::vector<float> y;
+    for (int i = 0; i < 500; ++i)
+    {
+        x.push_back(static_cast<float>(i * 10));
+        y.push_back(std::sin(0.05f * static_cast<float>(i)) + (i % 7 == 0 ? 1.0f : 0.0f));
+    }
+    ax.line(x, y).label("a");
+    ax.xlabel("Time (ms)");
+    ax.series()[0]->set_data_binding("csv://log.csv?x=t#a");
+
+    data::FilterSettings low;
+    low.kind      = data::FilterKind::LowPass;
+    low.frequency = 3.0;
+    for (const data::FilterSettings& f : {window_filter(data::FilterKind::Gaussian, 0.2, false),
+                                          window_filter(data::FilterKind::Median, 5.0, true),
+                                          low})
+    {
+        const auto result = apply_series_transform({{&ax, ax.series()[0].get()}},
+                                                   filter_spec(f),
+                                                   SeriesTransformMode::Copy,
+                                                   nullptr);
+        ASSERT_EQ(result.created.size(), 1u);
+        const auto binding = parse_data_binding(result.created[0]->data_binding());
+        ASSERT_TRUE(binding) << result.created[0]->data_binding();
+        EXPECT_EQ(binding->steps, filter_step(f, 1e-3));
+
+        std::vector<double> again_x(x.begin(), x.end());
+        std::vector<double> again_y(y.begin(), y.end());
+        std::string         error;
+        ASSERT_TRUE(apply_steps(binding->steps, again_x, again_y, error)) << error;
+        const auto made = detail::stored_y(*result.created[0]);
+        ASSERT_EQ(made.size(), again_y.size());
+        for (std::size_t i = 0; i < made.size(); ++i)
+            ASSERT_NEAR(made[i] + result.created[0]->y_offset(), again_y[i], 1e-6) << i;
+    }
+
+    // The file has another rate now: the filter says so.
+    std::vector<double> slow_x{0.0, 1000.0, 2000.0};
+    std::vector<double> slow_y{1.0, 2.0, 3.0};
+    std::string         error;
+    EXPECT_FALSE(apply_steps(filter_step(low, 1e-3), slow_x, slow_y, error));
+    EXPECT_EQ(error, "low-pass 3 Hz: 3 Hz is too high for 1 samples per second: at most 0.45 Hz");
+}
+
+#ifdef SPECTRA_USE_IMGUI
+
+// The preview is the filter itself on what the plot shows.
+TEST(FilterDialog, ACutoffIsNoFrequencyToTakeOut)
+{
+    FilterDialog dialog;
+    dialog.open(data::FilterKind::LowPass);
+    data::FilterSettings settings;
+    settings.kind      = data::FilterKind::LowPass;
+    settings.frequency = 1.0;
+    dialog.set_settings(settings);
+    // 1000 samples per second: the hum of the mains.
+    dialog.open(data::FilterKind::BandStop);
+    dialog.choose_defaults(0.001);
+    EXPECT_EQ(dialog.settings().frequency, 50.0);
+    EXPECT_EQ(dialog.settings().width, 5.0);
+    dialog.open(data::FilterKind::HighPass);
+    dialog.choose_defaults(0.001);
+    EXPECT_EQ(dialog.settings().frequency, 1.0);
+    // Too high for this one.
+    dialog.choose_defaults(1.0);
+    EXPECT_EQ(dialog.settings().frequency, 0.1);
+}
+
+TEST(FilterDialog, ThePreviewIsWhatApplyGives)
+{
+    Figure             fig;
+    Axes&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x;
+    std::vector<float> y;
+    for (int i = 0; i < 400; ++i)
+    {
+        x.push_back(static_cast<float>(i) * 0.25f);
+        y.push_back(static_cast<float>((i * 37) % 11));
+    }
+    LineSeries& line = add_line(ax, "a", x, y);
+    ax.xlim(25.0, 50.0);
+
+    data::FilterSettings applied;
+    std::string          answer;
+    FilterDialog         dialog;
+    FilterDialog::Host   host;
+    host.targets = [&]() { return SeriesTransformTargets{{{&ax, &line}}, true, &ax}; };
+    host.apply   = [&](const auto&, const data::FilterSettings& s)
+    {
+        applied = s;
+        return answer;
+    };
+    dialog.set_host(host);
+    dialog.open(data::FilterKind::Median);
+    data::FilterSettings settings;
+    settings.kind   = data::FilterKind::Median;
+    settings.window = 6.0;   // as many before a sample as after it: 7
+    dialog.set_settings(settings);
+
+    const auto& p = dialog.shown_preview({&ax, &line}, 0.0);
+    EXPECT_EQ(p.problem, "");
+    EXPECT_NEAR(p.step, 0.25, 1e-9);
+    ASSERT_EQ(p.x.size(), 101u);
+    ASSERT_EQ(p.result.size(), 101u);
+    std::vector<double> whole;
+    std::string         error;
+    ASSERT_TRUE(
+        data::apply_filter(dialog.settings(), 1.0, line.x_data(), line.y_data(), whole, error));
+    for (std::size_t i = 0; i < p.result.size(); ++i)
+        ASSERT_EQ(p.result[i], whole[100 + i]) << i;
+
+    EXPECT_TRUE(dialog.apply());
+    EXPECT_EQ(applied.window, 7.0);
+    answer = "no";
+    EXPECT_FALSE(dialog.apply());
+
+    settings.kind      = data::FilterKind::LowPass;
+    settings.frequency = 3.0;   // 4 samples per second
+    dialog.set_settings(settings);
+    const auto& q = dialog.shown_preview({&ax, &line}, 1.0);
+    EXPECT_NE(q.problem, "");
+    EXPECT_TRUE(q.result.empty());
+}
+
+#endif

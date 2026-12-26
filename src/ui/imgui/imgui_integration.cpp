@@ -1536,6 +1536,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 
     if (spectrum_options_open_)
         draw_spectrum_options_dialog();
+    filter_dialog_.draw();
 
     draw_cursor_panel();
     draw_limits_panel();

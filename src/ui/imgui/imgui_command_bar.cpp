@@ -13,6 +13,7 @@
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/series_combine.hpp"
     #include "ui/commands/transform_commands.hpp"
+    #include "ui/commands/filter_transform.hpp"
     #include "ui/commands/series_transform.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/input/tool_hints.hpp"
@@ -1229,10 +1230,72 @@ ImGuiIntegration::MenuItem ImGuiIntegration::command_menu_item(const std::string
     return item;
 }
 
-void ImGuiIntegration::open_lowpass_dialog()
+void ImGuiIntegration::run_filter(data::FilterKind kind)
 {
-    open_transform_dialog();
-    custom_transform_dialog_.set_formula("lowpass(y, 5)");
+    if (!current_figure_)
+        return;
+    if (!filter_asks(kind))
+    {
+        const auto           targets = transform_targets();
+        data::FilterSettings settings;
+        settings.kind = kind;
+        if (!targets.needs_selection())
+            apply_filter(targets.targets, settings);
+        return;
+    }
+    FilterDialog::Host host;
+    host.targets = [this]() { return transform_targets(); };
+    host.select  = [this](const auto& targets) { select_transform_targets(targets); };
+    host.apply   = [this](const auto& targets, const data::FilterSettings& settings)
+    { return apply_filter(targets, settings); };
+    host.output        = [this]() { return transform_output_; };
+    host.set_output    = [this](SeriesTransformMode m) { set_transform_output(m); };
+    host.time_unit     = [this]() { return spectrum_time_unit_; };
+    host.set_time_unit = [this](SpectrumTimeUnit u) { spectrum_time_unit_ = u; };
+    filter_dialog_.set_host(std::move(host));
+    filter_dialog_.open(kind);
+}
+
+std::string ImGuiIntegration::apply_filter(const std::vector<SeriesTransformTarget>& targets,
+                                           const data::FilterSettings&               settings)
+{
+    const auto          refusal = std::make_shared<FilterRefusal>();
+    SeriesTransformSpec spec    = filter_transform_spec(settings, refusal);
+    spec.x_unit                 = spectrum_time_unit_;
+    const auto result           = apply_series_transform(targets,
+                                               spec,
+                                               transform_output_,
+                                               undo_manager_,
+                                               series_transform_hooks());
+    if (refusal->why.empty())
+    {
+        tell_transform(result, spec, transform_output_, filter_info(settings.kind).name);
+        return {};
+    }
+    const std::string name = targets.size() > 1 && refusal->applied < targets.size()
+                                 ? targets[refusal->applied].series->label()
+                                 : "";
+    return name.empty() ? refusal->why : name + ": " + refusal->why;
+}
+
+void ImGuiIntegration::select_transform_targets(const std::vector<SeriesTransformTarget>& targets)
+{
+    selection_ctx_.clear();
+    if (!current_figure_)
+        return;
+    for (const auto& t : targets)
+    {
+        int ax_idx = 0;
+        int s_idx  = 0;
+        for (size_t a = 0; a < current_figure_->axes().size(); ++a)
+            if (const Axes* own = current_figure_->axes()[a].get();
+                own && (own == t.axes || own->twin() == t.axes))
+                ax_idx = static_cast<int>(a);
+        for (size_t k = 0; k < t.axes->series().size(); ++k)
+            if (t.axes->series()[k].get() == t.series)
+                s_idx = static_cast<int>(k);
+        selection_ctx_.add_series(current_figure_, t.axes, t.axes, ax_idx, t.series, s_idx);
+    }
 }
 
 void ImGuiIntegration::sync_transform_commands()
@@ -1267,7 +1330,7 @@ void ImGuiIntegration::sync_transform_commands()
                 return entry.tooltip;
         return {};
     };
-    actions.low_pass           = [this]() { open_lowpass_dialog(); };
+    actions.filter             = [this](data::FilterKind kind) { run_filter(kind); };
     actions.custom_formula     = [this]() { open_transform_dialog(); };
     actions.dialog_unavailable = [this]() -> std::string
     { return current_figure_ ? "" : "No figure is open"; };
@@ -1299,28 +1362,7 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
         const std::string label =
             "Select All " + std::to_string(targets.targets.size()) + " Series in Plot";
         MenuItem select_all(label,
-                            [this, list = targets.targets]()
-                            {
-                                selection_ctx_.clear();
-                                for (const auto& t : list)
-                                {
-                                    int ax_idx = 0;
-                                    int s_idx  = 0;
-                                    for (size_t a = 0; a < current_figure_->axes().size(); ++a)
-                                        if (const Axes* own = current_figure_->axes()[a].get();
-                                            own && (own == t.axes || own->twin() == t.axes))
-                                            ax_idx = static_cast<int>(a);
-                                    for (size_t k = 0; k < t.axes->series().size(); ++k)
-                                        if (t.axes->series()[k].get() == t.series)
-                                            s_idx = static_cast<int>(k);
-                                    selection_ctx_.add_series(current_figure_,
-                                                              t.axes,
-                                                              t.axes,
-                                                              ax_idx,
-                                                              t.series,
-                                                              s_idx);
-                                }
-                            });
+                            [this, list = targets.targets]() { select_transform_targets(list); });
         select_all.keep_open = true;
         xform_items.push_back(std::move(select_all));
     }
@@ -1398,17 +1440,21 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
             xform_items.push_back(std::move(item));
         }
     }
-    // A first-order low-pass is a formula: open it ready to edit the cutoff.
     {
         MenuItem heading("Filter", nullptr);
         heading.heading = true;
         xform_items.push_back(std::move(heading));
-        MenuItem lowpass = command_menu_item("Low-pass...",
-                                             TRANSFORM_LOWPASS_COMMAND,
-                                             [this]() { open_lowpass_dialog(); });
-        lowpass.tooltip  = []() -> std::string
-        { return "First-order low-pass, cutoff in Hz: Custom Formula lowpass(y, 5)"; };
-        xform_items.push_back(std::move(lowpass));
+        for (const FilterInfo& info : filter_infos())
+        {
+            const bool asks = filter_asks(info.kind);
+            MenuItem   item = command_menu_item(
+                std::string(info.name) + (asks ? "..." : ""),
+                info.command,
+                [this, kind = info.kind]() { run_filter(kind); },
+                asks || has_targets);
+            item.tooltip = [tip = std::string(info.tooltip)]() { return tip; };
+            xform_items.push_back(std::move(item));
+        }
     }
 
     xform_items.emplace_back("", nullptr);
@@ -1539,6 +1585,14 @@ void ImGuiIntegration::run_transform(const std::vector<SeriesTransformTarget>& t
     spec.x_unit = spectrum_time_unit_;
     const auto result =
         apply_series_transform(targets, spec, mode, undo_manager_, series_transform_hooks());
+    tell_transform(result, spec, mode, name);
+}
+
+void ImGuiIntegration::tell_transform(const SeriesTransformResult& result,
+                                      const SeriesTransformSpec&   spec,
+                                      SeriesTransformMode          mode,
+                                      const std::string&           name)
+{
     SPECTRA_LOG_INFO("transform", "{}: applied to {} series", spec.description, result.applied);
     if (!toasts_)
         return;

@@ -771,6 +771,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         SampleCopy            x;
         SampleCopy            y;
         double                y_off = 0.0;   // value = y_off + y
+        std::string           step;
     };
     const auto reads_doubles = [](const SeriesTransformTarget& t)
     {
@@ -827,6 +828,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         }
         if (spec.available && !spec.available())
             return {};
+        p.step         = spec.step_at ? spec.step_at(seconds_per_x) : spec.step;
         const size_t n = std::min(x.size(), y.size());
         x.resize(n);
         y.resize(n);
@@ -885,8 +887,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                                spec.formula);
     };
 
-    const auto copy_binding = [&](const Series& src)
-    { return file_binding_with_step(src.data_binding(), spec.step).value_or(""); };
+    const auto copy_binding = [](const Pending& p)
+    { return file_binding_with_step(p.target.series->data_binding(), p.step).value_or(""); };
 
     if (mode == SeriesTransformMode::NewSubplot)
     {
@@ -930,7 +932,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                                        snap,
                                                        spec.x_absolute ? 0.0 : src.x_offset(),
                                                        p.y_off,
-                                                       copy_binding(src));
+                                                       copy_binding(p));
                                if (!s)
                                    continue;
                                result.created.push_back(s);
@@ -1005,7 +1007,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 // A live series stays connected to its topic.
                 o.old_binding = src.data_binding();
                 o.new_binding =
-                    file_binding_with_step(o.old_binding, spec.step).value_or(o.old_binding);
+                    file_binding_with_step(o.old_binding, p.step).value_or(o.old_binding);
                 keep_samples(src);   // the undo's Samples op holds them
                 set_series_data(src, o.new_x, o.new_y, o.new_x_off, o.new_y_off);
                 src.label(o.new_label);
@@ -1024,7 +1026,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 c.snap.visible = true;
                 c.x_off        = x_off;
                 c.y_off        = p.y_off;
-                c.binding      = copy_binding(src);
+                c.binding      = copy_binding(p);
                 if (named)
                     style_as_new_series(c.snap, *c.axes);
                 else

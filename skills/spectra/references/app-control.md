@@ -196,5 +196,7 @@ A topic published by any process shows up in the running app:
 | Edit and help | `edit.undo`, `edit.redo`, `help.shortcuts`, `help.show`, `help.about` |
 
 `series.*`, `plot.as_*` and the spectrum commands act on the selected series, so run
-`series.cycle_selection` first. Transforms (scale, offset, derivative, normalize and so on)
-have no commands: use the **Transforms** menu with the mouse, or transform the data in code.
+`series.cycle_selection` first. Every entry of the **Transforms** menu is a command too, such as
+`transform.derivative` or `transform.detrend`. Those that ask for numbers open a window: `transform.scale`,
+`transform.offset`, and the filters `transform.moving_average`, `transform.median`, `transform.gaussian`,
+`transform.exponential`, `transform.low_pass`, `transform.high_pass` and `transform.band_stop`.

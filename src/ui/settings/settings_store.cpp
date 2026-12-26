@@ -178,6 +178,60 @@ SeriesTransformMode transform_output_from_key(const std::string& key)
     return SeriesTransformMode::Copy;
 }
 
+void write_window(std::ostringstream& os, const RememberedWindow& w)
+{
+    const auto flag = [](bool v) { return v ? "true" : "false"; };
+    os << "  \"window\": {\n";
+    os << "    \"window_x\": " << w.at.rect.x << ",\n";
+    os << "    \"window_y\": " << w.at.rect.y << ",\n";
+    os << "    \"window_width\": " << w.at.rect.w << ",\n";
+    os << "    \"window_height\": " << w.at.rect.h << ",\n";
+    os << "    \"window_scale\": " << w.at.scale << ",\n";
+    os << "    \"window_positioned\": " << flag(w.at.positioned) << ",\n";
+    os << "    \"window_maximized\": " << flag(w.at.maximized) << ",\n";
+    os << "    \"window_nav_rail\": " << flag(w.nav_rail) << ",\n";
+    os << "    \"window_nav_rail_expanded\": " << flag(w.nav_rail_expanded) << ",\n";
+    os << "    \"window_panels\": [";
+    for (size_t i = 0; i < w.panels.size(); ++i)
+        os << (i ? ", " : "") << '"' << escape_json(w.panels[i]) << '"';
+    os << "],\n";
+    os << "    \"window_data_width\": " << w.data_width << ",\n";
+    os << "    \"window_inspector_width\": " << w.inspector_width << ",\n";
+    os << R"(    "window_docking": ")" << escape_json(w.docking) << "\",\n";
+    os << "    \"window_docking_scale\": " << w.docking_scale << "\n";
+    os << "  },\n";
+}
+
+RememberedWindow read_window(const std::string& json)
+{
+    RememberedWindow w;
+    // No screen is further away than this.
+    const auto pixels = [&](const char* key)
+    { return static_cast<int>(std::clamp(read_json_number(json, key, 0.0), -1e6, 1e6)); };
+    const auto width = [&](const char* key)
+    { return static_cast<float>(std::clamp(read_json_number(json, key, 0.0), 0.0, 1e4)); };
+    const auto factor = [&](const char* key)
+    {
+        const double v = read_json_number(json, key, 1.0);
+        return v >= 0.1 && v <= 20.0 ? static_cast<float>(v) : 1.0f;
+    };
+    w.at.rect           = {pixels("window_x"),
+                           pixels("window_y"),
+                           std::max(0, pixels("window_width")),
+                           std::max(0, pixels("window_height"))};
+    w.at.scale          = factor("window_scale");
+    w.at.positioned     = read_json_bool(json, "window_positioned", w.at.positioned);
+    w.at.maximized      = read_json_bool(json, "window_maximized", w.at.maximized);
+    w.nav_rail          = read_json_bool(json, "window_nav_rail", w.nav_rail);
+    w.nav_rail_expanded = read_json_bool(json, "window_nav_rail_expanded", w.nav_rail_expanded);
+    w.panels            = read_json_string_array(json, "window_panels");
+    w.data_width        = width("window_data_width");
+    w.inspector_width   = width("window_inspector_width");
+    w.docking           = read_json_string(json, "window_docking");
+    w.docking_scale     = factor("window_docking_scale");
+    return w;
+}
+
 std::string serialize(const SettingsData& d)
 {
     std::ostringstream os;
@@ -192,6 +246,7 @@ std::string serialize(const SettingsData& d)
        << ",\n";
     os << "    \"nav_rail_visible\": " << (d.nav_rail_visible ? "true" : "false") << ",\n";
     os << "    \"timeline_visible\": " << (d.timeline_visible ? "true" : "false") << ",\n";
+    os << "    \"remember_window\": " << (d.remember_window ? "true" : "false") << ",\n";
     os << "    \"ui_scale\": " << d.ui_scale << ",\n";
     os << "    \"motion\": \"" << motion_key(d.motion) << "\",\n";
     os << "    \"transform_output\": \"" << transform_output_key(d.transform_output) << "\"\n";
@@ -206,6 +261,7 @@ std::string serialize(const SettingsData& d)
     os << "    \"plot_decimal_comma\": " << (d.plot.decimal_comma ? "true" : "false") << ",\n";
     os << R"(    "plot_time_zone": ")" << escape_json(d.plot.time_zone) << "\"\n";
     os << "  },\n";
+    write_window(os, d.window);
     // Keys are unique across the file (the reader looks them up by name).
     const ExportDialogSettings& e = d.export_dialog;
     os << "  \"export\": {\n";
@@ -296,6 +352,8 @@ SettingsData merge_with_file(const SettingsData& file,
     take(&SettingsData::inspector_visible);
     take(&SettingsData::nav_rail_visible);
     take(&SettingsData::timeline_visible);
+    take(&SettingsData::remember_window);
+    take(&SettingsData::window);
     take(&SettingsData::ui_scale);
     take(&SettingsData::motion);
     take(&SettingsData::transform_output);
@@ -388,6 +446,8 @@ bool SettingsStore::load(const std::string& path)
         read_json_bool(json, "startup_inspector_visible", data_.inspector_visible);
     data_.nav_rail_visible = read_json_bool(json, "nav_rail_visible", data_.nav_rail_visible);
     data_.timeline_visible = read_json_bool(json, "timeline_visible", data_.timeline_visible);
+    data_.remember_window  = read_json_bool(json, "remember_window", data_.remember_window);
+    data_.window           = read_window(json);
     data_.ui_scale         = ui::ThemeManager::clamp_ui_scale(
         static_cast<float>(read_json_number(json, "ui_scale", data_.ui_scale)));
     data_.motion = motion_from_key(read_json_string(json, "motion"));

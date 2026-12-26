@@ -31,6 +31,7 @@
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/shell/app_menu_skeleton.hpp"
+    #include "ui/shell/docking_text.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/logs/log_browser_panel.hpp"
     #include "ui/topics/topics_panel.hpp"
@@ -835,6 +836,90 @@ std::map<std::string, bool> SpectraAppShell::capture_panel_visibility() const
     return panels_.capture_visibility();
 }
 
+std::vector<std::string> SpectraAppShell::open_panels() const
+{
+    std::vector<std::string> open;
+    for (const std::string& id : side_panels_)
+        if (panel_visible(id))
+            open.push_back(id);
+    for (const Panel* panel : panels_.all())
+        if (panel->visible() && panel->id() != "core.settings"
+            && std::ranges::find(open, panel->id()) == open.end())
+            open.push_back(panel->id());
+    return open;
+}
+
+std::string SpectraAppShell::docking() const
+{
+    std::vector<std::string> titles;
+    for (const Panel* panel : panels_.all())
+        if (may_dock(*panel))
+            titles.push_back(panel->title());
+    size_t      size = 0;
+    const char* text = ImGui::SaveIniSettingsToMemory(&size);
+    return docking_text({text, size}, titles);
+}
+
+void SpectraAppShell::restore_panels(const std::vector<std::string>& open,
+                                     const std::string&              docking)
+{
+    ensure_initialized();
+    if (!imgui_)
+        return;
+    #ifdef IMGUI_HAS_DOCK
+    if (!docking.empty())
+    {
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;   // or it is not read
+        ImGui::LoadIniSettingsFromMemory(docking.data(), docking.size());
+        for (const Panel* panel : panels_.all())
+        {
+            const auto* known = ImGui::FindWindowSettingsByID(ImHashStr(panel->title().c_str()));
+            if (known && known->DockId != 0)
+                placed_panels_.insert(panel->id());
+        }
+    }
+    #endif
+    open_only(open, /*addons_too=*/false);
+}
+
+void SpectraAppShell::reset_panels(const std::vector<std::string>& open)
+{
+    docking_.reset();
+    placed_panels_.clear();
+    for (const Panel* panel : panels_.all())
+        if (may_dock(*panel))
+            reset_panels_.insert(panel->id());
+    open_only(open, /*addons_too=*/true);
+}
+
+void SpectraAppShell::open_only(const std::vector<std::string>& open, bool addons_too)
+{
+    if (!imgui_)
+        return;
+    sync_panel_state_from_imgui();
+    side_panels_.clear();
+    const auto is_side = [](const Panel& p)
+    { return may_dock(p) || p.id() == "core.data" || p.id() == "core.inspector"; };
+    for (const std::string& id : open)
+    {
+        Panel* panel = panels_.find(id);
+        if (!panel || id == "core.settings")
+            continue;   // of an add-on that is not there now
+        panel->set_visible(true);
+        // They had room when they were left: none is closed for another one.
+        if (is_side(*panel))
+            side_panels_.push_back(id);
+    }
+    for (Panel* panel : panels_.all())
+        if ((addons_too || is_core_panel_id(panel->id())) && panel->id() != "core.settings"
+            && std::ranges::find(open, panel->id()) == open.end())
+            panel->set_visible(false);
+    // Here, because opening the sidebar below would put the keyboard in its search.
+    if (const Panel* data = panels_.find("core.data"))
+        imgui_->get_layout_manager().set_left_panel_visible(data->visible());
+    sync_panel_state_to_imgui();
+}
+
 void SpectraAppShell::draw_nav_rail()
 {
     ensure_initialized();
@@ -1045,7 +1130,7 @@ bool SpectraAppShell::prepare_dock(const Panel& panel)
     // where the user put it.
     const char* title  = panel.title().c_str();
     const bool  forced = panel.dock_share() > 0.0f && !placed_panels_.contains(panel.id());
-    if (!forced
+    if (reset_panels_.erase(panel.id()) == 0 && !forced
         && (ImGui::FindWindowByName(title) || ImGui::FindWindowSettingsByID(ImHashStr(title))))
         return true;
     const Rect& area  = dock_workspace_;
@@ -1716,6 +1801,8 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         { return imgui->knob_manager_ && !imgui->knob_manager_->empty(); };
         view.add(std::move(params));
     }
+    if (window_command("panel.reset_layout"))
+        view.add(command("Reset Layout", "panel.reset_layout"));
 
     auto& tools = bar.menu("Tools");
     tools.add(figure_command("Screenshot (Window)...", "tools.screenshot_window"));

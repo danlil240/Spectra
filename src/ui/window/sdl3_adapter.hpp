@@ -3,7 +3,11 @@
 #ifdef SPECTRA_USE_SDL3
 
     #include <cstdint>
+    #include <optional>
     #include <string>
+    #include <vector>
+
+    #include "ui/window/window_placement.hpp"
 
 struct SDL_Window;
 
@@ -14,6 +18,9 @@ namespace spectra
 // scale and the window system does not apply it, enlarges the new window by it.
 void scale_new_window_to_display(SDL_Window* window, int& width, int& height);
 
+// The displays, the primary one first, for a window that was made for @p scale.
+std::vector<DisplayArea> sdl3_displays(float scale);
+
 class Sdl3Adapter
 {
    public:
@@ -23,10 +30,18 @@ class Sdl3Adapter
     Sdl3Adapter(const Sdl3Adapter&)            = delete;
     Sdl3Adapter& operator=(const Sdl3Adapter&) = delete;
 
-    bool init(uint32_t width, uint32_t height, const std::string& title);
-    void shutdown();
-    void destroy_window();
-    void release_window() { window_ = nullptr; }
+    // With @p was the window opens as one was left, beside @p others that did so
+    // before it.
+    bool init(uint32_t               width,
+              uint32_t               height,
+              const std::string&     title,
+              const WindowPlacement* was    = nullptr,
+              int                    others = 0);
+    // Where that was; nothing without it.
+    const std::optional<WindowPlacement>& placement() const { return placement_; }
+    void                                  shutdown();
+    void                                  destroy_window();
+    void                                  release_window() { window_ = nullptr; }
 
     static void terminate();
 
@@ -45,9 +60,10 @@ class Sdl3Adapter
     void  show_window();
 
    private:
-    SDL_Window* window_       = nullptr;
-    bool        should_close_ = false;
-    bool        sdl_owned_    = false;
+    SDL_Window*                    window_       = nullptr;
+    bool                           should_close_ = false;
+    bool                           sdl_owned_    = false;
+    std::optional<WindowPlacement> placement_;
 };
 
 }   // namespace spectra

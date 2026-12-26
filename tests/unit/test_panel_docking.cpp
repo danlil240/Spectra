@@ -8,11 +8,15 @@
     #include <cstring>
     #include <memory>
 
+    #include "ui/imgui/imgui_integration.hpp"
     #include "ui/imgui/platform_windows.hpp"
+    #include "ui/layout/layout_manager.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/shell/dock_slot.hpp"
+    #include "ui/shell/docking_text.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/panel_docking.hpp"
+    #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/theme/theme.hpp"
 
 using namespace spectra;
@@ -730,6 +734,230 @@ TEST_F(PanelDockingTest, FramesAreDrawnUntilTheWindowOfAClosedPanelIsGone)
     ui::finish_undrawn_frame();
     ui::shutdown_platform_windows();
     main->PlatformHandle = main->PlatformUserData = nullptr;
+}
+
+// ─── Panels as they were left ───────────────────────────────────────────────
+
+namespace
+{
+// A start of the app: its shell, with two panels of an add-on.
+class ShellRun
+{
+   public:
+    ShellRun(DockSlot log_slot, float log_width)
+    {
+        ui::ThemeManager::set_current(&themes_);
+        themes_.ensure_initialized();
+        ImGui::CreateContext();
+        ImGuiIO& io           = ImGui::GetIO();
+        io.IniFilename        = nullptr;
+        io.DisplaySize        = ImVec2(1200.0f, 700.0f);
+        io.DeltaTime          = 1.0f / 60.0f;
+        unsigned char* pixels = nullptr;
+        int            w = 0, h = 0;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+        shell_ = std::make_unique<SpectraAppShell>(&imgui_);
+        shell_->ensure_initialized();
+        add("test.list", "List", DockSlot::Left, 0.0f);
+        add("test.log", "Log", log_slot, log_width);
+    }
+    ~ShellRun()
+    {
+        shell_.reset();
+        ImGui::DestroyContext();
+        ui::ThemeManager::set_current(nullptr);
+    }
+    ShellRun(const ShellRun&)            = delete;
+    ShellRun& operator=(const ShellRun&) = delete;
+
+    void frames(int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            ImGui::NewFrame();
+            shell_->follow_shown_panels();
+            if (shell_->wants_dock_space())
+                shell_->submit_dock_space(WORKSPACE);
+            shell_->draw_movable_panels();
+            ImGui::Render();
+        }
+    }
+    SpectraAppShell& shell() { return *shell_; }
+    LayoutManager&   layout() { return imgui_.get_layout_manager(); }
+
+   private:
+    void add(const char* id, const char* title, DockSlot slot, float width)
+    {
+        PanelInfo info;
+        info.id    = id;
+        info.title = title;
+        info.slot  = slot;
+        info.width = width;
+        shell_->panels().add(std::make_unique<CallbackPanel>(info,
+                                                             [title](bool* open)
+                                                             {
+                                                                 ImGui::Begin(title, open);
+                                                                 ImGui::End();
+                                                             }));
+    }
+
+    ui::ThemeManager                 themes_;
+    ImGuiIntegration                 imgui_;
+    std::unique_ptr<SpectraAppShell> shell_;
+};
+
+// Its place, and whether it is in front of the other tabs there.
+struct PlaceOfPanel
+{
+    float x       = 0.0f;
+    float w       = 0.0f;
+    bool  docked  = false;
+    bool  visible = false;
+};
+
+PlaceOfPanel place_of(const char* title)
+{
+    const ImGuiWindow* window = ImGui::FindWindowByName(title);
+    if (!window)
+        return {};
+    return {window->Pos.x, window->Size.x, window->DockIsActive, !window->Hidden};
+}
+}   // namespace
+
+TEST(PanelsAsLeft, ComeBackAtTheirSideAndSize)
+{
+    std::string              docking;
+    std::vector<std::string> open;
+    PlaceOfPanel             log;
+    {
+        // The user has the log at the right, wider than usual.
+        ShellRun run(DockSlot::Right, 330.0f);
+        run.shell().set_panel_visible("test.log", true);
+        run.frames(6);
+        run.shell().set_panel_visible("test.list", true);
+        run.frames(6);
+        log     = place_of("Log");
+        docking = run.shell().docking();
+        open    = run.shell().open_panels();
+        ASSERT_TRUE(log.docked);
+        EXPECT_NEAR(log.x + log.w, WORKSPACE.x + WORKSPACE.w, 2.0f);
+        EXPECT_NEAR(log.w, 330.0f, 6.0f);
+    }
+    EXPECT_EQ(open, (std::vector<std::string>{"test.log", "test.list"}));   // oldest first
+    ASSERT_FALSE(docking.empty());
+
+    // It goes to the left by itself.
+    ShellRun again(DockSlot::Left, 0.0f);
+    again.shell().restore_panels(open, docking);
+    EXPECT_EQ(again.shell().open_panels(), open);
+    again.frames(6);
+    const PlaceOfPanel now = place_of("Log");
+    EXPECT_TRUE(now.docked);
+    EXPECT_NEAR(now.x, log.x, 2.0f);
+    EXPECT_NEAR(now.w, log.w, 2.0f);
+    EXPECT_NEAR(place_of("List").x, WORKSPACE.x, 2.0f);
+}
+
+TEST(PanelsAsLeft, AClosedPanelKeepsItsSideToo)
+{
+    std::string docking;
+    {
+        ShellRun run(DockSlot::Right, 330.0f);
+        run.shell().set_panel_visible("test.log", true);
+        run.frames(6);
+        run.shell().set_panel_visible("test.log", false);
+        run.frames(3);
+        docking = run.shell().docking();
+    }
+    ShellRun again(DockSlot::Left, 0.0f);
+    again.shell().restore_panels({}, docking);
+    again.frames(4);
+    EXPECT_TRUE(again.shell().open_panels().empty());
+    again.shell().set_panel_visible("test.log", true);
+    again.frames(6);
+    EXPECT_NEAR(place_of("Log").x + place_of("Log").w, WORKSPACE.x + WORKSPACE.w, 2.0f);
+}
+
+// What is not known any more, and the panels that open by themselves.
+TEST(PanelsAsLeft, OfSpectrasOwnPanelsOnlyTheseStayOpen)
+{
+    ShellRun run(DockSlot::Right, 0.0f);
+    run.layout().set_inspector_visible(true);
+    run.shell().set_panel_visible("test.log", true);
+    run.shell().restore_panels({"core.data", "core.settings", "gone.panel"}, "");
+    EXPECT_TRUE(run.layout().is_left_panel_visible());
+    EXPECT_FALSE(run.layout().is_inspector_visible());
+    // An add-on opened this one, for what it was started with.
+    EXPECT_TRUE(run.shell().panel_visible("test.log"));
+    EXPECT_EQ(run.shell().open_panels(), (std::vector<std::string>{"core.data", "test.log"}));
+}
+
+TEST(PanelsAsLeft, ResetPutsEveryPanelAtItsUsualPlace)
+{
+    std::string docking;
+    {
+        ShellRun run(DockSlot::Right, 330.0f);
+        run.shell().set_panel_visible("test.log", true);
+        run.frames(6);
+        docking = run.shell().docking();
+    }
+    ShellRun run(DockSlot::Left, 0.0f);
+    run.shell().restore_panels({"test.log"}, docking);
+    run.frames(6);
+    ASSERT_GT(place_of("Log").x, WORKSPACE.x + 300.0f);
+
+    run.shell().reset_panels({"core.inspector"});
+    EXPECT_FALSE(run.shell().panel_visible("test.log"));
+    EXPECT_TRUE(run.layout().is_inspector_visible());
+    run.frames(3);
+    run.shell().set_panel_visible("test.log", true);
+    run.frames(6);
+    EXPECT_TRUE(place_of("Log").docked);
+    EXPECT_NEAR(place_of("Log").x, WORKSPACE.x, 2.0f);
+
+    // From then on it stays where it is put.
+    const float width = place_of("Log").w;
+    run.shell().set_panel_visible("test.log", false);
+    run.frames(3);
+    run.shell().set_panel_visible("test.log", true);
+    run.frames(6);
+    EXPECT_NEAR(place_of("Log").x, WORKSPACE.x, 2.0f);
+    EXPECT_NEAR(place_of("Log").w, width, 2.0f);
+}
+
+TEST(DockingText, HasThePanelsAndNothingElse)
+{
+    const std::string all      = "[Window][Settings]\nPos=10,20\nSize=300,400\nCollapsed=0\n\n"
+                                 "[Window][Topics]\nPos=60,60\nSize=300,400\nCollapsed=0\n"
+                                 "DockId=0x00000005,0\n\n"
+                                 "[Window][Log Browser]\nPos=60,60\nSize=32,35\nCollapsed=0\n\n"
+                                 "[Table][0x12345678,2]\nColumn 0  Weight=1.0\n\n"
+                                 "[Docking][Data]\nDockSpace ID=0x1 Pos=0,0 Size=9,9 CentralNode=1\n\n";
+    const std::string panels[] = {"Topics", "Log Browser"};
+    const std::string text     = docking_text(all, panels);
+    EXPECT_EQ(text.find("Settings"), std::string::npos);
+    EXPECT_EQ(text.find("Table"), std::string::npos);
+    EXPECT_NE(text.find("[Window][Topics]\nPos=60,60\nSize=300,400\nCollapsed=0\nDockId="),
+              std::string::npos);
+    EXPECT_NE(text.find("[Window][Log Browser]"), std::string::npos);
+    EXPECT_NE(text.find("[Docking][Data]\nDockSpace"), std::string::npos);
+    // The panel of an add-on that is not there now keeps its place.
+    EXPECT_NE(docking_text(all, {}).find("[Window][Topics]"), std::string::npos);
+    // No panel has a place.
+    EXPECT_EQ(docking_text("[Window][Settings]\nPos=1,1\n\n[Docking][Data]\n\n", panels), "");
+    EXPECT_EQ(docking_text("", panels), "");
+}
+
+TEST(DockingText, SizesFollowTheScale)
+{
+    EXPECT_EQ(scaled_docking_text("Pos=60,60\nSize=300,401\nDockId=0x00000005,0\n"
+                                  "DockNode ID=0x2 Parent=0x1 SizeRef=240,600 Selected=0x300\n",
+                                  1.5f),
+              "Pos=60,60\nSize=450,602\nDockId=0x00000005,0\n"
+              "DockNode ID=0x2 Parent=0x1 SizeRef=360,900 Selected=0x300\n");
+    EXPECT_EQ(scaled_docking_text("Size=", 2.0f), "Size=");
+    EXPECT_EQ(scaled_docking_text("Size=1", 2.0f), "Size=2");
+    EXPECT_EQ(scaled_docking_text("no sizes", 2.0f), "no sizes");
 }
 
 #else

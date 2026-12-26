@@ -119,29 +119,53 @@ inline std::vector<unsigned char> downscale_icon(const unsigned char* src,
     return dst;
 }
 
-// The work area in the units that glfwCreateWindow() takes with
-// GLFW_SCALE_TO_MONITOR: on Windows and X11 it makes the window larger by the
-// scale of the monitor.
-inline ScreenWorkArea work_area_in_window_units(ScreenWorkArea area, GLFWmonitor* monitor)
+// Whether the window system tells and takes the place of a window.
+inline bool glfw_places_windows()
 {
+    #if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+    return glfwGetPlatform() != GLFW_PLATFORM_WAYLAND;
+    #else
+    return true;
+    #endif
+}
+
+// What glfwCreateWindow() multiplies the size of a window with on this monitor,
+// with GLFW_SCALE_TO_MONITOR: the scale of the monitor on Windows and X11.
+inline float new_window_scale(GLFWmonitor* monitor)
+{
+    float scale = 1.0f;
     #ifndef __APPLE__
-        #if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
-    if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND)
-        return area;
-        #endif
-    float x = 1.0f;
-    float y = 1.0f;
-    if (monitor)
-        glfwGetMonitorContentScale(monitor, &x, &y);
-    if (x > 0.0f && y > 0.0f)
-    {
-        area.w = static_cast<int>(static_cast<float>(area.w) / x);
-        area.h = static_cast<int>(static_cast<float>(area.h) / y);
-    }
+    if (monitor && glfw_places_windows())   // not on Wayland
+        glfwGetMonitorContentScale(monitor, &scale, nullptr);
     #else
     (void)monitor;
     #endif
+    return scale > 0.0f ? scale : 1.0f;
+}
+
+// The work area in the units that glfwCreateWindow() takes.
+inline ScreenWorkArea work_area_in_window_units(ScreenWorkArea area, GLFWmonitor* monitor)
+{
+    const float scale = new_window_scale(monitor);
+    area.w            = static_cast<int>(static_cast<float>(area.w) / scale);
+    area.h            = static_cast<int>(static_cast<float>(area.h) / scale);
     return area;
+}
+
+// The displays, the primary one first.
+inline std::vector<DisplayArea> glfw_displays()
+{
+    std::vector<DisplayArea> displays;
+    int                      count    = 0;
+    GLFWmonitor**            monitors = glfwGetMonitors(&count);
+    for (int i = 0; monitors && i < count; ++i)
+    {
+        DisplayArea d;
+        glfwGetMonitorWorkarea(monitors[i], &d.work.x, &d.work.y, &d.work.w, &d.work.h);
+        d.scale = new_window_scale(monitors[i]);
+        displays.push_back(d);
+    }
+    return displays;
 }
 
 // Name the app of the windows created from now on (also those of panels: the

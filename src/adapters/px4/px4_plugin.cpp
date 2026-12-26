@@ -839,8 +839,8 @@ class Px4Window
         start_->keeper    = this;
         if (!start_->session_path.empty())
             load_session(cfg);
-        // Logs and the link beside the plots, as tabs of one column.  At every
-        // start: where the user moved them is not saved.
+        // Logs and the link beside the plots, as tabs of one column, unless the app
+        // remembers where the user moved them.
         if (ui::shell::Panel* logs = host_.panels().find("core.logs"))
             logs->dock_at(ui::shell::DockSlot::Left, 0.32f);
         if (panel_)

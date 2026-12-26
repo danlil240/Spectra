@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ui/settings/export_settings.hpp"
+#include "ui/settings/remembered_window.hpp"
 #include "ui/theme/theme.hpp"
 
 namespace spectra
@@ -83,6 +84,10 @@ struct SettingsData
     bool inspector_visible = false;
     bool nav_rail_visible  = true;
     bool timeline_visible  = false;
+    // The Spectra app opens as it was left (AppConfig::remember_window): its
+    // window, and the panels instead of the startup panels above.
+    bool             remember_window = true;
+    RememberedWindow window;
     // App UI scale (1.0 = 100%); clamped to ThemeManager::UI_SCALE_MIN..MAX.
     float ui_scale = 1.0f;
     // Views, panels and the wheel zoom glide, or go to their end at once.

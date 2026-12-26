@@ -75,6 +75,11 @@ Topics, Log Browser, Plugins and the panels of add-ons can be moved:
 Fields can be dragged from a panel outside the window onto a plot. On native Wayland and in the browser a panel
 floats inside the Spectra window instead of leaving it.
 
+Spectra opens as you left it: the size and place of the window, the open panels, their sides and widths. When the
+monitor it was on is gone, the window opens on one that is there. A second Spectra opens a little beside the first.
+On native Wayland the desktop decides where a window goes. **View > Reset Layout** puts the panels back at their
+usual places, and **Settings > UI Defaults > Remember window and panels** switches all of this off.
+
 In a small window, opening a panel can close the side panel that was opened first, so that the plots keep
 enough room.
 
@@ -256,8 +261,8 @@ If the x axis shows dates, the file has dates as well.
 - **Motion:** *As the system asks*, *Full* or *Reduced*. With *Reduced*, views and panels go to their end at once
   instead of gliding.
 - **Shortcuts:** change any key.
-- **UI Defaults:** the panels that open at the start; line width, text size, legend position and number format of new plots;
-  the time zone of dates.
+- **UI Defaults:** whether Spectra opens as it was left; the panels that more windows open with; line width, text size,
+  legend position and number format of new plots; the time zone of dates.
 
 **Undo:** Ctrl+Z takes back changes to plots, data and layout; Ctrl+Y or Ctrl+Shift+Z does them again.
 **Edit** names the step. Choosing a theme or palette is not an undo step.

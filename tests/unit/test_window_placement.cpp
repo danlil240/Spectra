@@ -1,7 +1,14 @@
 // Window title and cascade placement rules.
 
+#include <chrono>
+#include <filesystem>
 #include <gtest/gtest.h>
+#include <span>
+#include <spectra/app.hpp>
+#include <utility>
+#include <vector>
 
+#include "platform/file_lock.hpp"
 #include "ui/window/window_placement.hpp"
 
 using namespace spectra;
@@ -155,4 +162,150 @@ TEST(WindowPlacement, TearOffCardHasTheShapeOfTheWindow)
     EXPECT_EQ(tear_off_card_size(300, 3000), std::make_pair(160, 240));
     // Unknown size.
     EXPECT_EQ(tear_off_card_size(0, 0), std::make_pair(320, 200));
+}
+
+// ─── A window opens as it was left ──────────────────────────────────────────
+
+namespace
+{
+constexpr DisplayArea TWO_DISPLAYS[] = {
+    {{0, 0, 1920, 1040}, 1.0f},      // primary, taskbar at the bottom
+    {{1920, 0, 2560, 1400}, 1.0f},   // to the right
+};
+
+WindowPlacement left_at(int x, int y, int w, int h, bool maximized = false)
+{
+    return {{x, y, w, h}, 1.0f, true, maximized};
+}
+}   // namespace
+
+TEST(WindowAsLeft, OpensAtItsPlaceOnItsDisplay)
+{
+    for (const WindowPlacement& was : {left_at(100, 80, 1200, 800),
+                                       left_at(2100, 100, 2300, 1290),   // larger than the primary
+                                       left_at(0, 0, 1920, 1040),        // fills it, no title bar
+                                       left_at(300, 200, 900, 600, true)})
+        EXPECT_EQ(place_window_again(was, TWO_DISPLAYS), was) << was.rect.x << " " << was.rect.w;
+}
+
+TEST(WindowAsLeft, WithoutItsDisplayTheWindowSystemPlacesIt)
+{
+    const std::span<const DisplayArea> only(TWO_DISPLAYS, 1);
+    const WindowPlacement now = place_window_again(left_at(2100, 100, 2300, 1290, true), only);
+    EXPECT_FALSE(now.positioned);
+    EXPECT_TRUE(now.maximized);
+    EXPECT_EQ(now.rect.w, 1920);
+    EXPECT_EQ(now.rect.h, 1040 - WINDOW_TITLE_ROOM);
+    // No display is known at all (a server without one).
+    EXPECT_EQ(place_window_again(left_at(5, 6, 700, 500), {}).rect, (WindowRect{5, 6, 700, 500}));
+    EXPECT_FALSE(place_window_again(left_at(5, 6, 700, 500), {}).positioned);
+}
+
+TEST(WindowAsLeft, OnASmallerDisplayItIsAllOnTheScreen)
+{
+    const DisplayArea     small[] = {{{0, 25, 1366, 743}, 1.0f}};
+    const WindowPlacement now     = place_window_again(left_at(900, 500, 1500, 900), small);
+    EXPECT_TRUE(now.positioned);
+    EXPECT_EQ(now.rect, (WindowRect{0, 25 + WINDOW_TITLE_ROOM, 1366, 743 - WINDOW_TITLE_ROOM}));
+    // Half of it was dragged off the screen.
+    EXPECT_EQ(place_window_again(left_at(1000, 300, 800, 400), small).rect,
+              (WindowRect{566, 300, 800, 400}));
+}
+
+TEST(WindowAsLeft, OnWaylandOnlyItsSizeIsKnown)
+{
+    WindowPlacement was = left_at(0, 0, 2300, 1300);
+    was.positioned      = false;
+    const auto now      = place_window_again(was, TWO_DISPLAYS);
+    EXPECT_FALSE(now.positioned);
+    EXPECT_EQ(now.rect, (WindowRect{0, 0, 2300, 1300}));   // it fits the larger one
+}
+
+TEST(WindowAsLeft, TheSizeFollowsTheScaleOfTheDisplay)
+{
+    const DisplayArea     scaled[] = {{{0, 0, 3840, 2080}, 1.5f}};
+    const WindowPlacement now      = place_window_again(left_at(100, 80, 1200, 800), scaled);
+    EXPECT_EQ(now.rect, (WindowRect{100, 80, 1800, 1200}));
+    EXPECT_FLOAT_EQ(now.scale, 1.5f);
+}
+
+// Two Spectra programs run: the second one must be seen, wherever the first is.
+TEST(WindowAsLeft, ASecondProgramOpensBesideTheFirst)
+{
+    const ScreenWorkArea& a = TWO_DISPLAYS[0].work;
+    for (const WindowPlacement& was : {left_at(100, 80, 1200, 800),
+                                       left_at(0, 0, 1920, 1040),
+                                       left_at(960, 0, 960, 1040),
+                                       left_at(1100, 520, 820, 520),
+                                       left_at(0, 0, 1920, 1040, true)})
+    {
+        std::vector<WindowRect> taken{was.rect};
+        for (int others = 1; others <= 3; ++others)
+        {
+            const WindowPlacement now = place_window_again(was, TWO_DISPLAYS, others);
+            EXPECT_FALSE(now.maximized);   // or it hides the first one
+            for (const WindowRect& t : taken)
+                EXPECT_TRUE(t.x != now.rect.x && t.y != now.rect.y)
+                    << now.rect.x << "," << now.rect.y << " others " << others;
+            EXPECT_GE(now.rect.x, a.x);
+            EXPECT_GE(now.rect.y, a.y);
+            EXPECT_LE(now.rect.x + now.rect.w, a.x + a.w);
+            EXPECT_LE(now.rect.y + now.rect.h, a.y + a.h);
+            taken.push_back(now.rect);
+        }
+    }
+}
+
+TEST(NormalWindowRect, IsThePlaceBeforeMaximising)
+{
+    using namespace std::chrono_literals;
+    const WindowRect                          normal{100, 80, 1200, 800};
+    const WindowRect                          full{0, 0, 1920, 1040};
+    const NormalWindowRect::Clock::time_point t{};
+
+    // The size first, "maximised" a moment later.
+    NormalWindowRect r;
+    r.seen(normal, false, t);
+    r.seen(full, false, t + 5s);
+    r.seen(full, true, t + 5s + 20ms);
+    EXPECT_EQ(r.get(t + 60s), normal);
+
+    // The other way round, and back: "not maximised" with the old size first.
+    r.seen(full, false, t + 61s);
+    r.seen(normal, false, t + 61s + 20ms);
+    r.seen(normal, true, t + 70s);
+    r.seen(full, true, t + 70s + 20ms);
+    EXPECT_EQ(r.get(t + 80s), normal);
+
+    // It opened maximised.
+    NormalWindowRect opened;
+    opened.set(normal);
+    opened.seen(full, true, t);
+    EXPECT_EQ(opened.get(t + 10s), normal);
+    EXPECT_FALSE(NormalWindowRect().get(t));
+}
+
+TEST(FileLock, IsForOneAtATime)
+{
+    const auto path = std::filesystem::temp_directory_path() / "spectra_test_window.lock";
+    std::filesystem::remove(path);
+    {
+        auto first = platform::FileLock::take(path);
+        ASSERT_TRUE(first);
+        EXPECT_FALSE(platform::FileLock::take(path));
+        const platform::FileLock moved = std::move(*first);
+        first.reset();
+        EXPECT_FALSE(platform::FileLock::take(path));
+    }
+    EXPECT_TRUE(platform::FileLock::take(path));
+    EXPECT_FALSE(
+        platform::FileLock::take(path.parent_path() / "spectra no such folder" / "x.lock"));
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+// Programs made with the library do not open as the Spectra app was left.
+TEST(WindowAsLeft, IsForTheSpectraAppOnly)
+{
+    EXPECT_FALSE(AppConfig{}.remember_window);
 }

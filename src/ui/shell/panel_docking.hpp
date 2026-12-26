@@ -71,6 +71,9 @@ class PanelDocking
     void dock(const std::string& title, DockSlot slot, float share);
     // Gives the panel an OS window, or a floating one where that is not possible.
     void undock(const std::string& title);
+    // Takes every side away with the next dock space: the next dock() makes it
+    // anew, as large as at first.
+    void reset();
     bool is_docked(const std::string& title) const;
     // The side of the canvas where the panel is docked.
     std::optional<DockSlot> side_of(const std::string& title) const;
@@ -124,6 +127,7 @@ class PanelDocking
     std::unordered_map<std::string, Size> floating_sizes_;
     int                                   settled_at_ = 0;   // ImGui frame
     int                                   shown_      = 0;
+    bool                                  reset_      = false;
     Pressed                               pressed_;
 
     // The panel that is dragged, and where it would dock.

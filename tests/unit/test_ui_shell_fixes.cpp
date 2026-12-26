@@ -9,6 +9,7 @@
 
     #include <cstdlib>
     #include <filesystem>
+    #include <fstream>
     #include <memory>
     #include <spectra/axes.hpp>
     #include <spectra/axes3d.hpp>
@@ -27,6 +28,7 @@
     #include "ui/app/window_ui_context_builder.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/data_sidebar/builtin_providers.hpp"
     #include "ui/docking/dock_arrange.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
@@ -759,6 +761,69 @@ TEST_F(UiShellFixture, PaletteFindsPropertyEditsAndSpectrum)
     std::vector<std::string> top = {label[0].command->id, label[1].command->id};
     std::sort(top.begin(), top.end());
     EXPECT_EQ(top, (std::vector<std::string>{"axes.edit_properties", "series.edit_style"}));
+}
+
+// Ctrl+K finds the columns of an open file, also with the Data panel closed, and
+// plots into the plot that was clicked last or a new subplot; one undo step each.
+TEST_F(UiShellFixture, PalettePlotsTheSignalsOfAnOpenFile)
+{
+    auto fig = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    fig->subplot(1, 1, 1);
+    initial_id_ = registry_.register_figure(std::move(fig));
+    auto& ui    = build(true);
+    ui.imgui_ui->get_layout_manager().set_left_panel_visible(false);
+
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "spectra_palette_signals.csv").string();
+    std::ofstream(path) << "t,speed_rpm,note\n0,1,a\n1,2,b\n2,3,c\n";
+    ASSERT_NE(ui.data_sidebar.csv_provider()->open_file(path), 0u);
+
+    Figure&      figure = *registry_.get(initial_id_);
+    const size_t steps  = ui.undo_mgr.undo_count();
+
+    // The palette alone, in an ImGui context of its own.
+    ImGuiContext* before = ImGui::GetCurrentContext();
+    ImGuiContext* own    = ImGui::CreateContext();
+    ImGui::SetCurrentContext(own);
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280, 800);
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    const auto frame = [&]()
+    {
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        ui.cmd_palette.draw(1280, 800);
+        ImGui::Render();
+    };
+    const auto plot = [&](bool new_subplot)
+    {
+        ui.cmd_palette.open();
+        frame();
+        frame();
+        io.AddInputCharactersUTF8("speed_rpm");
+        frame();
+        frame();
+        EXPECT_EQ(ui.cmd_palette.result_id(0), "signal:spectra_palette_signals.csv/speed_rpm");
+        io.AddKeyEvent(ImGuiMod_Shift, new_subplot);
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        io.AddKeyEvent(ImGuiMod_Shift, false);
+        frame();
+        EXPECT_FALSE(ui.cmd_palette.is_open());
+    };
+    plot(false);
+    ASSERT_EQ(figure.axes().size(), 1u);
+    EXPECT_EQ(figure.axes()[0]->series().size(), 1u);
+    EXPECT_EQ(ui.undo_mgr.undo_count(), steps + 1);
+    plot(true);
+    ASSERT_EQ(figure.axes().size(), 2u);
+    EXPECT_EQ(figure.axes()[1]->series().size(), 1u);
+    EXPECT_EQ(ui.undo_mgr.undo_count(), steps + 2);
+    ImGui::DestroyContext(own);
+    ImGui::SetCurrentContext(before);
+    std::filesystem::remove(path);
 }
 
 // ─── file.load_workspace with no figure open ─────────────────────────────────

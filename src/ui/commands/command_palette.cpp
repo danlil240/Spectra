@@ -16,6 +16,7 @@
     #include "ui/theme/icons.hpp"
     #include "shortcut_manager.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/theme/theme_imgui.hpp"
 
 namespace spectra
 {
@@ -37,6 +38,7 @@ void CommandPalette::open()
     content_height_  = 0.0f;
     if (before_open_)
         before_open_();
+    load_signals();
     update_search();
 }
 
@@ -47,9 +49,17 @@ void CommandPalette::close()
     search_buf_[0] = '\0';
     last_query_.clear();
     results_.clear();
+    signals_.clear();
+    signals_found_   = 0;
+    signals_listed_  = 0;
     scroll_offset_   = 0.0f;
     scroll_target_   = 0.0f;
     scroll_velocity_ = 0.0f;
+}
+
+void CommandPalette::load_signals()
+{
+    signals_ = signal_source_ ? signal_source_() : std::vector<PaletteSignal>{};
 }
 
 std::string CommandPalette::shortcut_text(const std::string& command_id) const
@@ -57,14 +67,14 @@ std::string CommandPalette::shortcut_text(const std::string& command_id) const
     return shortcut_list_text(shortcuts_, registry_, command_id);
 }
 
-size_t CommandPalette::result_count() const
-{
-    return results_.size();
-}
-
 std::string CommandPalette::result_id(size_t i) const
 {
-    return i < results_.size() && results_[i].command ? results_[i].command->id : std::string();
+    if (i >= results_.size())
+        return {};
+    if (results_[i].command)
+        return results_[i].command->id;
+    const PaletteSignal& signal = signals_[results_[i].signal];
+    return "signal:" + signal.source + "/" + signal.name;
 }
 
 void CommandPalette::toggle()
@@ -80,9 +90,17 @@ void CommandPalette::toggle()
 namespace
 {
 
-std::string_view group_label(const CommandSearchResult& result)
+constexpr size_t MAX_COMMANDS = 50;
+// Between commands a few signals are enough; "@" lists more.
+constexpr size_t MAX_SIGNALS_AMONG_COMMANDS = 30;
+constexpr size_t MAX_SIGNALS                = 200;
+
+// Takes the result's section, or its command's category.  Signals are never
+// listed under a heading.
+template <typename Result>
+std::string_view group_label(const Result& result)
 {
-    if (!result.section.empty())
+    if (!result.section.empty() || !result.command)
         return result.section;
     return result.command->category;
 }
@@ -125,24 +143,97 @@ void CommandPalette::update_search()
     std::string query(search_buf_);
     if (query == last_query_ && !results_.empty())
         return;
-    last_query_ = query;
+    last_query_     = query;
+    signals_found_  = 0;
+    signals_listed_ = 0;
+    results_.clear();
 
     if (query.empty())
     {
-        results_ = registry_->default_listing(
-            default_listing_options(has_figure_fn_ ? has_figure_fn_() : true));
+        for (const CommandSearchResult& r : registry_->default_listing(
+                 default_listing_options(has_figure_fn_ ? has_figure_fn_() : true)))
+            results_.push_back({r.command, 0, r.score, r.section});
     }
+    else if (query.front() == '@')
+        search_signals_only(std::string_view(query).substr(1));
     else
-    {
-        // Best match first; each row names its category.
-        results_ = registry_->search(query, 50);
-    }
+        search_all(query);
 
     // Clamp selected index
     if (selected_index_ >= static_cast<int>(results_.size()))
     {
         selected_index_ = results_.empty() ? 0 : static_cast<int>(results_.size()) - 1;
     }
+}
+
+void CommandPalette::search_signals_only(std::string_view query)
+{
+    const std::vector<size_t> found = search_palette_signals(signals_, query);
+    signals_found_                  = found.size();
+    signals_listed_                 = std::min(found.size(), MAX_SIGNALS);
+    for (size_t i = 0; i < signals_listed_; ++i)
+        results_.push_back({nullptr, found[i], 0, {}});
+}
+
+void CommandPalette::search_all(const std::string& query)
+{
+    // Best match first; each row names its category or file.
+    for (const CommandSearchResult& r : registry_->search(query, MAX_COMMANDS))
+        results_.push_back({r.command, 0, r.score, r.section});
+
+    const std::vector<size_t> found = search_palette_signals(signals_, query);
+    signals_found_                  = found.size();
+    signals_listed_                 = std::min(found.size(), MAX_SIGNALS_AMONG_COMMANDS);
+    for (size_t i = 0; i < signals_listed_; ++i)
+        results_.push_back(
+            {nullptr, found[i], palette_signal_score(signals_[found[i]], query), {}});
+    // Stable: a command stays before a signal found equally well.
+    std::stable_sort(results_.begin(),
+                     results_.end(),
+                     [](const Result& a, const Result& b) { return a.score > b.score; });
+}
+
+bool CommandPalette::lists_signals() const
+{
+    return signals_listed_ > 0;
+}
+
+bool CommandPalette::activate(size_t i)
+{
+    if (i >= results_.size())
+        return false;
+    if (const Command* cmd = results_[i].command)
+    {
+        if (!cmd->callback || !cmd->enabled)
+            return false;
+        const std::string cmd_id = cmd->id;
+        close();
+        registry_->execute(cmd_id);
+        return true;
+    }
+
+    // A copy: plotting may change what the list points at.
+    const PaletteSignal signal = signals_[results_[i].signal];
+    if (!signal.disabled.empty() || !signal_plotter_)
+        return false;
+    const ImGuiIO&           io = ImGui::GetIO();
+    const PaletteSignalPlace place =
+        io.KeyShift ? PaletteSignalPlace::NewSubplot : PaletteSignalPlace::ActivePlot;
+    if (!io.KeyCtrl)
+    {
+        close();
+        signal_plotter_(signal, place);
+        return true;
+    }
+    signal_plotter_(signal, place);
+    // Ready for the next one: the marks are up to date, and typing replaces
+    // the query (Enter took the focus from the field, which selects its text
+    // when it comes back).
+    load_signals();
+    results_.clear();
+    update_search();
+    focus_input_ = true;
+    return true;
 }
 
 // ─── Keyboard ────────────────────────────────────────────────────────────────
@@ -192,25 +283,84 @@ bool CommandPalette::handle_keyboard()
         }
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))
-    {
-        if (selected_index_ >= 0 && selected_index_ < static_cast<int>(results_.size()))
-        {
-            const auto* cmd = results_[selected_index_].command;
-            if (cmd && cmd->callback && cmd->enabled)
-            {
-                std::string cmd_id = cmd->id;
-                close();
-                registry_->execute(cmd_id);
-                return true;
-            }
-        }
-    }
+    // Not while it is held: Ctrl+Enter would plot a signal many times.
+    if ((ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+         || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
+        && selected_index_ >= 0)
+        return activate(static_cast<size_t>(selected_index_));
 
     return false;
 }
 
 // ─── Draw ────────────────────────────────────────────────────────────────────
+
+void CommandPalette::draw_signal_row(const PaletteSignal& signal,
+                                     float                left,
+                                     float                right,
+                                     float                top,
+                                     float                height) const
+{
+    const auto&  colors = ui::theme();
+    const float  s      = ui::overlay_scale();
+    const float  gap    = ui::tokens::SPACE_3 * s;
+    ImDrawList*  dl     = ImGui::GetWindowDrawList();
+    const float  text_y = top + (height - ImGui::GetTextLineHeight()) * 0.5f;
+    const bool   usable = signal.disabled.empty();
+    const auto   width  = [](std::string_view t)
+    { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; };
+
+    // A dot in the colour of its series when it is plotted, else a ring: this
+    // is a signal, not a command.
+    const float  radius = 4.0f * s;
+    const ImVec2 centre(left + radius, top + height * 0.5f);
+    const auto   ring = ui::ensure_contrast(colors.text_tertiary, colors.bg_elevated, 3.0f);
+    if (signal.plotted)
+        dl->AddCircleFilled(centre, radius, ui::to_imu32(signal.color, 1.0f));
+    else
+        dl->AddCircle(centre, radius - 0.5f * s, ui::to_imu32(ring, 1.0f), 0, s);
+
+    const float name_x = left + radius * 2.0f + ui::tokens::SPACE_2 * s;
+    std::string name   = signal.name;
+    if (!usable)
+        name += " (" + signal.disabled + ")";
+    name = ui::overlay_fit::ellipsize(name, right - name_x, width);
+    dl->AddText(ImVec2(name_x, text_y),
+                ui::to_imu32(colors.text_primary, usable ? 1.0f : 0.55f),
+                name.c_str());
+
+    // The file and the unit, in the room that is left.
+    std::string from = signal.source;
+    if (!signal.unit.empty())
+        from += (from.empty() ? "" : ", ") + signal.unit;
+    const float room = right - (name_x + width(name) + gap);
+    if (from.empty() || room < width("..."))
+        return;
+    from           = ui::overlay_fit::ellipsize(from, room, width);
+    const auto ink = ui::ensure_contrast(colors.text_tertiary, colors.bg_elevated, 4.5f);
+    dl->AddText(ImVec2(right - width(from), text_y), ui::to_imu32(ink, 1.0f), from.c_str());
+}
+
+void CommandPalette::draw_signal_footer() const
+{
+    const auto& colors = ui::theme();
+    const float s      = ui::overlay_scale();
+    std::string text   = "Enter plots a signal, +Shift in a new subplot, +Ctrl stays open";
+    if (signals_listed_ < signals_found_)
+        text = std::to_string(signals_listed_) + " of " + std::to_string(signals_found_)
+               + " signals. " + text;
+    text = ui::overlay_fit::ellipsize(text,
+                                      ImGui::GetContentRegionAvail().x - ui::tokens::SPACE_3 * s,
+                                      [](std::string_view t)
+                                      {
+                                          return ImGui::CalcTextSize(t.data(), t.data() + t.size())
+                                              .x;
+                                      });
+    const auto ink = ui::ensure_contrast(colors.text_tertiary, colors.bg_elevated, 4.5f);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ui::tokens::SPACE_3 * s);
+    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ink));
+    ImGui::TextUnformatted(text.c_str());
+    ImGui::PopStyleColor();
+}
 
 bool CommandPalette::draw(float window_width, float window_height)
 {
@@ -259,8 +409,6 @@ bool CommandPalette::draw(float window_width, float window_height)
         std::string_view prev_cat;
         for (auto& result : results_)
         {
-            if (!result.command)
-                continue;
             if (group_label(result) != prev_cat)
             {
                 prev_cat = group_label(result);
@@ -542,7 +690,10 @@ bool CommandPalette::draw(float window_width, float window_height)
             ImGui::PushFont(font_body_);
 
         bool input_changed = ImGui::InputTextWithHint("##palette_search",
-                                                      "Type a command...",
+                                                      signals_.empty()
+                                                          ? "Type a command..."
+                                                          : "Type a command or a signal, @ for "
+                                                            "signals only",
                                                       search_buf_,
                                                       sizeof(search_buf_),
                                                       ImGuiInputTextFlags_AutoSelectAll);
@@ -576,7 +727,11 @@ bool CommandPalette::draw(float window_width, float window_height)
         if (!results_.empty())
         {
             // Measure actual remaining space — and record overhead for next frame's sizing.
-            float avail        = ImGui::GetContentRegionAvail().y;
+            const bool  footer = lists_signals();
+            const float footer_h =
+                footer ? ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y + space_1
+                       : 0.0f;
+            float avail        = std::max(1.0f, ImGui::GetContentRegionAvail().y - footer_h);
             measured_overhead_ = palette_h - avail;
             visible_height_    = avail;
             ImGui::BeginChild("##palette_results",
@@ -589,14 +744,13 @@ bool CommandPalette::draw(float window_width, float window_height)
             float            content_start_y = ImGui::GetCursorPosY();
             std::string_view current_category;
             const bool       show_group_headers = last_query_.empty();
+            int              clicked            = -1;   // run after the list is drawn
             float            selected_item_y    = 0.0f;
             bool             have_selected_y    = false;
 
             for (int i = 0; i < static_cast<int>(results_.size()); ++i)
             {
-                const auto& result = results_[i];
-                if (!result.command)
-                    continue;
+                const Result result = results_[i];
 
                 // Category header (empty query only — search results are score-ranked)
                 if (show_group_headers && group_label(result) != current_category)
@@ -642,15 +796,7 @@ bool CommandPalette::draw(float window_width, float window_height)
 
                 ImGui::PushID(i);
                 if (ImGui::InvisibleButton("##item", ImVec2(item_w, row_h)))
-                {
-                    if (result.command->callback && result.command->enabled)
-                    {
-                        std::string cmd_id = result.command->id;
-                        close();
-                        registry_->execute(cmd_id);
-                        executed = true;
-                    }
-                }
+                    clicked = i;
 
                 // Hover selects only when the mouse moves: a pointer resting over
                 // the list otherwise pinned the selection and swallowed arrow keys.
@@ -665,6 +811,19 @@ bool CommandPalette::draw(float window_width, float window_height)
 
                 if (font_body_)
                     ImGui::PushFont(font_body_);
+
+                if (!result.command)
+                {
+                    draw_signal_row(signals_[result.signal],
+                                    text_pos.x,
+                                    item_pos.x + item_w - space_3,
+                                    item_pos.y,
+                                    row_h);
+                    if (font_body_)
+                        ImGui::PopFont();
+                    ImGui::PopID();
+                    continue;
+                }
 
                 std::string       label_text = result.command->label;
                 const std::string reason     = result.command->unavailable_reason();
@@ -780,8 +939,15 @@ bool CommandPalette::draw(float window_width, float window_height)
             measured_content_ = ImGui::GetCursorPosY() - content_start_y;
 
             ImGui::EndChild();
+            if (footer)
+                draw_signal_footer();
+            if (clicked >= 0)
+            {
+                selected_index_ = clicked;
+                executed        = activate(static_cast<size_t>(clicked));
+            }
         }
-        else
+        else if (open_)
         {
             if (font_body_)
                 ImGui::PushFont(font_body_);
@@ -791,10 +957,23 @@ bool CommandPalette::draw(float window_width, float window_height)
                 ImGui::SetCursorPosX((palette_w - ImGui::CalcTextSize(text).x) * 0.5f);
                 ImGui::TextColored(ImVec4(color.r, color.g, color.b, 1.0f), "%s", text);
             };
-            centred("No matching commands", colors.text_primary);
-            // What people look for here and no command does.
-            centred("Filters and math: Transforms menu. Look of the plot: Inspector.",
-                    colors.text_secondary);
+            if (search_buf_[0] == '@')
+            {
+                centred(signals_.empty() ? "No signals" : "No matching signals",
+                        colors.text_primary);
+                centred(signals_.empty() ? "Open a CSV file or a log to find its signals here."
+                                         : "Words can be of the signal's name and its file's.",
+                        colors.text_secondary);
+            }
+            else
+            {
+                centred(signals_.empty() ? "No matching commands"
+                                         : "No matching commands or signals",
+                        colors.text_primary);
+                // What people look for here and no command does.
+                centred("Filters and math: Transforms menu. Look of the plot: Inspector.",
+                        colors.text_secondary);
+            }
             if (font_body_)
                 ImGui::PopFont();
         }

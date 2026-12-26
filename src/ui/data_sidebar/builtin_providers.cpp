@@ -186,7 +186,8 @@ void LogFileProvider::list_sources(std::vector<DataSource>& out)
             f.detail = std::to_string(lf.sample_count);
             if (!lf.unit.empty())
                 f.detail += " " + lf.unit;
-            f.key = i;
+            f.unit = lf.unit;
+            f.key  = i;
             src.fields.push_back(std::move(f));
         }
         add_left_out(nullptr);
@@ -762,7 +763,7 @@ CsvProvider* install_builtin_providers(DataSidebarModel& model, const BuiltinPro
     return csv;
 }
 
-PlotTarget active_figure_target(FigureManager& figures, UndoManager* undo)
+PlotTarget active_figure_target(FigureManager& figures, UndoManager* undo, const Axes* preferred)
 {
     PlotTarget t;
     FigureId   id  = figures.active_index();
@@ -776,6 +777,11 @@ PlotTarget active_figure_target(FigureManager& figures, UndoManager* undo)
     }
     Axes* ax        = (!fig->axes().empty() && fig->axes().front()) ? fig->axes().front().get()
                                                                     : &first_plot_or_new(undo, *fig);
+    for (const auto& own : fig->axes())
+    {
+        if (preferred && own.get() == preferred)
+            ax = own.get();
+    }
     t.axes          = ax;
     t.figure_id     = id;
     const auto& all = fig->all_axes();

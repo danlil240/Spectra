@@ -26,6 +26,7 @@
 #include "ui/data_sidebar/builtin_providers.hpp"
 #include "ui/data_sidebar/data_sidebar.hpp"
 #include "ui/data_sidebar/data_sidebar_model.hpp"
+#include "ui/data_sidebar/palette_signals.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/layout/layout_manager.hpp"
 #include "ui/logs/log_browser_panel.hpp"
@@ -1293,6 +1294,86 @@ TEST(DataSidebarProviders, ActiveFigureTargetUsesOrCreatesFigure)
     EXPECT_EQ(again.axes, created.axes);
     EXPECT_EQ(again.figure_id, created.figure_id);
     EXPECT_EQ(registry.count(), count);
+}
+
+// Ctrl+K plots into the plot that was clicked last.
+TEST(DataSidebarProviders, ActiveFigureTargetPrefersThePlotGiven)
+{
+    spectra::FigureRegistry registry;
+    spectra::FigureManager  figures(registry);
+    const PlotTarget        first = active_figure_target(figures, nullptr);
+    Figure*                 fig   = registry.get(first.figure_id);
+    ASSERT_NE(fig, nullptr);
+    Axes& second = fig->subplot(2, 1, 2);
+
+    const PlotTarget t = active_figure_target(figures, nullptr, &second);
+    EXPECT_EQ(t.axes, &second);
+    EXPECT_EQ(fig->all_axes().at(t.axes_index).get(), &second);
+
+    Figure other;
+    EXPECT_EQ(active_figure_target(figures, nullptr, &other.subplot(1, 1, 1)).axes, first.axes);
+}
+
+// ─── Signals of the command palette ──────────────────────────────────────────
+
+TEST(PaletteSignals, ListsEveryFieldWhateverTheSidebarShows)
+{
+    DataSidebarModel model;
+    FakeProvider*    logs            = add_logs(model);
+    logs->sources[0].fields[0].unit  = "rad";
+    logs->sources[1].fields[0].disabled = true;
+    model.refresh();
+    model.set_query("lat");
+
+    const auto signals = list_palette_signals(model);
+    ASSERT_EQ(signals.size(), 5u);
+    EXPECT_EQ(signals[0].name, "attitude/roll");
+    EXPECT_EQ(signals[0].source, "flight.ulg");
+    EXPECT_EQ(signals[0].unit, "rad");
+    EXPECT_TRUE(signals[0].disabled.empty());
+    EXPECT_FALSE(signals[0].plotted);
+    EXPECT_EQ(signals[4].name, "alt");
+    EXPECT_EQ(signals[4].disabled, "not numeric");
+}
+
+TEST(PaletteSignals, PlotsIntoTheTargetOrANewSubplot)
+{
+    DataSidebarModel model;
+    FakeProvider*    logs = add_logs(model);
+    model.refresh();
+    const auto signals = list_palette_signals(model);
+    Figure     fig;
+    Axes&      active = fig.subplot(2, 1, 1);
+    Axes&      made   = fig.subplot(2, 1, 2);
+    const auto target = [&]()
+    {
+        PlotTarget t;
+        t.axes = &active;
+        return t;
+    };
+
+    EXPECT_TRUE(
+        plot_palette_signal(model, signals[1], spectra::PaletteSignalPlace::ActivePlot, target).ok);
+    ASSERT_EQ(logs->plotted.size(), 1u);
+    EXPECT_EQ(logs->plotted[0], (std::pair<uint64_t, uint64_t>{7, 1}));
+    EXPECT_EQ(logs->last_target.axes, &active);
+
+    model.set_placer(
+        [&](DataSidebarModel::PlotPlace place, const DataSidebarModel::PlotFn& plot)
+        {
+            EXPECT_EQ(place, DataSidebarModel::PlotPlace::NewSubplot);
+            PlotTarget t;
+            t.axes = &made;
+            return plot(t);
+        });
+    const auto unused = []() -> PlotTarget
+    {
+        ADD_FAILURE() << "asked for the active plot";
+        return {};
+    };
+    EXPECT_TRUE(
+        plot_palette_signal(model, signals[1], spectra::PaletteSignalPlace::NewSubplot, unused).ok);
+    EXPECT_EQ(logs->last_target.axes, &made);
 }
 
 // ─── Drawing ─────────────────────────────────────────────────────────────────

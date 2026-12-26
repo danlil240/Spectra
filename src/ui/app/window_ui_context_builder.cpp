@@ -30,6 +30,7 @@
     #include "ui/commands/series_ops.hpp"
     #include "ui/data/csv_plot.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
+    #include "ui/data_sidebar/palette_signals.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/figures/subplot_ops.hpp"
@@ -1073,6 +1074,31 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         {
             ui::shell::SpectraAppShell::sync_recent_file_commands(ui_raw->cmd_registry,
                                                                   ui_raw->imgui_ui.get());
+        });
+    // The Data panel's fields can be found and plotted from the palette, also
+    // while that panel is closed.
+    ui->cmd_palette.set_signal_source(
+        [ui_raw]()
+        {
+            ui_raw->data_sidebar.model().refresh();
+            return ui::data_sidebar::list_palette_signals(ui_raw->data_sidebar.model());
+        });
+    ui->cmd_palette.set_signal_plotter(
+        [ui_raw](const PaletteSignal& signal, PaletteSignalPlace place)
+        {
+            const auto result = ui::data_sidebar::plot_palette_signal(
+                ui_raw->data_sidebar.model(),
+                signal,
+                place,
+                [ui_raw]()
+                {
+                    return ui::data_sidebar::active_figure_target(
+                        *ui_raw->fig_mgr,
+                        &ui_raw->undo_mgr,
+                        ui_raw->input_handler.last_pressed_axes());
+                });
+            if (!result.ok)
+                ui_raw->toasts.warning("Could not plot " + signal.name, result.message);
         });
 
     Figure* initial_figure          = options.registry->get(options.initial_figure_id);

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "ui/commands/command_registry.hpp"
+#include "ui/commands/palette_signal.hpp"
 
 using namespace spectra;
 
@@ -489,6 +490,39 @@ TEST(CommandRegistry, DefaultListingIsNotTruncated)
         reg.register_command("cmd." + std::to_string(i), "Command " + std::to_string(i), []() {});
     }
     EXPECT_EQ(reg.default_listing(CommandListingOptions{}).size(), 120u);
+}
+
+// ─── Signal search ───────────────────────────────────────────────────────────
+
+TEST(PaletteSignalSearch, WordsOfTheNameAndTheFile)
+{
+    PaletteSignal s;
+    s.name   = "vehicle_attitude/roll_rate";
+    s.source = "Flight 12.ulg";
+    EXPECT_EQ(palette_signal_score(s, "ROLL_rate"), 140);   // the last part
+    EXPECT_EQ(palette_signal_score(s, " roll "), 120);
+    EXPECT_EQ(palette_signal_score(s, "attitude"), 110);
+    EXPECT_EQ(palette_signal_score(s, "titude"), 90);
+    EXPECT_EQ(palette_signal_score(s, "flight roll"), 70);
+    EXPECT_EQ(palette_signal_score(s, "roll attitude"), 70);
+    EXPECT_EQ(palette_signal_score(s, "light roll"), 55);
+    EXPECT_EQ(palette_signal_score(s, "pitch"), 0);
+    EXPECT_EQ(palette_signal_score(s, "flight pitch"), 0);
+    // Letters scattered over the name find nothing.
+    EXPECT_EQ(palette_signal_score(s, "vr"), 0);
+}
+
+TEST(PaletteSignalSearch, BestFirstThenThoseThatCanBePlotted)
+{
+    std::vector<PaletteSignal> signals(4);
+    signals[0].name     = "wheel_speed";
+    signals[1].name     = "speed_x";
+    signals[1].disabled = "not numeric";
+    signals[2].name     = "speed_long";
+    signals[3].name     = "speed";
+    EXPECT_EQ(search_palette_signals(signals, "speed"), (std::vector<size_t>{3, 2, 1, 0}));
+    EXPECT_EQ(search_palette_signals(signals, "  "), (std::vector<size_t>{0, 1, 2, 3}));
+    EXPECT_TRUE(search_palette_signals(signals, "yaw").empty());
 }
 
 // ─── All commands ────────────────────────────────────────────────────────────

@@ -919,6 +919,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/submenu_placement.cpp
         src/ui/commands/command_palette.cpp
         src/ui/commands/command_registry.cpp
+        src/ui/commands/palette_signal.cpp
         src/ui/imgui/axes_context_menu_model.cpp
         src/ui/commands/welcome_actions.cpp
         src/ui/commands/shortcut_manager.cpp
@@ -975,6 +976,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/logs/log_browser_panel.cpp
         src/ui/data_sidebar/data_sidebar_model.cpp
         src/ui/data_sidebar/builtin_providers.cpp
+        src/ui/data_sidebar/palette_signals.cpp
         src/ui/data_sidebar/data_sidebar.cpp
         src/ui/settings/settings_store.cpp
         src/ui/settings/settings_panel.cpp

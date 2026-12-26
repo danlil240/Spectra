@@ -2,9 +2,13 @@
 // series' offsets, read in full precision or as one float array.
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstddef>
+#include <cstdlib>
 #include <gtest/gtest.h>
 #include <limits>
+#include <new>
 #include <numeric>
 #include <random>
 #include <spectra/axes.hpp>
@@ -13,12 +17,54 @@
 #include <vector>
 
 #include "core/series_columns.hpp"
+#include "data/line_decimation.hpp"
 #include "data/sample_view.hpp"
 
 using namespace spectra;
 using data::Column;
 using data::SampleView;
 using detail::SeriesColumns;
+
+namespace
+{
+
+std::atomic<std::size_t> bytes_allocated{0};   // by this program so far
+
+}   // namespace
+
+// Not inlined: GCC would see free() on a pointer from operator new and warn.
+#if defined(__GNUC__)
+    #define NOT_INLINED __attribute__((noinline))
+#else
+    #define NOT_INLINED
+#endif
+
+// Freed memory often comes back at the same address, so only counting shows
+// whether something was allocated.
+NOT_INLINED void* operator new(std::size_t n)
+{
+    bytes_allocated += n;
+    if (void* p = std::malloc(n ? n : 1))
+        return p;
+    throw std::bad_alloc();
+}
+NOT_INLINED void* operator new(std::size_t n, const std::nothrow_t&) noexcept
+{
+    bytes_allocated += n;
+    return std::malloc(n ? n : 1);
+}
+NOT_INLINED void operator delete(void* p, const std::nothrow_t&) noexcept
+{
+    std::free(p);
+}
+NOT_INLINED void operator delete(void* p) noexcept
+{
+    std::free(p);
+}
+NOT_INLINED void operator delete(void* p, std::size_t) noexcept
+{
+    std::free(p);
+}
 
 namespace
 {
@@ -96,7 +142,7 @@ TEST(ColumnEdits, MatchAVectorWhateverIsDone)
         {
             const std::size_t n     = rng() % 20;
             const double      value = rng() % 4 ? static_cast<double>(rng() % 100) : 0.1 * step;
-            switch (rng() % 9)
+            switch (rng() % 10)
             {
                 case 0:
                 case 1:
@@ -158,6 +204,21 @@ TEST(ColumnEdits, MatchAVectorWhateverIsDone)
                     ASSERT_LE(column.memory_bytes(), 3 * anew.memory_bytes());
                     break;
                 }
+                case 8:
+                {
+                    std::vector<float> all(4 * n);
+                    for (float& v : all)
+                        v = static_cast<float>(rng() % 100);
+                    column.assign(all);
+                    want.assign(all.begin(), all.end());
+                    erased = 0;
+                    Column anew(chunk_size);
+                    anew.append(all);
+                    ASSERT_FALSE(column.has_doubles());
+                    ASSERT_EQ(column.has_values(), anew.has_values());
+                    ASSERT_LE(column.memory_bytes(), 3 * anew.memory_bytes());
+                    break;
+                }
                 default:
                     column.align_front();
                     ASSERT_EQ(column.front_chunk_count(), std::min(chunk_size, want.size()));
@@ -211,6 +272,56 @@ TEST(ColumnEdits, NewDataGoesIntoTheMemoryThatIsThere)
     EXPECT_LE(column.memory_bytes(), 64u) << "of a short column after a long one";
 }
 
+TEST(ColumnEdits, NewFloatsGoIntoTheMemoryThatIsThere)
+{
+    const std::vector<float> ones(10'000, 1.0f);
+    std::vector<float>       twos(10'000, 2.0f);
+    twos[5'000] = std::numeric_limits<float>::quiet_NaN();
+
+    Column column(4096);
+    column.assign(ones);
+    std::size_t before = bytes_allocated;
+    column.assign(twos);
+    EXPECT_LT(bytes_allocated - before, 1'000u) << "for 40 000 bytes of samples";
+    EXPECT_EQ(column.chunk_count(), 3u);
+    EXPECT_EQ(column.size(), 10'000u);
+    EXPECT_EQ(column[4'999], 2.0);
+    EXPECT_TRUE(std::isnan(column[5'000]));
+    EXPECT_EQ(column[9'999], 2.0);
+
+    // Fewer samples than before.
+    before = bytes_allocated;
+    column.assign(std::span(ones).first(9'500));
+    EXPECT_LT(bytes_allocated - before, 1'000u);
+    EXPECT_EQ(read(column), std::vector<double>(9'500, 1.0));
+
+    // The new data may be part of the old, at the same place in a chunk or not.
+    std::vector<float> steps(10'000);
+    std::iota(steps.begin(), steps.end(), 0.0f);
+    column.assign(steps);
+    column.assign(column.chunk(0).floats.subspan(10));
+    ASSERT_EQ(column.size(), 4'086u);
+    EXPECT_EQ(column[0], 10.0);
+    EXPECT_EQ(column[4'085], 4'095.0);
+
+    // Not into the memory that a copy reads.
+    column.assign(ones);
+    const Column copy = column;
+    column.assign(steps);
+    EXPECT_EQ(read(copy), std::vector<double>(10'000, 1.0));
+    EXPECT_EQ(column[9'999], 9'999.0);
+
+    // Floats after doubles are floats again.
+    column.assign(std::vector<double>(10'000, 0.1));
+    ASSERT_TRUE(column.has_doubles());
+    column.assign(ones);
+    EXPECT_FALSE(column.has_doubles());
+    EXPECT_EQ(read(column), std::vector<double>(10'000, 1.0));
+
+    column.assign(std::vector<float>(3, 1.0f));
+    EXPECT_LE(column.memory_bytes(), 64u) << "of a short column after a long one";
+}
+
 TEST(ColumnEdits, AShortColumnStaysSmall)
 {
     Column column;
@@ -225,6 +336,37 @@ TEST(ColumnEdits, AShortColumnStaysSmall)
         column.erase_front(column.size() - 10);
     }
     EXPECT_LE(column.memory_bytes(), 16'384 * sizeof(float));
+}
+
+// ─── M4Blocks ───────────────────────────────────────────────────────────────
+
+// Filling the blocks costs as much again as the scan.  A live plot replaces its
+// data in every frame, so blocks filled for one frame would never be used.
+TEST(M4Blocks, AreFilledOnlyWhenTheSameDataIsDrawnAgain)
+{
+    std::vector<float> values(100'000);
+    std::iota(values.begin(), values.end(), 0.0f);
+    const SampleView y(values);
+
+    data::M4Blocks blocks;
+    const auto     bytes_for_a_pass = [&](std::uint64_t edition)
+    {
+        const std::size_t before = bytes_allocated;
+        blocks.follow(edition, 0);
+        for (std::size_t at = 0; at < values.size(); at += 10'000)
+        {
+            const data::M4Extrema e = blocks.extrema(y, at, at + 10'000);
+            EXPECT_TRUE(e.finite);
+            EXPECT_EQ(e.lo, at);
+            EXPECT_EQ(e.hi, at + 9'999);
+        }
+        return bytes_allocated - before;
+    };
+    EXPECT_EQ(bytes_for_a_pass(1), 0u);
+    EXPECT_EQ(bytes_for_a_pass(2), 0u) << "new data";
+    EXPECT_GT(bytes_for_a_pass(2), 0u) << "the same data, as when panning";
+    EXPECT_EQ(bytes_for_a_pass(2), 0u) << "the blocks are there";
+    EXPECT_EQ(bytes_for_a_pass(3), 0u) << "new data";
 }
 
 // ─── SampleView ─────────────────────────────────────────────────────────────

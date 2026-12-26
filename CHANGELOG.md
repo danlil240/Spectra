@@ -11,6 +11,13 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Fixed
+
+- Replacing the data of a long line (`set_x`, `set_y`, `set_data`) with `float32` values is as fast as in
+  0.5.1 again: 10 million points with `EmbedSurface` in Python, set and drawn, take 7 ms instead of 23 ms.
+  Python no longer makes `float64` arrays of `float32` ones (since 0.8.1), the new samples go into the
+  memory of the old ones, and the renderer prepares a line for panning only when it is drawn again.
+
 ## [0.9.0] - 2026-12-26
 
 Panels leave the window and come back, a CSV file can be replaced by another one or compared with others,

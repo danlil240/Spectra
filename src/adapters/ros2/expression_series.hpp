@@ -24,7 +24,7 @@
 //   finite one.
 //
 // State
-//   deriv / integ / lowpass keep their history here.  reset() forgets it, and
+//   Functions that look back (deriv, mean ...) keep their history here.  reset() forgets it, and
 //   it is forgotten on its own when the driving variable's time goes backwards
 //   (a restarted clock, a bag seek).
 //
@@ -117,7 +117,7 @@ class ExpressionSeries
     // Queued samples not yet evaluated.
     size_t pending_count() const { return pending_.size(); }
 
-    // Forget the history of deriv / integ / lowpass, the held values and the
+    // Forget the history of functions that look back, the held values and the
     // queue.
     void reset();
 

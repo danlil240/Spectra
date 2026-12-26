@@ -28,6 +28,22 @@
 //                   integ(x)             trapezoid rule, starts at 0; a straight
 //                                        line over missing samples
 //                   lowpass(x, cutoff)   first order, cutoff in Hz
+//                   highpass(x, cutoff)  what lowpass takes out
+//                   bandstop(x, f, w)    second order: takes out f Hz, in a band
+//                                        w Hz wide; NaN when the samples are too
+//                                        far apart for f
+//                   mean, median, rmin, rmax, rstd (x, s)
+//                                        of the samples of the last s seconds,
+//                                        (t - s, t]; fewer at the start
+//                   delay(x, s)          x at t - s, on a straight line between
+//                                        two samples; NaN where some are missing
+//                   cummax(x) cummin(x)  highest and lowest value so far
+//                   hold(x)              the last value, also over missing ones
+//                   since(cond)          seconds since cond became true; NaN
+//                                        before.  It counts on when cond is false.
+//                   f, w and s are numbers, not variables.  They use the past
+//                   only.  A missing sample gives NaN (hold and delay: see above)
+//                   and is left out of the windows.
 //                   Each call keeps its own history; it needs the time of the
 //                   sample (evaluate_values / set_time) and is forgotten by
 //                   reset_state() or when time goes backwards.  A call in the
@@ -180,11 +196,13 @@ class ExpressionEngine
     // not compiled or `values` is too short.
     double evaluate_values(std::span<const double> values, double t_sec) const;
 
-    // Forget what deriv / integ / lowpass remember (a cleared plot, a restart).
+    // Forget what deriv, mean and the others remember (a cleared plot, a restart).
     void reset_state();
 
-    // True when the expression uses deriv, integ or lowpass.
+    // True when the expression has a function with memory.
     bool is_stateful() const;
+    // True when one of them counts seconds: not with only hold, cummax and cummin.
+    bool uses_time() const;
 
     // ------------------------------------------------------------------
     // Presets
@@ -289,6 +307,7 @@ class ExpressionEngine
     double evaluate_with_map(const std::unordered_map<std::string, double>* overlay) const;
     void   reset_node_state(const AstNode& node) const;
     bool   node_is_stateful(const AstNode& node) const;
+    bool   node_uses_time(const AstNode& node) const;
     void   assign_variable_indices(AstNode& node) const;
 
     // Collect all variable name references from the compiled AST.

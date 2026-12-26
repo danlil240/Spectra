@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "ui/commands/command_registry.hpp"
+#include "ui/commands/filter_transform.hpp"
 #include "ui/commands/series_transform.hpp"
 
 namespace spectra
@@ -102,10 +103,12 @@ void sync_transform_commands(CommandRegistry&                registry,
             c.label,
             [combine = actions.combine, op = c.op]() { combine(op); },
             [why = actions.combine_unavailable, op = c.op]() { return why(op); });
-    add(TRANSFORM_LOWPASS_COMMAND,
-        "Transform: Low-pass Filter...",
-        actions.low_pass,
-        actions.dialog_unavailable);
+    for (const FilterInfo& f : filter_infos())
+        add(
+            f.command,
+            std::string("Transform: ") + f.name + (filter_asks(f.kind) ? " Filter..." : ""),
+            [filter = actions.filter, kind = f.kind]() { filter(kind); },
+            filter_asks(f.kind) ? actions.dialog_unavailable : actions.apply_unavailable);
     add(TRANSFORM_FORMULA_COMMAND,
         "Transform: Custom Formula...",
         actions.custom_formula,

@@ -265,7 +265,7 @@ CsvFormula::CsvFormula(const CsvData& data, const std::string& formula) : data_(
         else if (error_.empty())
             error_ = constant_for_column(data, names, formula);
         if (error_.empty() && engine_.is_stateful())
-            error_ = "deriv, integ and lowpass need a time, which X is";
+            error_ = "deriv, mean and others that look back need a time, which X is";
     }
     if (error_.empty())
     {

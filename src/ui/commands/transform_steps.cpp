@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "core/data_binding.hpp"
+#include "ui/commands/filter_transform.hpp"
 
 namespace spectra
 {
@@ -119,6 +120,24 @@ bool apply_steps(const std::string&   steps,
 {
     for (const std::string& step : split(steps, ';'))
     {
+        data::FilterSettings filter;
+        double               seconds_per_x = 1.0;
+        if (parse_filter_step(step, filter, seconds_per_x))
+        {
+            std::vector<double> y_out;
+            if (!data::apply_filter(filter,
+                                    seconds_per_x,
+                                    data::SampleView(x),
+                                    data::SampleView(y),
+                                    y_out,
+                                    error))
+            {
+                error = filter_suffix(filter) + ": " + error;
+                return false;
+            }
+            y = std::move(y_out);
+            continue;
+        }
         DataTransform transform;
         if (!make_transform(step, transform) || !transform.is_available())
         {

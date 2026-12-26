@@ -708,7 +708,7 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // Its numbers follow once the view rests.
     if (statistics_panel_.is_open() && statistics_panel_.waiting())
         return true;
-    if (cursor_panel_.wants_frame())
+    if (cursor_panel_.wants_frame() || fit_dialog_.wants_frames())
         return true;
     // A long series is read in parts, one per frame.
     if (limit_monitor_.behind())
@@ -1537,6 +1537,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 
     if (spectrum_options_open_)
         draw_spectrum_options_dialog();
+    filter_dialog_.draw();
+    fit_dialog_.draw();
 
     draw_cursor_panel();
     draw_limits_panel();

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "expression_series.hpp"
+#include "math/expression_points.hpp"
 
 using namespace spectra::adapters::ros2;
 
@@ -369,6 +370,73 @@ TEST(ExpressionSeries, DerivNeedsTheMessageTime)
     EXPECT_DOUBLE_EQ(out[0].t, 0.5);
     EXPECT_DOUBLE_EQ(out[0].value, 2.0);
     EXPECT_DOUBLE_EQ(out[1].value, 4.0);
+}
+
+// A live topic, which comes in pieces, gives what the same samples in a plot of a
+// file give.
+TEST(ExpressionSeries, FunctionsOverTimeGiveTheSameLiveAsForAFile)
+{
+    std::vector<double> t;
+    std::vector<double> y;
+    for (int i = 0; i < 600; ++i)
+    {
+        if (i > 200 && i < 260)
+            continue;   // nothing came
+        t.push_back(50.0 + i * 0.01 + (i % 3) * 0.002);
+        y.push_back(std::sin(0.13 * i) + 0.2 * std::cos(1.7 * i));
+    }
+    for (const char* function : {"mean(%, 0.25)",
+                                 "median(%, 0.25)",
+                                 "rmin(%, 0.25)",
+                                 "rmax(%, 0.25)",
+                                 "rstd(%, 0.25)",
+                                 "delay(%, 0.25)",
+                                 "cummax(%)",
+                                 "cummin(%)",
+                                 "hold(% > 0 ? % : nan)",
+                                 "since(% > 0.5)",
+                                 "highpass(%, 2)",
+                                 "bandstop(%, 10, 4)"})
+    {
+        const auto with = [&](const std::string& name)
+        {
+            std::string out;
+            for (const char* c = function; *c; ++c)
+                out += *c == '%' ? name : std::string(1, *c);
+            return out;
+        };
+        ExpressionSeries live;
+        ASSERT_TRUE(live.compile(with("$/imu.a")).ok) << function;
+        std::vector<ExpressionPoint> points;
+        for (size_t i = 0; i < t.size(); ++i)
+        {
+            live.push(0, t[i], y[i]);
+            if (i % 7 == 0)
+                live.evaluate_pending(points);
+        }
+        live.evaluate_pending(points);
+
+        // The file: x from its first sample, in milliseconds.
+        std::vector<double> ms;
+        for (double v : t)
+            ms.push_back((v - t[0]) * 1000.0);
+        spectra::ExpressionEngine engine;
+        ASSERT_TRUE(engine.compile(with("y"), {.plain_names = true}).ok) << function;
+        spectra::ExpressionPoints file(engine);
+        file.set_seconds_per_x(1e-3);
+        size_t p = 0;
+        for (size_t i = 0; i < t.size(); ++i)
+        {
+            const double want = file.evaluate(ms[i], y[i], i, t.size());
+            if (!std::isfinite(want))
+                continue;
+            while (p < points.size() && points[p].t < t[i])
+                ++p;
+            ASSERT_LT(p, points.size()) << function;
+            ASSERT_EQ(points[p].t, t[i]) << function;
+            ASSERT_NEAR(points[p].value, want, 1e-7) << function << " at " << t[i];
+        }
+    }
 }
 
 TEST(ExpressionSeries, ResetForgetsHistoryAndHeldValues)

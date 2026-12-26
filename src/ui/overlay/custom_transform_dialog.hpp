@@ -206,7 +206,7 @@ class CustomTransformDialog
     bool        formula_valid_         = false;
     bool        formula_changed_       = true;
     bool        one_result_            = false;
-    bool        reads_seconds_         = false;   // it uses deriv, integ or lowpass
+    bool        reads_seconds_         = false;   // it uses deriv, mean or others over time
     size_t      base_series_           = 0;   // when one_result_: whose plot and x offset it has
     std::string result_times_;                // when one_result_: "speed and target"
     std::string starter_;                     // the starter the formula was set to

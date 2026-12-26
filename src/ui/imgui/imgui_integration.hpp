@@ -30,6 +30,8 @@
     #include "ui/input/plot_cursor.hpp"
     #include "ui/commands/series_combine.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
+    #include "ui/overlay/filter_dialog.hpp"
+    #include "ui/overlay/fit_dialog.hpp"
     #include "ui/overlay/plot_overlay_dialog.hpp"
     #include "ui/overlay/cursor_panel.hpp"
     #include "ui/overlay/limits_panel.hpp"
@@ -325,8 +327,11 @@ class ImGuiIntegration
     void apply_menu_transform(const std::string& name);
     // Transforms > Combine: one series from the selected ones.
     void apply_menu_combine(SeriesCombineOp op);
-    // Transforms > Low-pass...: the Custom Formula dialog with that formula.
-    void open_lowpass_dialog();
+    // Transforms > Filter: opens the dialog, or applies one that asks nothing.
+    void        run_filter(data::FilterKind kind);
+    std::string apply_filter(const std::vector<SeriesTransformTarget>& targets,
+                             const data::FilterSettings&               settings);
+    void        select_transform_targets(const std::vector<SeriesTransformTarget>& targets);
     // Keeps the registry's "transform." commands (transform_commands.hpp) in
     // step with the transforms there are; cheap when nothing changed.
     void sync_transform_commands();
@@ -888,6 +893,8 @@ class ImGuiIntegration
     // The Limits window, on @p series or, when null, on one with limits.
     void                   open_limits(Series* series) { limits_panel_.open(series); }
     const limits::Monitor& limit_monitor() const { return limit_monitor_; }
+    // The Fit window, on this series or, when null, on the selected or first one.
+    void open_fit(Series* series);
     // Closes the Statistics or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
     // The next window opens at the top left of the plot area for the first time.
@@ -1095,6 +1102,11 @@ class ImGuiIntegration
                        SeriesTransformSpec                       spec,
                        SeriesTransformMode                       mode,
                        const std::string&                        name);
+    // The second half of it.
+    void tell_transform(const SeriesTransformResult& result,
+                        const SeriesTransformSpec&   spec,
+                        SeriesTransformMode          mode,
+                        const std::string&           name);
     // Pill at the top of the canvas naming the active CVD preview, with "Off".
     void draw_cvd_preview_badge();
     void draw_plot_overlay_dialog();
@@ -1157,6 +1169,8 @@ class ImGuiIntegration
     // Custom transform dialog (user-defined formula transforms)
     ui::CustomTransformDialog custom_transform_dialog_;
     ui::PlotOverlayDialog     plot_overlay_dialog_;
+    FilterDialog              filter_dialog_;
+    FitDialog                 fit_dialog_;
 
     // Lightweight parameter dialog for Scale / Offset / Clamp / FFT transforms
     bool        xform_param_open_ = false;

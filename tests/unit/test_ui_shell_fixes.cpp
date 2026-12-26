@@ -750,8 +750,8 @@ TEST_F(UiShellFixture, PaletteFindsPropertyEditsAndSpectrum)
                  {"axis label", "axes.edit_properties"},
                  {"fft", "data.show_spectrum"},
                  {"derivative", "transform.derivative"},
-                 {"smooth", "transform.low_pass"},
-                 {"filter", "transform.low_pass"}};
+                 {"low pass", "transform.low_pass"},
+                 {"notch", "transform.band_stop"}};
     for (const auto& c : cases)
     {
         SCOPED_TRACE(c.query);
@@ -759,6 +759,16 @@ TEST_F(UiShellFixture, PaletteFindsPropertyEditsAndSpectrum)
         ASSERT_FALSE(results.empty());
         EXPECT_EQ(results.front().command->id, c.first);
     }
+    // Three filters make a curve smooth.
+    std::vector<std::string> smooth;
+    for (const auto& r : ui.cmd_registry.search("smooth", 3))
+        smooth.push_back(r.command->id);
+    std::sort(smooth.begin(), smooth.end());
+    EXPECT_EQ(smooth,
+              (std::vector<std::string>{"transform.gaussian",
+                                        "transform.low_pass",
+                                        "transform.moving_average"}));
+    EXPECT_GE(ui.cmd_registry.search("filter", 20).size(), 7u);
     // "label": the series label and the axis labels come first.
     const auto label = ui.cmd_registry.search("label", 5);
     ASSERT_GE(label.size(), 2u);

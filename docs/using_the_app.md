@@ -201,10 +201,36 @@ The menu has:
 - **Scale:** Normalize 0-1, Standardize, Scale, Offset, Clamp
 - **Calculus:** Derivative (`dy/dx`), **Step Difference** (each sample minus the one before, without dividing by the
   time between them), Cumulative Sum
-- **Signal:** FFT. **Filter:** Low-pass
+- **Signal:** FFT
+- **Filter:** smooths a curve or takes frequencies out, see below
 - **Show Spectrum** and **Show Spectrogram**, in a new figure
 
 Where a function has no value, such as the logarithm of 0, the curve gets a gap.
+
+### Filters
+
+**Transforms > Filter** has these filters. Each opens a window with a preview of what the plot shows; **Detrend** asks
+nothing.
+
+| Filter | What it does | Delay |
+|---|---|---|
+| **Moving Average** | The mean of the samples in a window around each one | none |
+| **Median** | The median of that window: takes single spikes out and keeps steps | none |
+| **Gaussian** | A mean in which near samples count more. The width is its standard deviation | none |
+| **Exponential** | Follows the signal with a time constant, from the past only | about the time constant |
+| **Low-pass**, **High-pass** | Keep what is slower, or faster, than the cutoff (second order) | none, or as in a real-time filter |
+| **Band-stop** | Takes one frequency out, such as 50 Hz hum. The width says how much around it goes too | none, or as in a real-time filter |
+| **Detrend** | Takes off the straight line that fits the curve best | none |
+
+- The window is a number of samples or of seconds. In seconds it works for samples at uneven times too.
+- **No delay** runs a low-pass, high-pass or band-stop forwards and backwards over the samples, so that peaks stay where
+  they are. Switch it off to see what a filter in a real-time system gives.
+- A gap stays a gap, and the samples on both sides of a long one do not mix.
+- A frequency must be below 0.45 times the sampling rate. The window says so when it is not.
+- The time axis can be in milliseconds or another unit: Spectra reads it from the axis label, and **x is in**
+  changes it.
+- A CSV file that is reloaded, and a layout, get the filter again. On a live topic the result has the samples up to now, as
+  with every transform: a formula with the functions over time below goes on with the topic.
 
 ### Combine curves
 
@@ -223,11 +249,42 @@ interpolated.
 - **Curves by name:** click a curve to put its name in, for example `speed - target`. A formula that names curves and does not use
   `y` gives one result, at the timestamps of all of them. A curve whose name cannot stand in a formula is called `s0_y`,
   `s1_y` and so on.
+- **Functions over time** look back from each sample, with the time in seconds:
+
+  | Function | Gives |
+  |---|---|
+  | `mean(y, 2)`, `median(y, 2)`, `rmin(y, 2)`, `rmax(y, 2)`, `rstd(y, 2)` | The mean, median, lowest, highest value and standard deviation of the last 2 seconds |
+  | `delay(y, 0.5)` | The value 0.5 seconds before |
+  | `cummax(y)`, `cummin(y)` | The highest and lowest value so far |
+  | `hold(y)` | The last value, also where `y` has a gap |
+  | `since(y > 0)` | The seconds since the condition last became true; a gap before the first time |
+  | `highpass(y, 5)`, `bandstop(y, 50, 5)` | What is faster than 5 Hz; everything but 50 Hz and 5 Hz around it |
+
+  `deriv(y) - mean(deriv(y), 1)` and `delay(speed, 0.2) - target` work too. In formulas on live topics they give the same as
+  on a recording, and the samples need not come at even times. They use the past only, so a mean is late by half its window:
+  a [filter](#filters) is not.
 - **Functions and variables** lists everything a formula can use.
 - **Save Preset** adds a named formula to the Transforms menu.
 
 **Gaps:** if a curve that is read stops for more than 10 times its usual sample spacing, Combine and formulas leave a gap
 there instead of drawing a line through missing data.
+
+## Fit a curve
+
+Right-click a line or a scatter > **Fit...**, or pick **Tools > Fit Curve...**. The window shows the curve over the samples
+while you choose, and its numbers:
+
+- **Curve:** a line, a polynomial of degree 2 to 5, an exponential `a·e^(b·x) + c`, a power `a·x^b`, a sine, or your own
+  formula. In a formula of `x` every other name is a number to find: `a * exp(-x / tau) + c`. If the search does not find
+  them, type values that are near under **Start at**.
+- **Samples:** all, those in view, or those between the two cursors.
+- **The numbers** have their standard errors (±). **R²** is the part of the variation that the curve explains, and **RMSE**
+  how far the samples are from it, in the unit of y. **Copy** copies the equation and the numbers with all digits.
+- **Residuals in a new subplot** plots each sample minus the curve.
+
+**Add Curve** puts the curve in the plot, named after its equation. When x is a date, or far from 0, the equation counts from
+the start of the samples, as `t`. Samples without a value are left out. If no curve of the kind fits, the window says so and adds
+nothing. The curve does not change when the samples do: fit again.
 
 ## Export
 

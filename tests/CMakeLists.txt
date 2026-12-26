@@ -196,6 +196,7 @@ set(SPECTRA_UNIT_TESTS
     test_ops_undo
     test_undo_memory
     test_series_transform
+    test_series_fit
     test_command_palette_registry
     test_command_palette_ui
     test_welcome_actions
@@ -406,6 +407,7 @@ set(SPECTRA_UNIT_TESTS
     test_expression_eval
     test_expression_engine
     test_expression_functions
+    test_curve_fit
     test_spectrum_figure
     test_px4_log_plots
     test_visual_correctness

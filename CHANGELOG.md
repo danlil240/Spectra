@@ -15,6 +15,7 @@ summarise the main changes rather than listing every commit.
 
 - With two ULogs compared, the lines of the second log are dashed and have the colours of the lines they are
   compared with.
+- The same field of two logs in one plot is named by its file: `gps/alt (flight1)`, `gps/alt (flight2)`.
 
 ### Fixed
 

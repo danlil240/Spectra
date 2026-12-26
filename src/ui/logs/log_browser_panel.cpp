@@ -403,6 +403,45 @@ LogBrowserPanel::OpenFile* LogBrowserPanel::find_file(uint32_t file_id)
     return const_cast<OpenFile*>(std::as_const(*this).find_file(file_id));
 }
 
+void LogBrowserPanel::name_by_file(Axes&              ax,
+                                   LineSeries&        line,
+                                   const std::string& path,
+                                   const std::string& field)
+{
+    std::erase_if(plotted_, [](const PlottedField& p) { return !p.line; });
+    bool                     clashes = false;
+    std::vector<Series*>     renamed;
+    std::vector<std::string> sources;
+    for (const auto& s : ax.series())
+    {
+        if (!s || s.get() == &line)
+            continue;
+        const auto from =
+            std::ranges::find_if(plotted_,
+                                 [&](const PlottedField& p) { return p.line == s.get(); });
+        if (from == plotted_.end())
+        {
+            clashes = clashes || s->label() == field;   // from where is not known
+            continue;
+        }
+        if (from->field != field || from->path == path)
+            continue;
+        clashes = true;
+        sources.push_back(from->path);
+        renamed.push_back(s->label() == field || is_file_label(s->label(), field, from->path)
+                              ? s.get()
+                              : nullptr);   // a name the user gave
+    }
+    plotted_.push_back({&line, path, field});
+    if (!clashes)
+        return;
+    sources.push_back(path);
+    renamed.push_back(&line);
+    for (size_t i = 0; i < renamed.size(); ++i)
+        if (renamed[i])
+            renamed[i]->label(file_label(field, sources[i], sources));
+}
+
 LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Axes* target)
 {
     OpenFile* file = find_file(file_id);
@@ -449,11 +488,12 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
         ax->xlabel("Time (s)");
     if (file->view)
         file->view->field_plotted(*ax, line, field);
+    name_by_file(*ax, line, file->path, field.full_name());
     if (!keep_view)
         ax->auto_fit();
 
-    set_status("Plotted " + field.full_name() + " (" + std::to_string(data.time.size())
-                   + " samples)" + (ax->title().empty() ? std::string() : " in " + ax->title()),
+    set_status("Plotted " + line.label() + " (" + std::to_string(data.time.size()) + " samples)"
+                   + (ax->title().empty() ? std::string() : " in " + ax->title()),
                false);
     return &line;
 }

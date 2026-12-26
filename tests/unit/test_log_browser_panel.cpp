@@ -26,7 +26,9 @@
 #include "io/logs/log_reader_registry.hpp"
 #include "io/logs/mcap_log_reader.hpp"
 #include "io/logs/ulog_log_reader.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/data_sidebar/builtin_providers.hpp"
+#include "ui/data_sidebar/data_sidebar.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/theme/theme.hpp"
 #include "ulog_builder.hpp"
@@ -194,6 +196,58 @@ TEST(LogBrowserPanel, GpsPositionsArePlottedExactly)
     for (size_t i = 0; i < 20; ++i)
         EXPECT_NEAR(line->y_offset() + line->y_at(i), lat(i), 1e-12);
     std::filesystem::remove(path);
+}
+
+// The same field of two logs on one plot: the legend tells them apart by the file.
+TEST(LogBrowserPanel, TheSameFieldOfTwoLogsIsNamedByItsFile)
+{
+    const auto log = [](const char* name, float first)
+    {
+        ULogBuilder b;
+        b.add_format("gps:uint64_t timestamp;float alt;float lat;");
+        b.add_subscription(0, 1, "gps");
+        for (size_t i = 0; i < 3; ++i)
+        {
+            const float v[2] = {first + static_cast<float>(i), 1.0f};
+            b.add_data(1, 1'000'000 * (i + 1), reinterpret_cast<const uint8_t*>(v), sizeof(v));
+        }
+        return b.write_to_file(temp_path(name));
+    };
+    const std::string a = log("first.ulg", 1.0f);
+    const std::string b = log("second.ulg", 5.0f);
+    const std::string c = log("third.ulg", 9.0f);
+    LogBrowserPanel   panel;
+    ASSERT_TRUE(panel.open_file(a)) << panel.status();
+    ASSERT_TRUE(panel.open_file(b)) << panel.status();
+    ASSERT_TRUE(panel.open_file(c)) << panel.status();
+    Figure     fig({.width = 640, .height = 480});
+    Axes&      ax   = fig.subplot(1, 1, 1);
+    const auto plot = [&](size_t file, const char* field)
+    {
+        const auto i = panel.files()[file].reader->find_field("gps", field);
+        return panel.plot_field(panel.files()[file].id, *i, &ax);
+    };
+    LineSeries* first = plot(0, "alt");
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(first->label(), "gps/alt");
+    LineSeries* other = plot(0, "lat");
+    ASSERT_NE(other, nullptr);
+
+    LineSeries* second = plot(1, "alt");
+    ASSERT_NE(second, nullptr);
+    EXPECT_EQ(first->label(), "gps/alt (spectra_log_panel_first)");
+    EXPECT_EQ(second->label(), "gps/alt (spectra_log_panel_second)");
+    EXPECT_EQ(other->label(), "gps/lat") << "only one log has it here";
+
+    // A name the user gave stays.
+    first->label("reference");
+    LineSeries* third = plot(2, "alt");
+    ASSERT_NE(third, nullptr);
+    EXPECT_EQ(first->label(), "reference");
+    EXPECT_EQ(second->label(), "gps/alt (spectra_log_panel_second)");
+    EXPECT_EQ(third->label(), "gps/alt (spectra_log_panel_third)");
+    for (const auto& p : {a, b, c})
+        std::filesystem::remove(p);
 }
 
 TEST(LogBrowserPanel, UsesAxesProviderWithoutTarget)

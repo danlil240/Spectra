@@ -65,6 +65,7 @@ struct TableColumn
     std::string          where;   // the title of its plot
     std::optional<Color> color;
     bool                 dates      = false;
+    const TimeZone*      zone       = nullptr;   // of the dates; null: as they are in the data
     bool                 right_axis = false;
     bool                 numbers    = false;   // the row numbers of a file, from 0
     bool                 same_x     = true;    // has a sample for every row
@@ -225,7 +226,12 @@ class DataTable
                                    bool             header,
                                    std::size_t      max_bytes) const;
 
-    /// The x that a text means: "12.5", or on a date axis a date or a time of day.
+    /// What the dates of a column are in, "UTC+2"; empty without a time zone.
+    std::string zone_text(std::size_t column) const;
+    /// The title of a column with that: "time (UTC+2)".
+    std::string heading(std::size_t column) const;
+    /// The x that a text means: "12.5", or on a date axis a date or a time of day, in
+    /// its time zone unless the text has another one.
     std::optional<double> parse_x(std::string_view text) const;
 
    private:
@@ -247,6 +253,8 @@ class DataTable
         std::size_t        samples = 0;
         bool               days    = false;   // of dates: no time of day
         int                digits  = 0;       // of the seconds
+        double             lowest  = 0.0;     // of dates in a time zone
+        double             highest = 0.0;
     };
 
     void set_source(std::uint64_t source);

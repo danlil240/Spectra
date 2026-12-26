@@ -21,6 +21,7 @@
 #include "core/mathtext.hpp"
 #include "core/series_columns.hpp"
 #include "core/stored_samples.hpp"
+#include "core/time_zone.hpp"
 #include "math/expression_engine.hpp"
 #include "math/expression_points.hpp"
 #include "ui/data/csv_loader.hpp"
@@ -103,6 +104,11 @@ TableCell sample_cell(double stored, double offset)
     if (std::isnan(stored))
         return {};
     return {CellKind::Sample, offset + stored, stored};
+}
+
+bool is_midnight(double t, const TimeZone* zone)
+{
+    return std::fmod(zone ? zone->to_wall(t) : t, DAY) == 0.0;
 }
 
 // Digits after the seconds that time @p t has, up to the microseconds that a double
@@ -581,6 +587,7 @@ void DataTable::show_figure(const Figure*          figure,
             column->where      = mathtext::to_plain_text(ax->title());
             column->right_axis = right;
             column->dates      = axis_is_datetime(ax, ReadoutAxis::Y);
+            column->zone       = ax->date_zone();
             column->xscale     = ax->xscale();
             column->yscale     = ax->yscale();
             curves.push_back({ax, std::move(*column)});
@@ -618,6 +625,7 @@ void DataTable::show_figure(const Figure*          figure,
     x.series    = of.series;
     x.ascending = of.ascending;
     x.dates     = axis_is_datetime(&ax, ReadoutAxis::X);
+    x.zone      = ax.date_zone();
     // Often only the lowest plot of a column has a label: it says what x is, also for
     // the comparison with the other plots.
     const Axes* named = &ax;
@@ -669,6 +677,7 @@ void DataTable::show_file(const std::shared_ptr<const CsvData>& file,
             column.key     = key(c + 1);
             column.title   = file->header(c);
             column.dates   = file->is_datetime(c);
+            column.zone    = file->has_zone(c) ? TimeZone::find("UTC") : nullptr;
             column.edition = edition_;
             column.y       = SampleChunk({}, file->columns[c]);
             columns_.push_back(std::move(column));
@@ -955,11 +964,12 @@ const DataTable::Format& DataTable::format_of(std::size_t column) const
     Format&               f         = formats_[c.key];
     const std::size_t     n         = c.y.size();
     if (f.samples > 0 && f.edition == c.edition && f.how.offset == c.y_offset && n < 2 * f.samples
-        && f.how.doubles == c.y.has_doubles())
+        && f.how.doubles == c.y.has_doubles() && f.how.zone == c.zone)
         return f;
-    f         = {};
-    f.edition = c.edition;
-    f.samples = n;
+    f          = {};
+    f.edition  = c.edition;
+    f.samples  = n;
+    f.how.zone = c.zone;
     if (c.dates)
     {
         f.how.offset  = c.y_offset;
@@ -973,10 +983,21 @@ const DataTable::Format& DataTable::format_of(std::size_t column) const
                 continue;
             const double t = c.y_offset + c.y[i];
             any            = true;
-            days           = days && std::fmod(t, DAY) == 0.0 && !is_time_of_day(t);
+            days           = days && is_midnight(t, c.zone) && !is_time_of_day(t);
             f.digits       = std::max(f.digits, second_digits(t));
         }
         f.days = any && days;
+        if (any && c.zone)
+        {
+            f.lowest  = std::numeric_limits<double>::infinity();
+            f.highest = -f.lowest;
+            for (std::size_t i = 0; i < n; ++i)
+                if (std::isfinite(c.y[i]))
+                {
+                    f.lowest  = std::min(f.lowest, c.y_offset + c.y[i]);
+                    f.highest = std::max(f.highest, c.y_offset + c.y[i]);
+                }
+        }
     }
     else if (column == 0 && c.ascending && n > 1 && !c.y.has_doubles())
     {
@@ -989,6 +1010,29 @@ const DataTable::Format& DataTable::format_of(std::size_t column) const
         f.how = export_format_for_column(c.y_offset, c.y);
     }
     return f;
+}
+
+std::string DataTable::zone_text(std::size_t column) const
+{
+    const TableColumn& c = columns_[column];
+    if (!c.dates || !c.zone || c.y.empty())
+        return {};
+    double low  = c.y_offset + c.y[0];
+    double high = c.y_offset + c.y[c.y.size() - 1];
+    if (column != 0 || !c.ascending)
+    {
+        const Format& f = format_of(column);
+        low             = f.lowest;
+        high            = f.highest;
+    }
+    // Times of day without a date have no zone.
+    return !(low <= high) || is_time_of_day(high) ? std::string() : c.zone->label(low, high);
+}
+
+std::string DataTable::heading(std::size_t column) const
+{
+    const std::string zone = zone_text(column);
+    return columns_[column].title + (zone.empty() ? "" : " (" + zone + ")");
 }
 
 std::string DataTable::text(std::size_t row, std::size_t column) const
@@ -1012,7 +1056,8 @@ std::string DataTable::text(const TableCell& cell, std::size_t column) const
                                : std::max(f.digits, second_digits(cell.value));
         return format_datetime_readout(
             cell.value,
-            f.days && std::fmod(cell.value, DAY) == 0.0 ? DAY : std::pow(10.0, -digits));
+            f.days && is_midnight(cell.value, c.zone) ? DAY : std::pow(10.0, -digits),
+            c.zone);
     }
     if (cell.kind != CellKind::Interpolated)
         return format_export_value(cell.stored, f.how);
@@ -1488,7 +1533,7 @@ std::optional<std::string> DataTable::tsv(const CellRange& range,
         {
             if (k > 0)
                 out += '\t';
-            for (const char ch : columns_[range.columns[k]].title)
+            for (const char ch : heading(range.columns[k]))
                 out += ch == '\t' || ch == '\n' || ch == '\r' ? ' ' : ch;
         }
         out += '\n';
@@ -1532,17 +1577,21 @@ std::optional<double> DataTable::parse_x(std::string_view text) const
     if (cell.num_rows != 1 || cell.num_cols != 1 || !cell.is_datetime(0)
         || !std::isfinite(cell.columns[0][0]))
         return std::nullopt;
-    double t = cell.columns[0][0];
-    if (is_time_of_day(t) && all_rows_ > 0)
+    double                t    = cell.columns[0][0];
+    const TimeZone* const zone = ax ? ax->date_zone() : columns_.front().zone;
+    const auto            at   = [&](double wall) { return zone ? zone->from_wall(wall) : wall; };
+    if (!is_time_of_day(t))
+        return (cell.has_zone(0) ? t : at(t)) - origin;
+    if (all_rows_ > 0)
     {
         // On the day of the first sample, or the next one.
         const double first = origin + read(0, 0).value;
         const double last  = origin + read(all_rows_ - 1, 0).value;
         if (std::isfinite(first) && !is_time_of_day(first))
         {
-            t += std::floor(first / DAY) * DAY;
-            if (t < first && t + DAY <= last)
-                t += DAY;
+            const double day = std::floor((zone ? zone->to_wall(first) : first) / DAY) * DAY;
+            const double on  = at(day + t);
+            t                = on < first && at(day + t + DAY) <= last ? at(day + t + DAY) : on;
         }
     }
     return t - origin;

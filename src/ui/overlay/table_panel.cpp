@@ -406,7 +406,7 @@ float TablePanel::usual_width(std::size_t column) const
     const float scale = overlay_scale();
     // The colour, the title and the sort arrow.
     float width =
-        ImGui::CalcTextSize(table_.columns()[column].title.c_str()).x + 2.0f * ImGui::GetFontSize();
+        ImGui::CalcTextSize(table_.heading(column).c_str()).x + 2.0f * ImGui::GetFontSize();
     const std::size_t rows = table_.rows();
     if (rows > 0)
         for (std::size_t i = 0; i < 6; ++i)
@@ -464,7 +464,7 @@ void TablePanel::draw_headers()
                 flags |= ImGuiTableColumnFlags_DefaultSort
                          | (sorted->descending ? ImGuiTableColumnFlags_PreferSortDescending : 0);
         }
-        labels.push_back(label_of(column.title));
+        labels.push_back(label_of(table_.heading(i)));
         ImGui::TableSetupColumn(labels.back().c_str(), flags, width);
     }
     if (fresh)

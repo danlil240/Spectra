@@ -157,6 +157,7 @@ change them in the [Data Editor](#edit-data).
   other timestamps shows its value at the time of the row, in grey, read the way the cursors read it. **Rows** at the top
   takes the timestamps of another curve. Curves over something else, such as a spectrum, are left out.
 - **Go to a time:** **Ctrl+G**, then a number, a time of day or a date and time.
+- **Dates** are in the time zone of the figure, which the header names, as in the plot.
 - **Click a row** to mark its time in the plots. While the two cursors are in use, the row moves cursor **A** instead.
   **Double-click** it, or press **Enter**, to move the plot there when that time is out of view.
 - **Crosshair:** with the crosshair on (**C**), the table follows the pointer in the plot.

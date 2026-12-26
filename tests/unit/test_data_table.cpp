@@ -271,6 +271,50 @@ TEST(DataTableCells, DatesAreDates)
     EXPECT_EQ(texts(table, 0), (Strings{"2024-03-10", "2024-03-11"}));
 }
 
+TEST(DataTableCells, DatesAreInTheTimeZoneOfTheFigure)
+{
+    Figure figure;
+    figure.time_zone("+02:00");
+    Axes& ax = figure.subplot(1, 1, 1);
+    ax.xaxis_datetime(true);
+    ax.yaxis_datetime(true);
+    ax.xlabel("time");
+    // 2024-03-10 09:30 UTC, and midnight in the zone.
+    line(ax, "at", {1710063000.0, 1710064800.0}, {1710108000.0, 1710021600.0});
+
+    DataTable table;
+    table.show_figure(&figure);
+    EXPECT_EQ(table.heading(0), "time (UTC+2)");
+    EXPECT_EQ(table.heading(1), "at (UTC+2)");
+    EXPECT_EQ(table.columns()[0].title, "time");
+    EXPECT_EQ(texts(table, 0), (Strings{"2024-03-10 11:30:00", "2024-03-10 12:00:00"}));
+    EXPECT_EQ(texts(table, 1), (Strings{"2024-03-11", "2024-03-10"}));
+    const auto copied = table.tsv({0, 0, {0}}, true, 1000);
+    ASSERT_TRUE(copied);
+    EXPECT_EQ(*copied, "time (UTC+2)\n2024-03-10 11:30:00\n");
+
+    // Go to: the time as the table shows it, unless the text names its own zone.
+    EXPECT_EQ(table.parse_x("2024-03-10 11:30"), 1710063000.0);
+    EXPECT_EQ(table.parse_x("11:45"), 1710063900.0);
+    EXPECT_EQ(table.parse_x("2024-03-10T09:30:00Z"), 1710063000.0);
+    EXPECT_EQ(table.parse_x("1710063000"), 1710063000.0);
+
+    // Another zone: all is written again.
+    figure.time_zone("UTC");
+    table.show_figure(&figure);
+    EXPECT_EQ(table.heading(0), "time (UTC)");
+    EXPECT_EQ(texts(table, 1), (Strings{"2024-03-10 22:00:00", "2024-03-09 22:00:00"}));
+    figure.time_zone("");
+    table.show_figure(&figure);
+    EXPECT_EQ(table.heading(0), "time");
+
+    // Of a file: the texts say which zone they are in, or it is not known.
+    table.show_file(csv("at,v\n2024-03-10T09:30:00Z,1\n2024-03-10T09:31:00Z,2\n"), 0);
+    EXPECT_EQ(table.heading(0), "at (UTC)");
+    table.show_file(csv("at,v\n2024-03-10 09:30:00,1\n2024-03-10 09:31:00,2\n"), 0);
+    EXPECT_EQ(table.heading(0), "at");
+}
+
 TEST(DataTableCells, OfAFile)
 {
     const auto file = csv("time,current_a,state,when\n"

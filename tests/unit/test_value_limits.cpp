@@ -254,6 +254,29 @@ TEST(LimitMonitor, NewDataOrNewLimitsStartTheListAgain)
     EXPECT_EQ(p.monitor.of(s), nullptr);
 }
 
+TEST(LimitMonitor, ChecksTheSeriesOfARightAxis)
+{
+    Plot  p;
+    auto& s = p.axes.twinx().line(ramp(3), std::vector<float>{0, 25, 0});
+    s.value_limits(HIGH);
+    p.monitor.update({&p.figure});
+    ASSERT_NE(p.monitor.of(s), nullptr);
+    EXPECT_EQ(p.monitor.of(s)->alarms, 1u);
+}
+
+TEST(LimitMonitor, AnOffsetMovesTheViolations)
+{
+    Plot        p;
+    LineSeries& s = p.line({0, 5, 0}, HIGH);
+    EXPECT_TRUE(p.read(s).violations.empty());
+    s.y_offset(8.0);
+    ASSERT_EQ(p.read(s).violations.size(), 1u);
+    EXPECT_DOUBLE_EQ(p.read(s).violations[0].peak, 13.0);
+    s.x_offset(100.0);
+    ASSERT_EQ(p.read(s).violations.size(), 1u);
+    EXPECT_DOUBLE_EQ(p.read(s).violations[0].start, 101.0);
+}
+
 TEST(LimitMonitor, AFloatOnALimitIsNotBeyondIt)
 {
     Plot p;

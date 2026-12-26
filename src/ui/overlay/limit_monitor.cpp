@@ -101,8 +101,10 @@ std::size_t Monitor::read(const Series& series, SeriesLog& log, std::size_t budg
     const Samples        samples = samples_of(series);
     const std::uint64_t  size    = std::min(samples.x.size(), samples.y.size());
     const StreamPosition place   = detail::StoredSamples::position(series);
+    // An offset moves the samples that are there; those already gone were as the log says.
+    const bool moved = log.x_offset != series.x_offset() || log.y_offset != series.y_offset();
     if (log.edition != place.edition || !(log.limits == series.value_limits())
-        || log.next > place.first + size)
+        || log.next > place.first + size || (moved && log.next > place.first))
     {
         SeriesLog fresh;
         fresh.series  = log.series;
@@ -112,6 +114,8 @@ std::size_t Monitor::read(const Series& series, SeriesLog& log, std::size_t budg
         fresh.binding = std::move(log.binding);
         log           = std::move(fresh);
     }
+    log.x_offset = series.x_offset();
+    log.y_offset = series.y_offset();
     // Samples that went before they were read are not known.
     log.next = std::max(log.next, place.first);
 
@@ -158,26 +162,26 @@ void Monitor::update(const std::vector<const Figure*>& figures, std::size_t budg
     {
         if (!figure)
             continue;
-        for (const auto& axes : figure->axes())
-        {
-            if (!axes)
-                continue;
-            for (const auto& series : axes->series())
+        // Right-axis series are in a twin of their axes.
+        figure->for_each_axes(
+            [&](const AxesBase* axes)
             {
-                if (!series || !checks_limits(*series))
-                    continue;
-                auto it = std::ranges::find(logs_, series->instance_id(), &SeriesLog::series);
-                if (it == logs_.end())
+                for (const auto& series : axes->series())
                 {
-                    it         = logs_.insert(it, SeriesLog{});
-                    it->series = series->instance_id();
+                    if (!series || !checks_limits(*series))
+                        continue;
+                    auto it = std::ranges::find(logs_, series->instance_id(), &SeriesLog::series);
+                    if (it == logs_.end())
+                    {
+                        it         = logs_.insert(it, SeriesLog{});
+                        it->series = series->instance_id();
+                    }
+                    it->used    = true;
+                    it->binding = series->data_binding();
+                    budget -= read(*series, *it, budget);
+                    behind_ = behind_ || !it->complete;
                 }
-                it->used    = true;
-                it->binding = series->data_binding();
-                budget -= read(*series, *it, budget);
-                behind_ = behind_ || !it->complete;
-            }
-        }
+            });
     }
     std::erase_if(logs_, [](const SeriesLog& log) { return !log.used; });
 }

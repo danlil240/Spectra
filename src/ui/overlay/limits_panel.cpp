@@ -145,13 +145,15 @@ std::optional<LimitsPanel::GoTo> LimitsPanel::draw_list(const std::vector<Row>& 
             const Row&               row  = rows[static_cast<std::size_t>(i)];
             const limits::Violation& v    = *row.violation;
             Axes* const              axes = row.entry->axes;
+            // A right axis has the x axis of the plot it belongs to.
+            Axes* const x_axes = axes->is_twin() ? axes->twin_host() : axes;
             ImGui::PushID(i);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             if (ImGui::Selectable(name_of(*row.entry->series).c_str(),
                                   false,
                                   ImGuiSelectableFlags_SpanAllColumns))
-                go = GoTo{axes, std::min(v.start, v.end), std::max(v.start, v.end)};
+                go = GoTo{x_axes, std::min(v.start, v.end), std::max(v.start, v.end)};
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
                 ImGui::SetTooltip("%s\nShow it in the plot", name_of(*row.entry->series).c_str());
             ImGui::TableNextColumn();
@@ -159,12 +161,12 @@ std::optional<LimitsPanel::GoTo> LimitsPanel::draw_list(const std::vector<Row>& 
                                "%s %s",
                                v.high ? "High" : "Low",
                                v.level == LimitLevel::Alarm ? "alarm" : "warning");
-            const XRange view{axes->x_limits().min, axes->x_limits().max};
+            const XRange view{x_axes->x_limits().min, x_axes->x_limits().max};
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(
-                with_unit(statistics_text(axes, 'x', v.start, view), *axes).c_str());
+                with_unit(statistics_text(x_axes, 'x', v.start, view), *x_axes).c_str());
             ImGui::TableNextColumn();
-            std::string lasted = with_unit(statistics_text(axes, 0, v.duration(), {}), *axes);
+            std::string lasted = with_unit(statistics_text(x_axes, 0, v.duration(), {}), *x_axes);
             if (v.active)
                 lasted += " so far";
             ImGui::TextUnformatted(lasted.c_str());
@@ -192,11 +194,14 @@ std::optional<LimitsPanel::GoTo> LimitsPanel::draw(Figure*                figure
     }
 
     std::vector<Entry> entries;
-    for (const auto& axes : figure->axes_mut())
-        if (axes)
-            for (const auto& series : axes->series_mut())
-                if (series && takes_limits(*series))
-                    entries.push_back({axes.get(), series.get(), monitor.of(*series)});
+    figure->for_each_axes(
+        [&](AxesBase* base)
+        {
+            if (auto* axes = dynamic_cast<Axes*>(base))
+                for (const auto& series : axes->series_mut())
+                    if (series && takes_limits(*series))
+                        entries.push_back({axes, series.get(), monitor.of(*series)});
+        });
     const ImVec4 muted = to_imvec4(theme().text_secondary);
     if (entries.empty())
     {

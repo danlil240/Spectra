@@ -1,4 +1,4 @@
-// Tables that are not text: NumPy and Excel files, how their type is
+// Tables that are not text: NumPy, Excel and MATLAB files, how their type is
 // found, and that damaged ones end with a message.
 
 #include <gtest/gtest.h>
@@ -775,4 +775,137 @@ TEST(Xlsx, DamagedFilesHaveAMessage)
         wide += "<row><c r=\"XFD" + std::to_string(r) + "\"><v>1</v></c></row>";
     wide = "<row><c r=\"A1\"><v>1</v></c></row>" + wide;
     EXPECT_NE(error(wide), "");
+}
+
+// ─── MATLAB ──────────────────────────────────────────────────────────────────
+
+TEST(Mat, ArraysByTheirNames)
+{
+    for (const bool big : {false, true})
+    {
+        const MatMaker    m(big);
+        const std::string t = m.array("t", {1, 4}, 9, bytes_of<double>({0, .5, 1, 1.5}, big));
+        // MATLAB stores 1, 2, 3 of a double array as bytes.
+        const std::string speed = m.array("speed", {4, 1}, 2, bytes_of<uint8_t>({1, 2, 3, 200}));
+        // Column by column.
+        const std::string pos =
+            m.array("pos", {4, 2}, 7, bytes_of<float>({1, 2, 3, 4, 5, 6, 7, 8}, big), 7);
+        const std::string fs   = m.array("fs", {1, 1}, 3, bytes_of<int16_t>({-100}, big));
+        const std::string text = m.array("note", {1, 2}, 4, bytes_of<uint16_t>({72, 105}, big), 4);
+        const std::string cube = m.array("cube", {2, 2, 2}, 9, std::string(64, '\0'));
+        const std::string slow = m.array("slow", {1, 2}, 9, bytes_of<double>({7, 8}, big));
+        for (const bool compressed : {false, true})
+        {
+            const auto put = [&](const std::string& v) { return compressed ? m.compressed(v) : v; };
+            const CsvData d = read("a.mat",
+                                   m.file(put(speed) + put(t) + put(pos) + put(fs) + put(text)
+                                          + put(cube) + put(slow)));
+            ASSERT_EQ(d.error, "") << big << compressed;
+            EXPECT_EQ(d.source, CsvSource::Arrays);
+            EXPECT_EQ(d.headers, (Names{"t", "speed", "pos(:,1)", "pos(:,2)"}));
+            EXPECT_EQ(d.columns[0], (Values{0, .5, 1, 1.5}));
+            EXPECT_EQ(d.columns[1], (Values{1, 2, 3, 200}));
+            EXPECT_EQ(d.columns[3], (Values{5, 6, 7, 8}));
+            EXPECT_EQ(d.left_out, "note (text), cube (3 dimensions), fs = -100");
+            EXPECT_EQ(d.tables.size(), 2u);
+        }
+    }
+}
+
+TEST(Mat, AStructByItsFields)
+{
+    const MatMaker    m;
+    const std::string log = m.structure(
+        "log",
+        {"t", "gyro", "info", "none"},
+        {m.array("", {3, 1}, 9, bytes_of<double>({1, 2, 3})),
+         // Complex numbers have two parts.
+         m.element(14,
+                   m.head(0x800 | 6, {3, 1}, "") + m.element(9, bytes_of<double>({4, 5, 6}))
+                       + m.element(2, bytes_of<uint8_t>({7, 8, 9}))),
+         m.structure("", {"a"}, {m.array("", {1, 1}, 9, bytes_of<double>({1}))}),
+         m.element(14, "")});
+    // So long that its fields are not in the first bytes.
+    const std::string big = m.structure("big",
+                                        {"a", "b"},
+                                        {m.array("", {1000, 1}, 9, std::string(8000, '\0')),
+                                         m.array("", {1000, 1}, 9, std::string(8000, '\0'))});
+    for (const bool compressed : {false, true})
+    {
+        const auto    put = [&](const std::string& v) { return compressed ? m.compressed(v) : v; };
+        const CsvData d   = read("a.mat", m.file(put(log)));
+        ASSERT_EQ(d.error, "");
+        EXPECT_EQ(d.headers, (Names{"log.t", "log.gyro.real", "log.gyro.imag"}));
+        EXPECT_EQ(d.columns[0], (Values{1, 2, 3}));
+        EXPECT_EQ(d.columns[1], (Values{4, 5, 6}));
+        EXPECT_EQ(d.columns[2], (Values{7, 8, 9}));
+        EXPECT_EQ(d.left_out, "log.none (empty), log.info.a = 1");
+
+        const CsvData two = read("a.mat", m.file(put(log) + put(big)));
+        EXPECT_EQ(two.headers, (Names{"big.a", "big.b"})) << two.error;
+        EXPECT_EQ(two.num_rows, 1000u);
+        EXPECT_EQ(two.tables.size(), 2u);
+    }
+}
+
+TEST(Mat, StructsInStructs)
+{
+    const MatMaker    m;
+    const std::string line  = m.array("", {3, 1}, 9, bytes_of<double>({1, 2, 3}));
+    std::string       value = m.structure("", {"t", "gyro"}, {line, line});
+    const CsvData     d = read("a.mat", m.file(m.structure("run", {"imu", "t"}, {value, line})));
+    EXPECT_EQ(d.headers, (Names{"run.imu.t", "run.t", "run.imu.gyro"})) << d.error;
+
+    for (int i = 0; i < 1000; ++i)
+        value = m.structure("", {"a"}, {value});
+    EXPECT_NE(read("a.mat", m.file(m.structure("run", {"a"}, {value}))).error.find("in too many"),
+              std::string::npos);
+}
+
+TEST(Mat, WhatCannotBePlottedIsNamed)
+{
+    const MatMaker m;
+    const auto     error = [&](const std::string& variables)
+    { return read("a.mat", m.file(variables)).error; };
+    EXPECT_NE(error("").find("no array"), std::string::npos);
+    EXPECT_NE(error(m.array("c", {2, 2}, 9, "", 1)).find("c (a cell array)"), std::string::npos);
+    EXPECT_NE(error(m.array("s", {2, 2}, 9, "", 5)).find("s (a sparse matrix)"), std::string::npos);
+    // A table or datetime has its name where others have their size.
+    EXPECT_NE(error(m.element(14,
+                              m.element(6, m.number(17) + m.number(0)) + m.element(1, "when")
+                                  + m.element(1, "MCOS")))
+                  .find("when (a table, date or other object"),
+              std::string::npos);
+    // Version 4 has no header of its own.
+    const std::string four = little(0, 4) + little(3, 4) + little(1, 4) + little(0, 4)
+                             + little(2, 4) + std::string("x\0", 2) + bytes_of<double>({1, 2, 3});
+    EXPECT_NE(read("a.mat", four).error.find("version 4"), std::string::npos);
+}
+
+TEST(Mat, DamagedFilesHaveAMessage)
+{
+    const MatMaker    m;
+    const std::string a = m.array("alpha", {20, 1}, 9, std::string(160, '\1'));
+    const std::string s =
+        m.structure("s", {"b"}, {m.array("", {20, 1}, 9, std::string(160, '\1'))});
+    const std::string whole = m.file(a + m.compressed(a) + m.compressed(s) + s);
+    const TableFile   file("a.mat", whole);
+    ASSERT_EQ(parse_csv(file.path()).error, "");
+    for (size_t n = 128; n < whole.size(); n += 5)
+        read_as(file, whole.substr(0, n));
+    EXPECT_NE(read_as(file, whole.substr(0, 136 + 100)).error, "");
+    EXPECT_NE(read_as(file, whole.substr(0, whole.size() - 1)).error, "");
+    for (size_t i = 128; i < whole.size(); ++i)
+        for (const char c : {'\0', '\x7F', '\xFF'})
+        {
+            std::string changed = whole;
+            changed[i]          = c;
+            read_as(file, changed);
+        }
+    // 4 GB in a few bytes.
+    std::string bomb = m.array("a", {30000, 1}, 9, std::string(240000, '\0'));
+    bomb.replace(4, 4, little(4000000000u, 4));
+    const std::string dims = bytes_of<int32_t>({30000, 1});
+    bomb.replace(bomb.find(dims), 8, bytes_of<int32_t>({499999990, 1}));
+    EXPECT_NE(read("a.mat", m.file(m.compressed(bomb))).error, "");
 }

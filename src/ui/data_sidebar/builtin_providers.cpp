@@ -773,7 +773,7 @@ void CsvProvider::open()
 
 std::string CsvProvider::empty_hint() const
 {
-    return "Load a CSV, Excel or NumPy file, or drop one onto the window.";
+    return "Load a CSV, Excel, NumPy or MATLAB file, or drop one onto the window.";
 }
 
 // ─── Installation ────────────────────────────────────────────────────────────

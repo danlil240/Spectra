@@ -40,6 +40,7 @@ OpenFileKind classify_open_file(std::string_view                               p
         case FileType::Spectra:
             return OpenFileKind::Layout;
         case FileType::Npy:
+        case FileType::Mat:
             return OpenFileKind::Csv;
         default:
             break;
@@ -56,7 +57,7 @@ OpenFileKind classify_open_file(std::string_view                               p
 std::string why_not_opened(const std::string& path)
 {
     return why_no_table(path)
-           + " Spectra opens tables (CSV and other text, NumPy, Excel), ULog and MCAP logs "
+           + " Spectra opens tables (CSV and other text, NumPy, Excel, MATLAB), ULog and MCAP logs "
              "and .spectra files.";
 }
 
@@ -175,6 +176,8 @@ std::string open_file_kind_label(std::string_view path)
         return "NumPy";
     if (ext == "xlsx" || ext == "xlsm")
         return "Excel";
+    if (ext == "mat")
+        return "MATLAB";
     if (ext.empty())
         return "File";
     std::string label = ext;
@@ -290,7 +293,7 @@ std::string launch_usage()
            "GPU-accelerated scientific plotting application.\n"
            "\n"
            "Files are opened as if dropped on the window: CSV and other text with\n"
-           "columns, NumPy (.npy, .npz) and Excel (.xlsx) files open the\n"
+           "columns, NumPy (.npy, .npz), Excel (.xlsx) and MATLAB (.mat) files open the\n"
            "column picker (one for all files with the same columns, to compare them),\n"
            "ULog (.ulg) and MCAP (.mcap) logs open in the Data panel,\n"
            "and .spectra layouts open like File > Open Layout.  Native plugins add\n"

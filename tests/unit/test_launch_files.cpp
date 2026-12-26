@@ -180,6 +180,7 @@ TEST(OpenFileRouting, ByContent)
     EXPECT_EQ(kind("work.bak", std::string("SPWS\0\1", 6)), OpenFileKind::Layout);
     EXPECT_EQ(kind("old.txt", "{\"version\": 3, \"layout_only\": true}"), OpenFileKind::Layout);
     EXPECT_EQ(kind("a", test::npy("'<f8'", "(1,)", std::string(8, '\0'))), OpenFileKind::Csv);
+    EXPECT_EQ(kind("m", test::MatMaker().file("")), OpenFileKind::Csv);
     EXPECT_EQ(kind("s.bin", test::xlsx({{"S", ""}})), OpenFileKind::Csv);
     EXPECT_EQ(kind("run.log", "0 1\n1 2\n"), OpenFileKind::Csv);
     EXPECT_EQ(kind("run.7", "t;v\n0;1\n1;2\n"), OpenFileKind::Csv);
@@ -212,6 +213,7 @@ TEST(OpenFileRouting, KindLabels)
 {
     EXPECT_EQ(open_file_kind_label("a.npz"), "NumPy");
     EXPECT_EQ(open_file_kind_label("a.xlsx"), "Excel");
+    EXPECT_EQ(open_file_kind_label("a.mat"), "MATLAB");
     EXPECT_EQ(open_file_kind_label("a.dat"), "DAT");
     EXPECT_EQ(open_file_kind_label("run7"), "File");
     EXPECT_EQ(open_file_kind_label("a.csv"), "CSV");

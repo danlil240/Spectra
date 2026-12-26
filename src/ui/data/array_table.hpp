@@ -1,6 +1,6 @@
 #pragma once
 
-// array_table.hpp — a table from the arrays of a file (NumPy).  Arrays of
+// array_table.hpp — a table from the arrays of a file (NumPy, MATLAB).  Arrays of
 // one length make a table; a file with arrays of several lengths has several.
 
 #include <cstddef>

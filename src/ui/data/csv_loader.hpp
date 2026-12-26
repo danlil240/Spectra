@@ -62,7 +62,7 @@ enum class CsvSource : uint8_t
 {
     Text,
     Sheet,    // of an Excel workbook
-    Arrays,   // NumPy
+    Arrays,   // NumPy, MATLAB
 };
 
 // One of the tables of a file: a sheet, or the arrays of one length.

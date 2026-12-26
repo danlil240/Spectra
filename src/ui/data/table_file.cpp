@@ -69,7 +69,8 @@ const std::vector<std::string>& table_file_patterns()
                                                       "*.npy",
                                                       "*.npz",
                                                       "*.xlsx",
-                                                      "*.xlsm"};
+                                                      "*.xlsm",
+                                                      "*.mat"};
     return PATTERNS;
 }
 
@@ -86,13 +87,14 @@ TableReader find_table_reader(const std::string& path, std::string& error)
     {
         case FileType::Npy:
             return read_npy;
+        case FileType::Mat:
+            return read_mat;
         case FileType::Zip:
             return find_zip_reader(path, error);
-        case FileType::Mat:
         case FileType::Ulog:
         case FileType::Mcap:
         case FileType::Spectra:
-            error = it_is(look.name, look.type == FileType::Mat ? "" : "It is not a table");
+            error = it_is(look.name, "It is not a table");
             return nullptr;
         case FileType::Other:
             if (!look.name.empty())
@@ -139,8 +141,10 @@ uint64_t table_work_bytes(const std::string& path)
     const uint64_t  size = std::filesystem::file_size(path, ec);
     if (ec)
         return 0;
-    if (look_at_file(path).type != FileType::Zip)
-        return size;
+    const FileType type = look_at_file(path).type;
+    if (type != FileType::Zip)
+        // The arrays of a MAT file are compressed too, but do not say how far.
+        return type == FileType::Mat ? size * 4 : size;
     ZipReader zip;
     if (!zip.open(path))
         return size;

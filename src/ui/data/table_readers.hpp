@@ -37,6 +37,8 @@ CsvData table_error(std::string error);
 
 CsvData read_npy(const std::string& path, const TableRead& how);
 CsvData read_npz(const std::string& path, const TableRead& how);
+// MATLAB, version 5 to 7.
+CsvData read_mat(const std::string& path, const TableRead& how);
 CsvData read_xlsx(const std::string& path, const TableRead& how);
 
 }   // namespace spectra

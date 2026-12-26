@@ -423,6 +423,7 @@ foreach(_ui_src
     src/ui/data/csv_runs.cpp
     src/ui/data/csv_x_formula.cpp
     src/ui/data/csv_picker_model.cpp
+    src/ui/data/mat_reader.cpp
     src/ui/data/npy_reader.cpp
     src/ui/data/table_file.cpp
     src/ui/data/xlsx_reader.cpp

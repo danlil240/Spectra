@@ -49,3 +49,17 @@ TEST(JsonKey, WhitespaceBeforeColonIsAccepted)
     const std::string json = "{\"x\"  :\n 3}";
     EXPECT_EQ(json_get_int(json, "x", -1), 3);
 }
+
+TEST(JsonKey, AStringEndsAtItsOwnQuote)
+{
+    EXPECT_EQ(json_string_end(R"("a\"b\\" "next")", 0), 7u);
+    EXPECT_EQ(json_string_end(R"("open\")", 0), 7u);   // does not end: the size
+}
+
+TEST(JsonKey, AnObjectEndsAtItsOwnBrace)
+{
+    const std::string json = R"({"a": {"t": "}{\"}"}, "b": "{"} {})";
+    EXPECT_EQ(json_object_end(json, 0), json.size() - 4);
+    EXPECT_EQ(json_object_end(json, 6), json.find(", \"b\"") - 1);
+    EXPECT_EQ(json_object_end(R"({"a": "}")", 0), std::string::npos);
+}

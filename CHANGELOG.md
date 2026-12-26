@@ -11,6 +11,12 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Fixed
+
+- A `{` or `}` in a title, an axis label or a series name no longer makes figures, subplots or lines
+  disappear when a layout is opened, and a text that ends with a backslash comes back as it was.
+- Settings: names of themes and palettes that contain quotes or backslashes are read as they were saved.
+
 ## [0.9.0] - 2026-12-26
 
 Panels leave the window and come back, a CSV file can be replaced by another one or compared with others,

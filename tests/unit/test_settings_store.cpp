@@ -389,6 +389,35 @@ TEST(DisabledPlugins, RoundTrip)
     std::filesystem::remove(path);
 }
 
+// Themes and styles have the names their files have.
+TEST(SettingsFile, NamesWithQuotesAndBackslashesComeBack)
+{
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_setting_names_"
+           + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".json");
+    for (const std::string name : {"mine\\", "my \"best\" one", "a\\b"})
+    {
+        SCOPED_TRACE(name);
+        SettingsStore store;
+        store.data_mut().default_theme        = name;
+        store.data_mut().default_data_palette = name;
+        store.data_mut().last_dark_theme      = name;
+        store.data_mut().last_light_theme     = name;
+        store.data_mut().export_dialog.style  = name;
+        ASSERT_TRUE(store.save(path.string()));
+
+        SettingsStore loaded;
+        ASSERT_TRUE(loaded.load(path.string()));
+        EXPECT_EQ(loaded.data().default_theme, name);
+        EXPECT_EQ(loaded.data().default_data_palette, name);
+        EXPECT_EQ(loaded.data().last_dark_theme, name);
+        EXPECT_EQ(loaded.data().last_light_theme, name);
+        EXPECT_EQ(loaded.data().export_dialog.style, name);
+    }
+    std::filesystem::remove(path);
+}
+
 // Two running Spectras: each read the file at its start.
 TEST(SettingsFile, AChangeKeepsWhatAnotherProcessSaved)
 {

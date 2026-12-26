@@ -371,7 +371,9 @@ void CommandPalette::draw_signal_footer() const
 {
     const auto& colors = ui::theme();
     const float s      = ui::overlay_scale();
-    std::string text   = "Enter plots a signal, +Shift in a new subplot, +Ctrl stays open";
+    // ImGui reads Cmd as its Ctrl on macOS.
+    std::string text = std::string("Enter plots a signal, +Shift in a new subplot, ")
+                       + (ImGui::GetIO().ConfigMacOSXBehaviors ? "+Cmd" : "+Ctrl") + " stays open";
     if (signals_listed_ < signals_found_)
         text = std::to_string(signals_listed_) + " of " + std::to_string(signals_found_)
                + " signals. " + text;

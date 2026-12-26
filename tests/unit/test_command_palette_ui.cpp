@@ -107,6 +107,11 @@ class CommandPaletteUi : public ::testing::Test
         frame();
         frame();
     }
+    // What a user presses for Ctrl: on macOS ImGui swaps Cmd and Ctrl.
+    static ImGuiKey ctrl()
+    {
+        return ImGui::GetIO().ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+    }
     void enter(ImGuiKey modifier = ImGuiKey_None)
     {
         ImGuiIO& io = ImGui::GetIO();
@@ -218,7 +223,7 @@ TEST_F(CommandPaletteUi, CtrlEnterKeepsThePaletteOpenForTheNextSignal)
     add_signals();
     show(1280, 800);
     type("@run1 speed");
-    enter(ImGuiMod_Ctrl);
+    enter(ctrl());
     ASSERT_TRUE(palette_.is_open());
     ASSERT_EQ(plotted_.size(), 1u) << "once, also while the keys are held";
     EXPECT_EQ(plotted_[0].second, PaletteSignalPlace::ActivePlot);
@@ -228,6 +233,19 @@ TEST_F(CommandPaletteUi, CtrlEnterKeepsThePaletteOpenForTheNextSignal)
     enter();
     ASSERT_EQ(plotted_.size(), 2u);
     EXPECT_EQ(plotted_[1].first, 2u);
+}
+
+TEST_F(CommandPaletteUi, CmdEnterKeepsItOpenOnMacOs)
+{
+    add_signals();
+    show(1280, 800);
+    ImGui::GetIO().ConfigMacOSXBehaviors = true;
+    type("motor");
+    enter(ImGuiMod_Super);
+    EXPECT_TRUE(palette_.is_open());
+    enter(ImGuiMod_Ctrl);
+    EXPECT_FALSE(palette_.is_open());
+    EXPECT_EQ(plotted_.size(), 2u);
 }
 
 // Shift let go in the frame that sees Enter go down: the signal went to the
@@ -249,7 +267,7 @@ TEST_F(CommandPaletteUi, AModifierReleasedRightAfterEnterStillCounts)
     };
     show(1280, 800);
     type("motor");
-    quick(ImGuiMod_Ctrl);
+    quick(ctrl());
     ASSERT_EQ(plotted_.size(), 1u);
     EXPECT_EQ(plotted_[0].second, PaletteSignalPlace::ActivePlot);
     EXPECT_TRUE(palette_.is_open());

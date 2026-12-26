@@ -73,8 +73,13 @@ class TablePanel
     bool is_visible() const { return visible_; }
     void set_visible(bool v) { visible_ = v; }
 
-    /// Show the CSV file at @p path; "" for the figure on screen.
-    void               show_file(std::string path) { file_ = std::move(path); }
+    /// Show the CSV file at @p path; "" for the figure on screen.  @p table: which one of
+    /// a file with several (CsvOptions::table).
+    void show_file(std::string path, std::string table = {})
+    {
+        file_       = std::move(path);
+        file_table_ = std::move(table);
+    }
     const std::string& file() const { return file_; }
     /// The next frame puts the keyboard into the Go To field.
     void focus_go_to() { focus_go_to_ = true; }
@@ -133,6 +138,7 @@ class TablePanel
     bool                visible_ = false;
     bool                drawn_   = false;   // in the last frame
     std::string         file_;
+    std::string         file_table_;
     DataTable           table_;
     AxesRef<const Axes> file_axes_;   // where the file shown is plotted
 

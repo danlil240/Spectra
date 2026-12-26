@@ -20,6 +20,7 @@
     #include "ui/data/csv_plot.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
     #include "ui/imgui/popup_keys.hpp"
+    #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/time_cursors.hpp"
     #include "ui/shell/floating_panel.hpp"
@@ -52,14 +53,16 @@ std::string counted(std::size_t n, const char* one, const char* many)
     return grouped(n) + " " + (n == 1 ? one : many);
 }
 
-// A name as a label.  Dear ImGui draws the letters from left to right, and not what
-// follows "##".
-std::string label_of(std::string_view name)
+// Null when it is not open.
+const CsvProvider::File* file_in(const CsvProvider& files,
+                                 const std::string& path,
+                                 const std::string& table)
 {
-    std::string text = visual_order(name);
-    for (std::size_t at = 0; (at = text.find("##", at)) != std::string::npos; at += 2)
-        text.insert(at + 1, 1, ' ');
-    return text;
+    const auto at =
+        std::ranges::find_if(files.files(),
+                             [&](const CsvProvider::File& f)
+                             { return f.path == path && f.data->options.table == table; });
+    return at == files.files().end() ? nullptr : &*at;
 }
 
 // The plot in @p figure whose x is that of the rows of this file.
@@ -235,10 +238,17 @@ void TablePanel::follow_order()
 
 void TablePanel::draw_filter(float width)
 {
-    const auto&       columns = table_.columns();
-    const std::string hint    = "Filter, such as "
-                             + (columns.size() > 1 ? visual_order(columns[1].name) : "value")
-                             + " > 0";
+    const auto& columns = table_.columns();
+    std::string hint    = "value > 0";
+    if (columns.size() > 1)
+    {
+        const TableColumn& c = columns[1];
+        hint                 = c.name + " > 0";
+        if (c.words)
+            hint = c.name + " == \""
+                   + (c.words->empty() ? "OK" : table_.text({CellKind::Sample, 0.0, 0.0}, 1)) + '"';
+    }
+    hint = "Filter, such as " + visual_order(hint);
     ImGui::SetNextItemWidth(width);
     const bool wrong = !table_.filter_error().empty() && !filter_typed_at_;
     if (wrong)
@@ -334,25 +344,28 @@ void TablePanel::draw_tools(const Input& in)
 
     if (files)
     {
-        std::vector<std::string> paths;
-        for (const auto& f : files->files())
-            paths.push_back(f.path);
-        const auto name_of = [&](const std::string& path)
-        { return path.empty() ? "Figure on screen" : label_of(csv_short_name(path, paths)); };
+        const auto*       shown  = file_in(*files, file_, file_table_);
+        const char* const figure = "Figure on screen";
         ImGui::SetNextItemWidth(combo);
-        if (ImGui::BeginCombo("##source", name_of(file_).c_str(), ImGuiComboFlags_HeightLarge))
+        if (ImGui::BeginCombo("##source",
+                              shown ? widgets::name_label(files->title(*shown)).c_str() : figure,
+                              ImGuiComboFlags_HeightLarge))
         {
-            const std::string before = file_;
-            if (ImGui::Selectable(name_of("").c_str(), file_.empty()))
-                file_.clear();
+            const auto* chosen = shown;
+            if (ImGui::Selectable(figure, !shown))
+                chosen = nullptr;
             for (const auto& f : files->files())
             {
-                ImGui::PushID(f.path.c_str());
-                if (ImGui::Selectable(name_of(f.path).c_str(), file_ == f.path))
-                    file_ = f.path;
+                ImGui::PushID(static_cast<int>(f.id));
+                if (ImGui::Selectable(widgets::name_label(files->title(f)).c_str(), shown == &f))
+                    chosen = &f;
                 ImGui::PopID();
             }
-            again_ = again_ || file_ != before;
+            if (chosen != shown)
+            {
+                show_file(chosen ? chosen->path : "", chosen ? chosen->data->options.table : "");
+                again_ = true;
+            }
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
@@ -367,7 +380,7 @@ void TablePanel::draw_tools(const Input& in)
         std::string chosen;
         for (const std::size_t c : rows)
             if (table_.columns()[c].key == row_key)
-                chosen = "Rows: " + label_of(table_.columns()[c].title);
+                chosen = "Rows: " + widgets::name_label(table_.columns()[c].title);
         ImGui::SetNextItemWidth(combo);
         if (ImGui::BeginCombo("##rows", chosen.c_str(), ImGuiComboFlags_HeightLarge))
         {
@@ -375,7 +388,8 @@ void TablePanel::draw_tools(const Input& in)
             {
                 const TableColumn& column = table_.columns()[c];
                 ImGui::PushID(static_cast<int>(c));
-                if (ImGui::Selectable(label_of(column.title).c_str(), column.key == row_key))
+                if (ImGui::Selectable(widgets::name_label(column.title).c_str(),
+                                      column.key == row_key))
                 {
                     table_.set_row_curve(column.key);
                     again_ = true;
@@ -414,7 +428,14 @@ float TablePanel::usual_width(std::size_t column) const
     float width =
         ImGui::CalcTextSize(table_.heading(column).c_str()).x + 2.0f * ImGui::GetFontSize();
     const std::size_t rows = table_.rows();
-    if (rows > 0)
+    if (const auto* words = table_.columns()[column].words)
+        for (std::size_t i = 0; i < std::min<std::size_t>(words->size(), 100); ++i)
+        {
+            const auto        index = static_cast<double>(i);
+            const std::string word  = table_.text({CellKind::Sample, index, index}, column);
+            width                   = std::max(width, ImGui::CalcTextSize(word.c_str()).x);
+        }
+    else if (rows > 0)
         for (std::size_t i = 0; i < 6; ++i)
         {
             const std::size_t row =
@@ -470,7 +491,7 @@ void TablePanel::draw_headers()
                 flags |= ImGuiTableColumnFlags_DefaultSort
                          | (sorted->descending ? ImGuiTableColumnFlags_PreferSortDescending : 0);
         }
-        labels.push_back(label_of(table_.heading(i)));
+        labels.push_back(widgets::name_label(table_.heading(i)));
         ImGui::TableSetupColumn(labels.back().c_str(), flags, width);
     }
     if (fresh)
@@ -637,6 +658,8 @@ void TablePanel::use_mouse(float top, float bottom, Output& out)
             ImGui::SetTooltip("Read between two samples");
         else if (cell.kind == CellKind::Nearest)
             ImGui::SetTooltip("The nearest sample");
+        else if (cell.kind == CellKind::Held)
+            ImGui::SetTooltip("Unchanged since the sample before");
     }
 }
 
@@ -737,16 +760,19 @@ void TablePanel::draw_rows(std::size_t count, std::optional<std::size_t> crossha
                 continue;
             if (in_rows && std::ranges::find(range->columns, column) != range->columns.end())
                 ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, selected);
-            const TableCell   cell  = table_.cell(row, column);
-            const std::string text  = table_.text(cell, column);
-            const bool        exact = cell.kind == CellKind::Sample;
-            const ImVec2      pos   = ImGui::GetCursorScreenPos();
-            const float       room  = ImGui::GetContentRegionAvail().x;
-            const ImVec2      size  = ImGui::CalcTextSize(text.c_str());
+            const TableCell cell  = table_.cell(row, column);
+            const bool      words = table_.columns()[column].words != nullptr;
+            std::string     text  = table_.text(cell, column);
+            if (words)
+                text = visual_order(text);
+            const bool   exact = cell.kind == CellKind::Sample;
+            const ImVec2 pos   = ImGui::GetCursorScreenPos();
+            const float  room  = ImGui::GetContentRegionAvail().x;
+            const ImVec2 size  = ImGui::CalcTextSize(text.c_str());
             ImGui::PushStyleColor(ImGuiCol_Text,
                                   to_imvec4(exact ? th.text_primary : th.text_tertiary));
             if (size.x <= room)
-                dl->AddText(ImVec2(pos.x + room - size.x, pos.y),
+                dl->AddText(ImVec2(words ? pos.x : pos.x + room - size.x, pos.y),
                             ImGui::GetColorU32(ImGuiCol_Text),
                             text.c_str());
             else
@@ -754,8 +780,8 @@ void TablePanel::draw_rows(std::size_t count, std::optional<std::size_t> crossha
                                           pos,
                                           ImVec2(pos.x + room, pos.y + size.y),
                                           pos.x + room,
-                                          text.c_str(),
-                                          nullptr,
+                                          text.data(),
+                                          text.data() + text.size(),   // also after "##"
                                           &size);
             ImGui::PopStyleColor();
             if (at_ && at_->row == row && at_->column == table_.columns()[column].key)
@@ -1050,11 +1076,7 @@ TablePanel::Output TablePanel::draw(const Input& in)
     }
     drawn_ = true;
 
-    const CsvProvider::File* file = nullptr;
-    if (!file_.empty() && in.files)
-        for (const auto& f : in.files->files())
-            if (f.path == file_)
-                file = &f;
+    const CsvProvider::File* file = in.files ? file_in(*in.files, file_, file_table_) : nullptr;
     if (!file)
         file_.clear();   // closed
     file_axes_ = nullptr;
@@ -1065,7 +1087,7 @@ TablePanel::Output TablePanel::draw(const Input& in)
     }
     if (file)
     {
-        table_.show_file(file->data, file->x_col);
+        table_.show_file(file->data, file->x_col, in.files->is_followed(file->id));
         if (in.figure)
             file_axes_ = plot_of_file(*in.figure, *file);
     }

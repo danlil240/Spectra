@@ -89,12 +89,10 @@ class DataSidebar
     // CSV provider installed by install_builtin_providers() (may be null).
     void         set_csv_provider(CsvProvider* p) { csv_ = p; }
     CsvProvider* csv_provider() const { return csv_; }
-    // Shows the CSV file at a path in the Data Table panel; without it the menu has no
-    // entry for that.
-    void set_table_opener(std::function<void(const std::string& path)> open)
-    {
-        open_table_ = std::move(open);
-    }
+    // Shows a file in the Data Table panel, `table` being one of several in it; without
+    // it the menu has no entry for that.
+    using TableOpener = std::function<void(const std::string& path, const std::string& table)>;
+    void set_table_opener(TableOpener open) { open_table_ = std::move(open); }
 
     // Window undo stack: closing a CSV file is one undo step.  Not owned.
     // Plotting several fields is one step too.
@@ -127,11 +125,11 @@ class DataSidebar
     void run_pending_actions();
     void run_selection_action();
 
-    DataSidebarModel                        model_;
-    LayoutManager*                          layout_ = nullptr;
-    CsvProvider*                            csv_    = nullptr;
-    std::function<void(const std::string&)> open_table_;
-    UndoManager*                            undo_ = nullptr;
+    DataSidebarModel model_;
+    LayoutManager*   layout_ = nullptr;
+    CsvProvider*     csv_    = nullptr;
+    TableOpener      open_table_;
+    UndoManager*     undo_ = nullptr;
 
     char   search_buf_[128]   = {};
     bool   focus_search_      = false;

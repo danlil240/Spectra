@@ -13,6 +13,7 @@
     #include <spectra/axes.hpp>
     #include <spectra/figure.hpp>
     #include <spectra/series.hpp>
+    #include <spectra/series_states.hpp>
     #include <string>
     #include <vector>
 
@@ -22,6 +23,7 @@
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/table_panel.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/theme/theme_imgui.hpp"
 
 namespace
 {
@@ -547,6 +549,32 @@ TEST_F(TablePanelTest, ShowsAnOpenFile)
     EXPECT_EQ(panel_.table().columns().size(), 2u);
 }
 
+TEST_F(TablePanelTest, ShowsTheSheetThatWasAskedFor)
+{
+    ui::data_sidebar::CsvProvider files;
+    const auto                    sheet = [&](const char* name, const char* text)
+    {
+        CsvData data       = parse_csv_text(text);
+        data.options.table = name;
+        return files.add_file("/runs/book.xlsx", std::move(data));
+    };
+    ASSERT_NE(sheet("Motors", "t,rpm\n0,100\n1,200\n"), 0u);
+    const uint64_t second = sheet("Battery", "t,volts\n0,12\n1,11\n");
+    ASSERT_NE(second, 0u);
+    ASSERT_EQ(files.files().size(), 2u);
+    in_.files = &files;
+    panel_.show_file("/runs/book.xlsx", "Battery");
+    std::string text;
+    frame();
+    frame(&text);
+    EXPECT_EQ(column(1), (Strings{"12", "11"}));
+    EXPECT_NE(text.find("book.xlsx: Battery"), std::string::npos) << text;
+
+    files.close_source(second);
+    frame();
+    EXPECT_EQ(panel_.file(), "");
+}
+
 // Names with Hebrew letters are turned round to be drawn, and copied as they are.
 TEST_F(TablePanelTest, NamesAreDrawnFromTheRight)
 {
@@ -619,6 +647,87 @@ TEST_F(TablePanelTest, NamesAreDrawnFromTheRight)
 }
 
 // The figure on screen can change or close while the mouse selects cells.
+TEST_F(TablePanelTest, StatesAreShownByName)
+{
+    Axes& ax = figure_.subplot(1, 1, 1);
+    ax.states(std::vector<double>{0, 2, 3},
+              std::vector<std::string>{"תקלה 12", "##two\nlines", "ok"})
+        .label("mode");
+    line(ax, "speed", {0, 1, 2, 3}, {5, 6, 7, 8});
+    ax.states(std::vector<double>{0}, std::vector<std::string>{"##" + std::string(80, 'w')});
+    in_.figure = &figure_;
+    frame();
+    frame();
+    const auto wait = [this]
+    {
+        for (int i = 0; i < 20; ++i)
+            frame();
+        std::string text;
+        frame(&text);
+        return text;
+    };
+    // The letters in a cell, each as its place in the font, and where they begin.
+    struct Drawn
+    {
+        std::vector<float> letters;
+        float              left  = 0.0f;
+        ImU32              color = 0;
+    };
+    const auto drawn = [this](int row, std::size_t col)
+    {
+        const ImGuiTable* t      = table();
+        const ImRect      cell   = ImGui::TableGetCellBgRect(t, static_cast<int>(col));
+        const float       top    = at(row, col).y - 0.5f * t->RowMinHeight;
+        const float       bottom = top + t->RowMinHeight;
+        const ImU32       colors[]{ui::to_imu32(ui::theme().text_primary),
+                                   ui::to_imu32(ui::theme().text_tertiary)};
+        Drawn             out;
+        for (const ImDrawVert& v : t->InnerWindow->DrawList->VtxBuffer)
+        {
+            if (v.pos.x < cell.Min.x || v.pos.x > cell.Max.x || v.pos.y < top || v.pos.y > bottom
+                || std::ranges::find(colors, v.col) == std::end(colors))
+                continue;
+            if (out.letters.empty())
+                out.left = v.pos.x - cell.Min.x;
+            out.letters.push_back(v.uv.x);
+            out.color = v.col;
+        }
+        return out;
+    };
+    const auto letters_of = [](const char* text)
+    {
+        ImDrawList* list = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
+        const int   from = list->VtxBuffer.Size;
+        list->AddText(ImGui::GetIO().Fonts->Fonts[0],
+                      ImGui::GetStyle().FontSizeBase,
+                      ImVec2(0.0f, 0.0f),
+                      IM_COL32_WHITE,
+                      text);
+        std::vector<float> out;
+        for (int i = from; i < list->VtxBuffer.Size; ++i)
+            out.push_back(list->VtxBuffer[i].uv.x);
+        return out;
+    };
+    // From the left, unlike numbers; Hebrew turned round, and a line break is no second line.
+    const Drawn first = drawn(0, 1);
+    EXPECT_EQ(first.letters, letters_of("12 הלקת"));
+    EXPECT_LT(first.left, 10.0f);
+    EXPECT_EQ(first.color, ui::to_imu32(ui::theme().text_primary));
+    EXPECT_GT(drawn(0, 2).left, 30.0f);
+    EXPECT_EQ(drawn(1, 1).letters, first.letters);
+    EXPECT_EQ(drawn(1, 1).color, ui::to_imu32(ui::theme().text_tertiary));
+    EXPECT_EQ(drawn(2, 1).letters, letters_of("##two lines"));
+    EXPECT_GT(drawn(0, 3).letters.size(), 4u * 20);   // cut off, but not at the ##
+
+    move(at(1, 1));
+    EXPECT_NE(wait().find("Unchanged since the sample before"), std::string::npos);
+    move(at(0, 1));
+    EXPECT_EQ(wait().find("Unchanged"), std::string::npos);
+    move(at(-1, 0));
+    const std::string text = wait();
+    EXPECT_NE(text.find("Filter, such as mode == \"12 הלקת\""), std::string::npos) << text;
+}
+
 TEST_F(TablePanelTest, ADragEndsWithItsTable)
 {
     ten_rows();

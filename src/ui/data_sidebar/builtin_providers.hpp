@@ -250,6 +250,8 @@ class CsvProvider final : public DataProvider
                    const CsvData*                 rows,
                    const CsvFileStamp&            stamp);
 
+    // What a file is called in the list: "run1.csv", "book.xlsx: Sheet 2".
+    std::string title(const File& file) const;
     // The loaded file at `path`, null when it is not loaded.
     const File* file_at(const std::string& path) const;
     // Id of the loaded file at `path`, 0 when it is not loaded.  Each table of a file

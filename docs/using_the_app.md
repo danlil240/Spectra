@@ -174,6 +174,8 @@ change them in the [Data Editor](#edit-data).
 - **Rows:** a row is a sample of the first curve. Curves with the same timestamps show their own samples. A curve with
   other timestamps shows its value at the time of the row, in grey, read the way the cursors read it. **Rows** at the top
   takes the timestamps of another curve. Curves over something else, such as a spectrum, are left out.
+- **States:** a [strip of states](#states-columns-of-words) and a text column of a file show their words. In a row with
+  another time a strip shows, in grey, the state since its last sample. Sorting follows the alphabet.
 - **Go to a time:** **Ctrl+G**, then a number, a time of day or a date and time.
 - **Dates** are in the time zone of the figure, which the header names, as in the plot.
 - **Click a row** to mark its time in the plots. While the two cursors are in use, the row moves cursor **A** instead.
@@ -182,7 +184,8 @@ change them in the [Data Editor](#edit-data).
 - **Sort:** click a header; click again for the other direction, and once more for the order of the samples.
 - **Filter:** type a condition, such as `current > 8` or `abs(roll) > 0.5`. The names are those of the columns; `t` is the
   time and `i` the number of the sample. The end of a long name is enough when no other column ends the same.
-  `a > 8 && b < 2` means that both are true, `||` that one of them is.
+  `a > 8 && b < 2` means that both are true, `||` that one of them is. States are compared by name, such as
+  `state == "FAULT"` or `state != "OK" && speed > 2`.
 - **Select cells** by dragging, or with **Shift** and the arrow keys. Below the table you see their count, sum, mean,
   minimum and maximum. **Ctrl+C** copies them for a spreadsheet; the right-click menu can add the names of the columns.
 - **Columns:** drag the edge of a header to change the width and the header itself to move the column. Right-click a

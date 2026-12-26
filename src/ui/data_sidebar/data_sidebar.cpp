@@ -1157,7 +1157,7 @@ void DataSidebar::run_pending_actions()
             for (const CsvProvider::File& f : csv_->files())
                 if (f.id == src_key)
                 {
-                    open_table_(f.path);
+                    open_table_(f.path, f.data->options.table);
                     break;
                 }
             break;

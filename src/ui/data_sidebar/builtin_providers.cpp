@@ -752,19 +752,23 @@ bool CsvProvider::forget(const std::string& path)
     return unloaded_.paths().size() != before;
 }
 
-void CsvProvider::list_sources(std::vector<DataSource>& out)
+std::string CsvProvider::title(const File& file) const
 {
     std::vector<std::string> paths;
-    for (const auto& file : files_)
-        paths.push_back(file.path);
+    for (const auto& f : files_)
+        paths.push_back(f.path);
+    const std::string& table = file.data->options.table;
+    return csv_short_name(file.path, paths) + (table.empty() ? "" : ": " + table);
+}
+
+void CsvProvider::list_sources(std::vector<DataSource>& out)
+{
     for (const auto& file : files_)
     {
         unloaded_.remove(file.path);
         const CsvData& d = *file.data;
         DataSource     src;
-        src.name = csv_short_name(file.path, paths);
-        if (!d.options.table.empty())
-            src.name += ": " + d.options.table;
+        src.name    = title(file);
         src.key     = file.id;
         src.detail  = count_text(d.num_rows, "row", "rows");
         src.tooltip = file.path + "\n" + src.detail;

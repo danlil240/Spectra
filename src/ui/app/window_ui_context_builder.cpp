@@ -697,9 +697,9 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             ui->data_sidebar.set_csv_provider(
                 ui::data_sidebar::install_builtin_providers(ui->data_sidebar.model(), hooks));
             ui->data_sidebar.set_table_opener(
-                [context = ui.get()](const std::string& path)
+                [context = ui.get()](const std::string& path, const std::string& table)
                 {
-                    context->imgui_ui->table_panel().show_file(path);
+                    context->imgui_ui->table_panel().show_file(path, table);
                     if (context->app_shell)
                         context->app_shell->set_panel_visible("core.table", true);
                     else

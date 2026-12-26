@@ -46,6 +46,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -92,6 +93,12 @@ double usual_spacing(const data::SampleView& x);
 // decreases, or holds NaN) and differs from the others'.
 std::optional<std::vector<double>> merged_times(std::span<const ExpressionSeriesData> series,
                                                 double                                x_offset);
+
+// Tells `engine` which numbers the names in quotes of its formula are: their places
+// among the states that `states_of(v)` gives for variables()[v], null for a variable
+// with numbers.  Returns what does not fit, "" when all does.
+std::string bind_states(ExpressionEngine&                                               engine,
+                        const std::function<const std::vector<std::string>*(size_t v)>& states_of);
 
 class ExpressionPoints
 {
@@ -152,9 +159,6 @@ class ExpressionPoints
         ByIndex,   // same x as the target, or an x that does not increase
         ByTime,
     };
-
-    // Tells the engine which numbers the names in quotes are.
-    void bind_state_tests();
 
     Match match(size_t k);
     // Series k's sample at `rel`, a time relative to its x offset

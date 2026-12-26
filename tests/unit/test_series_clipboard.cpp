@@ -4,6 +4,8 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_states.hpp>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -189,6 +191,34 @@ TEST(SeriesClipboard, PasteCreatesSeriesOnAxes)
     ASSERT_NE(pasted, nullptr);
     EXPECT_EQ(pasted->label(), "source");
     EXPECT_EQ(ax.series().size(), 1u);
+}
+
+TEST(SeriesClipboard, AStripOfStatesKeepsItsWordsAndColours)
+{
+    Figure       fig;
+    auto&        from = fig.subplot(2, 1, 1);
+    auto&        to   = fig.subplot(2, 1, 2);
+    StateSeries& s    = from.states(std::vector<double>{0, 1, 2, 3},
+                                 std::vector<std::string>{"IDLE", "", "FAULT", "FAULT"});
+    s.label("state").opacity(0.5f);
+
+    SeriesClipboard clipboard;
+    clipboard.copy(s);
+    const auto* pasted = dynamic_cast<const StateSeries*>(clipboard.paste(to));
+    ASSERT_NE(pasted, nullptr);
+    EXPECT_EQ(pasted->label(), "state");
+    EXPECT_FLOAT_EQ(pasted->opacity(), 0.5f);
+    ASSERT_EQ(pasted->point_count(), 4u);
+    EXPECT_EQ(pasted->state_names(), s.state_names());
+    ASSERT_NE(pasted->run_at(2.5), nullptr);
+    EXPECT_EQ(pasted->state_names()[static_cast<size_t>(pasted->run_at(2.5)->state)], "FAULT");
+    EXPECT_EQ(pasted->run_at(1.5), nullptr);
+    for (size_t i = 0; i < s.state_names().size(); ++i)
+    {
+        EXPECT_EQ(pasted->state_color(i).r, s.state_color(i).r) << i;
+        EXPECT_EQ(pasted->state_color(i).g, s.state_color(i).g) << i;
+        EXPECT_EQ(pasted->state_color(i).b, s.state_color(i).b) << i;
+    }
 }
 
 TEST(SeriesClipboard, PasteEmptyClipboardReturnsNull)

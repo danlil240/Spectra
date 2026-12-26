@@ -407,6 +407,7 @@ TEST(SeriesDescriptionStates, SaysHowOftenAndHowLong)
     EXPECT_EQ(d.sections[0].values[1].value, 6.0) << "seconds in all";
     EXPECT_EQ(d.sections[1].title, "FAULT");
     EXPECT_EQ(d.sections[1].values[1].value, 3.0);
+    EXPECT_TRUE(statistics_rows(fig, {}, false).empty()) << "words have no mean";
     // It has an x and no y.
     const AxesExtent e = compute_axes_extent(ax);
     EXPECT_EQ(e.points, 5u);

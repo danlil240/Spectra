@@ -1252,6 +1252,26 @@ TEST(DataInteractionHover, AStripTellsItsState)
     // In the gap there is nothing.
     const auto gap = hover_pick(fig, 675.0, y);
     EXPECT_NE(gap.series.get(), &s) << static_cast<int>(gap.kind);
+
+    // A click on the strip pins no data tip: it has no y value.  One on the line does.
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    DataInteraction di;
+    CursorReadout   cur;
+    cur.valid    = true;
+    cur.screen_x = 300.0;
+    cur.screen_y = y;
+    di.update(cur, fig);
+    ASSERT_EQ(di.nearest_point().kind, HoverHitKind::State);
+    di.on_mouse_click_datatip_only(0, cur.screen_x, cur.screen_y);
+    EXPECT_TRUE(di.markers().empty());
+    cur.screen_x = 0.0;
+    cur.screen_y = ax.viewport().h * 0.1;
+    di.update(cur, fig);
+    ASSERT_TRUE(di.nearest_point().found);
+    di.on_mouse_click_datatip_only(0, cur.screen_x, cur.screen_y);
+    EXPECT_EQ(di.markers().size(), 1u);
+    ImGui::DestroyContext();
 }
 
 // The tooltip reads only what is drawn: with the view at Y 20..22.25 a sample

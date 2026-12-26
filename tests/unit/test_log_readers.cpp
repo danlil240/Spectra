@@ -686,6 +686,14 @@ TEST(Ros2Msg, ConstantsNameTheValuesOfTheirField)
     EXPECT_EQ(names_of("int8 A=-1\nint8 B=1\nint8 x\nint16 y\n", "x"), "A=-1 B=1 ");
     EXPECT_EQ(names_of("uint8 MAX=10\nuint8 x\n", "x"), "");
     EXPECT_EQ(names_of("string A=x\nfloat32 B=1.5\nfloat32 x\n", "x"), "");
+    // The constants of a message are not those of the message after it.
+    const std::string two =
+        "int8 A=1\nint8 B=2\nint8 x\na/C c\n" + std::string(80, '=') + "\nMSG: a/C\nint8 z\n";
+    EXPECT_EQ(names_of(two.c_str(), "x"), "A=1 B=2 ");
+    ros2msg::Schema schema;
+    ASSERT_TRUE(schema.parse("a/B", two.c_str(), nullptr));
+    ASSERT_NE(schema.find("a/C"), nullptr);
+    EXPECT_TRUE(schema.find("a/C")->fields[0].value_names.empty());
 }
 
 TEST(Ros2Msg, DecodesCdrLittleAndBigEndian)

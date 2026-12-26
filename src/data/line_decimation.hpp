@@ -102,14 +102,16 @@ M4Extrema m4_extrema(const SampleView& y, size_t begin, size_t end);
 
 // m4_extrema() for the same data again and again, as when a long line is panned:
 // remembers the answer for blocks of samples, each when it is first asked for.
-// 24 bytes per 256 samples.
+// 24 bytes per 256 samples.  Filling the blocks costs as much again as a scan, so
+// the first pass over new data only scans: a live plot may replace it before the
+// next one.
 class M4Blocks
 {
    public:
     static constexpr size_t BLOCK = 256;
 
-    // y[0] of the next extrema() is sample `first` of the stream `edition`
-    // (StreamPosition).  A sample of an edition never changes.
+    // Starts a pass over the line: y[0] of the next extrema() is sample `first` of
+    // the stream `edition` (StreamPosition).  A sample of an edition never changes.
     void follow(uint64_t edition, uint64_t first);
 
     M4Extrema extrema(const SampleView& y, size_t begin, size_t end);
@@ -127,7 +129,8 @@ class M4Blocks
     std::vector<Block> blocks_;
     uint64_t           edition_     = 0;
     uint64_t           first_       = 0;
-    uint64_t           first_block_ = 0;   // of the stream, in blocks_[0]
+    uint64_t           first_block_ = 0;      // of the stream, in blocks_[0]
+    bool               first_pass_  = true;   // over this edition
 };
 
 // M4 decimation of points [begin, end) of a line whose x is sorted.

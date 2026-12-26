@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 namespace spectra::data
@@ -101,10 +102,10 @@ class Column
     void append(std::span<const double> values);
 
     /// Replaces all samples, as clear() and append(). @p values may be samples of
-    /// this column.
+    /// this column.  They go into the memory that is there, instead of giving the
+    /// chunks back and asking for new ones: that would cost more than the copy.
     void assign(std::span<const float> values);
-    /// The new samples are values[i] - origin. They go into the memory that is
-    /// there, instead of giving the chunks back and asking for new ones.
+    /// The new samples are values[i] - origin.
     void assign(std::span<const double> values, double origin = 0.0);
 
     /// Replaces sample @p index.
@@ -134,8 +135,19 @@ class Column
     template <typename T>
     void        grow(std::vector<T>& values, std::size_t count) const;
     static void to_doubles(Chunk& chunk);
+    static void fill(Chunk& chunk, std::span<const float> values);
     static void fill(Chunk& chunk, std::span<const double> values, double origin, bool doubles);
-    void        rebuild(std::size_t chunk_size);
+    template <typename T, typename F>
+    void refill(std::span<const T> values, F&& fill_chunk);
+    template <typename T>
+    static const std::vector<T>& samples_of(const Chunk& chunk)
+    {
+        if constexpr (std::is_same_v<T, float>)
+            return chunk.floats;
+        else
+            return chunk.doubles;
+    }
+    void rebuild(std::size_t chunk_size);
 
     std::vector<std::shared_ptr<Chunk>> chunks_;
     std::size_t                         chunk_size_;

@@ -363,6 +363,28 @@ TEST(StateStrips, LeaveRoomInAPlotThatChangesItsHeight)
     EXPECT_NEAR(axes_data_map(ax).map_y(-0.1), state_strips(*ax.twin())[0].row.y, 0.01);
 }
 
+// Two plots with one y range: the strips of the one with little data are as high as ever.
+TEST(StateStrips, LeaveRoomInTheRangeThatPlotsShare)
+{
+    Figure                   fig;
+    auto&                    a = fig.subplot(1, 2, 1);
+    auto&                    b = fig.subplot(1, 2, 2);
+    const std::vector<float> x{0, 1};
+    a.line(x, std::vector<float>{10, 100});
+    b.line(x, std::vector<float>{0, 1});
+    for (int i = 0; i < 4; ++i)
+        b.states(xs({0, 1}), names({"A", "B"}));
+    b.sharey(a);
+    laid_out(fig);
+    const auto free = [&]
+    { return axes_data_map(b).map_y(0.0) <= state_strips(b)[0].row.y + 0.01; };
+    EXPECT_TRUE(free());
+    a.keep_y_fitted(true);
+    EXPECT_TRUE(free());
+    EXPECT_GE(a.y_limits().max, 100.0);
+    EXPECT_DOUBLE_EQ(b.y_limits().min, a.y_limits().min);
+}
+
 TEST(StateStrips, ManyRowsLeaveMostOfThePlotToTheData)
 {
     Figure                   fig;

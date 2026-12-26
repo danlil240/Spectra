@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core/axis_scale.hpp"
+#include "core/state_strips.hpp"
 #include "ui/animation/animation_controller.hpp"
 #include "ui/data/axis_link.hpp"
 
@@ -135,20 +136,27 @@ std::optional<AxisLimits> InputHandler::x_target(const Axes& ax) const
 
 std::optional<AxisLimits> InputHandler::visible_y_fit(const Axes& ax) const
 {
-    std::optional<AxisLimits> all;
-    const auto                add = [&](const Axes& a)
-    {
-        AxisLimits y;
-        if (a.fitted_y_limits(x_target(a).value_or(a.x_limits()), y))
-            all = all ? AxisLimits{std::min(all->min, y.min), std::max(all->max, y.max)} : y;
-    };
-    add(ax);
     // Axes that share or link y show one range: the data of them all.
-    for (const Axes* a : ax.shared_y_axes())
-        add(*a);
-    if (axis_link_mgr_)
-        for (const Axes* a : axis_link_mgr_->linked_peers(&ax, LinkAxis::Y))
-            add(*a);
+    const auto each = [&](const auto& f)
+    {
+        f(ax);
+        for (const Axes* a : ax.shared_y_axes())
+            f(*a);
+        if (axis_link_mgr_)
+            for (const Axes* a : axis_link_mgr_->linked_peers(&ax, LinkAxis::Y))
+                f(*a);
+    };
+    std::optional<AxisLimits> all;
+    each(
+        [&](const Axes& a)
+        {
+            AxisLimits y;
+            if (a.fitted_y_limits(x_target(a).value_or(a.x_limits()), y, false))
+                all = all ? AxisLimits{std::min(all->min, y.min), std::max(all->max, y.max)} : y;
+        });
+    // The strips of states of each stand below the data of all.
+    if (const auto data = all)
+        each([&](const Axes& a) { all->min = std::min(all->min, with_strip_room(a, *data).min); });
     return all;
 }
 

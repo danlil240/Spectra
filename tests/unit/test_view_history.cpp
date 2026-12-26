@@ -14,7 +14,10 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series_image.hpp>
+#include <spectra/series_states.hpp>
 
+#include "core/state_strips.hpp"
+#include "draw/axes_frame.hpp"
 #include "ui/animation/animation_controller.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/axis_link.hpp"
@@ -2156,6 +2159,29 @@ TEST_F(FitYFixture, KeptYOnLogReversedAndEmptyViews)
     settle();
     EXPECT_GT(axes().y_limits().max, 40.0);
     EXPECT_GT(axes().y_limits().min, axes().y_limits().max);
+}
+
+// Plots that are linked in y show one range; strips of states stay below the data in it.
+TEST_F(FitYFixture, LinkedPlotsLeaveRoomForTheStripsOfOne)
+{
+    for (int i = 0; i < 4; ++i)
+        axes().states(std::vector<double>{0.0, 100.0}, std::vector<std::string>{"on", "off"});
+    auto  other_fig = std::make_unique<Figure>(FigureConfig{800, 600});
+    Axes& other     = other_fig->subplot(1, 1, 1);
+    add_slope(other, 10.0);
+    other.xlim(10.0, 20.0);
+    links_.link(&axes(), &other, LinkAxis::Y);
+    const auto check = [&]
+    {
+        EXPECT_GE(axes().y_limits().max, 200.0);
+        EXPECT_LE(axes_data_map(axes()).map_y(10.0), state_strips(axes())[0].row.y + 0.01);
+    };
+    handler_.fit_y_visible(&axes());
+    settle();
+    check();
+    keep();
+    check();
+    links_.remove_from_all(&other);
 }
 
 // In a program without a window, and in an exported picture.

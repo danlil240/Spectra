@@ -9,6 +9,7 @@
 #include <string_view>
 #include <utility>
 
+#include "core/fine_clock.hpp"
 #include "event_wait.hpp"
 #include "platform/wayland_tab_drag.hpp"
 #include "platform/x11_pointer.hpp"
@@ -74,6 +75,8 @@ std::function<void()> WindowManager::waker() const
 
 void WindowManager::wait_events_timeout(double timeout_seconds)
 {
+    // An animation is due in some ms: on the coarse clock it came up to 15 ms late.
+    [[maybe_unused]] const FineClock clock(static_cast<int>(std::ceil(timeout_seconds * 1000.0)));
 #ifdef SPECTRA_USE_GLFW
     glfwWaitEventsTimeout(timeout_seconds);
 #elif defined(SPECTRA_USE_SDL3)
@@ -223,6 +226,27 @@ bool WindowManager::is_minimized(const WindowContext& wctx) const
 #else
     return false;
 #endif
+}
+
+float WindowManager::refresh_rate(WindowContext& wctx) const
+{
+    const auto now = std::chrono::steady_clock::now();
+    if (wctx.refresh_rate > 0.0f && now - wctx.refresh_rate_at < std::chrono::seconds(1))
+        return wctx.refresh_rate;
+    float hz = 0.0f;
+#ifdef SPECTRA_USE_GLFW
+    if (auto* win = static_cast<GLFWwindow*>(wctx.glfw_window))
+        if (GLFWmonitor* monitor = monitor_of_window(win))
+            if (const GLFWvidmode* mode = glfwGetVideoMode(monitor))
+                hz = whole_refresh_rate(mode->refreshRate);
+#elif defined(SPECTRA_USE_SDL3)
+    if (auto* win = static_cast<SDL_Window*>(wctx.glfw_window))
+        if (const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win)))
+            hz = mode->refresh_rate;
+#endif
+    wctx.refresh_rate    = hz >= 10.0f ? hz : 60.0f;
+    wctx.refresh_rate_at = now;
+    return wctx.refresh_rate;
 }
 
 bool WindowManager::dispatch_file_drop(uint32_t window_id, const char* path)

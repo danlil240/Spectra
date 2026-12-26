@@ -13,6 +13,8 @@ void hide_until_drawn(void* window);
 void reveal(void* window, float alpha);
 // Off the screen until the backend shows it again.
 void hide(void* window);
+// The ImGuiViewport that the backend's window procedure reads (Windows).
+void set_viewport(void* window, void* viewport);
 // The next frame places the monitors around the main window again.
 void main_window_moved();
 }   // namespace spectra::ui::native

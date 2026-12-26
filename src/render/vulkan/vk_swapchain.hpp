@@ -12,6 +12,7 @@ struct SwapchainContext
     VkSwapchainKHR             swapchain    = VK_NULL_HANDLE;
     VkFormat                   image_format = VK_FORMAT_B8G8R8A8_UNORM;
     VkExtent2D                 extent       = {0, 0};
+    VkPresentModeKHR           present_mode = VK_PRESENT_MODE_FIFO_KHR;
     std::vector<VkImage>       images;
     std::vector<VkImageView>   image_views;
     VkRenderPass               render_pass = VK_NULL_HANDLE;

@@ -207,8 +207,7 @@ ax2.title("Pressure");
 ### Animation
 
 ```cpp
-fig.animate()
-    .fps(60)
+fig.animate()   // as often as the display shows a frame; .fps(30) sets another rate
     .on_frame([&](spectra::Frame& f) {
         float t = f.elapsed_seconds();
         // Update data each frame

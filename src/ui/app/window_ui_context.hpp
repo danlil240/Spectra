@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "animation_tick_gate.hpp"
+
 #ifdef SPECTRA_USE_IMGUI
     #include <spectra/camera.hpp>
 
@@ -217,6 +219,8 @@ struct WindowUIContext
     // drawn: its next frame makes up for it.
     float waited_dt           = 0.0f;
     float waited_animation_dt = 0.0f;
+    // When its display can show the next frame, where presenting does not wait.
+    AnimationTickGate display_gate;
 
     // What the window showed when it was drawn last (SessionRuntime::tick).
     uint64_t drawn_content = 0;

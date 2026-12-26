@@ -7,6 +7,7 @@
 #include <spectra/series.hpp>
 
 #include "anim/frame_scheduler.hpp"
+#include "core/fine_clock.hpp"
 #include "render/pixel_scale.hpp"
 #include "render/renderer.hpp"
 #include "render/vulkan/vk_backend.hpp"
@@ -114,104 +115,51 @@ uint64_t shown_in_all(WindowManager& windows, FigureRegistry& registry)
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
 void SessionRuntime::pump_interactive_frame(FrameScheduler& scheduler,
+                                            CommandQueue&   cmd_queue,
                                             WindowManager*  window_mgr,
                                             FrameState&     frame_state)
 {
     if (!window_mgr || interactive_pump_depth_ > 0)
         return;
 
+    // The mouse can send a thousand moves per second.  A resize makes the swapchain
+    // again for every frame, and without vsync nothing else limits the frames.
+    const bool resizing = std::ranges::any_of(window_mgr->windows(),
+                                              [](const WindowContext* w)
+                                              { return w->needs_resize || w->swapchain_dirty; });
+    const auto apart    = std::chrono::milliseconds(
+        resizing || scheduler.mode() != FrameScheduler::Mode::VSync ? 8 : 1);
     const auto now = std::chrono::steady_clock::now();
     if (last_interactive_pump_ != std::chrono::steady_clock::time_point{}
-        && (now - last_interactive_pump_) < std::chrono::milliseconds(8))
-    {
+        && now - last_interactive_pump_ < apart)
         return;
-    }
     last_interactive_pump_ = now;
 
     interactive_pump_depth_++;
-
-    scheduler.begin_frame();
-    commit_thread_safe_series(open_window_contexts(window_mgr), window_mgr);
-    const float animation_dt = scheduler.dt();
-    redraw_tracker_.mark_dirty("interactive");
-
-    auto* vk = static_cast<VulkanBackend*>(&backend_);
-    vk->advance_deferred_deletion();
-
-    for (auto* wctx : window_mgr->windows())
-    {
-        // Device lost is unrecoverable: stop issuing GPU work; tick() exits.
-        if (vk->is_device_lost())
-            break;
-
-        if (!wctx || wctx->should_close || !wctx->ui_ctx || wctx->is_preview
-            || wctx->panel_draw_callback)
-        {
-            continue;
-        }
-
-        uint32_t fb_w = 0;
-        uint32_t fb_h = 0;
-        if (!vk->query_window_framebuffer_size(*wctx, fb_w, fb_h) || fb_w == 0 || fb_h == 0)
-            continue;
-
-        if (fb_w != wctx->swapchain.extent.width || fb_h != wctx->swapchain.extent.height)
-        {
-            wctx->needs_resize                  = true;
-            wctx->pending_width                 = fb_w;
-            wctx->pending_height                = fb_h;
-            wctx->resize_time                   = now;
-            wctx->ui_ctx->needs_resize          = true;
-            wctx->ui_ctx->new_width             = fb_w;
-            wctx->ui_ctx->new_height            = fb_h;
-            wctx->ui_ctx->resize_requested_time = now;
-        }
-        else if (wctx->needs_resize)
-        {
-            wctx->ui_ctx->needs_resize          = true;
-            wctx->ui_ctx->new_width             = wctx->pending_width;
-            wctx->ui_ctx->new_height            = wctx->pending_height;
-            wctx->ui_ctx->resize_requested_time = wctx->resize_time;
-            wctx->needs_resize                  = false;
-        }
-
-        vk->set_active_window(wctx);
-        if (wctx->imgui_context)
-            ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
-
-        FrameState win_fs;
-        win_fs.active_figure_id = wctx->active_figure_id;
-        win_fs.active_figure    = registry_.get(win_fs.active_figure_id);
-        if (win_fs.active_figure)
-            win_fs.has_animation = win_fs.active_figure->has_animation();
-
-        win_rt_.update(*wctx->ui_ctx,
-                       win_fs,
-                       scheduler,
-                       /*allow_animation_tick=*/true,
-                       animation_dt,
-                       nullptr,
-                       window_mgr);
-
-        if (wctx->ui_ctx->fig_mgr)
-            wctx->assigned_figures = wctx->ui_ctx->fig_mgr->figure_ids();
-
-        win_rt_.render(*wctx->ui_ctx, win_fs, nullptr);
-
-        wctx->active_figure_id                    = win_fs.active_figure_id;
-        wctx->ui_ctx->per_window_active_figure    = win_fs.active_figure;
-        wctx->ui_ctx->per_window_active_figure_id = win_fs.active_figure_id;
-        wctx->ui_ctx->topics_panel.set_target_figure_id(win_fs.active_figure_id);
-
-        if (!window_mgr->windows().empty() && wctx == window_mgr->windows()[0])
-            frame_state = win_fs;
-    }
-
+    in_size_move_ = true;
+    frame_state   = tick(scheduler, cmd_queue, false, nullptr, window_mgr, frame_state);
+    in_size_move_ = false;
     interactive_pump_depth_--;
 }
 #endif
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+// How long until the display can show another frame of the window.  0 where
+// presenting itself waits for that.
+static double seconds_to_next_frame(const WindowContext& w)
+{
+    const AnimationTickGate& gate = w.ui_ctx->display_gate;
+    if (w.swapchain.present_mode != VK_PRESENT_MODE_MAILBOX_KHR || !gate.active())
+        return 0.0;
+    return gate.wait_timeout_seconds(AnimationTickGate::Clock::now(), 0.1);
+}
+
+static void sleep_exactly(double seconds)
+{
+    [[maybe_unused]] const FineClock clock(static_cast<int>(std::ceil(seconds * 1000.0)));
+    std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+}
+
 void SessionRuntime::wait_for_display(WindowManager& windows)
 {
     auto&                       vk = static_cast<VulkanBackend&>(backend_);
@@ -224,13 +172,26 @@ void SessionRuntime::wait_for_display(WindowManager& windows)
             && w->resize_time < resizing_since && !w->awaiting_first_frame && !w->swapchain_dirty
             && !w->swapchain_invalidated && redraw_tracker_.will_redraw(w->id))
             next.push_back(w);
+
+    // Until the first of them may be drawn, but not past the next frame of an
+    // animation, which may be in a window on a faster display.
+    using Clock        = AnimationTickGate::Clock;
+    const auto& gate   = animation_tick_gate_;
+    double      wait_s = next.empty() ? 0.0 : gate.wait_timeout_seconds(Clock::now(), 0.1);
+    for (const auto* w : next)
+        wait_s = std::min(wait_s, seconds_to_next_frame(*w));
+    if (wait_s > 0.0)
+        sleep_exactly(wait_s);
+
+    const double frame_wait_s = static_cast<double>(VulkanBackend::FRAME_WAIT_NS) * 1e-9;
+    const double most_s       = gate.wait_timeout_seconds(Clock::now(), frame_wait_s);
+    const auto   most         = static_cast<uint64_t>(1e9 * most_s);
     if (next.size() == 1)
     {
-        vk.acquire_frame(*next.front(), VulkanBackend::FRAME_WAIT_NS);
+        vk.acquire_frame(*next.front(), most);
         return;
     }
-    const auto give_up =
-        std::chrono::steady_clock::now() + std::chrono::nanoseconds(VulkanBackend::FRAME_WAIT_NS);
+    const auto give_up = std::chrono::steady_clock::now() + std::chrono::nanoseconds(most);
     while (!next.empty() && std::chrono::steady_clock::now() < give_up)
     {
         bool busy = true;
@@ -263,6 +224,14 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                                 FrameState& frame_state)
 {
     newly_created_window_ids_.clear();
+#if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // Called from within the event handling of another tick, while Windows has the
+    // event loop: draws, and leaves the windows and the events to that one.
+    const bool in_size_move = in_size_move_;
+#else
+    constexpr bool in_size_move = false;
+#endif
+    FrameProfiler& profiler = in_size_move ? size_move_profiler_ : profiler_;
 
     const bool vsync_mode              = scheduler.mode() == FrameScheduler::Mode::VSync;
     bool       scheduled_animation     = false;
@@ -276,7 +245,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     float      max_animation_fps       = 0.0f;
     float      animation_dt            = 0.0f;
 
-    profiler_.begin_frame();
+    profiler.begin_frame();
 
     try
     {
@@ -290,9 +259,9 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     }
 
     // Drain command queue (apply app-thread mutations)
-    SPECTRA_PROFILE_BEGIN(profiler_, "cmd_drain");
+    SPECTRA_PROFILE_BEGIN(profiler, "cmd_drain");
     size_t commands_processed = cmd_queue.drain();
-    SPECTRA_PROFILE_END(profiler_, "cmd_drain");
+    SPECTRA_PROFILE_END(profiler, "cmd_drain");
     if (commands_processed > 0)
     {
         redraw_tracker_.mark_dirty("commands");
@@ -305,13 +274,13 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         event_system_->drain_all_deferred();
 
     // Commit pending thread-safe series data from background threads.
-    SPECTRA_PROFILE_BEGIN(profiler_, "series_commit");
+    SPECTRA_PROFILE_BEGIN(profiler, "series_commit");
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     commit_thread_safe_series(open_window_contexts(window_mgr), window_mgr);
 #else
     commit_thread_safe_series({}, nullptr);
 #endif
-    SPECTRA_PROFILE_END(profiler_, "series_commit");
+    SPECTRA_PROFILE_END(profiler, "series_commit");
 
     scheduled_animation = vsync_mode && animation_tick_gate_.active();
     if (scheduled_animation)
@@ -340,16 +309,49 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
         std::vector<WindowContext*> not_drawn;
 
-        // Displays of different speed: a window whose display still holds all of
-        // its images waits, while the others are drawn.
+        // Of the figures a window shows, 0 without an animation.  Panes count too:
+        // the active tab need not be the animated one.
+        const auto animation_rate = [&](WindowContext& w)
+        {
+            float      rate = 0.0f;
+            const auto add  = [&](const Figure* f)
+            {
+                if (f && f->has_animation())
+                    rate =
+                        std::max(rate,
+                                 f->anim_.fps > 0.0f ? f->anim_.fps : window_mgr->refresh_rate(w));
+            };
+            const Figure* active = registry_.get(w.active_figure_id);
+            add(active);
+            if (active && w.ui_ctx && w.ui_ctx->dock_system.is_split())
+                for (const auto& pinfo : w.ui_ctx->dock_system.get_pane_infos())
+                    add(registry_.get(pinfo.figure_index));
+            return rate;
+        };
+
+        // A window whose display still holds all of its images waits, while the
+        // others are drawn.  A display that is late for one would otherwise cost
+        // the animations in all of them a frame: 120 fps became 96.
         const auto waits_for_display = [&](WindowContext& w)
         {
-            const bool others =
-                std::any_of(window_mgr->windows().begin(),
-                            window_mgr->windows().end(),
-                            [&](const WindowContext* o)
-                            { return o != &w && redraw_tracker_.needs_redraw(o->id); });
-            if (!others || w.awaiting_first_frame || w.ui_ctx->needs_resize || w.swapchain_dirty
+            const bool others = std::any_of(
+                window_mgr->windows().begin(),
+                window_mgr->windows().end(),
+                [&](WindowContext* o) {
+                    return o != &w
+                           && (redraw_tracker_.needs_redraw(o->id) || animation_rate(*o) > 0.0f);
+                });
+            // A drag must not wait either: Windows moves the window in between.
+            const bool   may_wait = !others && !in_size_move;
+            const double wait_s   = w.awaiting_first_frame ? 0.0 : seconds_to_next_frame(w);
+            if (wait_s > 0.0 && may_wait)
+                sleep_exactly(wait_s);
+            else if (wait_s > 0.0)
+            {
+                redraw_tracker_.put_off(w.id);
+                return true;
+            }
+            if (may_wait || w.awaiting_first_frame || w.ui_ctx->needs_resize || w.swapchain_dirty
                 || w.swapchain_invalidated
                 || vk->acquire_frame(w, 0) != VulkanBackend::FrameAcquire::Busy)
                 return false;
@@ -430,6 +432,9 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 wctx->ui_ctx->resize_requested_time = std::chrono::steady_clock::now();
             }
 
+            if (in_size_move && (wctx->is_preview || wctx->panel_draw_callback))
+                continue;
+
             // Preview windows: render the preview card with actual figure data
             if (wctx->is_preview)
             {
@@ -480,6 +485,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                     {
                         ImGui::EndFrame();
                     }
+                    wctx->ui_ctx->display_gate.schedule_next(AnimationTickGate::Clock::now(),
+                                                             window_mgr->refresh_rate(*wctx));
                 }
                 continue;
             }
@@ -690,16 +697,10 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             win_fs.active_figure    = registry_.get(win_fs.active_figure_id);
             // active_figure may be null (empty-start mode) — still render
             // ImGui chrome (menu bar, empty canvas) so the window isn't black.
-            if (win_fs.active_figure)
-            {
-                win_fs.has_animation = win_fs.active_figure->has_animation();
-                if (win_fs.has_animation)
-                {
-                    has_any_animation = true;
-                    max_animation_fps =
-                        std::max(max_animation_fps, win_fs.active_figure->anim_.fps);
-                }
-            }
+            const float window_animation_fps = animation_rate(*wctx);
+            win_fs.has_animation             = window_animation_fps > 0.0f;
+            has_any_animation                = has_any_animation || win_fs.has_animation;
+            max_animation_fps                = std::max(max_animation_fps, window_animation_fps);
 
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
             // Mark dirty when the input handler is actively dragging (pan/zoom/box)
@@ -714,23 +715,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             }
     #endif
 
-            // Also check split-view pane figures — animation must continue
-            // even when the active tab is not the animated one.
-            if (win_fs.active_figure && wctx->ui_ctx->dock_system.is_split())
-            {
-                for (const auto& pinfo : wctx->ui_ctx->dock_system.get_pane_infos())
-                {
-                    Figure* pfig = registry_.get(pinfo.figure_index);
-                    if (pfig && pfig->has_animation())
-                    {
-                        win_fs.has_animation = true;
-                        has_any_animation    = true;
-                        max_animation_fps    = std::max(max_animation_fps, pfig->anim_.fps);
-                    }
-                }
-            }
-
-            if (win_fs.has_animation && not vsync_mode)
+            // With vsync the gate says when, once the first frame has started it.
+            if (win_fs.has_animation && (not vsync_mode || not animation_tick_gate_.active()))
                 redraw_tracker_.mark_dirty("animation", wctx->id);
 
             // Runs whether or not this window renders this tick.
@@ -741,7 +727,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
     #ifdef SPECTRA_USE_IMGUI
             if (wctx->ui_ctx && wctx->ui_ctx->imgui_ui
-                && wctx->ui_ctx->imgui_ui->has_active_chrome_animations())
+                && (wctx->ui_ctx->imgui_ui->has_active_chrome_animations(false)
+                    || wctx->ui_ctx->imgui_ui->timeline_needs_frames(win_fs.has_animation)))
             {
                 has_ui_chrome_animation = true;
                 redraw_tracker_.mark_dirty("ui_chrome_anim", wctx->id);
@@ -766,14 +753,14 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             caret_drawn        = caret_drawn || wctx->id == caret_window_;
 
             {
-                SPECTRA_PROFILE_SCOPE(profiler_, "win_update");
+                SPECTRA_PROFILE_SCOPE(profiler, "win_update");
                 const float waited = std::exchange(wctx->ui_ctx->waited_animation_dt, 0.0f);
                 win_rt_.update(*wctx->ui_ctx,
                                win_fs,
                                scheduler,
                                allow_animation_tick || waited > 0.0f,
                                (allow_animation_tick ? animation_dt : 0.0f) + waited,
-                               &profiler_,
+                               &profiler,
                                window_mgr);
             }
 
@@ -798,9 +785,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             }
             else
             {
-                SPECTRA_PROFILE_SCOPE(profiler_, "win_render");
-                rendered = win_rt_.render(*wctx->ui_ctx, win_fs, &profiler_);
+                SPECTRA_PROFILE_SCOPE(profiler, "win_render");
+                rendered = win_rt_.render(*wctx->ui_ctx, win_fs, &profiler);
             }
+            wctx->ui_ctx->display_gate.schedule_next(AnimationTickGate::Clock::now(),
+                                                     window_mgr->refresh_rate(*wctx));
             if (!rendered)
             {
                 redraw_tracker_.mark_dirty("swapchain_recovery", wctx->id);
@@ -848,13 +837,13 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                        scheduler,
                        allow_animation_tick,
                        animation_dt,
-                       &profiler_
+                       &profiler
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
                        ,
                        nullptr
 #endif
         );
-        drawn = win_rt_.render(*headless_ui_ctx, frame_state, &profiler_);
+        drawn = win_rt_.render(*headless_ui_ctx, frame_state, &profiler);
     }
 
     // Simple render path for non-Vulkan backends (e.g. WebGPU) that don't
@@ -888,10 +877,13 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     }
 #endif
     drawn_frames_ += drawn ? 1 : 0;
+    // An animation has changed the figures since, not the program between two steps.
+    if (drawn)
+        shown_at_rest_.reset();
 
-    // ── Process deferred preview window create/destroy ─────────
+        // ── Process deferred preview window create/destroy ─────────
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-    if (window_mgr)
+    if (window_mgr && !in_size_move)
     {
         window_mgr->process_deferred_preview();
     }
@@ -899,7 +891,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 
     // ── Process deferred detach requests ─────────────────────────
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-    if (window_mgr && !pending_detaches_.empty())
+    if (window_mgr && !in_size_move && !pending_detaches_.empty())
     {
         for (auto& pd : pending_detaches_)
         {
@@ -998,7 +990,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     }
 
     // ── Process deferred cross-window moves ──────────────────────
-    if (window_mgr && !pending_moves_.empty())
+    if (window_mgr && !in_size_move && !pending_moves_.empty())
     {
         for (auto& pm : pending_moves_)
         {
@@ -1152,7 +1144,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     // It takes about 0.1 s, in which no input is handled: not while there is
     // something to draw.  A tab that is dragged out before makes it itself.
-    if (window_mgr && redraw_tracker_.is_idle())
+    if (window_mgr && !in_size_move && redraw_tracker_.is_idle())
         window_mgr->warmup_preview_when_shown();
 #endif
 
@@ -1160,9 +1152,9 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     // When idle, glfwWaitEventsTimeout() handles pacing instead — the scheduler's
     // spin-wait would otherwise burn CPU to hit target FPS on frames that don't
     // need rendering (e.g. mouse hover wakeups).
-    if (!redraw_tracker_.is_idle())
+    if (!in_size_move && !redraw_tracker_.is_idle())
         scheduler.end_frame();
-    profiler_.end_frame();
+    profiler.end_frame();
 
     if (vsync_mode)
     {
@@ -1239,7 +1231,13 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             next_caret_frame_ = std::chrono::steady_clock::now() + CARET_FRAME;
         caret_window_ = caret;
 
-        SPECTRA_PROFILE_BEGIN(profiler_, "poll_events");
+        if (in_size_move)
+        {
+            redraw_tracker_.end_frame();
+            return frame_state;
+        }
+
+        SPECTRA_PROFILE_BEGIN(profiler, "poll_events");
         const bool keep_animating = has_any_animation || has_ui_chrome_animation;
         if (!keep_animating && redraw_tracker_.is_idle())
         {
@@ -1277,7 +1275,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             wait_for_display(*window_mgr);
             window_mgr->poll_events();
         }
-        SPECTRA_PROFILE_END(profiler_, "poll_events");
+        SPECTRA_PROFILE_END(profiler, "poll_events");
         window_mgr->process_pending_closes();
 
         if (!window_mgr->any_window_open())

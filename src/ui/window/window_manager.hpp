@@ -330,7 +330,10 @@ class WindowManager
 
     // True when nothing of @p wctx can be on screen: it is minimised, or its
     // drawing area is empty (Windows does that to a minimised window).
-    bool        is_minimized(const WindowContext& wctx) const;
+    bool is_minimized(const WindowContext& wctx) const;
+    // Frames per second of the display the window is on; 60 when it does not say.
+    // The system is asked once a second: the window may have moved to another one.
+    float       refresh_rate(WindowContext& wctx) const;
     static bool nothing_visible(bool iconified, int width, int height)
     {
         return iconified || width <= 0 || height <= 0;

@@ -835,6 +835,8 @@ void App::init_runtime()
 #ifdef SPECTRA_USE_FFMPEG
     if (rt.is_recording)
     {
+        if (init_active->anim_.fps <= 0.0f)
+            init_active->anim_.fps = 60.0f;   // a file has no display to follow
         VideoExporter::Config vcfg;
         vcfg.output_path = init_active->export_req_.video_path;
         vcfg.width       = init_active->width();
@@ -1576,9 +1578,11 @@ void App::interactive_frame()
 {
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     auto& rt = *runtime_;
-    rt.cmd_queue.drain();
     deliver_topic_samples();
-    rt.session.pump_interactive_frame(rt.scheduler, rt.window_mgr.get(), rt.frame_state);
+    rt.session.pump_interactive_frame(rt.scheduler,
+                                      rt.cmd_queue,
+                                      rt.window_mgr.get(),
+                                      rt.frame_state);
 #endif
 }
 

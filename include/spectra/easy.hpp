@@ -1041,7 +1041,8 @@ inline void legend(LegendPosition pos = LegendPosition::Best)
 
 // ─── Real-Time / Animation ──────────────────────────────────────────────────
 
-/// Register a per-frame update callback. Called every frame with (dt, elapsed_seconds).
+/// Register a per-frame update callback. Called with (dt, elapsed_seconds) as often as
+/// the display shows a frame; on_update(fps, callback) sets another rate.
 /// Use this to update data in real-time (e.g. live sensor streams, simulations).
 ///
 ///      auto& line = spectra::plot(x, y);
@@ -1073,7 +1074,7 @@ inline void on_update(std::function<void(float dt, float elapsed)> callback)
     };
     for (auto* fig : s.all_figures)
     {
-        fig->animate().fps(60).on_frame(on_frame_cb).play();
+        fig->animate().on_frame(on_frame_cb).play();
     }
 }
 

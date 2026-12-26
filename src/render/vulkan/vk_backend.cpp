@@ -558,7 +558,10 @@ bool VulkanBackend::create_swapchain(uint32_t width, uint32_t height)
             ctx_.queue_families.present.value_or(ctx_.queue_families.graphics.value()),
             VK_NULL_HANDLE,
             VK_NULL_HANDLE,
-            vk_msaa);
+            vk_msaa,
+            VK_FORMAT_UNDEFINED,
+            nullptr,
+            active_window_->never_wait_for_display);
         create_command_buffers();
         create_sync_objects();
         return true;

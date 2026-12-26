@@ -106,6 +106,16 @@ inline std::pair<int, int> tear_off_card_size(int win_w, int win_h)
 // Height of the title strip of that card, at 100 %.
 inline constexpr int TEAR_OFF_CARD_TITLE_H = 28;
 
+// Windows cuts off the fraction: a display of 119.88 Hz says 119.  An animation of
+// 119 fps would miss a frame every second there, one of 120 fps misses none.
+inline float whole_refresh_rate(int hz)
+{
+    for (const int whole : {24, 30, 48, 60, 72, 75, 90, 100, 120, 144, 165, 175, 240, 360})
+        if (hz + 1 == whole)
+            return static_cast<float>(whole);
+    return static_cast<float>(hz);
+}
+
 // Index of the work area that overlaps the window rectangle (screen
 // coordinates, decorations included) the most, or -1 if it overlaps none.
 // Used to clamp a window against the monitor it is on rather than the

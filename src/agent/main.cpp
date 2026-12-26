@@ -658,8 +658,8 @@ int main(int argc, char* argv[])
     }
 
     window_mgr->set_interactive_frame_handler(
-        [&session, &scheduler, &window_mgr, &frame_state]()
-        { session.pump_interactive_frame(scheduler, window_mgr.get(), frame_state); });
+        [&session, &scheduler, &cmd_queue, &window_mgr, &frame_state]()
+        { session.pump_interactive_frame(scheduler, cmd_queue, window_mgr.get(), frame_state); });
 
     initial_wctx = window_mgr->create_first_window_with_ui(glfw->native_window(), all_ids);
     if (initial_wctx && cascade_index > 0)
@@ -1952,7 +1952,7 @@ int main(int argc, char* argv[])
             [&]()
             {
                 exchange_with_backend();
-                session.pump_interactive_frame(scheduler, window_mgr.get(), frame_state);
+                session.pump_interactive_frame(scheduler, cmd_queue, window_mgr.get(), frame_state);
             });
 #endif
 

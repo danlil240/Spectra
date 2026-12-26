@@ -42,6 +42,7 @@ struct LogBrowserPanel::LoadJob
     std::string                    path;
     std::unique_ptr<sl::LogReader> reader;   // the worker's until `result` is ready
     LoadedFn                       done;
+    std::optional<ClosedFile>      closed;   // set by reopen_file()
     uint64_t                       size = 0;
     std::atomic<uint64_t>          bytes_read{0};
     std::atomic<bool>              cancel{false};
@@ -154,6 +155,11 @@ bool LogBrowserPanel::report_missing(const std::string& path)
 
 bool LogBrowserPanel::open_file(const std::string& path)
 {
+    return open_file(path, nullptr);
+}
+
+bool LogBrowserPanel::open_file(const std::string& path, ClosedFile* closed)
+{
     visible_ = true;
     if (report_missing(path))
         return false;
@@ -165,16 +171,23 @@ bool LogBrowserPanel::open_file(const std::string& path)
         set_status(error, true);
         return false;
     }
-    add_file(path, std::move(reader));
+    add_file(path, std::move(reader), closed);
     return true;
 }
 
 LogBrowserPanel::OpenState LogBrowserPanel::open(const std::string& path, LoadedFn done)
 {
+    return open(path, std::move(done), nullptr);
+}
+
+LogBrowserPanel::OpenState LogBrowserPanel::open(const std::string& path,
+                                                 LoadedFn           done,
+                                                 ClosedFile*        closed)
+{
     std::error_code ec;
     const auto      size = std::filesystem::file_size(path, ec);
     if (ec || size < background_bytes_ || !registry().opens_in_background(path))
-        return open_file(path) ? OpenState::Opened : OpenState::Failed;
+        return open_file(path, closed) ? OpenState::Opened : OpenState::Failed;
 
     visible_ = true;
     for (const auto& job : loads_)
@@ -191,6 +204,8 @@ LogBrowserPanel::OpenState LogBrowserPanel::open(const std::string& path, Loaded
     job->path = path;
     job->done = std::move(done);
     job->size = size;
+    if (closed)
+        job->closed = std::move(*closed);
     loads_.push_back(std::move(job));
     start_next_load();
     return OpenState::Loading;
@@ -242,7 +257,6 @@ void LogBrowserPanel::poll_loading()
     loads_.pop_front();
     const bool read = job->result.get();
     start_next_load();
-    const bool reopened = reopening_ && reopening_->path == job->path;
 
     OpenState state = OpenState::Opened;
     if (job->cancel)
@@ -260,15 +274,15 @@ void LogBrowserPanel::poll_loading()
     else
     {
         job->reader->set_load_hooks({});
-        add_file(job->path, std::move(job->reader));
+        add_file(job->path, std::move(job->reader), job->closed ? &*job->closed : nullptr);
     }
-    if (reopened)
-        reopening_.reset();
     if (job->done)
         job->done(state);
 }
 
-void LogBrowserPanel::add_file(const std::string& path, std::unique_ptr<sl::LogReader> reader)
+void LogBrowserPanel::add_file(const std::string&             path,
+                               std::unique_ptr<sl::LogReader> reader,
+                               ClosedFile*                    closed)
 {
     // Re-opening a file replaces its entry (fresh contents, new id so stale
     // drag payloads cannot address the new field list).  Undo of Close keeps the id.
@@ -278,7 +292,7 @@ void LogBrowserPanel::add_file(const std::string& path, std::unique_ptr<sl::LogR
                  files_.end());
 
     OpenFile f;
-    f.id     = reopening_ && reopening_->path == path ? reopening_->id : next_file_id_++;
+    f.id     = closed ? closed->id : next_file_id_++;
     f.path   = path;
     f.name   = std::filesystem::path(path).filename().string();
     f.tree   = sl::build_field_tree(reader->fields());
@@ -292,9 +306,9 @@ void LogBrowserPanel::add_file(const std::string& path, std::unique_ptr<sl::LogR
 
     files_.push_back(std::move(f));
     make_view(files_.back());
-    if (OpenFile& added = files_.back(); reopening_ && reopening_->id == added.id && added.view
-                                         && added.view_factory == reopening_->view_factory)
-        added.view->give_plot_state(std::move(reopening_->plots));
+    if (OpenFile& added = files_.back();
+        closed && added.view && added.view_factory == closed->view_factory)
+        added.view->give_plot_state(std::move(closed->plots));
     std::string hint;
     if (const auto text = addon_hint(path); !files_.back().view && !text.empty())
         hint.append(". ").append(text);
@@ -345,8 +359,9 @@ void LogBrowserPanel::remove_file_view(uint64_t id)
     for (auto& f : closed_)
         if (f.view_factory == id)
             f.plots.reset();
-    if (reopening_ && reopening_->view_factory == id)
-        reopening_->plots.reset();
+    for (auto& job : loads_)
+        if (job->closed && job->closed->view_factory == id)
+            job->closed->plots.reset();
     for (auto& f : files_)
     {
         if (f.view_factory == id)
@@ -433,15 +448,12 @@ bool LogBrowserPanel::reopen_file(uint32_t file_id)
     if (is_loading(file.path)
         || std::ranges::any_of(files_, [&](const OpenFile& f) { return f.path == file.path; }))
         return false;
-    const std::string path  = file.path;
-    reopening_              = std::move(file);
-    const bool      visible = visible_;
-    const OpenState state   = open(path);
-    visible_                = visible;
+    const std::string path    = file.path;
+    const bool        visible = visible_;
+    const OpenState   state   = open(path, {}, &file);
+    visible_                  = visible;
     if (state == OpenState::Failed)
-        closed_.push_back(std::move(*reopening_));   // it may be back later
-    if (state != OpenState::Loading)
-        reopening_.reset();
+        closed_.push_back(std::move(file));   // it may be back later
     return state != OpenState::Failed;
 }
 

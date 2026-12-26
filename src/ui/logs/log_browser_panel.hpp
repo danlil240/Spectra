@@ -258,8 +258,16 @@ class LogBrowserPanel
 
     // A file being read on a worker thread, or waiting for its turn.
     struct LoadJob;
+    // What is kept of a closed log (see reopen_file()).
+    struct ClosedFile;
 
-    void add_file(const std::string& path, std::unique_ptr<spectra::logs::LogReader> reader);
+    // open_file(), open() and adding what was read; with `closed`, the log is that one again.
+    // `closed` is left as it is when opening fails.
+    bool      open_file(const std::string& path, ClosedFile* closed);
+    OpenState open(const std::string& path, LoadedFn done, ClosedFile* closed);
+    void      add_file(const std::string&                        path,
+                       std::unique_ptr<spectra::logs::LogReader> reader,
+                       ClosedFile*                               closed);
     // Names `line`, `field` of the log `path`, by its file when `ax` shows the same field of
     // another log; that one too, unless the user named it.
     void name_by_file(Axes&              ax,
@@ -283,7 +291,6 @@ class LogBrowserPanel
 
     std::vector<OpenFile> files_;
     uint32_t              next_file_id_ = 1;
-    // Logs closed lately, the newest last (see reopen_file()).
     struct ClosedFile
     {
         uint32_t                                id = 0;
@@ -291,8 +298,7 @@ class LogBrowserPanel
         uint64_t                                view_factory = 0;   // that made `plots`
         std::unique_ptr<LogFileView::PlotState> plots;
     };
-    std::vector<ClosedFile>   closed_;
-    std::optional<ClosedFile> reopening_;
+    std::vector<ClosedFile> closed_;   // lately, the newest last
     // The lines plotted here, to tell the fields of two logs apart.
     struct PlottedField
     {

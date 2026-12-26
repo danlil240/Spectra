@@ -20,6 +20,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "core/data_binding.hpp"
@@ -495,6 +496,81 @@ TEST_F(LogBrowserLoading, ALargeLogIsAddedWhenItHasBeenRead)
     EXPECT_EQ(panel_.files()[0].reader->fields().size(),
               at_once.files()[0].reader->fields().size());
     EXPECT_EQ(panel_.status(), at_once.status());
+}
+
+// Undo of closing two logs, while the first is still being read: each has its own id and plots.
+TEST_F(LogBrowserLoading, ClosedLogsAreReopenedWhileOthersAreLoading)
+{
+    using spectra::ui::logs::LogFileInfo;
+    using spectra::ui::logs::LogFileView;
+    struct View final : LogFileView
+    {
+        struct Plots final : PlotState
+        {
+            std::string of;
+        };
+        std::string                of, given;
+        void                       draw(spectra::Figure*) override {}
+        std::unique_ptr<PlotState> take_plot_state() override
+        {
+            auto plots = std::make_unique<Plots>();
+            plots->of  = of;
+            return plots;
+        }
+        void give_plot_state(std::unique_ptr<PlotState> state) override
+        {
+            if (state)
+                given = static_cast<Plots&>(*state).of;
+        }
+    };
+    panel_.add_file_view(
+        [](LogBrowserPanel&, const LogFileInfo& info)
+        {
+            auto view = std::make_unique<View>();
+            view->of  = info.path;
+            return view;
+        });
+    const std::string a = file("a.slow"), b = file("b.slow");
+    for (const bool b_at_once : {false, true})
+    {
+        SCOPED_TRACE(b_at_once ? "b is read at once" : "b waits for a");
+        slow_.finish = true;
+        panel_.set_background_bytes(11);
+        ASSERT_EQ(open(a), State::Opened);
+        ASSERT_EQ(open(b), State::Opened);
+        const uint32_t id_a = panel_.files()[0].id, id_b = panel_.files()[1].id;
+        panel_.close_file(id_a);
+        panel_.close_file(id_b);
+
+        slow_.finish = false;
+        panel_.set_background_bytes(0);
+        ASSERT_TRUE(panel_.reopen_file(id_a));
+        ASSERT_TRUE(panel_.is_loading(a));
+        if (b_at_once)
+        {
+            slow_.finish = true;
+            panel_.set_background_bytes(11);
+        }
+        ASSERT_TRUE(panel_.reopen_file(id_b));
+        EXPECT_EQ(panel_.is_loading(b), !b_at_once);
+        slow_.finish = true;
+        for (int i = 0; i < 10000 && panel_.loading(); ++i)
+        {
+            panel_.poll_loading();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        ASSERT_EQ(panel_.files().size(), 2u);
+        for (const auto& [id, path] : {std::pair{id_a, a}, std::pair{id_b, b}})
+        {
+            const auto* view = static_cast<const View*>(panel_.file_view(id));
+            ASSERT_NE(view, nullptr) << path;
+            EXPECT_EQ(view->of, path);
+            EXPECT_EQ(view->given, path);
+        }
+        panel_.close_file(id_a);
+        panel_.close_file(id_b);
+    }
 }
 
 TEST_F(LogBrowserLoading, SmallFilesAndPluginFormatsAreReadAtOnce)

@@ -58,7 +58,10 @@ size_t find_column(const CsvData&                  data,
         for (size_t c = 0; c < names.size(); ++c)
             if (header_name(data, c) == name)
                 choice += (choice.empty() ? "" : " or ") + names[c];
-        const size_t number = column_number(name);
+        size_t number = column_number(name);
+        // Layouts of 0.9.0 and earlier do not know the names in a comment.
+        if (number == 0 && name.starts_with("Column_"))
+            number = data.column_before_names("Column " + name.substr(7)) + 1;
         if (!choice.empty())
             error = "More than one column is called " + name + ": write " + choice;
         else if (number == 0 || number > names.size())

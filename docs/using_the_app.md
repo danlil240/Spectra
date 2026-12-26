@@ -148,6 +148,14 @@ Press **I** and drag a box. It shows the statistics of the samples in the box, w
 
 Editing changes the curve in Spectra, not the file it came from.
 
+### Files with a table
+
+Spectra finds out how a CSV file is written: the separator, the decimal sign, dates, and where the names of the
+columns are. They are in the row above the numbers, or in a comment above them, as `numpy.savetxt(header="time,a,b")`
+writes it: `# time,a,b`. The text can be UTF-8, UTF-16 with a byte order mark (**Unicode Text** in Excel, `>` in
+Windows PowerShell) or Windows-1252. If something was read wrong, choose it under **Import options...** in the column
+picker.
+
 ### When a CSV file changed
 
 The Data panel marks a CSV file that is newer than its curves. Open the file again: the column picker then has a

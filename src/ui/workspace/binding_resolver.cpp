@@ -194,7 +194,8 @@ int find_column(const CsvData& data, const std::string& name)
         if (data.header(c) == name)
             return static_cast<int>(c);
     }
-    return -1;
+    const size_t before = data.column_before_names(name);
+    return before < data.columns.size() ? static_cast<int>(before) : -1;
 }
 
 BindingResult unresolved(std::string msg, std::string file = {})

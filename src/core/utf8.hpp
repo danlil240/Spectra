@@ -1,7 +1,7 @@
 #pragma once
 
-// utf8.hpp — UTF-8 validation and the Windows-1252 fallback for text that is
-// not UTF-8 (CSV files saved by Excel or older tools: "Temp \xB0C").
+// utf8.hpp — UTF-8 validation, the Windows-1252 fallback for text that is
+// not UTF-8 (CSV files saved by Excel or older tools: "Temp \xB0C"), and UTF-16.
 
 #include <cstddef>
 #include <cstdint>
@@ -97,12 +97,48 @@ inline void utf8_append(std::string& out, uint32_t cp)
         out += static_cast<char>(0xC0 | (cp >> 6));
         out += static_cast<char>(0x80 | (cp & 0x3F));
     }
-    else
+    else if (cp < 0x10000)
     {
         out += static_cast<char>(0xE0 | (cp >> 12));
         out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
         out += static_cast<char>(0x80 | (cp & 0x3F));
     }
+    else
+    {
+        out += static_cast<char>(0xF0 | (cp >> 18));
+        out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    }
+}
+
+// UTF-16 text (without its byte order mark) as UTF-8.  Half a surrogate pair
+// maps to U+FFFD, and an odd last byte is left out.
+inline std::string utf16_to_utf8(std::string_view s, bool big_endian)
+{
+    const auto unit = [&](size_t i) -> uint32_t
+    {
+        const auto a = static_cast<unsigned char>(s[i]);
+        const auto b = static_cast<unsigned char>(s[i + 1]);
+        return static_cast<uint32_t>(big_endian ? (a << 8) | b : (b << 8) | a);
+    };
+    std::string out;
+    out.reserve(s.size() / 2 + s.size() / 16);
+    for (size_t i = 0; i + 1 < s.size(); i += 2)
+    {
+        uint32_t cp = unit(i);
+        if (cp >= 0xD800 && cp < 0xDC00 && i + 3 < s.size() && (unit(i + 2) & 0xFC00) == 0xDC00)
+        {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (unit(i + 2) - 0xDC00);
+            i += 2;
+        }
+        else if (cp >= 0xD800 && cp < 0xE000)
+        {
+            cp = 0xFFFD;
+        }
+        utf8_append(out, cp);
+    }
+    return out;
 }
 
 // Text in Windows-1252 (a superset of ISO-8859-1 for printable text) as

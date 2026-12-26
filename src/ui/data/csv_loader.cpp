@@ -1071,6 +1071,7 @@ struct SampleRow
     size_t           pos         = 0;   // in the file
     size_t           line        = 1;   // its number, from 1
     bool             after_blank = false;
+    size_t           comments    = 0;   // how many comment lines are above it
     // By split_sample():
     std::vector<std::string> cells;
     size_t                   values = 0;   // numbers, dates and times
@@ -1191,6 +1192,73 @@ TableStart find_table(const std::vector<SampleRow>& rows, bool complete, const F
     table.row        = header;
     table.has_header = true;
     return table;
+}
+
+// "# time,a,b" above rows of three cells: the names in it, none when it holds
+// something else.
+std::vector<std::string> names_in_comment(std::string_view line,
+                                          size_t           columns,
+                                          const Format&    format)
+{
+    line.remove_prefix(std::min(line.find_first_not_of("#/ \t"), line.size()));
+    std::vector<std::string_view> fields;
+    std::string                   scratch;
+    // numpy.savetxt(header="time,a,b") writes commas above rows with spaces.
+    for (const char delim : {format.delim, ',', '\t', ';', '|', ' '})
+    {
+        // "made on Monday" above rows with commas.
+        if (delim == ' ' && format.delim != ' ' && format.delim != '\t')
+            continue;
+        split_line(line, delim, fields, scratch);
+        const auto is_name = [](std::string_view f)
+        { return !f.empty() && std::string_view(",;|").find(f.back()) == std::string_view::npos; };
+        // One word names one column, a sentence does not.
+        if (fields.size() == columns && std::ranges::all_of(fields, is_name)
+            && !is_value(fields[0], format)
+            && (columns > 1 || line.find_first_of(" \t") == std::string_view::npos))
+            return {fields.begin(), fields.end()};
+    }
+    return {};
+}
+
+using CommentLine = std::pair<size_t, std::string_view>;   // its number and text
+
+// The names in the last of `comments`, and its index.  Units may stand below
+// the names: "# time,a,b" and "# [s],[m],[m]", or "# s,m,m".
+std::vector<std::string> names_above(std::span<const CommentLine> comments,
+                                     size_t                       columns,
+                                     const Format&                format,
+                                     size_t&                      at)
+{
+    if (comments.empty())
+        return {};
+    at                                   = comments.size() - 1;
+    std::vector<std::string> names       = names_in_comment(comments[at].second, columns, format);
+    const auto               in_brackets = [](const std::string& name)
+    {
+        return (name.front() == '[' && name.back() == ']')
+               || (name.front() == '(' && name.back() == ')');
+    };
+    const std::unordered_set<std::string> different(names.begin(), names.end());
+    if (names.empty() || at == 0
+        || (different.size() == names.size() && !std::ranges::all_of(names, in_brackets)))
+        return names;
+    std::vector<std::string> above = names_in_comment(comments[at - 1].second, columns, format);
+    if (above.empty())
+        return names;
+    --at;
+    return above;
+}
+
+// UTF-16 text, which starts with a byte order mark, as UTF-8.  Others are left as
+// they are, and false is returned.
+bool decode_utf16(std::string_view text, std::string& out)
+{
+    const bool little = text.starts_with("\xFF\xFE");
+    if (!little && !text.starts_with("\xFE\xFF"))
+        return false;
+    out = utf16_to_utf8(text.substr(2), !little);
+    return true;
 }
 
 // What was counted while the cells of one column were read.
@@ -1546,6 +1614,17 @@ std::string CsvData::header(size_t column) const
     return "Column " + std::to_string(column + 1);
 }
 
+size_t CsvData::column_before_names(std::string_view name) const
+{
+    static constexpr std::string_view COLUMN = "Column ";
+    size_t                            pos    = COLUMN.size();
+    int                               number = 0;
+    if (!names_in_comment || !name.starts_with(COLUMN) || !parse_number(name, pos, 9, number)
+        || pos != name.size() || number < 1 || static_cast<size_t>(number) > num_cols)
+        return std::string::npos;
+    return static_cast<size_t>(number) - 1;
+}
+
 static void disambiguate_headers(std::vector<std::string>& headers)
 {
     // "t,value,value" -> "t", "value", "value (2)": the picker, legend and
@@ -1661,7 +1740,10 @@ static CsvData parse_table(std::string_view         text,
     if (progress)
         progress->store(0.0f, std::memory_order_relaxed);
 
-    // A NUL byte means a binary file (an image renamed to .csv, UTF-16...).
+    std::string decoded;
+    if (decode_utf16(text, decoded))
+        text = decoded;
+    // A NUL byte means a binary file (an image renamed to .csv...).
     if (std::memchr(text.data(), '\0', std::min<size_t>(text.size(), 1 << 16)) != nullptr)
     {
         result.error = "Not a text file (it contains binary data)";
@@ -1682,14 +1764,15 @@ static CsvData parse_table(std::string_view         text,
 
     // The first rows show the separator and where the table begins.  Comments and
     // blank lines are skipped.  An Excel "sep=;" line names the separator.
-    static constexpr size_t SAMPLE_ROWS   = 200;
-    static constexpr size_t LISTED_LINES  = 40;
-    static constexpr size_t LISTED_LENGTH = 100;
-    std::vector<SampleRow>  sample;
-    char                    forced_delim = options.separator;
-    size_t                  pos          = 0;
-    size_t                  next_number  = 1;
-    bool                    after_blank  = false;
+    static constexpr size_t  SAMPLE_ROWS   = 200;
+    static constexpr size_t  LISTED_LINES  = 40;
+    static constexpr size_t  LISTED_LENGTH = 100;
+    std::vector<SampleRow>   sample;
+    std::vector<CommentLine> comments;
+    char                     forced_delim = options.separator;
+    size_t                   pos          = 0;
+    size_t                   next_number  = 1;
+    bool                     after_blank  = false;
     while (pos < text.size() && sample.size() < SAMPLE_ROWS)
     {
         SampleRow row;
@@ -1711,7 +1794,12 @@ static CsvData parse_table(std::string_view         text,
             result.first_lines.emplace_back(row.line, std::move(shown));
         }
         if (is_skippable_line(row.text))
+        {
+            if (!t.empty())
+                comments.emplace_back(row.line, t);
             continue;
+        }
+        row.comments = comments.size();
         if (sample.empty() && t.size() == 5 && t.starts_with("sep="))
         {
             if (forced_delim == 0)
@@ -1807,7 +1895,21 @@ static CsvData parse_table(std::string_view         text,
         // Without a header a short first row must not hide later columns.
         for (size_t r = table.row; r < sample.size(); ++r)
             result.num_cols = std::max(result.num_cols, sample[r].cells.size());
-        for (size_t i = 0; i < result.num_cols; ++i)
+        if (options.header_line == CsvOptions::AUTO_HEADER)
+        {
+            const size_t first = table.row > 0 ? sample[table.row - 1].comments : 0;
+            size_t       at    = 0;
+            result.headers =
+                names_above(std::span(comments).subspan(first, sample[table.row].comments - first),
+                            result.num_cols,
+                            format,
+                            at);
+            result.names_in_comment = !result.headers.empty();
+            if (result.names_in_comment)
+                result.header_line = comments[first + at].first;
+            disambiguate_headers(result.headers);
+        }
+        for (size_t i = result.headers.size(); i < result.num_cols; ++i)
             result.headers.push_back("Column " + std::to_string(i + 1));
     }
     if (result.num_cols == 0)
@@ -1955,6 +2057,8 @@ std::string read_csv_head(const std::string& path)
     in.read(text.data(), static_cast<std::streamsize>(text.size()));
     const bool cut = static_cast<size_t>(in.gcount()) == text.size();
     text.resize(static_cast<size_t>(in.gcount()));
+    if (std::string decoded; decode_utf16(text, decoded))
+        text = std::move(decoded);
     // The last row may be half of one.
     if (const size_t end = text.find_last_of("\r\n"); cut && end != std::string::npos)
         text.resize(end + 1);

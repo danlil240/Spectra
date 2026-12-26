@@ -16,7 +16,10 @@ namespace spectra
 //  - Leading '#' / '//' comment lines and blank lines are skipped.
 //  - The first remaining row is a header if it contains a non-numeric field.
 //    Lines above the table (the model and settings of an instrument) are
-//    skipped: the names are then just above the first rows of numbers.
+//    skipped: the names are then just above the first rows of numbers.  Without
+//    a header the last comment above the rows gives the names ("# time,a,b"),
+//    when it has as many as there are columns.
+//  - UTF-8, UTF-16 with a byte order mark, else Windows-1252.
 //  - Missing or unreadable cells are NaN (drawn as gaps), never 0.
 //  - Dates: 2024-03-10, 20240310, 10 Mar 2024, 10.03.2024, 10/03/2024 and
 //    3/10/2024, each alone or with a time (09:30, 9:30:15.250, 9:30 PM, 09:30
@@ -76,6 +79,7 @@ struct CsvData
     char                                  delimiter = ',';
     CsvOptions                            options;           // the data was read with these
     size_t                                header_line = 0;   // of the names, 0 without them
+    bool names_in_comment = false;   // header_line is a comment ("# time,a,b")
     // The first lines of the file that are not empty, with their numbers, to
     // choose the header from.
     std::vector<std::pair<size_t, std::string>> first_lines;
@@ -108,6 +112,9 @@ struct CsvData
     bool is_computed(size_t column) const { return !x_formula.empty() && column + 1 == num_cols; }
     // Header of a column, "Column N" when it has none.
     std::string header(size_t column) const;
+    // The column that layouts of Spectra 0.9.0 and earlier call `name`, "Column N":
+    // they did not read names in a comment.  npos for anything else.
+    size_t column_before_names(std::string_view name) const;
 };
 
 // Parse a CSV file from disk.  `progress` (optional) is updated from 0 to 1

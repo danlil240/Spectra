@@ -2003,6 +2003,27 @@ TEST(ReloadCsv, CurvesGetTheNewDataAsOneStep)
     fs::remove_all(root);
 }
 
+// A layout made when the names in a comment were not read calls the columns by
+// their number.
+TEST(ReloadCsv, ColumnNumbersFindTheColumnsOfAFileWithNamesInAComment)
+{
+    const fs::path file = temp_path("comment_names");
+    write_text(file, "# time,speed\n0,3\n1,4\n2,5\n");
+    const CsvData data = parse_csv(file.string());
+    ASSERT_EQ(data.headers, (std::vector<std::string>{"time", "speed"}));
+    const auto missing = [&](const std::string& query)
+    { return missing_in_csv(data, *parse_data_binding("csv://a.csv?" + query)); };
+    EXPECT_EQ(missing("x=Column 1#Column 2"), "");
+    EXPECT_EQ(missing("x=time#speed"), "");
+    EXPECT_EQ(missing("xformula=Column_1 * 2#Column 2"), "");
+    EXPECT_NE(missing("x=Column 1#Column 3"), "");
+    EXPECT_NE(missing_in_csv(parse_csv_text("time,speed\n0,1\n"),
+                             *parse_data_binding("csv://a.csv?x=Column 1#Column 2")),
+              "")
+        << "a header row was always read";
+    fs::remove(file);
+}
+
 // Replace File...: today's log in the plots of yesterday's.
 TEST(ReplaceCsv, EveryCurveOfTheFileShowsTheNewOneAsOneStep)
 {

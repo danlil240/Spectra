@@ -26,6 +26,7 @@
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/knob_manager.hpp"
     #include "ui/overlay/marker_actions.hpp"
+    #include "ui/overlay/marker_table.hpp"
     #include "ui/overlay/readout_format.hpp"
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -556,8 +557,31 @@ void SpectraNavRail::draw_markers_popover()
 
     ImGui::SetNextWindowPos(ImVec2(markers_btn_x1_ + ui::tokens::SPACE_2, markers_popover_y_),
                             ImGuiCond_Always);
-    // Fixed width (scales with the UI font) so value columns are not clipped.
-    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 22.0f, 0.0f), ImGuiCond_Always);
+    const std::vector<size_t> indices  = figure_marker_indices(di->markers(), *fig);
+    const auto                tip_text = [](const spectra::DataMarker& m)
+    {
+        const Axes* ax   = m.axes.get();
+        std::string text = marker_series_name(m) + "   "
+                           + (m.is_3d ? format_compact_value(m.data_x)
+                                      : ui::format_axis_value(ax, ui::ReadoutAxis::X, m.data_x, 5))
+                           + ", "
+                           + (m.is_3d ? format_compact_value(m.data_y)
+                                      : ui::format_axis_value(ax, ui::ReadoutAxis::Y, m.data_y, 5));
+        if (m.is_3d)
+            text += ", " + format_compact_value(m.data_z);
+        return text;
+    };
+    // Wide enough (scales with the UI font) that no value is clipped, except beside a
+    // very long name.
+    float text_w = 0.0f;
+    for (const size_t i : indices)
+        text_w = std::max(text_w, ImGui::CalcTextSize(tip_text(di->markers()[i]).c_str()).x);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float       em    = ImGui::GetFontSize();
+    const float width = text_w + ImGui::CalcTextSize("Differences from").x + ImGui::GetFrameHeight()
+                        + 2.0f * (style.FramePadding.x + ui::tokens::SPACE_3 + style.ItemSpacing.x);
+    ImGui::SetNextWindowSize(ImVec2(std::clamp(width, 22.0f * em, 38.0f * em), 0.0f),
+                             ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
                         ImVec2(ui::tokens::SPACE_3, ui::tokens::SPACE_3));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_MD);
@@ -570,9 +594,8 @@ void SpectraNavRail::draw_markers_popover()
     bool hovered = false;
     if (ImGui::Begin("##MarkersPopover", nullptr, flags))
     {
-        hovered                           = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows
+        hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows
                                          | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-        const std::vector<size_t> indices = figure_marker_indices(di->markers(), *fig);
 
         if (imgui_->font_heading_)
             ImGui::PushFont(imgui_->font_heading_);
@@ -625,17 +648,8 @@ void SpectraNavRail::draw_markers_popover()
                 ImGui::Dummy(ImVec2(r * 2.0f + 6.0f, row_h));
                 ImGui::SameLine();
 
-                const Axes* ax = m.axes.get();
-                std::string text =
-                    marker_series_name(m) + "   "
-                    + (m.is_3d ? format_compact_value(m.data_x)
-                               : ui::format_axis_value(ax, ui::ReadoutAxis::X, m.data_x, 5))
-                    + ", "
-                    + (m.is_3d ? format_compact_value(m.data_y)
-                               : ui::format_axis_value(ax, ui::ReadoutAxis::Y, m.data_y, 5));
-                if (m.is_3d)
-                    text += ", " + format_compact_value(m.data_z);
-                const float trash_w = row_h;
+                const std::string text    = tip_text(m);
+                const float       trash_w = row_h;
                 if (ImGui::Selectable(text.c_str(),
                                       false,
                                       ImGuiSelectableFlags_None,
@@ -665,16 +679,47 @@ void SpectraNavRail::draw_markers_popover()
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
+        // Which tip dx and dy of the copied table count from.
+        if (indices.size() > 1)
+        {
+            const auto   tip  = [&](size_t row) { return tip_text(di->markers()[indices[row]]); };
+            const size_t from = marker_reference(di->markers(), indices);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Differences from");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::BeginCombo("##reference", tip(from).c_str()))
+            {
+                for (size_t row = 0; row < indices.size(); ++row)
+                {
+                    ImGui::PushID(static_cast<int>(row));
+                    if (ImGui::Selectable(tip(row).c_str(), row == from))
+                        di->set_reference_marker(indices, indices[row]);
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("The data tip that dx and dy of the copied and exported\n"
+                                  "table are measured from");
+        }
+        const auto run = [this](const char* id)
+        {
+            if (imgui_->command_registry_)
+                imgui_->command_registry_->execute(id);
+        };
         ImGui::BeginDisabled(indices.empty());
+        if (ImGui::Button("Copy as TSV"))
+            run("data.copy_data_tips");
+        ImGui::SameLine();
+        if (ImGui::Button("Export CSV..."))
+            run("data.export_data_tips");
+        ImGui::SameLine();
         if (ImGui::Button("Clear all"))
             clear_figure_markers_undoable(*di, *fig, undo, cur_fig);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Ctrl+Z to undo");
         ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::PushStyleColor(
-            ImGuiCol_Text,
-            ImVec4(c.text_tertiary.r, c.text_tertiary.g, c.text_tertiary.b, c.text_tertiary.a));
-        ImGui::TextUnformatted("Ctrl+Z to undo");
-        ImGui::PopStyleColor();
 
         if (remove_idx >= 0)
             remove_marker_undoable(*di, static_cast<size_t>(remove_idx), undo, cur_fig);
@@ -683,11 +728,11 @@ void SpectraNavRail::draw_markers_popover()
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
 
-    // Close on Esc or a click outside the popover and its rail button.
+    // Close on Esc or a click outside the popover, its list and its rail button.
     const ImVec2 mouse     = ImGui::GetMousePos();
     const bool   on_button = mouse.x >= markers_btn_x_ && mouse.x <= markers_btn_x1_
                            && mouse.y >= markers_btn_y_ && mouse.y <= markers_btn_y1_;
-    if (!fresh
+    if (!fresh && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)
         && ((ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !hovered && !on_button)
             || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
         markers_popover_open_ = false;

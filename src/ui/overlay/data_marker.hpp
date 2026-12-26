@@ -42,6 +42,7 @@ struct DataMarker
     bool                    dy_dx_valid = false;   // true when derivative was computed
     bool                    is_3d       = false;
     bool                    selected    = false;   // picked for arrow-key stepping / delta readout
+    bool                    reference = false;   // the differences of marker_table() count from it
 
     // The slope is fitted over this X distance to each side, taken from the view
     // when the tip was put there: a zoom does not change its number.  0: not yet.
@@ -125,6 +126,9 @@ class DataMarkerManager
     void   toggle_selected(size_t idx);
     bool   clear_selection();   // true when something was selected
     size_t selected_count() const;
+
+    // Of the tips @p rows only @p idx is DataMarker::reference.
+    void set_reference(const std::vector<size_t>& rows, size_t idx);
 
     // Move tip @p idx to sample @p point_index of its series (drag / arrow
     // keys).  Returns false when the tip or the sample does not exist.

@@ -15,6 +15,7 @@
 #include "ui/figures/figure_manager.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/overlay/data_interaction.hpp"
+#include "ui/overlay/marker_actions.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/commands/series_clipboard.hpp"
@@ -238,6 +239,15 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
                 && ui->data_interaction->cursors_of(*fig))
                 return Reason();
             return Reason("No data tip is selected");
+        });
+    set({"data.copy_data_tips", "data.export_data_tips"},
+        [ui, figure]()
+        {
+            const Figure* fig = figure();
+            return fig && ui->data_interaction
+                           && !figure_marker_indices(ui->data_interaction->markers(), *fig).empty()
+                       ? Reason()
+                       : Reason("The figure has no data tips: click a point to pin one");
         });
     set({"view.clear_cursors"},
         [ui, figure]()

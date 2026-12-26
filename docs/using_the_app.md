@@ -83,6 +83,8 @@ enough room.
 - **Data tip:** click a curve. **Left** and **Right** step the selected tip by one sample, **Ctrl+Left** and
   **Ctrl+Right** jump to the next peak or trough. **Shift + click** another point for a second tip with the
   difference to the first. **D** adds a tip in the middle of the view, **Shift+Escape** removes all tips.
+  The **Data Tips** button at the left lists them. **Copy as TSV** and **Export CSV...** there give the series, x and
+  y of each tip, and its difference to the first tip or to the one you choose at **Differences from**.
 - **Crosshair:** **C**. Subplots with linked axes show it at the same place.
 - **Compare at X:** **Shift+C** lists the value of every curve at the pointer.
 - **Measure:** **M**, then drag between two points.

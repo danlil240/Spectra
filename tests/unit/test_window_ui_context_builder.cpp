@@ -538,4 +538,102 @@ TEST_F(WindowUIContextBuilderTest, FieldFromTheLogBrowserIsOneUndoStep)
     EXPECT_EQ(made->axes()[0]->series().size(), 1u);
 }
 
+namespace
+{
+// The row of the first field the sidebar can plot.
+size_t first_field_row(ui::data_sidebar::DataSidebarModel& model)
+{
+    using ui::data_sidebar::RowKind;
+    model.refresh();
+    model.set_query("_");   // a search shows the fields of every source
+    for (size_t i = 0; i < model.rows().size(); ++i)
+    {
+        const auto& row = model.rows()[i];
+        if (row.kind == RowKind::Field
+            && !model.sources(row.provider)[row.source].fields[row.field].disabled)
+            return i;
+    }
+    return model.rows().size();
+}
+}   // namespace
+
+// A field that another figure shows is plotted in the figure on screen, and the other one
+// keeps its curve.
+TEST_F(WindowUIContextBuilderTest, SidebarFieldOfAHiddenFigureIsPlottedInTheOneShown)
+{
+    WindowUIContextBuildOptions options;
+    options.registry                 = &registry_;
+    options.theme_mgr                = &theme_mgr_;
+    options.initial_figure_id        = secondary_id_;
+    options.create_imgui_integration = true;
+    auto ui_ctx                      = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    ASSERT_TRUE(ui_ctx->log_browser_panel.open_file(std::string(SPECTRA_SOURCE_DIR)
+                                                    + "/tests/data/ulog/px4_fixture.ulg"));
+    auto&        model = ui_ctx->data_sidebar.model();
+    const size_t row   = first_field_row(model);
+    ASSERT_LT(row, model.rows().size());
+
+    ASSERT_TRUE(model.toggle_row(row).ok) << model.status();
+    const Axes& hidden = *registry_.get(secondary_id_)->axes()[0];
+    ASSERT_EQ(hidden.series().size(), 1u);
+    EXPECT_NE(model.plotted_series(row), nullptr);
+
+    const FigureId second = ui_ctx->fig_mgr->create_figure(FigureConfig{});
+    ui_ctx->fig_mgr->switch_to(second);
+    model.refresh();
+    EXPECT_EQ(model.plotted_series(row), nullptr) << "marked as plotted in an empty figure";
+    ASSERT_TRUE(model.toggle_row(row).ok) << model.status();
+    ui_ctx->imgui_ui->flush_deferred_series_removals();
+    EXPECT_EQ(hidden.series().size(), 1u) << "taken off the figure that is not on screen";
+    ASSERT_EQ(registry_.get(second)->axes().size(), 1u);
+    EXPECT_EQ(registry_.get(second)->axes()[0]->series().size(), 1u);
+
+    // Each figure has its own mark, and only its own curve goes.
+    ASSERT_TRUE(model.toggle_row(row).ok) << model.status();
+    ui_ctx->imgui_ui->flush_deferred_series_removals();
+    EXPECT_TRUE(registry_.get(second)->axes()[0]->series().empty());
+    EXPECT_EQ(hidden.series().size(), 1u);
+    ui_ctx->fig_mgr->switch_to(secondary_id_);
+    EXPECT_NE(model.plotted_series(row), nullptr);
+}
+
+// Taking a field off the plot in the sidebar is an undo step of its own.
+TEST_F(WindowUIContextBuilderTest, SidebarRemovalCanBeUndone)
+{
+    WindowUIContextBuildOptions options;
+    options.registry                 = &registry_;
+    options.theme_mgr                = &theme_mgr_;
+    options.initial_figure_id        = secondary_id_;
+    options.create_imgui_integration = true;
+    auto ui_ctx                      = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    ASSERT_TRUE(ui_ctx->log_browser_panel.open_file(std::string(SPECTRA_SOURCE_DIR)
+                                                    + "/tests/data/ulog/px4_fixture.ulg"));
+    auto&        model = ui_ctx->data_sidebar.model();
+    const size_t row   = first_field_row(model);
+    ASSERT_LT(row, model.rows().size());
+    ASSERT_TRUE(model.toggle_row(row).ok) << model.status();
+    const Axes& ax = *registry_.get(secondary_id_)->axes()[0];
+    ASSERT_EQ(ax.series().size(), 1u);
+    const std::string label = ax.series()[0]->label();
+
+    auto& undo = ui_ctx->undo_mgr;
+    undo.clear();
+    ASSERT_TRUE(model.toggle_row(row).ok) << model.status();
+    ui_ctx->imgui_ui->flush_deferred_series_removals();
+    ASSERT_TRUE(ax.series().empty());
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(ax.series().size(), 1u);
+    EXPECT_EQ(ax.series()[0]->label(), label);
+
+    // The curve that came back is marked, and goes again instead of a second one coming.
+    model.refresh();
+    EXPECT_EQ(model.plotted_series(row), ax.series()[0].get());
+    ASSERT_TRUE(model.toggle_row(row).ok) << model.status();
+    ui_ctx->imgui_ui->flush_deferred_series_removals();
+    EXPECT_TRUE(ax.series().empty());
+}
+
 #endif

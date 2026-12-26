@@ -17,6 +17,8 @@ summarise the main changes rather than listing every commit.
   0.5.1 again: 10 million points with `EmbedSurface` in Python, set and drawn, take 7 ms instead of 23 ms.
   Python no longer makes `float64` arrays of `float32` ones (since 0.8.1), the new samples go into the
   memory of the old ones, and the renderer prepares a line for panning only when it is drawn again.
+- Clicking a plotted field in the Data sidebar removes its curve only from the figure on screen, not from a
+  hidden one, and Ctrl+Z brings it back.
 
 ## [0.9.0] - 2026-12-26
 

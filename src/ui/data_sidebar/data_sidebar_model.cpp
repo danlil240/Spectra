@@ -561,7 +561,7 @@ PlotResult DataSidebarModel::plot_field(size_t            provider,
         after_plot_(result);
     set_status(result.message, !result.ok);
     if (result.ok && result.series && series_alive_)
-        plotted_.push_back({provider, source_key, field_key, result.series, target.axes});
+        plotted_.push_back({provider, source_key, field_key, result.series, target.axes, {}, 0});
     return result;
 }
 
@@ -573,15 +573,44 @@ void DataSidebarModel::set_series_hooks(SeriesAliveFn alive, SeriesRemoveFn remo
         plotted_.clear();
 }
 
+void DataSidebarModel::set_figure_hooks(ShownFigureFn shown, SeriesPlaceFn place, SeriesAtFn at)
+{
+    shown_figure_ = std::move(shown);
+    series_place_ = std::move(place);
+    series_at_    = std::move(at);
+}
+
 void DataSidebarModel::drop_dead_series()
 {
-    if (plotted_.empty())
-        return;
-    plotted_.erase(std::remove_if(plotted_.begin(),
-                                  plotted_.end(),
-                                  [&](const Plotted& p)
-                                  { return !series_alive_ || !series_alive_(p.series); }),
-                   plotted_.end());
+    size_t away = 0;
+    for (size_t i = plotted_.size(); i-- > 0;)
+    {
+        Plotted& p     = plotted_[i];
+        bool     alive = p.series && series_alive_ && series_alive_(p.series);
+        if (alive && series_place_)
+            p.place = series_place_(p.series);
+        if (!alive && series_at_ && p.place.node != 0)
+        {
+            if (const auto [owner, series] = series_at_(p.place); series && !is_tracked(series))
+            {
+                p.series  = series;
+                p.owner   = owner;
+                p.leaving = 0;
+                alive     = true;
+            }
+            else if (++away <= KEEP_AWAY)
+                continue;
+        }
+        if (!alive)
+            plotted_.erase(plotted_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
+
+bool DataSidebarModel::is_shown(const Plotted& p) const
+{
+    if (!p.series || p.series->instance_id() == p.leaving)
+        return false;
+    return !shown_figure_ || !series_place_ || series_place_(p.series).figure == shown_figure_();
 }
 
 bool DataSidebarModel::is_tracked(const Series* series) const
@@ -601,7 +630,7 @@ void DataSidebarModel::adopt_found_series(size_t provider, uint64_t source_key, 
         return;
     const auto [owner, series] = series_find_(binding);
     if (series && !is_tracked(series))
-        plotted_.push_back({provider, source_key, field_key, series, owner});
+        plotted_.push_back({provider, source_key, field_key, series, owner, {}, 0});
 }
 
 void DataSidebarModel::adopt_found_series()
@@ -627,7 +656,8 @@ const Series* DataSidebarModel::plotted_series(size_t   provider,
 {
     for (auto it = plotted_.rbegin(); it != plotted_.rend(); ++it)
     {
-        if (it->provider == provider && it->source_key == source_key && it->field_key == field_key)
+        if (it->provider == provider && it->source_key == source_key && it->field_key == field_key
+            && is_shown(*it))
             return it->series;
     }
     return nullptr;
@@ -654,13 +684,17 @@ PlotResult DataSidebarModel::toggle_row(size_t row)
     adopt_found_series(r.provider, src.key, field.key);
     for (auto it = plotted_.rbegin(); it != plotted_.rend(); ++it)
     {
-        if (it->provider != r.provider || it->source_key != src.key || it->field_key != field.key)
+        if (it->provider != r.provider || it->source_key != src.key || it->field_key != field.key
+            || !is_shown(*it))
             continue;
         if (!series_remove_)
             break;
-        const Plotted gone = *it;
-        plotted_.erase(std::next(it).base());
-        series_remove_(gone.owner, gone.series);
+        // The host may take it off the plot at the end of the frame.
+        it->leaving = it->series->instance_id();
+        series_remove_(it->owner, it->series);
+        // The removal gave it its node ID, by which undo is recognised.
+        if (it->series && series_place_)
+            it->place = series_place_(it->series);
         PlotResult result{true, "Removed " + field.name + " from the plot"};
         set_status(result.message, false);
         return result;

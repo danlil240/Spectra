@@ -12,6 +12,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -22,6 +23,7 @@
     #include <unistd.h>
 #endif
 
+#include "table_file_makers.hpp"
 #include "daemon/topic_registry.hpp"
 #include "env_guard.hpp"
 #include "math/data_transform.hpp"
@@ -842,6 +844,28 @@ TEST(LayoutResolve, AColumnWithoutAHeaderIsFound)
     EXPECT_EQ(s.y_at(1) + s.y_offset(), 2.0);
     EXPECT_EQ(resolver.resolve("csv://log.csv#Column 2", s, 1, 0).status,
               BindingStatus::Unresolved);
+}
+
+TEST(LayoutResolve, AStripTakesWordsAndNumbers)
+{
+    FakeCsv csv;
+    csv.files["log.csv"] = parse_csv_text("t,state,mode,id\n0,OK,3,a\n1,WARN,3,b\n2,,4,c\n");
+    BindingResolver resolver(nullptr, &csv);
+    StateSeries     s;
+    auto            r = resolver.resolve("csv://log.csv?x=t#state", s, 1, 0);
+    ASSERT_EQ(r.status, BindingStatus::Bound) << r.message;
+    ASSERT_EQ(s.point_count(), 3u);
+    EXPECT_EQ(s.name_at(1), "WARN");
+    EXPECT_EQ(s.name_at(2), "");
+    ASSERT_EQ(resolver.resolve("csv://log.csv?x=t#mode", s, 1, 0).status, BindingStatus::Bound);
+    EXPECT_EQ(s.name_at(2), "4");
+
+    LineSeries line;
+    r = resolver.resolve("csv://log.csv?x=t#state", line, 1, 0);
+    EXPECT_EQ(r.status, BindingStatus::Unresolved);
+    EXPECT_NE(r.message.find("holds text, no numbers"), std::string::npos) << r.message;
+    r = resolver.resolve("csv://log.csv?x=state#mode", line, 1, 0);
+    EXPECT_NE(r.message.find("no x values"), std::string::npos) << r.message;
 }
 
 // Wide values with small changes: a 0.01 Pa step on 101325 Pa, 7 decimals of
@@ -2003,6 +2027,78 @@ TEST(ReloadCsv, CurvesGetTheNewDataAsOneStep)
     fs::remove_all(root);
 }
 
+// A layout made when the names in a comment were not read calls the columns by
+// their number.
+TEST(ReloadCsv, ColumnNumbersFindTheColumnsOfAFileWithNamesInAComment)
+{
+    const fs::path file = temp_path("comment_names");
+    write_text(file, "# time,speed\n0,3\n1,4\n2,5\n");
+    const CsvData data = parse_csv(file.string());
+    ASSERT_EQ(data.headers, (std::vector<std::string>{"time", "speed"}));
+    const auto missing = [&](const std::string& query)
+    { return missing_in_csv(data, *parse_data_binding("csv://a.csv?" + query)); };
+    EXPECT_EQ(missing("x=Column 1#Column 2"), "");
+    EXPECT_EQ(missing("x=time#speed"), "");
+    EXPECT_EQ(missing("xformula=Column_1 * 2#Column 2"), "");
+    EXPECT_NE(missing("x=Column 1#Column 3"), "");
+    EXPECT_NE(missing_in_csv(parse_csv_text("time,speed\n0,1\n"),
+                             *parse_data_binding("csv://a.csv?x=Column 1#Column 2")),
+              "")
+        << "a header row was always read";
+    fs::remove(file);
+}
+
+// A curve from a sheet of a workbook comes from that sheet again, whichever is
+// read first, and so does one from an array file.
+TEST(ReloadCsv, EachCurveComesFromItsTable)
+{
+    const auto rows = [](int v)
+    {
+        std::string out;
+        for (int r = 1; r <= 2; ++r)
+            out += "<row><c><v>" + std::to_string(r) + "</v></c><c><v>" + std::to_string(v * r)
+                   + "</v></c></row>";
+        return out;
+    };
+    const test::TableFile file("book.xlsx",
+                               test::xlsx({{"Run 1", rows(10)}, {"Run; 100%", rows(100)}}));
+    const std::string     path = file.path();
+    Figure                fig({.width = 640, .height = 480});
+    Axes&                 ax     = fig.subplot(1, 1, 1);
+    const CsvData         first  = parse_csv(path);
+    const CsvData         second = parse_csv(path, nullptr, nullptr, {.table = "Run; 100%"});
+    LineSeries*           a      = plot_csv_column(ax, first, path, 0, 1);
+    LineSeries*           b      = plot_csv_column(ax, second, path, 0, 1);
+    ASSERT_NE(a, nullptr) << first.error;
+    ASSERT_NE(b, nullptr) << second.error;
+
+    file.write(test::xlsx({{"Run 1", rows(11)}, {"Run; 100%", rows(110)}}));
+    Figure* const   figures[] = {&fig};
+    const CsvReload done =
+        reload_csv(nullptr, figures, path, std::make_shared<const CsvData>(parse_csv(path)));
+    EXPECT_EQ(done.series, 2u) << done.failed;
+    EXPECT_EQ(a->y_offset() + a->y_at(1), 22.0);
+    EXPECT_EQ(b->y_offset() + b->y_at(1), 220.0);
+    ASSERT_EQ(done.other_tables.size(), 1u) << "for its entry in the Data panel";
+    EXPECT_EQ(done.other_tables[0]->options.table, "Run; 100%");
+
+    // A layout that is opened reads them through its bindings.
+    FileCsvBindingProvider provider;
+    const BindingResolver  resolver(nullptr, &provider);
+    LineSeries             line;
+    const BindingResult    bound = resolver.resolve(b->data_binding(), line, 0, 0);
+    EXPECT_EQ(bound.status, BindingStatus::Bound) << bound.message;
+    EXPECT_EQ(line.y_offset() + line.y_at(1), 220.0);
+
+    // Not in the file any more: said, not taken from another sheet.
+    file.write(test::xlsx({{"Run 1", rows(12)}, {"Run 2", rows(120)}}));
+    const CsvReload gone =
+        reload_csv(nullptr, figures, path, std::make_shared<const CsvData>(parse_csv(path)));
+    EXPECT_EQ(gone.series, 1u);
+    EXPECT_NE(gone.failed.find("no sheet \"Run; 100%\""), std::string::npos) << gone.failed;
+    EXPECT_EQ(b->y_offset() + b->y_at(1), 220.0);
+}
+
 // Replace File...: today's log in the plots of yesterday's.
 TEST(ReplaceCsv, EveryCurveOfTheFileShowsTheNewOneAsOneStep)
 {
@@ -2063,6 +2159,38 @@ TEST(ReplaceCsv, EveryCurveOfTheFileShowsTheNewOneAsOneStep)
     EXPECT_DOUBLE_EQ(plotted.first_y(1), 30.0);
     EXPECT_EQ(plotted.series(1).data_binding(), in_folder_of(before, two));
     EXPECT_EQ(plotted.series(1).label(), "v (run2)");
+    fs::remove_all(root);
+}
+
+TEST(ReplaceCsv, AStripShowsTheWordsOfTheNewFile)
+{
+    const fs::path root = temp_path("replace_states");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path one = root / "run1.csv";
+    const fs::path two = root / "run2.csv";
+    write_text(one, "t,state\n0,OK\n1,WARN\n");
+    write_text(two, "t,state\n0,WARN\n1,FAULT\n5,OK\n");
+
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(plot_csv_signal(ax, parse_csv(one.string()), one.string(), 0, 1), nullptr);
+    UndoManager undo;
+    OpsUndo::install(undo,
+                     {[] { return std::vector<FigureId>{1}; }, [&](FigureId) { return &fig; }});
+    Figure* const   figures[] = {&fig};
+    const auto      data      = std::make_shared<const CsvData>(parse_csv(two.string()));
+    const CsvReload done      = replace_csv(&undo, figures, one.string(), two.string(), data);
+    EXPECT_EQ(done.series, 1u);
+    EXPECT_EQ(done.failed, "");
+    const auto strip = [&]() -> const StateSeries&
+    { return dynamic_cast<const StateSeries&>(*ax.series()[0]); };
+    ASSERT_EQ(strip().point_count(), 3u);
+    EXPECT_EQ(strip().name_at(1), "FAULT");
+    EXPECT_GE(ax.x_limits().max, 5.0);
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(strip().point_count(), 2u);
+    EXPECT_EQ(strip().name_at(1), "WARN");
     fs::remove_all(root);
 }
 
@@ -2265,6 +2393,23 @@ TEST(CsvMatch, FilesAreMatchedByTheColumnsTheLayoutReads)
     fs::remove_all(root);
 }
 
+// `spectra --layout dash.spectra today.xlsx`: the sheets that the layout reads.
+TEST(CsvMatch, TheTableOfTheLayoutHasToFit)
+{
+    const auto sheet = [](const std::string& name)
+    {
+        return "<row><c t=\"inlineStr\"><is><t>t</t></is></c><c t=\"inlineStr\"><is><t>" + name
+               + "</t></is></c></row><row><c><v>1</v></c><c><v>2</v></c></row>";
+    };
+    const test::TableFile book("new.xlsx",
+                               test::xlsx({{"Run 1", sheet("volts")}, {"Run 2", sheet("speed")}}));
+    const auto            fits = [&](const char* binding)
+    { return match_csv_files({binding}, {book.path()}).size() == 1; };
+    EXPECT_TRUE(fits("csv://old.xlsx?x=t&read=table:Run 2#speed"));
+    EXPECT_TRUE(fits("csv://old.xlsx?x=t&read=table:Run 1#volts"));
+    EXPECT_FALSE(fits("csv://old.xlsx?read=table:Run 1#speed"));
+}
+
 TEST(CsvMatch, AFileOfTheSameNameComesFirst)
 {
     const fs::path root = temp_path("match_name");
@@ -2368,5 +2513,34 @@ TEST(LayoutSession, FilesThatTheLayoutDoesNotTakeAreOpenedAfterIt)
     EXPECT_EQ(events,
               (std::vector<std::string>{"take today.csv", "open dash.spectra", "spare else.csv"}));
     EXPECT_TRUE(session.match_given_files({"csv://old.csv?x=t#u"}).empty()) << "once";
+    fs::remove_all(root);
+}
+
+TEST(LayoutFile, AStripOfStatesComesBackFromTheLayout)
+{
+    const fs::path root = temp_path("states_layout");
+    fs::create_directories(root);
+    write_text(root / "run.csv", "t,state\n0,OK\n1,WARN\n2,OK\n");
+    auto  fig = std::make_unique<Figure>();
+    Axes& ax  = fig->subplot(1, 1, 1);
+    ASSERT_NE(plot_csv_signal(ax,
+                              parse_csv((root / "run.csv").string()),
+                              (root / "run.csv").string(),
+                              0,
+                              1),
+              nullptr);
+    const WorkspaceData saved = Workspace::capture({fig.get()}, 0, "dark", false, 0.0f, true);
+    auto                built = Workspace::build_layout_figure(saved.figures.at(0));
+    ASSERT_NE(built, nullptr);
+    ASSERT_EQ(built->axes().at(0)->series().size(), 1u);
+    auto* strip = dynamic_cast<StateSeries*>(built->axes()[0]->series()[0].get());
+    ASSERT_NE(strip, nullptr);
+    EXPECT_EQ(strip->label(), "state");
+    FileCsvBindingProvider csv;
+    csv.add_search_dir(root.string());
+    BindingResolver resolver(nullptr, &csv);
+    const auto      r = resolver.resolve(strip->data_binding(), *strip, 1, 0);
+    ASSERT_EQ(r.status, BindingStatus::Bound) << r.message;
+    EXPECT_EQ(strip->name_at(1), "WARN");
     fs::remove_all(root);
 }

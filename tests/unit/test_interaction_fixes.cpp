@@ -25,6 +25,7 @@
     #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/commands/undo_manager.hpp"
     #include "ui/commands/y_axis_ops.hpp"
     #include "ui/data/axis_link.hpp"
     #include "ui/imgui/imgui_integration.hpp"
@@ -135,6 +136,46 @@ TEST_F(InputFixture, EscCancelsCtrlBoxZoomInPanMode)
     handler_.on_mouse_button(kLeft, kRelease, kCtrlMods, px(0.6), py(0.6));
     EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
     EXPECT_DOUBLE_EQ(axes().x_limits().max, 10.0);
+}
+
+TEST_F(InputFixture, TheEdgeOfAnEventIsDraggedWithTheToolsThatLeaveItFree)
+{
+    UndoManager undo;
+    handler_.set_undo_manager(&undo);
+    MarkedRange event;
+    event.start = 2.0;
+    event.end   = 4.0;
+    axes().marked_ranges({event});
+    for (const ToolMode tool : {ToolMode::Pan, ToolMode::Select, ToolMode::ROI})
+    {
+        handler_.set_tool_mode(tool);
+        handler_.on_mouse_move(px(0.4), py(0.5));
+        EXPECT_TRUE(handler_.on_event_edge(&axes(), px(0.4), py(0.5)));
+        handler_.on_mouse_button(kLeft, kPress, kNoMods, px(0.4), py(0.5));
+        EXPECT_TRUE(handler_.is_event_edge_dragging());
+        handler_.on_mouse_move(px(0.6), py(0.5));
+        EXPECT_NEAR(axes().marked_ranges()[0].end, 6.0, 1e-6);
+        // Esc puts it back.
+        EXPECT_TRUE(handler_.cancel_active_gesture());
+        EXPECT_EQ(axes().marked_ranges()[0].end, 4.0);
+        handler_.on_mouse_button(kLeft, kRelease, kNoMods, px(0.6), py(0.5));
+        EXPECT_FALSE(undo.can_undo());
+
+        handler_.on_mouse_button(kLeft, kPress, kNoMods, px(0.4), py(0.5));
+        handler_.on_mouse_move(px(0.6), py(0.5));
+        handler_.on_mouse_button(kLeft, kRelease, kNoMods, px(0.6), py(0.5));
+        EXPECT_NEAR(axes().marked_ranges()[0].end, 6.0, 1e-6);
+        EXPECT_FALSE(handler_.has_active_gesture());
+        ASSERT_TRUE(undo.undo());
+        EXPECT_EQ(axes().marked_ranges()[0].end, 4.0);
+        EXPECT_FALSE(undo.can_undo());
+    }
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);   // nothing was panned
+
+    // Beside it, and with a tool that needs the press.
+    EXPECT_FALSE(handler_.on_event_edge(&axes(), px(0.3), py(0.5)));
+    handler_.set_tool_mode(ToolMode::BoxZoom);
+    EXPECT_FALSE(handler_.on_event_edge(&axes(), px(0.4), py(0.5)));
 }
 
 TEST_F(InputFixture, EscCancelsMeasureInProgressThenDismissesResult)
@@ -406,6 +447,20 @@ TEST_F(WindowUiFixture, ArrowsMoveTheCursorOnlyWithItsTool)
     EXPECT_NEAR(top()->x_limits().max, 7.25, 1e-6);
     EXPECT_TRUE(ui_->cmd_registry.execute("view.clear_cursors"));
     EXPECT_EQ(ui_->data_interaction->cursors_of(*figure_), nullptr);
+}
+
+TEST_F(WindowUiFixture, TheKeysOfFindEvents)
+{
+    const auto& keys = ui_->shortcut_mgr;
+    EXPECT_EQ(keys.command_for_shortcut(Shortcut::from_string("Ctrl+F")), "events.find");
+    EXPECT_EQ(keys.command_for_shortcut(Shortcut::from_string("F3")), "events.next");
+    EXPECT_EQ(keys.command_for_shortcut(Shortcut::from_string("Shift+F3")), "events.previous");
+    const auto reason = [&](const char* id)
+    { return ui_->cmd_registry.find(id)->unavailable_reason(); };
+    EXPECT_FALSE(reason("events.next").empty());
+    EXPECT_FALSE(reason("events.keep_range").empty());
+    EXPECT_TRUE(ui_->cmd_registry.execute("events.find"));
+    EXPECT_TRUE(ui_->imgui_ui->events_panel().is_open());
 }
 
 TEST_F(WindowUiFixture, ToolKeysDoNotCollideAndShowInTooltips)

@@ -259,6 +259,10 @@ class DataInteraction
     // Deselect all tips; true when something was selected.
     bool   clear_marker_selection() { return markers_.clear_selection(); }
     size_t selected_marker_count() const { return markers_.selected_count(); }
+    void   set_reference_marker(const std::vector<size_t>& rows, size_t idx)
+    {
+        markers_.set_reference(rows, idx);
+    }
 
     // ── The cursors A and B (Cursors tool, see time_cursors.hpp) ─────────
     // Each figure has its own, and they stay when another tool is picked.
@@ -291,10 +295,16 @@ class DataInteraction
     // Move the cursor used last @p steps samples along its curve (with Shift ten times as
     // far), or to the next peak or trough.  False when @p figure has no cursors.
     bool step_cursor(const Figure& figure, int steps, bool to_extremum = false);
+    // Put cursor A at @p x of @p axes; with @p series, on that curve.  Keys move it then.
+    void put_cursor_a(const Figure& figure, const Axes& axes, double x, const Series* series);
     // Which one keys move is shown while the Cursors tool is on.
     void set_cursors_editing(bool on) { cursors_editing_ = on; }
     // True once after a new cursor was put down.
     bool take_cursor_placed() { return std::exchange(cursor_placed_, false); }
+
+    // A line at @p x in the plots with the x axis of @p axes, for a row of the Data
+    // Table; nullptr takes it away.
+    void mark_x(const Axes* axes, double x);
 
     // Boxed multi-line readout (measure tool, tip deltas) centred above @p x, @p y.
     static void draw_measurement_label(ImDrawList*                     dl,
@@ -314,10 +324,23 @@ class DataInteraction
     bool                    is_region_dragging() const { return region_.is_dragging(); }
     bool                    has_region_selection() const { return region_.has_selection(); }
     const RegionStatistics& region_statistics() const { return region_.statistics(); }
-    // Copy / Export CSV of the ROI: (export, axes, x_min, x_max) of the selection.
-    using RegionActionCallback =
-        std::function<void(bool export_csv, const Axes* axes, double x_min, double x_max)>;
+    // The x range of the ROI and its plot; nothing without a selection.
+    struct RegionRange
+    {
+        const Axes* axes  = nullptr;
+        double      x_min = 0.0;
+        double      x_max = 0.0;
+    };
+    std::optional<RegionRange> region_range() const;
+    // The buttons for the x range of the ROI.
+    using RegionActionCallback = std::function<void(RegionSelect::Action, const RegionRange&)>;
     void set_region_action_callback(RegionActionCallback cb);
+
+    // A data tip that a press here takes.
+    bool has_tip_at(double screen_x, double screen_y) const
+    {
+        return marker_at(screen_x, screen_y) >= 0;
+    }
     void set_region_zoom_callback(RegionSelect::ZoomCallback cb)
     {
         region_.set_zoom_callback(std::move(cb));
@@ -573,6 +596,12 @@ class DataInteraction
         CursorPair    pair;
     };
     std::vector<FigureCursors> cursors_;
+    // Those that cross @p axes, else the own ones of @p figure (made when there are none).
+    FigureCursors& cursors_for(const Figure& figure, const Axes& axes);
+    // Whether @p pair can get a cursor in @p axes: it has none yet, or has them there.
+    bool       fits(const Figure& figure, const CursorPair& pair, const Axes& axes) const;
+    CursorPair mark_;   // of mark_x(): its a
+    void       draw_mark(const Figure& figure, ImDrawList* dl) const;
     struct CursorDrag
     {
         const Figure*       owner = nullptr;   // of the pair

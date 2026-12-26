@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <iterator>
 #include <ranges>
 #include <spectra/axes.hpp>
 #include <spectra/chunked_series.hpp>
@@ -11,6 +12,7 @@
 #include <utility>
 
 #include "core/series_columns.hpp"
+#include "core/state_strips.hpp"
 #include "core/stored_samples.hpp"
 #include "data/block_bounds.hpp"
 #include "ui/overlay/axis_mapping.hpp"
@@ -503,6 +505,58 @@ class SeriesSearch
     AxisLimits          near_y_{-INF, INF};
 };
 
+// The strips of states of a plot that has nothing else: they are drawn at any y,
+// so only x counts.
+void search_strips(const Axes& axes, Result& out)
+{
+    for (const Axes* a : {&axes, static_cast<const Axes*>(axes.twin())})
+    {
+        if (!a)
+            continue;
+        const View   view(*a);
+        const double lo  = std::min(view.xlim.min, view.xlim.max);
+        const double hi  = std::max(view.xlim.min, view.xlim.max);
+        const double mid = axis_mapping::fraction_to_data(view.map.yscale(), view.ylim, 0.5);
+        for (const auto& series : a->series())
+        {
+            const auto* states = dynamic_cast<const StateSeries*>(series.get());
+            if (!states || !states->visible() || states->runs().empty())
+                continue;
+            out.any_series    = true;
+            const auto   runs = states->runs();
+            const double off  = states->x_offset();
+            // The first band that ends inside or right of the view, and the one before.
+            const auto after =
+                std::ranges::partition_point(runs,
+                                             [&](const StateRun& r) { return r.end + off < lo; });
+            if (after != runs.end() && after->begin + off <= hi)
+            {
+                out = {.any_series = true, .any_in_view = true, .targets = {}};
+                return;
+            }
+            Target     target{.series = states, .color = states->color(), .twin = a != &axes};
+            double     nearest = INF;
+            const auto propose = [&](double x)
+            {
+                double fx = 0.0, fy = 0.0;
+                if (!view.fractions(x, mid, fx, fy) || outside_distance(fx, fy) >= nearest)
+                    return;
+                nearest   = outside_distance(fx, fy);
+                target.fx = fx;
+                target.fy = fy;
+                target.x  = x;
+                target.y  = mid;
+            };
+            if (after != runs.end())
+                propose(after->begin + off);
+            if (after != runs.begin())
+                propose(std::prev(after)->end + off);
+            if (std::isfinite(nearest))
+                out.targets.push_back(target);
+        }
+    }
+}
+
 // Goes on with the searches of @p axes and of its twin.  True when @p out is
 // certain: at the end, or as nothing is in view for sure.  @p done: at the end.
 bool search(const Axes&                axes,
@@ -511,9 +565,14 @@ bool search(const Axes&                axes,
             Result&                    out,
             bool&                      done)
 {
+    done = true;
+    if (only_state_strips(axes))
+    {
+        search_strips(axes, out);
+        return true;
+    }
     bool   certain = true;
     size_t count   = 0;
-    done           = true;
     for (const Axes* a : {&axes, static_cast<const Axes*>(axes.twin())})
     {
         if (!a)

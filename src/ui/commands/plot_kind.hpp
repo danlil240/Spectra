@@ -1,6 +1,6 @@
 #pragma once
 
-// plot_kind.hpp — draw a series as a line, scatter, bar chart or histogram
+// plot_kind.hpp — draw a series as a line, scatter, bar chart, histogram or states
 // (S2-38): the model behind Plot > Scatter / Bar / Histogram, the series and
 // Data-panel "Plot as" menus, the Inspector's type switch and the CSV
 // picker's "Plot as" choice.  No drawing here, so it can be unit tested.
@@ -12,6 +12,8 @@
 //  - A histogram bins the series' finite y values (NaN / inf skipped): values
 //    on x, counts on y.  The bin count is Freedman-Diaconis, sqrt(n) when the
 //    interquartile range is 0.
+//  - States: every different value is a state, called as the number is written
+//    (StateSeries).  Back to a line only when all the names are numbers.
 
 #include <spectra/fwd.hpp>
 
@@ -23,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "data/sample_view.hpp"
 #include "ui/commands/series_clipboard.hpp"
 #include "ui/commands/series_ops.hpp"
 
@@ -40,12 +43,14 @@ enum class PlotKind : uint8_t
     Scatter,
     Bar,
     Histogram,
+    States,
 };
 
 inline constexpr PlotKind ALL_PLOT_KINDS[] = {PlotKind::Line,
                                               PlotKind::Scatter,
                                               PlotKind::Bar,
-                                              PlotKind::Histogram};
+                                              PlotKind::Histogram,
+                                              PlotKind::States};
 
 // A bar per sample is unreadable (and slow) past this many samples.
 inline constexpr size_t BAR_MAX_POINTS = 5000;
@@ -54,7 +59,7 @@ inline constexpr int HISTOGRAM_MAX_BINS = 1000;
 // Bar width as a fraction of the smallest gap between samples.
 inline constexpr float BAR_FILL_FRACTION = 0.8f;
 
-// "Line", "Scatter", "Bar", "Histogram".
+// "Line", "Scatter", "Bar", "Histogram", "States".
 const char* plot_kind_name(PlotKind kind);
 
 // Command palette / Plot menu: "plot.as_scatter", "Plot as Scatter".
@@ -95,6 +100,9 @@ bool has_finite_value(const Series& s);
 // there is none (one sample, or all at one x).
 float bar_width_for(std::span<const float> positions);
 
+// Why values cannot be drawn as states, "" when they can.
+std::string states_blocked_reason(const data::SampleView& values);
+
 // Why `s` cannot be drawn as `kind` ("A histogram has no x values"), "" when
 // it can.  Drawing a series as the kind it already is counts as blocked.
 std::string plot_as_blocked_reason(const Series& s, PlotKind kind);
@@ -120,9 +128,13 @@ void prepare_histogram_axes(Axes& ax, const std::string& values_label);
 
 // Replace `s` (on `ax`) by itself drawn as `kind`, at once and without undo:
 // for plotting paths that record the whole plot as one undo step (CSV
-// picker, Data panel).  The data binding stays on a line / scatter.  Returns
+// picker, Data panel).  The data binding stays on a line, scatter or states.
+// `change` sees the new series before it is made (may be empty).  Returns
 // the new series; null (and `s` untouched) when blocked.
-Series* convert_series_now(Axes& ax, Series& s, PlotKind kind);
+Series* convert_series_now(Axes&                                       ax,
+                           Series&                                     s,
+                           PlotKind                                    kind,
+                           const std::function<void(SeriesSnapshot&)>& change = {});
 
 // Replace the freshly plotted `s` on `ax` (of `fig`) by a histogram of its
 // values, at once and without undo (CSV picker, Data panel).  It goes where

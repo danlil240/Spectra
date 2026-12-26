@@ -6,7 +6,8 @@
 
 | File | What happens |
 |---|---|
-| `.csv`, `.tsv` | Column picker: choose the x column, the y columns and the plot type |
+| `.csv`, `.tsv`, any text with rows of numbers | Column picker: choose the x column, the y columns and the plot type |
+| `.xlsx`, `.npy`, `.npz`, `.mat` (up to version 7) | The same column picker. A workbook has a list of its sheets, a file with arrays of several lengths a list of tables |
 | `.mcap` | Log browser: drag fields onto plots. JSON and ROS 2 CDR messages, no ROS needed |
 | `.ulg` | Log browser |
 | `.spectra` | Workspace (with data) or layout (without data) |
@@ -33,6 +34,8 @@ point at other data:
 | `topic://imu/accel_x` | A live topic. It waits if the publisher has not started |
 | `csv://run.csv?x=time#alt` | Column `alt` against column `time` |
 | `csv://run.csv#alt` | Column `alt` against the row number |
+| `csv://run.npz?x=t#pos[:,0]` | First column of the matrix `pos` in a NumPy file. In a `.mat` file it is `pos(:,1)`, a field of a struct is `log.gyro` |
+| `csv://tests.xlsx?x=time&read=table:Run 2#speed` | A column of the sheet `Run 2` |
 | `csv://run.csv?xformula=sec + nanosec / 1e9#alt` | Column `alt` against an x computed from columns; `.` and spaces in names become `_` |
 
 CSV files are looked up next to the layout first. File > Data Bindings lists each binding and

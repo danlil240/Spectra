@@ -5,6 +5,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include <algorithm>
@@ -81,7 +82,8 @@ bool can_snapshot(const Series& series)
            || dynamic_cast<const LineSeries3D*>(&series)
            || dynamic_cast<const ScatterSeries3D*>(&series)
            || dynamic_cast<const BarSeries*>(&series)
-           || dynamic_cast<const HistogramSeries*>(&series);
+           || dynamic_cast<const HistogramSeries*>(&series)
+           || dynamic_cast<const StateSeries*>(&series);
 }
 
 std::vector<SeriesRef> live_selection(const Host& host, const ui::SelectionContext& sel)

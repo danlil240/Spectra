@@ -91,7 +91,12 @@ class TopicsPanel
     // ─── Wiring ──────────────────────────────────────────────────────────
 
     void set_list_request_callback(ListRequestFn cb) { list_cb_ = std::move(cb); }
-    void set_subscribe_request_callback(SubscribeRequestFn cb) { subscribe_cb_ = std::move(cb); }
+    // `at_once`: the curve is in the plot when `cb` returns, not some time later.
+    void set_subscribe_request_callback(SubscribeRequestFn cb, bool at_once = false)
+    {
+        subscribe_cb_ = std::move(cb);
+        at_once_      = subscribe_cb_ && at_once;
+    }
 
     // Data sources (in-process apps): `list` is called while drawing to fill
     // the "Data sources" section, `toggle` when the user presses Start/Stop.
@@ -157,6 +162,7 @@ class TopicsPanel
     // True iff a subscribe callback has been wired (used to gate UI affordances
     // such as the canvas drop target when the IPC layer isn't available).
     bool has_subscribe_callback() const { return static_cast<bool>(subscribe_cb_); }
+    bool subscribes_at_once() const { return at_once_; }
 
     // ─── Time window ─────────────────────────────────────────────────────
 
@@ -196,6 +202,7 @@ class TopicsPanel
 
     ListRequestFn      list_cb_;
     SubscribeRequestFn subscribe_cb_;
+    bool               at_once_ = false;
     DestroyFn          destroy_cb_;
     DataSourceListFn   data_source_list_cb_;
     DataSourceToggleFn data_source_toggle_cb_;

@@ -27,6 +27,7 @@ inline SvgStyle svg_style_from_theme(const ThemeColors& tc)
     s.legend_border  = to_color(tc.border_subtle);
     s.warning        = to_color(tc.warning);
     s.alarm          = to_color(tc.error);
+    s.marked_range   = to_color(tc.accent);
     return s;
 }
 

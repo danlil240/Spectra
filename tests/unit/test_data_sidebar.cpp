@@ -10,6 +10,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -28,6 +29,7 @@
 #include "ui/data_sidebar/data_sidebar_model.hpp"
 #include "ui/data_sidebar/palette_signals.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/imgui/popup_keys.hpp"
 #include "ui/layout/layout_manager.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/theme/theme.hpp"
@@ -445,6 +447,305 @@ TEST(DataSidebarModel, DragPayloadsNativeOrGeneric)
     EXPECT_TRUE(model.drag_payload(0).empty());
 }
 
+// ─── Several fields ──────────────────────────────────────────────────────────
+
+namespace
+{
+
+std::vector<std::string> selected_labels(const DataSidebarModel& model)
+{
+    std::vector<std::string> out;
+    for (const size_t row : model.selected_fields())
+        out.push_back(model.rows()[row].label);
+    return out;
+}
+
+size_t row_named(const DataSidebarModel& model, const std::string& label)
+{
+    const int row = find_row(model, label);
+    EXPECT_GE(row, 0) << label;
+    return static_cast<size_t>(std::max(row, 0));
+}
+
+using Labels = std::vector<std::string>;
+
+}   // namespace
+
+TEST(DataSidebarSelection, CtrlClickTakesAFieldInAndOutAgain)
+{
+    DataSidebarModel model;
+    add_logs(model);
+    model.refresh();
+    model.set_query("flight");
+    model.select(row_named(model, "roll"));
+    EXPECT_EQ(selected_labels(model), Labels{"roll"});
+    EXPECT_EQ(model.selected_field_count(), 1u);
+
+    model.toggle_field(row_named(model, "lon"));
+    model.toggle_field(row_named(model, "lat"));
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "lat", "lon"}));
+    EXPECT_EQ(model.selected_field_count(), 3u);
+    EXPECT_TRUE(model.is_selected(row_named(model, "roll")));
+    EXPECT_FALSE(model.is_selected(row_named(model, "pitch")));
+    EXPECT_EQ(model.selected(), static_cast<int>(row_named(model, "lat")));
+
+    // Out again; the keys go on from the nearest one that is left.
+    model.toggle_field(row_named(model, "lat"));
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "lon"}));
+    EXPECT_EQ(model.selected(), static_cast<int>(row_named(model, "lon")));
+    model.toggle_field(row_named(model, "roll"));
+    EXPECT_EQ(selected_labels(model), Labels{"lon"});
+    model.toggle_field(row_named(model, "lon"));
+    EXPECT_TRUE(model.selected_fields().empty());
+    EXPECT_EQ(model.selected(), -1);
+
+    // A plain click goes back to one, and a file is not one of several.
+    model.toggle_field(row_named(model, "roll"));
+    model.toggle_field(row_named(model, "pitch"));
+    model.toggle_field(row_named(model, "flight.ulg"));
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "pitch"}));
+    model.select(row_named(model, "pitch"));
+    EXPECT_EQ(selected_labels(model), Labels{"pitch"});
+}
+
+TEST(DataSidebarSelection, ShiftSelectsTheFieldsBetween)
+{
+    DataSidebarModel model;
+    FakeProvider*    logs               = add_logs(model);
+    logs->sources[0].fields[2].disabled = true;   // lat
+    model.refresh();
+    model.set_query("l");   // flight.ulg/… and bench.ulg/alt: all of them, unfolded
+
+    // Over the row of a topic, without the field that cannot be plotted.
+    model.select(row_named(model, "pitch"));
+    model.extend_selection_to(row_named(model, "alt"));
+    EXPECT_EQ(selected_labels(model), (Labels{"pitch", "lon", "alt"}));
+    // The range starts where the plain click was, also upwards.
+    model.extend_selection_to(row_named(model, "roll"));
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "pitch"}));
+    // A click on the field that cannot be plotted ends at the one before it.
+    model.extend_selection_to(row_named(model, "lat"));
+    EXPECT_EQ(selected_labels(model), Labels{"pitch"});
+    model.extend_selection_to(row_named(model, "lon"));
+    EXPECT_EQ(selected_labels(model), (Labels{"pitch", "lon"}));
+
+    // Ctrl+Shift adds the range to what was selected.
+    model.select(row_named(model, "roll"));
+    model.toggle_field(row_named(model, "lon"));
+    model.extend_selection_to(row_named(model, "alt"), true);
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "lon", "alt"}));
+}
+
+TEST(DataSidebarSelection, ShiftArrowsGrowAndShrink)
+{
+    DataSidebarModel model;
+    add_logs(model);
+    model.refresh();
+    model.set_query("flight");
+    model.select(row_named(model, "roll"));
+    model.extend_selection(1);
+    model.extend_selection(1);   // over "gps"
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "pitch", "lat"}));
+    model.extend_selection(-1);
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "pitch"}));
+    model.extend_selection(-1);
+    EXPECT_EQ(selected_labels(model), Labels{"roll"});
+    model.extend_selection(-1);   // there is none above
+    EXPECT_EQ(selected_labels(model), Labels{"roll"});
+    model.extend_selection(10);
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "pitch", "lat", "lon"}));
+    // An arrow without Shift goes on from the end, with one row.
+    model.move_selection(-1);
+    EXPECT_EQ(selected_labels(model), Labels{"lat"});
+}
+
+TEST(DataSidebarSelection, CtrlASelectsTheFieldsShownOfOneFile)
+{
+    DataSidebarModel model;
+    add_logs(model);
+    model.refresh();
+    model.select(row_named(model, "flight.ulg"));
+    EXPECT_FALSE(model.select_file_fields()) << "its topics are folded";
+    EXPECT_EQ(model.selected(), static_cast<int>(row_named(model, "flight.ulg")));
+
+    model.toggle_expanded(row_named(model, "attitude"));
+    EXPECT_TRUE(model.select_file_fields());
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "pitch"}));
+    model.toggle_expanded(row_named(model, "gps"));
+    model.select(row_named(model, "lon"));
+    EXPECT_TRUE(model.select_file_fields());
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "pitch", "lat", "lon"}));
+    EXPECT_EQ(model.selected(), static_cast<int>(row_named(model, "lon")));
+
+    // What is folded or searched away is not selected any more.
+    model.toggle_expanded(row_named(model, "gps"));
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "pitch"}));
+    model.set_query("roll");
+    EXPECT_EQ(selected_labels(model), Labels{"roll"});
+    model.set_query("");
+    EXPECT_EQ(selected_labels(model), Labels{"roll"});
+}
+
+TEST(DataSidebarSelection, SeveralFieldsArePlottedAsOneStep)
+{
+    DataSidebarModel model;
+    FakeProvider*    logs = add_logs(model);
+    Figure           fig;
+    Axes&            ax = fig.subplot(1, 1, 1);
+    model.set_target_provider(
+        [&]()
+        {
+            PlotTarget t;
+            t.axes = &ax;
+            return t;
+        });
+    std::vector<std::string> steps;
+    int                      open = 0;
+    model.set_undo_group(
+        [&](const std::string& label, const std::function<void()>& change)
+        {
+            if (open++ == 0)
+                steps.push_back(label);
+            change();
+            --open;
+        });
+    model.refresh();
+    model.set_query("flight");
+    model.select(row_named(model, "roll"));
+    model.extend_selection_to(row_named(model, "lat"));
+
+    EXPECT_TRUE(model.activate_selected().ok);
+    using Calls = std::vector<std::pair<uint64_t, uint64_t>>;
+    EXPECT_EQ(logs->plotted, (Calls{{7, 0}, {7, 1}, {7, 2}}));
+    EXPECT_EQ(logs->last_target.axes, &ax);
+    EXPECT_EQ(steps, Labels{"Plot 3 signals"});
+    EXPECT_EQ(model.status(), "Plotted 3 signals");
+    EXPECT_FALSE(model.status_is_error());
+
+    // One that is gone does not keep the others from the plot.
+    logs->plotted.clear();
+    auto fields = model.fields_of(model.selected_fields());
+    fields.insert(fields.begin() + 1, DataFieldDragPayload{99, 0, 0, 0});
+    EXPECT_TRUE(model.plot_fields(fields, model.current_target()).ok);
+    EXPECT_EQ(logs->plotted.size(), 3u);
+    EXPECT_EQ(model.status(), "Plotted 3 of 4 signals: Unknown data source");
+    EXPECT_TRUE(model.status_is_error());
+
+    EXPECT_FALSE(model.plot_fields({}, model.current_target()).ok);
+}
+
+TEST(DataSidebarSelection, SeveralFieldsGoToOneNewSubplotOrEachToItsOwn)
+{
+    DataSidebarModel model;
+    FakeProvider*    logs = add_logs(model);
+    model.refresh();
+    model.set_query("flight");
+    model.select(row_named(model, "roll"));
+    model.extend_selection_to(row_named(model, "lat"));
+    const auto fields = model.fields_of(model.selected_fields());
+    ASSERT_EQ(fields.size(), 3u);
+    EXPECT_FALSE(model.can_plot_in_new_subplot(fields));
+
+    Figure                   fig;
+    Axes&                    dropped_on = fig.subplot(1, 1, 1);
+    int                      made       = 0;
+    std::vector<const Axes*> near;
+    model.set_placer(
+        [&](DataSidebarModel::PlotPlace, const DataSidebarModel::PlotFn& plot)
+        {
+            ++made;
+            near.push_back(model.place_near().axes);
+            return plot({});
+        });
+    EXPECT_TRUE(model.can_plot_in_new_subplot(fields));
+    EXPECT_TRUE(model.plot_fields_in(fields, DataSidebarModel::PlotPlace::NewSubplot).ok);
+    EXPECT_EQ(made, 1);
+    EXPECT_EQ(logs->plotted.size(), 3u);
+
+    PlotTarget target;
+    target.axes = &dropped_on;
+    made        = 0;
+    near.clear();
+    EXPECT_TRUE(model.plot_fields_apart(fields, target).ok);
+    EXPECT_EQ(made, 3);
+    EXPECT_EQ(near, (std::vector<const Axes*>(3, &dropped_on)));
+    EXPECT_EQ(model.place_near().axes, nullptr);
+    EXPECT_EQ(model.status(), "Plotted 3 signals");
+
+    // Too many to see anything in them.
+    const DataSidebarModel::Fields many(DataSidebarModel::MAX_NEW_SUBPLOTS + 1, fields[0]);
+    made = 0;
+    EXPECT_FALSE(model.plot_fields_apart(many).ok);
+    EXPECT_EQ(made, 0);
+    EXPECT_TRUE(model.status_is_error());
+}
+
+TEST(DataSidebarSelection, ADragTakesAllSelectedFieldsAlong)
+{
+    DataSidebarModel model;
+    add_logs(model);
+    model.refresh();
+    model.set_query("flight");
+    model.select(row_named(model, "pitch"));
+    model.extend_selection_to(row_named(model, "lon"));
+    const auto        fields = model.fields_of(model.selected_fields());
+    const DragPayload p      = DataSidebarModel::drag_payload(fields);
+    EXPECT_EQ(p.type, DATA_FIELD_DRAG_TYPE);
+    ASSERT_EQ(p.data.size(), 3 * sizeof(DataFieldDragPayload));
+    std::vector<DataFieldDragPayload> out(3);
+    std::memcpy(out.data(), p.data.data(), p.data.size());
+    EXPECT_EQ(out[0].field_key, 1u);
+    EXPECT_EQ(out[1].field_key, 2u);
+    EXPECT_EQ(out[2].field_key, 3u);
+    EXPECT_EQ(out[2].source_key, 7u);
+    EXPECT_TRUE(DataSidebarModel::drag_payload(DataSidebarModel::Fields{}).empty());
+}
+
+TEST(DataSidebarSelection, EnterPlotsWhatIsMissingAndThenRemovesAll)
+{
+    const std::string path = temp_path("several.csv");
+    std::ofstream(path) << "t,a,b,c\n0,1,2,3\n1,2,3,4\n";
+    DataSidebarModel model;
+    CsvProvider*     csv = install_builtin_providers(model, {});
+    ASSERT_NE(csv->open_file(path), 0u);
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    model.set_target_provider(
+        [&]()
+        {
+            PlotTarget t;
+            t.axes = &ax;
+            return t;
+        });
+    const auto owns = [&](const spectra::Series* s)
+    { return std::ranges::any_of(ax.series(), [&](const auto& own) { return own.get() == s; }); };
+    model.set_series_hooks(owns,
+                           [&](spectra::AxesBase*, spectra::Series* s)
+                           {
+                               for (size_t i = 0; i < ax.series().size(); ++i)
+                                   if (ax.series()[i].get() == s)
+                                   {
+                                       ax.remove_series(i);
+                                       return;
+                                   }
+                           });
+    model.refresh();
+    ASSERT_TRUE(model.toggle_row(row_named(model, "b")).ok);
+    model.select(row_named(model, "a"));
+    model.extend_selection_to(row_named(model, "c"));
+    const auto fields = model.fields_of(model.selected_fields());
+    ASSERT_EQ(fields.size(), 3u);
+    EXPECT_EQ(model.plotted_count(fields), 1u);
+
+    EXPECT_TRUE(model.toggle_fields(fields).ok);
+    EXPECT_EQ(ax.series().size(), 3u) << "b was plotted a second time";
+    EXPECT_EQ(model.plotted_count(fields), 3u);
+    EXPECT_TRUE(model.toggle_fields(fields).ok);
+    EXPECT_TRUE(ax.series().empty());
+    EXPECT_EQ(model.status(), "Removed 3 signals from the plot");
+    std::filesystem::remove(path);
+}
+
 // ─── Built-in providers ──────────────────────────────────────────────────────
 
 TEST(DataSidebarProviders, LogFilesListAndPlot)
@@ -709,6 +1010,50 @@ TEST(DataSidebarProviders, AChangedCsvKeepsItsEntry)
     std::filesystem::remove(path);
 }
 
+// Two sheets of a workbook stand side by side.
+TEST(DataSidebarProviders, EachTableOfAFileHasItsEntry)
+{
+    const auto table = [](const std::string& name, int rows)
+    {
+        spectra::CsvData data =
+            spectra::parse_csv_text("t,v\n" + std::string(rows == 2 ? "0,1\n" : "") + "1,2\n");
+        data.options.table = name;
+        return data;
+    };
+    DataSidebarModel model;
+    CsvProvider*     csv   = install_builtin_providers(model, {});
+    const uint64_t   first = csv->add_file("/d/book.xlsx", table("Run 1", 1));
+    const uint64_t   other = csv->add_file("/d/book.xlsx", table("Run 2", 1));
+    EXPECT_NE(first, other);
+    EXPECT_EQ(csv->add_file("/d/book.xlsx", table("Run 1", 2)), first);
+    model.refresh();
+    ASSERT_EQ(model.sources(0).size(), 2u);
+    EXPECT_EQ(model.sources(0)[0].name, "book.xlsx: Run 1");
+    EXPECT_EQ(model.sources(0)[0].detail, "2 rows");
+    EXPECT_EQ(model.sources(0)[1].name, "book.xlsx: Run 2");
+    EXPECT_NE(csv->field_binding(other, 1).find("table:Run 2"), std::string::npos)
+        << csv->field_binding(other, 1);
+    const std::string name = "Run 2";
+    EXPECT_EQ(csv->file_id("/d/book.xlsx"), first);
+    EXPECT_EQ(csv->file_id("/d/book.xlsx", &name), other);
+    std::vector<std::string> files;
+    csv->list_files(files);
+    EXPECT_EQ(files.size(), 1u);
+
+    // Closing one leaves the other, and it can come back.
+    EXPECT_TRUE(csv->close_source(first));
+    EXPECT_TRUE(csv->reopen_source(first));
+    EXPECT_EQ(csv->files().size(), 2u);
+    // The file has only one table now.
+    EXPECT_NE(csv->add_file("/d/book.xlsx", table("", 1)), 0u);
+    EXPECT_EQ(csv->files().size(), 2u);
+    // One that was only looked at goes, and does not come back.
+    csv->remove_file(other);
+    ASSERT_EQ(csv->files().size(), 1u);
+    EXPECT_EQ(csv->files()[0].id, first);
+    EXPECT_FALSE(csv->reopen_source(other));
+}
+
 TEST(DataSidebarProviders, CsvColumnsPlotAgainstChosenXColumn)
 {
     // QA S1-02: the X picked in the Column Picker (time_s) was ignored by the
@@ -840,7 +1185,9 @@ TEST(DataSidebarModel, ActivatingAPlottedFieldRemovesItsSeries)
     const std::string path = temp_path("toggle.csv");
     {
         std::ofstream f(path);
-        f << "t,a,label\n0,1,x\n1,2,y\n2,3,z\n";
+        f << "t,a,label\n";
+        for (int i = 0; i < 100; ++i)
+            f << i << ',' << i + 1 << ",part" << i << '\n';
     }
     DataSidebarModel     model;
     BuiltinProviderHooks hooks;
@@ -918,12 +1265,36 @@ TEST(DataSidebarModel, ActivatingAPlottedFieldRemovesItsSeries)
     EXPECT_EQ(removed.size(), 1u);
     EXPECT_EQ(ax.series().size(), 2u);
 
-    // Text columns are listed but cannot be plotted.
+    // A text column with many different texts is listed but cannot be plotted.
     if (label_row < model.rows().size())
     {
         EXPECT_FALSE(model.toggle_row(label_row).ok);
         EXPECT_TRUE(model.status_is_error());
     }
+    std::filesystem::remove(path);
+}
+
+TEST(DataSidebarModel, ATextColumnWithFewWordsIsPlottedAsStates)
+{
+    const std::string path = temp_path("words.csv");
+    std::ofstream(path) << "t,state,part\n0,OK,a\n1,FAULT,b\n2,FAULT,c\n3,OK,d\n";
+    DataSidebarModel model;
+    CsvProvider*     csv = install_builtin_providers(model, BuiltinProviderHooks{});
+    const uint64_t   id  = csv->open_file(path);
+    model.refresh();
+    const auto& state = model.sources(0).at(0).fields.at(1);
+    EXPECT_EQ(state.detail, "2 states");
+    EXPECT_FALSE(state.disabled);
+
+    Figure     fig;
+    PlotTarget t;
+    t.axes = &fig.subplot(1, 1, 1);
+    ASSERT_TRUE(model.plot_field(0, id, 1, t).ok) << model.status();
+    const auto* strip = dynamic_cast<const spectra::StateSeries*>(t.axes->series().at(0).get());
+    ASSERT_NE(strip, nullptr);
+    EXPECT_EQ(strip->name_at(2), "FAULT");
+    EXPECT_EQ(strip->label(), "state");
+    EXPECT_EQ(strip->data_binding(), csv->field_binding(id, 1));
     std::filesystem::remove(path);
 }
 
@@ -1098,6 +1469,19 @@ TEST(DataSidebar, CloseIsTheLastSourceMenuItemAfterASeparator)
                                         RowMenuItem::Replace,
                                         RowMenuItem::Separator,
                                         RowMenuItem::Close}));
+
+    RowMenuState with_table   = replaceable;
+    with_table.can_show_table = true;
+    EXPECT_EQ(row_menu_items(with_table),
+              (std::vector<RowMenuItem>{RowMenuItem::ExpandOrCollapse,
+                                        RowMenuItem::Open,
+                                        RowMenuItem::Table,
+                                        RowMenuItem::Replace,
+                                        RowMenuItem::Separator,
+                                        RowMenuItem::Close}));
+    // There is nothing to show of a file that is not read yet.
+    with_table.state = DataSource::State::NotLoaded;
+    EXPECT_FALSE(std::ranges::count(row_menu_items(with_table), RowMenuItem::Table));
 
     RowMenuState live = csv_file;
     live.state        = DataSource::State::Running;
@@ -1413,6 +1797,184 @@ TEST(DataSidebar, DrawsWithImGui)
         ImGui::Render();
     }
     EXPECT_EQ(sidebar.model().source_count(), 2u);
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+}
+
+// The mouse and the keys select several fields, and the keyboard plots them.
+TEST(DataSidebar, ClicksWithCtrlAndShiftSelectSeveralFields)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io              = ImGui::GetIO();
+    io.DisplaySize           = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime             = 1.0f / 60.0f;
+    io.ConfigMacOSXBehaviors = false;   // Ctrl stays Ctrl
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    LayoutManager lm;
+    DataSidebar   sidebar;
+    sidebar.set_layout_manager(&lm);
+    auto&         model = sidebar.model();
+    FakeProvider* logs  = add_logs(model);
+    lm.set_left_panel_visible(true);
+    lm.update(1280.0f, 800.0f);
+    const auto frame = [&]
+    {
+        ImGui::NewFrame();
+        sidebar.draw();
+        ImGui::Render();
+    };
+    frame();
+    model.set_expanded("p:logs/s:7/g:attitude", true);
+    model.set_expanded("p:logs/s:7/g:gps", true);
+    frame();
+    frame();
+    // The rows are in the child window of the tree, all of one height.
+    const ImGuiWindow* tree = nullptr;
+    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+        if (std::string(w->Name).find("##data_tree") != std::string::npos)
+            tree = w;
+    ASSERT_NE(tree, nullptr);
+    const float row_h = (tree->DC.CursorMaxPos.y - tree->DC.CursorStartPos.y)
+                        / static_cast<float>(model.rows().size());
+    const auto click = [&](const std::string& label, ImGuiKey mod = ImGuiKey_None, int times = 1)
+    {
+        const float y = tree->DC.CursorStartPos.y
+                        + (static_cast<float>(row_named(model, label)) + 0.5f) * row_h;
+        io.AddMousePosEvent(tree->Pos.x + 120.0f, y);
+        if (mod != ImGuiKey_None)
+            io.AddKeyEvent(mod, true);
+        frame();
+        for (int i = 0; i < times; ++i)
+        {
+            io.AddMouseButtonEvent(0, true);
+            frame();
+            io.AddMouseButtonEvent(0, false);
+            frame();
+        }
+        if (mod != ImGuiKey_None)
+            io.AddKeyEvent(mod, false);
+        // So that the next click is no double click.
+        io.DeltaTime = 1.0f;
+        frame();
+        io.DeltaTime = 1.0f / 60.0f;
+    };
+    const auto press = [&](ImGuiKey key, ImGuiKey mod = ImGuiKey_None)
+    {
+        if (mod != ImGuiKey_None)
+            io.AddKeyEvent(mod, true);
+        io.AddKeyEvent(key, true);
+        frame();
+        io.AddKeyEvent(key, false);
+        if (mod != ImGuiKey_None)
+            io.AddKeyEvent(mod, false);
+        frame();
+    };
+
+    click("roll");
+    EXPECT_EQ(selected_labels(model), Labels{"roll"});
+    click("lon", ImGuiMod_Ctrl);
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "lon"}));
+    click("lat", ImGuiMod_Shift);
+    EXPECT_EQ(selected_labels(model), (Labels{"lat", "lon"}));
+    EXPECT_TRUE(logs->plotted.empty());
+    // A quick second click with Ctrl is no double click that plots.
+    click("roll", ImGuiMod_Ctrl, 2);
+    EXPECT_TRUE(logs->plotted.empty());
+
+    click("roll");
+    press(ImGuiKey_DownArrow, ImGuiMod_Shift);
+    press(ImGuiKey_DownArrow, ImGuiMod_Shift);
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "pitch", "lat"}));
+    spectra::ui::list_had_keys() = true;   // Escape closes the menu of the rows
+    press(ImGuiKey_Escape);
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "pitch", "lat"}));
+    spectra::ui::list_had_keys() = false;
+    press(ImGuiKey_Escape);
+    EXPECT_EQ(selected_labels(model), Labels{"lat"});
+    press(ImGuiKey_A, ImGuiMod_Ctrl);
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "pitch", "lat", "lon"}));
+    press(ImGuiKey_Enter);
+    EXPECT_EQ(logs->plotted.size(), 4u);
+
+    // A double click plots its row only, with the others selected or not.
+    click("gps", ImGuiMod_Ctrl);   // folds, and leaves the selection
+    EXPECT_EQ(selected_labels(model), (Labels{"roll", "pitch"}));
+    logs->plotted.clear();
+    click("pitch", ImGuiKey_None, 2);
+    ASSERT_EQ(logs->plotted.size(), 1u);
+    EXPECT_EQ(logs->plotted[0], (std::pair<uint64_t, uint64_t>{7, 1}));
+
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+}
+
+// Dear ImGui draws letters from left to right: a Hebrew name is turned round for it.
+TEST(DataSidebar, TheNameUnderADragReadsFromTheRight)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    LayoutManager lm;
+    DataSidebar   sidebar;
+    sidebar.set_layout_manager(&lm);
+    auto&      model = sidebar.model();
+    auto       logs  = std::make_unique<FakeProvider>("logs", "Log files");
+    DataSource s;
+    s.name   = "flight.ulg";
+    s.key    = 7;
+    s.fields = {field("", "מתח", 0)};
+    logs->sources.push_back(s);
+    model.add_provider(std::move(logs));
+    lm.set_left_panel_visible(true);
+    lm.update(1280.0f, 800.0f);
+    std::string text;
+    const auto  frame = [&]
+    {
+        ImGui::NewFrame();
+        ImGui::LogToBuffer();
+        sidebar.draw();
+        text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::Render();
+    };
+    frame();
+    model.set_expanded("p:logs/s:7", true);
+    frame();
+    frame();
+    const ImGuiWindow* tree = nullptr;
+    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+        if (std::string(w->Name).find("##data_tree") != std::string::npos)
+            tree = w;
+    ASSERT_NE(tree, nullptr);
+    const float row_h = (tree->DC.CursorMaxPos.y - tree->DC.CursorStartPos.y)
+                        / static_cast<float>(model.rows().size());
+    const float y =
+        tree->DC.CursorStartPos.y + (static_cast<float>(row_named(model, "מתח")) + 0.5f) * row_h;
+    io.AddMousePosEvent(tree->Pos.x + 120.0f, y);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMousePosEvent(tree->Pos.x + 160.0f, y);
+    frame();
+    frame();
+    ASSERT_NE(ImGui::GetDragDropPayload(), nullptr);
+    EXPECT_NE(text.find("חתמ"), std::string::npos) << text;
+    EXPECT_EQ(text.find("מתח"), std::string::npos) << text;
+
     ImGui::DestroyContext();
     spectra::ui::ThemeManager::set_current(nullptr);
 }

@@ -23,7 +23,11 @@
 
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/dialogs/file_dialog.hpp"
+    #include "io/write_file.hpp"
     #include "ui/overlay/csv_export_dialog.hpp"
+    #include "ui/overlay/data_interaction.hpp"
+    #include "ui/overlay/marker_actions.hpp"
+    #include "ui/overlay/marker_table.hpp"
     #include "ui/theme/icons.hpp"
 #endif
 
@@ -110,6 +114,20 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                     {
                         if (imgui_ui)
                             imgui_ui->open_statistics();
+                    }});
+
+    cmds.push_back({"data.fit",
+                    "Fit Curve...",
+                    "",
+                    "Data",
+                    static_cast<uint16_t>(ui::Icon::Function),
+                    [&]()
+                    {
+                        if (!imgui_ui)
+                            return;
+                        const auto live = series_ops::live_selection(imgui_ui->series_ops_host(),
+                                                                     imgui_ui->selection_context());
+                        imgui_ui->open_fit(live.empty() ? nullptr : live.front().series);
                     }});
 
     // Spectrum / spectrogram of the selected series, in a new figure.
@@ -363,6 +381,60 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                      }
                  });
          }});
+
+    const auto data_tips = [&](char sep) -> std::string
+    {
+        const DataInteraction* di = ui_ctx.data_interaction.get();
+        if (!di || !active_figure)
+            return {};
+        return marker_table(di->markers(),
+                            figure_marker_indices(di->markers(), *active_figure),
+                            sep);
+    };
+    cmds.push_back({"data.copy_data_tips",
+                    "Copy Data Tips",
+                    "",
+                    "Data",
+                    static_cast<uint16_t>(ui::Icon::Copy),
+                    [&, data_tips]()
+                    {
+                        const std::string table = data_tips('\t');
+                        if (table.empty() || !ImGui::GetCurrentContext())
+                            return;
+                        ImGui::SetClipboardText(table.c_str());
+                        toasts.success("Copied the data tips");
+                    }});
+    cmds.push_back({"data.export_data_tips",
+                    "Export Data Tips...",
+                    "",
+                    "Data",
+                    static_cast<uint16_t>(ui::Icon::Export),
+                    [&, export_stem, data_tips]()
+                    {
+                        ask_save_path_async(
+                            "Export Data Tips",
+                            export_stem("spectra") + "_tips.csv",
+                            {"*.csv"},
+                            "CSV File",
+                            ui_ctx.export_start_dir(),
+                            // As they are now, whatever tab is open when it is answered.
+                            [&, table = data_tips(',')](const std::string& chosen)
+                            {
+                                std::string path = chosen;
+                                if (std::filesystem::path(path).extension().empty())
+                                    path += ".csv";
+                                if (!io::write_file(path, table))
+                                {
+                                    toasts.error("Could not export the data tips",
+                                                 io::write_error(path, table.size()));
+                                    return;
+                                }
+                                ui_ctx.remember_export_dir(path);
+                                toasts.success(
+                                    "Exported " + std::filesystem::path(path).filename().string(),
+                                    ui::ToastQueue::folder_detail(path));
+                            });
+                    }});
 
     cmds.push_back({"accessibility.copy_summary",
                     "Copy Accessible Figure Summary",

@@ -177,12 +177,17 @@ class LogBrowserPanel
     // AxesProvider's axes when null).  Returns the new series, or nullptr
     // (with status() set) on failure.
     LineSeries* plot_field(uint32_t file_id, size_t field_index, Axes* target = nullptr);
-    // The same for a dropped field, as an undo step.
-    LineSeries* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr);
+    // The same for any field: a text becomes a strip of states.
+    Series* plot_signal(uint32_t file_id, size_t field_index, Axes* target = nullptr);
+    // plot_signal() of a dropped field, as an undo step.
+    Series* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr);
+    // `names` are the states of the numbers of the field that `binding`
+    // (Series::data_binding()) names: calls them as an open log does.
+    void name_states(const std::string& binding, std::vector<std::string>& names) const;
 
     // Plotted fields name their source in Series::data_binding(), so that a
     // layout finds them again: ulog://, and log:// for the other formats.
-    // Fills `series`, a line or scatter on `ax`, with the field that `binding`
+    // Fills `series`, a line, a scatter or states on `ax`, with the field that `binding`
     // names, of the log opened last that has it.  Returns why it cannot.
     std::string fill_series(const DataBinding& binding, Axes& ax, Series& series) const;
     // That log, or null.
@@ -270,10 +275,7 @@ class LogBrowserPanel
                        ClosedFile*                               closed);
     // Names `line`, `field` of the log `path`, by its file when `ax` shows the same field of
     // another log; that one too, unless the user named it.
-    void name_by_file(Axes&              ax,
-                      LineSeries&        line,
-                      const std::string& path,
-                      const std::string& field);
+    void name_by_file(Axes& ax, Series& line, const std::string& path, const std::string& field);
     void start_next_load();
     // Asks the factories, in order, for a view of `file` (one without a view).
     void make_view(OpenFile& file);

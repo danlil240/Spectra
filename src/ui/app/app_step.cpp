@@ -48,6 +48,7 @@
 #include "ui/window/app_identity.hpp"
 #include "ui/app/app_native_plugin_host.hpp"
 #include "ui/app/launch_files.hpp"
+#include "ui/app/window_memory.hpp"
 #include "core/config_paths.hpp"
 #include "ui/settings/settings_store.hpp"
 
@@ -317,6 +318,10 @@ struct App::AppRuntime
 #ifdef SPECTRA_USE_SDL3
     std::unique_ptr<Sdl3Adapter>   sdl3;
     std::unique_ptr<WindowManager> window_mgr;
+#endif
+
+#ifdef SPECTRA_USE_IMGUI
+    std::unique_ptr<WindowMemory> window_memory;   // AppConfig::remember_window
 #endif
 
     // Native plugins (after window_mgr: destroyed before the windows).  The
@@ -785,6 +790,17 @@ void App::init_runtime()
                              theme_mgr_->current_data_palette_name());
     }
 
+    [[maybe_unused]] const WindowPlacement* left_at = nullptr;
+    [[maybe_unused]] int                    others  = 0;
+#ifdef SPECTRA_USE_IMGUI
+    if (config_.remember_window && read_user && !config_.headless)
+    {
+        rt.window_memory = std::make_unique<WindowMemory>(*rt.settings_store);
+        left_at          = rt.window_memory->left_at();
+        others           = rt.window_memory->others();
+    }
+#endif
+
     rt.frame_state.active_figure_id = init_active_id;
     rt.frame_state.active_figure    = init_active;
     rt.active_figure                = init_active;
@@ -857,7 +873,7 @@ void App::init_runtime()
     if (!config_.headless)
     {
         rt.glfw = std::make_unique<GlfwAdapter>();
-        if (!rt.glfw->init(init_w, init_h, "Spectra"))
+        if (!rt.glfw->init(init_w, init_h, "Spectra", left_at, others))
         {
             // No display (or no window system): there is nothing to show and
             // no event loop to run.  Fall back to one offscreen frame so the
@@ -919,6 +935,11 @@ void App::init_runtime()
                     rt.ui_ctx_ptr->glfw_window = initial_wctx->glfw_window;
                 }
 
+    #ifdef SPECTRA_USE_IMGUI
+                if (rt.window_memory && initial_wctx && rt.glfw->placement())
+                    rt.window_memory->opened(*rt.window_mgr, *initial_wctx, *rt.glfw->placement());
+    #endif
+
                 // Pre-create a hidden preview window so tab tearoff is instant.
                 rt.window_mgr->request_preview_warmup();
 
@@ -958,7 +979,7 @@ void App::init_runtime()
     if (!config_.headless)
     {
         rt.sdl3 = std::make_unique<Sdl3Adapter>();
-        if (!rt.sdl3->init(init_w, init_h, "Spectra"))
+        if (!rt.sdl3->init(init_w, init_h, "Spectra", left_at, others))
         {
             SPECTRA_LOG_ERROR("app", "Failed to create SDL3 window");
             rt.sdl3.reset();
@@ -995,6 +1016,10 @@ void App::init_runtime()
                     rt.ui_ctx_ptr              = initial_wctx->ui_ctx.get();
                     rt.ui_ctx_ptr->glfw_window = initial_wctx->glfw_window;
                 }
+    #ifdef SPECTRA_USE_IMGUI
+                if (rt.window_memory && initial_wctx && rt.sdl3->placement())
+                    rt.window_memory->opened(*rt.window_mgr, *initial_wctx, *rt.sdl3->placement());
+    #endif
 
                 for (size_t gi = 1; gi < window_groups.size(); ++gi)
                 {
@@ -1054,6 +1079,10 @@ void App::init_runtime()
         rt.window_mgr->set_window_ui_destroying_handler(
             [&rt](WindowContext& wctx)
             {
+    #ifdef SPECTRA_USE_IMGUI
+                if (rt.window_memory)
+                    rt.window_memory->remember(*rt.window_mgr, wctx);
+    #endif
                 if (auto it = rt.window_hosts.find(wctx.id); it != rt.window_hosts.end())
                 {
                     if (rt.native_plugins)
@@ -1192,6 +1221,15 @@ void App::init_runtime()
                                                                   + reasons);
         }
     }
+
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // With the panels of every add-on; what is opened below may show more.
+    if (rt.window_memory && rt.window_mgr)
+    {
+        if (WindowContext* first = rt.window_mgr->find_window_for(rt.ui_ctx_ptr))
+            rt.window_memory->restore_panels(*first);
+    }
+    #endif
 
     // `spectra --layout file.spectra`: opened on the first frame, once the
     // topic server is up so topic bindings can subscribe.  The CSV files given with
@@ -1763,6 +1801,19 @@ void App::shutdown_runtime()
         // Ended by a signal: nobody was asked whether to save.
         if (s_exit_requested_.load(std::memory_order_relaxed))
             rt.window_mgr->flush_autosaves();
+    #ifdef SPECTRA_USE_IMGUI
+        if (rt.window_memory)
+        {
+            // Open windows were not closed by the user: the one used last counts.
+            WindowContext* last = nullptr;
+            for (WindowContext* w : rt.window_mgr->windows())
+                if (w && w->ui_ctx && !w->is_preview && !w->is_panel
+                    && (!last || w->z_order > last->z_order))
+                    last = w;
+            if (last)
+                rt.window_memory->remember(*rt.window_mgr, *last);
+        }
+    #endif
         // Images still being rendered are waited for: not with a frozen window.
         rt.window_mgr->hide_all();
     }

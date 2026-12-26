@@ -104,6 +104,8 @@ void append_topic_samples_to_subscribers(DaemonContext&                        c
     {
         if (!ctx.store.has_figure(s.figure_id))
             continue;
+        if (ctx.store.start_date_axis(s.figure_id, s.axes_index, samples.front()))
+            changed.push_back(s.figure_id);
         diff.ops.push_back(
             ctx.store.append_series_data(s.figure_id, s.series_index, samples, max_points));
         if (ctx.topics.take_window_end(s))
@@ -364,6 +366,7 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
 
     if (!retained_samples.empty())
     {
+        ctx.store.start_date_axis(req->figure_id, req->axes_index, retained_samples.front());
         auto op = ctx.store.set_series_points(req->figure_id, series_index, retained_samples);
         subscription_diff.ops.push_back(std::move(op));
     }

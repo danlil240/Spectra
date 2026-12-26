@@ -41,21 +41,28 @@ void CsvPickerModel::reset(std::shared_ptr<const CsvData> data)
     computed_.reset();
     x_formula_.clear();
     x_error_.clear();
+    few_values_.clear();
     if (!data_)
         return;
 
     std::vector<int> plottable;
+    std::vector<int> states;
     for (size_t c = 0; c < data_->num_cols; ++c)
     {
         if (data_->plottable(c))
             plottable.push_back(static_cast<int>(c));
+        else if (data_->has_states(c))
+            states.push_back(static_cast<int>(c));
     }
-    // One numeric column: plot it against the row number, not against itself.
-    if (plottable.size() >= 2)
+    // One numeric column: plot it against the row number, not against itself,
+    // unless there are states to plot against it.
+    if (plottable.size() >= 2 || (plottable.size() == 1 && !states.empty()))
     {
         x_col_ = plottable.front();
         plottable.erase(plottable.begin());
     }
+    if (plottable.empty())
+        plottable = states;
     if (plottable.size() <= PRESELECT_LIMIT)
         selected_ = plottable;
 }
@@ -286,9 +293,17 @@ bool CsvPickerModel::is_selected(int column) const
     return std::find(selected_.begin(), selected_.end(), column) != selected_.end();
 }
 
+bool CsvPickerModel::can_select(int column) const
+{
+    if (!data_ || column < 0)
+        return false;
+    const auto c = static_cast<size_t>(column);
+    return data_->plottable(c) || data_->has_states(c);
+}
+
 void CsvPickerModel::toggle(int column)
 {
-    if (!data_ || column < 0 || !data_->plottable(static_cast<size_t>(column)) || column == x_col_)
+    if (!can_select(column) || column == x_col_)
         return;
     const auto it = std::find(selected_.begin(), selected_.end(), column);
     if (it != selected_.end())
@@ -300,7 +315,7 @@ void CsvPickerModel::toggle(int column)
 
 void CsvPickerModel::click(int column, bool range)
 {
-    if (!data_ || column < 0 || !data_->plottable(static_cast<size_t>(column)))
+    if (!can_select(column))
         return;
     const bool turn_on = !is_selected(column);
     if (range && anchor_ >= 0 && anchor_ != column)
@@ -330,7 +345,7 @@ void CsvPickerModel::select_all_listed()
         return;
     for (int c : listed())
     {
-        if (data_->plottable(static_cast<size_t>(c)) && !is_selected(c))
+        if (can_select(c) && !is_selected(c))
             selected_.push_back(c);
     }
     ranges_differ_valid_ = false;
@@ -402,6 +417,35 @@ std::string CsvPickerModel::summary() const
     return out;
 }
 
+// Why the selection cannot be drawn as kind(), "" when it can.
+std::string CsvPickerModel::kind_blocked_reason() const
+{
+    const bool is_3d = z_col_ >= 0;
+    for (const int column : selected_)
+    {
+        const auto c = static_cast<size_t>(column);
+        if (data_->has_states(c))
+        {
+            if (is_3d || kind_ == PlotKind::Histogram)
+                return data_->header(c) + " is a text column: "
+                       + (is_3d ? "it cannot be plotted in 3D" : "a histogram needs numbers");
+        }
+        else if (!is_3d && kind_ == PlotKind::States)
+        {
+            few_values_.resize(data_->num_cols);
+            if (!few_values_[c])
+                few_values_[c] = states_blocked_reason(SampleChunk({}, data_->columns[c])).empty();
+            if (!*few_values_[c])
+                return data_->header(c) + ": "
+                       + states_blocked_reason(SampleChunk({}, data_->columns[c]));
+        }
+    }
+    if (kind_ == PlotKind::Bar && !is_3d && data_->num_rows > BAR_MAX_POINTS)
+        return std::to_string(data_->num_rows) + " rows are too many for one bar each (at most "
+               + std::to_string(BAR_MAX_POINTS) + "): plot as Histogram or Line";
+    return {};
+}
+
 std::string CsvPickerModel::blocked_reason() const
 {
     if (!data_)
@@ -410,16 +454,16 @@ std::string CsvPickerModel::blocked_reason() const
         return data_->error;
     if (data_->num_rows == 0)
         return "The file has no data rows";
-    if (plottable_count() == 0)
+    bool any = false;
+    for (size_t c = 0; c < data_->num_cols && !any; ++c)
+        any = can_select(static_cast<int>(c));
+    if (!any)
         return "The file has no numeric columns";
     if (!x_error_.empty())
         return "The X axis has no values yet";
     if (selected_.empty())
         return "Select at least one column to plot";
-    if (kind_ == PlotKind::Bar && z_col_ < 0 && data_->num_rows > BAR_MAX_POINTS)
-        return std::to_string(data_->num_rows) + " rows are too many for one bar each (at most "
-               + std::to_string(BAR_MAX_POINTS) + "): plot as Histogram or Line";
-    return {};
+    return kind_blocked_reason();
 }
 
 void CsvPickerModel::choose_layout(CsvPlotLayout layout)

@@ -373,6 +373,15 @@ class Figure
     void               suptitle(std::string_view text) { suptitle_ = std::string(text); }
     const std::string& suptitle() const { return suptitle_; }
 
+    /// @brief The time zone of the date-time axes (Axes::xaxis_datetime()): the clock
+    /// their ticks and readouts show, daylight saving included.  "UTC", an offset
+    /// ("+02:00") or a name of the time zone database ("Europe/Berlin"); the axis then
+    /// ends with it ("2026-10-25 UTC+1").  Empty, the default: the times as they are in
+    /// the data, without a sign of a zone.  A name this computer does not know is drawn
+    /// in UTC and kept.
+    void               time_zone(std::string_view name);
+    const std::string& time_zone() const { return time_zone_; }
+
     /// @brief Share the x axis between subplots (see ShareAxes): shared axes show
     /// the same x limits, autoscale to the data of the whole group, and only the
     /// bottom axes of a shared column draw x tick labels.  Applies to the 2D axes
@@ -500,6 +509,7 @@ class Figure
     float       content_height_  = 0.0f;
     std::string tab_title_;
     std::string suptitle_;
+    std::string time_zone_;
     Rect        suptitle_rect_{0.0f, 0.0f, 0.0f, 0.0f};
     Rect        layout_area_{0.0f, 0.0f, 0.0f, 0.0f};
     ShareAxes   share_x_ = ShareAxes::None;

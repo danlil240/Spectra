@@ -579,6 +579,7 @@ void ShortcutManager::register_defaults()
     // View commands
     bind({KEY_R, KeyMod::None}, "view.reset");
     bind({KEY_A, KeyMod::None}, "view.autofit");
+    bind({KEY_A, KeyMod::Shift}, "view.fit_y_visible");
     bind({KEY_G, KeyMod::None}, "view.toggle_grid");
     bind({KEY_C, KeyMod::None}, "view.toggle_crosshair");
     bind({KEY_C, KeyMod::Shift}, "view.toggle_compare_at_x");
@@ -688,8 +689,16 @@ void ShortcutManager::register_defaults()
     bind({KEY_L, KeyMod::None}, "view.toggle_legend");
     bind({KEY_B, KeyMod::None}, "view.toggle_border");
 
+    // Events
+    bind({KEY_F, KeyMod::Control}, "events.find");
+    bind({KEY_F1 + 2, KeyMod::None}, "events.next");
+    bind({KEY_F1 + 2, KeyMod::Shift}, "events.previous");
+
     // Topics panel
     bind({KEY_T, KeyMod::Control | KeyMod::Shift}, "panel.toggle_topics");
+
+    // Data table
+    bind({KEY_G, KeyMod::Control}, "table.go_to");
 
     // Escape
     bind({KEY_ESCAPE, KeyMod::None}, "app.cancel");

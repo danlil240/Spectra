@@ -380,7 +380,7 @@ void WindowManager::quit_step(uint64_t attempt)
     // Ask first, close after: a window closed before a later prompt is
     // cancelled could not come back.  A Cancel ends this attempt, and the
     // answers given in it no longer count.
-    const std::vector<WindowContext*> windows = active_ptrs_;
+    std::vector<WindowContext*> windows = active_ptrs_;
     for (WindowContext* wctx : windows)
     {
         // A window on its way out is hidden: a prompt in it is never answered.
@@ -395,6 +395,10 @@ void WindowManager::quit_step(uint64_t attempt)
             return;
         }
     }
+    // The one used last closes last: its place is the one to remember.
+    std::ranges::stable_sort(windows,
+                             {},
+                             [](const WindowContext* w) { return w ? w->z_order : 0; });
     for (WindowContext* wctx : windows)
     {
         if (wctx)
@@ -447,6 +451,7 @@ void WindowManager::destroy_window(uint32_t window_id)
     // Plugins detach here, while the window's figures still exist.
     if (wctx.ui_ctx && window_ui_destroying_handler_)
         window_ui_destroying_handler_(wctx);
+    normal_rects_.erase(window_id);
 
     // Window close policy: destroy all figures owned by this window.
     // Closing a window (or its last tab) kills the figures — they do NOT

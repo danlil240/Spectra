@@ -41,6 +41,7 @@
 
     #include "ui/figures/subplot_ops.hpp"
     #include "ui/data/csv_runs.hpp"
+    #include "ui/data/table_file.hpp"
     #include "ui/imgui/nav_request.hpp"
     #include "ui/imgui/panel_focus.hpp"
     #include "ui/imgui/platform_windows.hpp"
@@ -547,6 +548,12 @@ void ImGuiIntegration::set_display_scale(float scale)
         ui::ThemeManager::set_display_scale(*imgui_context_, &display_scale_);
 }
 
+// Panels whose lists take the arrow keys.
+static bool has_own_keys(ImGuiID panel)
+{
+    return panel == ImHashStr("##data_sidebar") || panel == ImHashStr(ui::TablePanel::TITLE);
+}
+
 void ImGuiIntegration::update_layout(float window_width, float window_height, float dt)
 {
     if (layout_manager_)
@@ -569,6 +576,8 @@ bool ImGuiIntegration::close_focused_tool_window()
         cursor_panel_.close_by_user();
     else if (limits_panel_.is_open() && name == ui::LimitsPanel::TITLE)
         limits_panel_.set_open(false);
+    else if (events_panel_.is_open() && name == ui::EventsPanel::TITLE)
+        events_panel_.set_open(false);
     else if (layout_session_ && layout_session_->is_visible() && name == LayoutSession::TITLE)
         layout_session_->set_visible(false);
     else
@@ -624,6 +633,24 @@ void ImGuiIntegration::update_limits(const Figure& shown)
         data_interaction_->legend().set_limit_monitor(&limit_monitor_);
 }
 
+namespace
+{
+
+// It takes up the middle third of the plot, or is a twentieth of the view long.
+AxisLimits view_of_range(const Axes& axes, double start, double end)
+{
+    const AxisLimits view    = axes.x_limits();
+    const double     least   = std::abs(view.max - view.min) / 20.0;
+    const double     missing = std::max(0.0, least - (end - start)) * 0.5;
+    const ScaleType  scale   = axes.xscale();
+    AxisLimits       x{start - missing, end + missing};
+    if (is_log_scale(scale) && x.min <= 0.0)
+        x.min = start * 0.9;
+    return zoom_limits_centered(scale, x, std::numeric_limits<double>::quiet_NaN(), 3.0);
+}
+
+}   // namespace
+
 void ImGuiIntegration::draw_limits_panel()
 {
     if (!limits_panel_.is_open() || !current_figure_)
@@ -632,18 +659,146 @@ void ImGuiIntegration::draw_limits_panel()
     const auto go = limits_panel_.draw(current_figure_, limit_monitor_, undo_manager_);
     if (limits_panel_.take_copied() && toasts_)
         toasts_->success("Copied the violations", "Tab-separated");
-    if (!go || !input_handler_)
+    if (go && go->keep)
+        events_panel_.ask_to_keep(*go->axes, go->start, go->end);
+    if (!go || go->keep || !input_handler_)
         return;
-    // It takes up the middle third of the plot, or is a twentieth of the view long.
-    const AxisLimits view    = go->axes->x_limits();
-    const double     least   = std::abs(view.max - view.min) / 20.0;
-    const double     missing = std::max(0.0, least - (go->end - go->start)) * 0.5;
-    const ScaleType  scale   = go->axes->xscale();
-    AxisLimits       x{go->start - missing, go->end + missing};
-    if (is_log_scale(scale) && x.min <= 0.0)
-        x.min = go->start * 0.9;
-    x = zoom_limits_centered(scale, x, std::numeric_limits<double>::quiet_NaN(), 3.0);
+    const AxisLimits x = view_of_range(*go->axes, go->start, go->end);
     input_handler_->zoom_x({go->axes}, x.min, x.max, "Zoom to violation");
+}
+
+void ImGuiIntegration::draw_events_panel()
+{
+    if (events_panel_.is_open())
+        place_tool_window();
+    AxisLinkManager* const links =
+        data_interaction_ ? data_interaction_->axis_link_manager() : nullptr;
+    const auto action = events_panel_.draw(current_figure_, links, undo_manager_, theme_mgr_);
+    if (current_figure_)
+        events_panel_.draw_marks(*current_figure_, links, *ui::canvas_overlay_draw_list());
+    if (const size_t rows = events_panel_.take_copied(); rows > 0 && toasts_)
+        toasts_->success("Copied the list",
+                         std::to_string(rows) + (rows == 1 ? " row" : " rows") + ", tab-separated");
+    if (events_panel_.take_kept() && data_interaction_)
+        data_interaction_->dismiss_region_select();
+    if (action && current_figure_)
+        run_event_action(*action);
+}
+
+void ImGuiIntegration::run_event_action(const ui::EventsPanel::Action& action)
+{
+    using Kind = ui::EventsPanel::Action::Kind;
+    if (action.kind == Kind::ExportList)
+    {
+        if (csv_export_dialog_)
+            csv_export_dialog_->export_list(action.name, action.text);
+        return;
+    }
+    if (!action.axes)
+        return;
+    AxisLinkManager* const links =
+        data_interaction_ ? data_interaction_->axis_link_manager() : nullptr;
+    const std::vector<Axes*> plots = events::plots_with_x_of(*current_figure_, *action.axes, links);
+    if (action.kind == Kind::CopyData || action.kind == Kind::ExportData)
+    {
+        if (!csv_export_dialog_)
+            return;
+        const std::vector<const Axes*> of =
+            action.all_plots ? std::vector<const Axes*>(plots.begin(), plots.end())
+                             : std::vector<const Axes*>{action.axes};
+        if (action.kind == Kind::ExportData)
+            csv_export_dialog_->export_region(*current_figure_,
+                                              of,
+                                              action.start,
+                                              action.end,
+                                              action.name);
+        else
+            csv_export_dialog_->copy_region(*current_figure_, of, action.start, action.end);
+        return;
+    }
+    if (!input_handler_)
+        return;
+    if (action.kind == Kind::ZoomTo)
+    {
+        const AxisLimits x = view_of_range(*action.axes, action.start, action.end);
+        input_handler_->zoom_x(plots, x.min, x.max, "Zoom to event");
+        return;
+    }
+    // Shown as wide as the view is, in the plots that show the same.
+    const AxisLimits view = action.axes->x_limits();
+    const auto       x    = events::view_with(*action.axes, action.start, action.end);
+    if (!x)
+        return;
+    std::vector<Axes*> same;
+    for (Axes* ax : plots)
+        if (ax->x_limits().min == view.min && ax->x_limits().max == view.max
+            && ax->xscale() == action.axes->xscale())
+            same.push_back(ax);
+    input_handler_->zoom_x(same, x->min, x->max, "Go to event");
+}
+
+void ImGuiIntegration::draw_table_panel()
+{
+    if (!table_panel_.is_visible())
+        return;
+    ui::TablePanel::Input in;
+    in.figure = current_figure_;
+    in.files  = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr;
+    if (data_interaction_)
+    {
+        in.links = data_interaction_->axis_link_manager();
+        in.mode  = data_interaction_->compare_mode();
+        if (data_interaction_->crosshair_active() && data_interaction_->last_cursor().valid)
+        {
+            in.crosshair_axes = data_interaction_->active_axes();
+            in.crosshair_x    = data_interaction_->crosshair_cursor().data_x;
+        }
+    }
+    const ui::TablePanel::Output out = table_panel_.draw(in);
+    if (toasts_ && out.copied > 0)
+        toasts_->success(
+            "Copied " + std::to_string(out.copied) + (out.copied == 1 ? " cell" : " cells"),
+            "Tab-separated");
+    if (toasts_ && out.too_much)
+        toasts_->warning("Too many cells to copy",
+                         "Select fewer of them, or export the figure as CSV.");
+
+    // With the cursors in use a row moves cursor A, else it is marked (draw_overlays()).
+    if (const auto& row = out.chosen;
+        row && row->axes && data_interaction_ && current_figure_ && row_moves_cursor())
+        data_interaction_->put_cursor_a(*current_figure_,
+                                        *row->axes.get(),
+                                        row->x,
+                                        row->series.get());
+    if (const auto& row = out.show; row && input_handler_ && current_figure_)
+        for (const auto& axes : current_figure_->axes())
+        {
+            if (!axes || axes.get() != row->axes.get())
+                continue;
+            const AxisLimits view = axes->x_limits();
+            if (row->x >= std::min(view.min, view.max) && row->x <= std::max(view.min, view.max))
+                continue;
+            const AxisLimits to = zoom_limits_centered(axes->xscale(), view, row->x, 1.0);
+            input_handler_->zoom_x({axes.get()}, to.min, to.max, "Go to row");
+        }
+}
+
+bool ImGuiIntegration::row_moves_cursor() const
+{
+    return data_interaction_ && current_figure_
+           && (data_interaction_->cursors_of(*current_figure_)
+               || (input_handler_ && input_handler_->tool_mode() == ToolMode::Cursors));
+}
+
+bool ImGuiIntegration::panel_uses_key(int key, int glfw_mods) const
+{
+    if (!initialized_ || !table_panel_.has_keys())
+        return false;
+    constexpr int DELETE_KEY = 261;   // GLFW key codes
+    return key == DELETE_KEY
+           || (key == 'C'
+               && Shortcut::platform_mods(glfw_mods, Shortcut::is_mac_platform())
+                      == KeyMod::Control);
 }
 
 void ImGuiIntegration::place_tool_window() const
@@ -707,10 +862,14 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // Its numbers follow once the view rests.
     if (statistics_panel_.is_open() && statistics_panel_.waiting())
         return true;
-    if (cursor_panel_.wants_frame())
+    if (cursor_panel_.wants_frame() || fit_dialog_.wants_frames())
+        return true;
+    if (table_panel_.wants_frame())
         return true;
     // A long series is read in parts, one per frame.
     if (limit_monitor_.behind())
+        return true;
+    if (events_panel_.wants_frame())
         return true;
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
@@ -778,7 +937,7 @@ void ImGuiIntegration::new_frame()
     #endif
     restyle_if_theme_changed();
     enable_docking_for_panels();
-    ui::update_popup_navigation(panel_keys_ != 0 && panel_keys_ != ImHashStr("##data_sidebar"));
+    ui::update_popup_navigation(panel_keys_ != 0 && !has_own_keys(panel_keys_));
     ui::platform_windows_new_frame();
     {
         const ui::shell::PanelDocking::HostStyle panel_headers;
@@ -955,7 +1114,7 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     ImGui_ImplVulkan_NewFrame();
     restyle_if_theme_changed();
     enable_docking_for_panels();
-    ui::update_popup_navigation(panel_keys_ != 0 && panel_keys_ != ImHashStr("##data_sidebar"));
+    ui::update_popup_navigation(panel_keys_ != 0 && !has_own_keys(panel_keys_));
     ImGui::NewFrame();
     update_panel_keys();
     frames_due_ = ui::frames_due_after_input(*ImGui::GetCurrentContext(), frames_due_);
@@ -1415,6 +1574,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         ImGui::PopStyleVar(2);
     }
     update_limits(figure);
+    draw_events_panel();   // its marks go below the overlays
     if (data_interaction_)
     {
         ImGuiIO& io = ImGui::GetIO();
@@ -1423,6 +1583,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             input_handler_ && input_handler_->tool_mode() == ToolMode::Measure);
         data_interaction_->set_cursors_editing(input_handler_
                                                && input_handler_->tool_mode() == ToolMode::Cursors);
+        const auto row = row_moves_cursor() ? std::nullopt : table_panel_.marked();
+        data_interaction_->mark_x(row ? row->axes.get() : nullptr, row ? row->x : 0.0);
         // The legend marks the rows of the series selected on the canvas.
         std::vector<const Series*> selected;
         if (selection_ctx_.type == ui::SelectionType::Series)
@@ -1536,6 +1698,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 
     if (spectrum_options_open_)
         draw_spectrum_options_dialog();
+    filter_dialog_.draw();
+    fit_dialog_.draw();
 
     draw_cursor_panel();
     draw_limits_panel();
@@ -1586,6 +1750,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             topics_panel_->draw(current_figure_);
         if (log_browser_panel_)
             log_browser_panel_->draw(current_figure_);
+        draw_table_panel();
     }
 
     // Colour vision preview indicator (only while a preview is on).
@@ -1924,6 +2089,17 @@ void ImGuiIntegration::update_plot_cursor()
             return;
         }
     }
+    if (!panning
+        && input_handler_->on_event_edge(
+            over ? dynamic_cast<const Axes*>(input_handler_->hit_test_all_axes(mouse.x, mouse.y))
+                 : nullptr,
+            mouse.x,
+            mouse.y))
+    {
+        plot_cursor_ = PlotCursor::Default;
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        return;
+    }
     if (gutter != AxisGutter::None)
     {
         plot_cursor_ = PlotCursor::Default;
@@ -2142,6 +2318,7 @@ void ImGuiIntegration::build_empty_ui()
             topics_panel_->draw();
         if (log_browser_panel_)
             log_browser_panel_->draw();
+        draw_table_panel();
     }
 
     // Settings panel can be opened while no figure exists.
@@ -2157,6 +2334,7 @@ void ImGuiIntegration::build_empty_ui()
     // Welcome-state drop target: allows dragging a topic to auto-create a new figure.
     draw_topic_drop_target_welcome();
     draw_log_field_drop_target_welcome();
+    draw_data_field_drop_target_welcome();
     draw_plugin_drop_targets_welcome();
 
     // Toasts, unsaved-changes and recovery prompts (imgui_file_model.cpp).
@@ -2203,17 +2381,31 @@ void ImGuiIntegration::load_logo_textures(VulkanBackend& backend)
                           corner_logo_height_);
 }
 
-void ImGuiIntegration::region_csv_action(bool        export_csv,
-                                         const Axes* axes,
-                                         double      x_min,
-                                         double      x_max)
+void ImGuiIntegration::region_action(RegionSelect::Action action,
+                                     const Axes&          axes,
+                                     double               x_min,
+                                     double               x_max)
 {
-    if (!csv_export_dialog_ || !current_figure_ || !axes)
+    if (action == RegionSelect::Action::KeepEvent)
+    {
+        events_panel_.ask_to_keep(axes, x_min, x_max);
         return;
-    if (export_csv)
-        csv_export_dialog_->export_region(*current_figure_, axes, x_min, x_max);
-    else
-        csv_export_dialog_->copy_region(*current_figure_, axes, x_min, x_max);
+    }
+    if (!csv_export_dialog_ || !current_figure_)
+        return;
+    if (action == RegionSelect::Action::Copy)
+    {
+        csv_export_dialog_->copy_region(*current_figure_, {&axes}, x_min, x_max);
+        return;
+    }
+    std::vector<const Axes*> plots{&axes};
+    if (action == RegionSelect::Action::ExportCsvAll && data_interaction_)
+    {
+        const auto all =
+            events::plots_with_x_of(*current_figure_, axes, data_interaction_->axis_link_manager());
+        plots.assign(all.begin(), all.end());
+    }
+    csv_export_dialog_->export_region(*current_figure_, plots, x_min, x_max);
 }
 
 void ImGuiIntegration::open_csv_export_options()
@@ -2298,9 +2490,9 @@ std::string ImGuiIntegration::data_folder() const
 
 void ImGuiIntegration::open_csv_with_dialog()
 {
-    ask_open_path_async("Open CSV File",
-                        {"*.csv", "*.tsv", "*.txt"},
-                        "CSV files",
+    ask_open_path_async("Open Table",
+                        table_file_patterns(),
+                        "Tables",
                         data_folder(),
                         [this](const std::string& path) { load_csv_into_dialog(path); });
 }
@@ -2378,7 +2570,7 @@ void ImGuiIntegration::finish_log_open(const std::string& path, bool in_sidebar)
 
 void ImGuiIntegration::open_file_with_dialog()
 {
-    std::vector<std::string> patterns = {"*.csv", "*.tsv", "*.txt"};
+    std::vector<std::string> patterns = table_file_patterns();
     if (log_browser_panel_)
     {
         for (const auto& ext : log_browser_panel_->registry().extensions())
@@ -2427,10 +2619,7 @@ bool ImGuiIntegration::open_path(const std::string& path)
         case OpenFileKind::Unsupported:
             break;
     }
-    SPECTRA_LOG_WARN("app",
-                     "Cannot open {}: unsupported file type (CSV, TSV, ULog, MCAP or "
-                     ".spectra layout expected)",
-                     path);
+    SPECTRA_LOG_WARN("app", "Cannot open {}: {}", path, why_not_opened(path));
     return false;
 }
 
@@ -2635,7 +2824,7 @@ void ImGuiIntegration::add_csv_run(const std::string& path, std::shared_ptr<cons
     {
         csv->add_file(path, data);
         csv->replace_data(path, data);
-        csv->set_x_column(csv->file_id(path), plot.request.x_col);
+        csv->set_x_column(csv->file_id(path, &data->options.table), plot.request.x_col);
     }
 }
 
@@ -2679,6 +2868,7 @@ void ImGuiIntegration::load_csv_into_dialog(const std::string& file)
     csv_data_loaded_    = false;
     csv_import_options_ = false;
     csv_reload_count_   = 0;
+    csv_listed_         = 0;
     csv_apply_to_all_   = true;
     csv_error_.clear();
     start_csv_load(path, {});
@@ -2701,9 +2891,7 @@ void ImGuiIntegration::start_csv_load(const std::string& path,
                                       const std::string& replaces,
                                       bool               on_worker)
 {
-    std::error_code      ec;
-    const std::uintmax_t size = std::filesystem::file_size(path, ec);
-    if (ec || (size < CSV_ASYNC_BYTES && !on_worker))
+    if (table_work_bytes(path) < CSV_ASYNC_BYTES && !on_worker)
     {
         csv_loaded(path,
                    replaces,
@@ -2724,8 +2912,12 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
     if (csv_data_loaded_ && data && !data->error.empty())
     {
         // Read again with other options, which do not fit: back to the picker.
+        const std::string& table = data->options.table;
         if (toasts_)
-            toasts_->error("These import options do not fit the file", data->error);
+            toasts_->error(table != csv_data().options.table
+                               ? "Could not load " + table
+                               : "These import options do not fit the file",
+                           data->error);
         csv_dialog_open_ = true;
         return;
     }
@@ -2758,11 +2950,20 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
     csv_dialog_open_      = true;
     csv_dialog_appearing_ = true;
     // Not read as a plain table: the choices are at hand.
-    if (!csv_problems(*data).empty() || data->header_line > data->first_lines.front().first)
+    if (!csv_problems(*data).empty()
+        || (!data->first_lines.empty() && data->header_line > data->first_lines.front().first
+            && !data->names_in_comment))
         csv_import_options_ = true;
     // Loaded files stay browsable in the Data sidebar (same data, not a copy).
-    if (data_sidebar_ && data_sidebar_->csv_provider())
-        data_sidebar_->csv_provider()->add_file(csv_file_path_, std::move(data));
+    if (auto* csv = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr)
+    {
+        // Another table of the file was chosen: one that was only looked at goes.
+        const uint64_t was = csv->file_id(csv_file_path_, &data->options.table);
+        const uint64_t now = csv->add_file(csv_file_path_, std::move(data));
+        if (csv_listed_ != 0 && csv_listed_ != was)
+            csv->remove_file(csv_listed_);
+        csv_listed_ = was == 0 || was == csv_listed_ ? now : 0;
+    }
 }
 
 std::string ImGuiIntegration::csv_match_problem() const
@@ -3120,13 +3321,13 @@ void ImGuiIntegration::draw_welcome_screen(const spectra::Rect& area)
     }
 
     // ── Footer: drop hint (+ command palette shortcut) and version ──
-    std::string       hint = "Drop CSV, ULog or MCAP files anywhere";
+    std::string       hint = "Drop CSV, Excel, NumPy, ULog or MCAP files anywhere";
     const std::string palette =
         welcome_command_shortcut(command_registry_, shortcut_manager_, "app.command_palette");
     if (!palette.empty())
         hint += "  \xC2\xB7  " + palette + "  Command palette";
     if (body_font->CalcTextSizeA(small_size, FLT_MAX, 0.0f, hint.c_str()).x > area.w - 2.0f * side)
-        hint = "Drop CSV, ULog or MCAP files anywhere";
+        hint = "Drop CSV, Excel, NumPy, ULog or MCAP files anywhere";
     centered_text(body_font,
                   small_size,
                   area.y + area.h - 52.0f * scale,

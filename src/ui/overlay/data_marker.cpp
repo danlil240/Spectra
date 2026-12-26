@@ -304,6 +304,13 @@ bool DataMarkerManager::clear_selection()
     return any;
 }
 
+void DataMarkerManager::set_reference(const std::vector<size_t>& rows, size_t idx)
+{
+    for (const size_t i : rows)
+        if (DataMarker* m = marker(i))
+            m->reference = i == idx;
+}
+
 size_t DataMarkerManager::selected_count() const
 {
     return static_cast<size_t>(std::count_if(markers_.begin(),

@@ -133,6 +133,15 @@ void PanelDocking::dock(const std::string& title, DockSlot slot, float share)
     settle();
 }
 
+void PanelDocking::reset()
+{
+    requests_.clear();
+    sides_ = {};
+    floating_sizes_.clear();
+    reset_ = true;
+    settle();
+}
+
 bool PanelDocking::is_docked(const std::string& title) const
 {
     const ImGuiWindow* window = ImGui::FindWindowByName(title.c_str());
@@ -237,6 +246,11 @@ void PanelDocking::before_dock_space(unsigned int dockspace_id, const Rect& work
     // Not in the first frame: there is no dock space to split yet.
     if (canvas_node(dockspace_id_))
     {
+        if (std::exchange(reset_, false))
+        {
+            ImGui::DockBuilderRemoveNodeDockedWindows(dockspace_id_);
+            ImGui::DockBuilderRemoveNodeChildNodes(dockspace_id_);
+        }
         for (const Request& r : std::exchange(requests_, {}))
         {
             const ImGuiID node = side_node(r.slot, r.share);

@@ -4,11 +4,13 @@
 // canvas) when the "core.data" shell panel is visible.  Lists the sources and
 // fields of every registered DataProvider with a live search box; a field is
 // plotted by double-click, Enter, the "Plot" context-menu item, or by dragging
-// it onto a plot.  The floating panels (Log Browser, Topics) stay available
-// through each provider's context menu.
+// it onto a plot.  Ctrl+click, Shift+click, Shift+arrows and Ctrl+A select
+// several fields for the same actions.  The floating panels (Log Browser,
+// Topics) stay available through each provider's context menu.
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -39,8 +41,9 @@ enum class RowMenuItem
     Stop,
     Load,   // a file that is not read yet
     ExpandOrCollapse,
-    Open,      // the provider's open_label(), e.g. "Open CSV..."
+    Open,      // the provider's open_label(), e.g. "Open Table..."
     Details,   // the provider's details_label()
+    Table,     // the rows of the file in the Data Table panel
     Replace,   // another file in place of this one
     Separator,
     Close,
@@ -55,6 +58,7 @@ struct RowMenuState
     bool              provider_actions = false;   // a Provider or Source row
     bool              has_open         = false;
     bool              has_details      = false;
+    bool              can_show_table   = false;
 };
 std::vector<RowMenuItem> row_menu_items(const RowMenuState& s);
 
@@ -81,9 +85,16 @@ class DataSidebar
     // CSV provider installed by install_builtin_providers() (may be null).
     void         set_csv_provider(CsvProvider* p) { csv_ = p; }
     CsvProvider* csv_provider() const { return csv_; }
+    // Shows the CSV file at a path in the Data Table panel; without it the menu has no
+    // entry for that.
+    void set_table_opener(std::function<void(const std::string& path)> open)
+    {
+        open_table_ = std::move(open);
+    }
 
     // Window undo stack: closing a CSV file is one undo step.  Not owned.
-    void set_undo_manager(UndoManager* undo) { undo_ = undo; }
+    // Plotting several fields is one step too.
+    void set_undo_manager(UndoManager* undo);
 
     // Context menu > Close on a source row: close it, and for a CSV file
     // push an undo step that brings it back.  The series already plotted
@@ -108,12 +119,15 @@ class DataSidebar
 
    private:
     void draw_rows(ImFont* icon_font);
+    void draw_selection_menu();
     void run_pending_actions();
+    void run_selection_action();
 
-    DataSidebarModel model_;
-    LayoutManager*   layout_ = nullptr;
-    CsvProvider*     csv_    = nullptr;
-    UndoManager*     undo_   = nullptr;
+    DataSidebarModel                        model_;
+    LayoutManager*                          layout_ = nullptr;
+    CsvProvider*                            csv_    = nullptr;
+    std::function<void(const std::string&)> open_table_;
+    UndoManager*                            undo_ = nullptr;
 
     char   search_buf_[128]   = {};
     bool   focus_search_      = false;
@@ -133,17 +147,22 @@ class DataSidebar
         PlotAgain,   // context menu "Plot": always adds a series
         PlotAs,      // context menu "Plot as > <kind>" (pending_kind_)
         PlotInNewSubplot,
+        PlotApart,   // several fields: a new subplot for each
         PlotInNewFigure,
+        Remove,   // several fields
         ToggleRow,
         StartSource,
         StopSource,
         CloseSource,
         ReplaceSource,
+        ShowTable,
         OpenProvider,
         DetailsProvider,
     };
     Pending pending_     = Pending::None;
     size_t  pending_row_ = 0;
+    // The action is for all selected fields, not only for pending_row_.
+    bool pending_several_ = false;
 
     PlotKind pending_kind_ = PlotKind::Line;   // for Pending::PlotAs
 };

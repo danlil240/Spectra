@@ -464,6 +464,122 @@ TEST(CsvLoader, Latin1HeadersAreReadAsWindows1252)
               "C");
 }
 
+namespace
+{
+
+// `ascii` as UTF-16 with its byte order mark.
+std::string utf16(std::string_view ascii, bool big_endian)
+{
+    std::string out = big_endian ? "\xFE\xFF" : "\xFF\xFE";
+    for (const char c : ascii)
+    {
+        out += big_endian ? '\0' : c;
+        out += big_endian ? c : '\0';
+    }
+    return out;
+}
+
+}   // namespace
+
+// "Unicode Text" of Excel, and what PowerShell writes with > file.csv.
+TEST(CsvLoader, Utf16WithAByteOrderMarkIsRead)
+{
+    for (const bool big_endian : {false, true})
+    {
+        const spectra::CsvData d =
+            spectra::parse_csv_text(utf16("t\tv\r\n0\t1.5\r\n1\t-2\r\n", big_endian));
+        ASSERT_TRUE(d.error.empty()) << d.error;
+        EXPECT_EQ(d.headers, (std::vector<std::string>{"t", "v"}));
+        EXPECT_EQ(d.delimiter, '\t');
+        ASSERT_EQ(d.num_rows, 2u);
+        EXPECT_EQ(d.columns[1], (std::vector<double>{1.5, -2.0}));
+        EXPECT_EQ(d.first_lines.front().second, "t\tv");
+    }
+
+    // "Temp °C" and a letter above U+FFFF, then half of such a letter.
+    std::string text = utf16("t,", false);
+    text += std::string("\xB0\0C\0,\0\x35\xD8\x65\xDC,\0\x35\xD8\n\0", 16);
+    text += utf16("0,1,2,3\n", false).substr(2);
+    const spectra::CsvData names = spectra::parse_csv_text(text);
+    ASSERT_EQ(names.headers.size(), 4u) << names.error;
+    EXPECT_EQ(names.headers[1],
+              "\xC2\xB0"
+              "C");
+    EXPECT_EQ(names.headers[2], "\xF0\x9D\x91\xA5");
+    EXPECT_EQ(names.headers[3], "\xEF\xBF\xBD");
+
+    // NUL characters are no text in any encoding.
+    EXPECT_NE(spectra::parse_csv_text(utf16(std::string_view("a\0b\n1", 5), false)).error, "");
+    // A file cut inside a character.
+    EXPECT_EQ(spectra::parse_csv_text(utf16("t,v\n0,1\n", false) + "2").num_rows, 1u);
+}
+
+// The columns of a large file are found from its beginning, which ends anywhere.
+TEST(CsvLoader, TheBeginningOfAUtf16FileHasWholeRows)
+{
+    const auto file = std::filesystem::temp_directory_path() / "spectra_csv_loader_utf16.txt";
+    {
+        std::string text = "t;v\n";
+        for (int i = 0; i < 40000; ++i)
+            text += std::to_string(i) + ";1.5\n";
+        std::ofstream(file, std::ios::binary) << utf16(text, false);
+    }
+    const std::string head = spectra::read_csv_head(file.string());
+    std::filesystem::remove(file);
+    EXPECT_TRUE(head.starts_with("t;v\n0;1.5\n"));
+    EXPECT_TRUE(head.ends_with(";1.5\n"));
+    const spectra::CsvData d = spectra::parse_csv_text(head);
+    EXPECT_EQ(d.headers, (std::vector<std::string>{"t", "v"}));
+    EXPECT_GT(d.num_rows, 1000u);
+    EXPECT_EQ(d.unreadable_cells, 0u);
+}
+
+// numpy.savetxt(header="time,a,b") writes the names as a comment.
+TEST(CsvLoader, NamesInACommentAreUsed)
+{
+    using Names = std::vector<std::string>;
+    const spectra::CsvData d =
+        spectra::parse_csv_text("# made by a test\n# time,a,b\n0,1,2\n1,2,3\n");
+    ASSERT_TRUE(d.error.empty()) << d.error;
+    EXPECT_EQ(d.headers, (Names{"time", "a", "b"}));
+    EXPECT_EQ(d.num_rows, 2u);
+    EXPECT_EQ(d.columns[0], (std::vector<double>{0.0, 1.0}));
+    EXPECT_EQ(d.header_line, 2u);
+    // Layouts made before the names were read say "Column 2".
+    EXPECT_EQ(d.column_before_names("Column 2"), 1u);
+    EXPECT_EQ(d.column_before_names("Column 4"), std::string::npos);
+    EXPECT_EQ(d.column_before_names("Column 0"), std::string::npos);
+    EXPECT_EQ(d.column_before_names("a"), std::string::npos);
+
+    const auto  names = [](const char* text) { return spectra::parse_csv_text(text).headers; };
+    const Names none  = {"Column 1", "Column 2", "Column 3"};
+    // The separator of the names need not be that of the rows.
+    EXPECT_EQ(names("# time a b\n0 1 2\n1 2 3\n"), (Names{"time", "a", "b"}));
+    EXPECT_EQ(names("# time a b\n0\t1\t2\n1\t2\t3\n"), (Names{"time", "a", "b"}));
+    EXPECT_EQ(names("# time,a,b\n0 1 2\n1 2 3\n"), (Names{"time", "a", "b"}));
+    EXPECT_EQ(names("#time, a, b\n0 1 2\n1 2 3\n"), (Names{"time", "a", "b"}));
+    EXPECT_EQ(names("//t;a;a\n\n0;1;2\n1;2;3\n"), (Names{"t", "a", "a (2)"}));
+    EXPECT_EQ(names("# speed\n1\n2\n"), (Names{"speed"}));
+    // Units below the names.
+    EXPECT_EQ(names("# t,a,b\n# s,m,m\n0,1,2\n1,2,3\n"), (Names{"t", "a", "b"}));
+    EXPECT_EQ(names("# t,a,b\n# [s],[m],[V]\n0,1,2\n1,2,3\n"), (Names{"t", "a", "b"}));
+    // Other comments, and rows that are commented out, name nothing.
+    EXPECT_EQ(names("# made on Monday\n0,1,2\n1,2,3\n"), none);
+    EXPECT_EQ(names("# time,a\n0,1,2\n1,2,3\n"), none);
+    EXPECT_EQ(names("# time,,b\n0,1,2\n1,2,3\n"), none);
+    EXPECT_EQ(names("# 5,6,7\n0,1,2\n1,2,3\n"), none);
+    EXPECT_EQ(names("0,1,2\n# time,a,b\n1,2,3\n"), none);
+    EXPECT_EQ(names("# made on Monday\n1\n2\n"), (Names{"Column 1"}));
+    // A header row counts more, and the user's choice most.
+    EXPECT_EQ(names("# x,y,z\ntime,a,b\n0,1,2\n1,2,3\n"), (Names{"time", "a", "b"}));
+    EXPECT_EQ(spectra::parse_csv_text("# time,a,b\n0,1,2\n",
+                                      nullptr,
+                                      nullptr,
+                                      {.header_line = spectra::CsvOptions::NO_HEADER})
+                  .headers,
+              none);
+}
+
 // QA S1-31: repeated column names get a number, so the picker, the legend and
 // the Data sidebar can tell the columns apart.
 TEST(CsvLoader, DuplicateHeadersAreNumbered)
@@ -887,14 +1003,14 @@ TEST(CsvLoader, HeaderSeparatorAndDecimalSignCanBeChosen)
     EXPECT_EQ(cell(1), 1234.5);
     EXPECT_EQ(cell(2), -12345678.0);
     EXPECT_EQ(cell(3), 1.5);
-    EXPECT_TRUE(std::isnan(cell(4)));
+    EXPECT_TRUE(d.holds_words(4));
     d = read(money, {});
     EXPECT_EQ(cell(0), 1.234);
     EXPECT_EQ(cell(3), 1.5);
     d = read("a;b;c\n1,234;1,234.5e3;1,5\n", {.decimal = '.'});
     EXPECT_EQ(cell(0), 1234.0);
     EXPECT_EQ(cell(1), 1234500.0);
-    EXPECT_TRUE(std::isnan(cell(2)));
+    EXPECT_TRUE(d.holds_words(2));
 
     // For the layout that names the file.
     for (const CsvOptions& o : {CsvOptions{},
@@ -1038,4 +1154,93 @@ TEST(CsvProblems, BadCellsAndLongRowsAreCounted)
     EXPECT_EQ(spectra::csv_problems(bad),
               "2 cells are not a number and left as gaps (first in line 5). 1 row has more cells "
               "than there are columns (line 7): the rest is ignored.");
+}
+
+// ─── Columns of words ────────────────────────────────────────────────────────
+
+namespace
+{
+
+// The words of a column row by row, "" for a gap.
+std::vector<std::string> words_of(const spectra::CsvData& d, size_t column)
+{
+    std::vector<std::string> out;
+    for (const double v : d.columns[column])
+        out.push_back(std::isnan(v) ? "" : d.column_words[column][static_cast<size_t>(v)]);
+    return out;
+}
+
+}   // namespace
+
+TEST(CsvLoaderWords, ATextColumnKeepsItsWords)
+{
+    const auto d = spectra::parse_csv_text("t,state,v\n"
+                                           "0,OK,1\n"
+                                           "1,\"WARN, hot\",2\n"
+                                           "2,,3\n"
+                                           "3,NaN,4\n"
+                                           "4,None,5\n"
+                                           "5,OK,6\n"
+                                           "6\n");
+    ASSERT_TRUE(d.error.empty()) << d.error;
+    EXPECT_TRUE(d.has_states(1));
+    EXPECT_FALSE(d.has_states(0));
+    EXPECT_FALSE(d.plottable(1));
+    EXPECT_EQ(d.blocked_reason(1), "");
+    EXPECT_EQ(d.column_words[1], (std::vector<std::string>{"OK", "WARN, hot", "None"}));
+    EXPECT_EQ(words_of(d, 1),
+              (std::vector<std::string>{"OK", "WARN, hot", "", "", "None", "OK", ""}));
+    EXPECT_EQ(d.unreadable_cells, 0u);
+}
+
+TEST(CsvLoaderWords, TheFewNumbersOfATextColumnAreWordsToo)
+{
+    const auto d = spectra::parse_csv_text("t,code\n0,A1\n1,7\n2,B2\n3,A1\n");
+    ASSERT_TRUE(d.has_states(1));
+    EXPECT_EQ(words_of(d, 1), (std::vector<std::string>{"A1", "7", "B2", "A1"}));
+    // Mostly numbers: the words are gaps, as before.
+    const auto n = spectra::parse_csv_text("t,v\n0,1\n1,ERR\n2,3\n3,4\n");
+    EXPECT_FALSE(n.has_states(1));
+    EXPECT_TRUE(n.plottable(1));
+    EXPECT_TRUE(std::isnan(n.columns[1][1]));
+}
+
+TEST(CsvLoaderWords, TooManyDifferentTextsAreSaid)
+{
+    std::string text = "t,name,state,empty\n";
+    for (int i = 0; i < 65; ++i)
+        text +=
+            std::to_string(i) + ",id" + std::to_string(i) + ",s" + std::to_string(i % 64) + ",\n";
+    const auto d = spectra::parse_csv_text(text);
+    EXPECT_FALSE(d.has_states(1));
+    EXPECT_TRUE(d.holds_words(1));
+    EXPECT_EQ(d.blocked_reason(1),
+              "This column has more than 64 different texts, too many to plot as states");
+    EXPECT_TRUE(std::isnan(d.columns[1][0]));
+    EXPECT_TRUE(d.has_states(2)) << "64 are not too many";
+    EXPECT_EQ(d.column_words[2].size(), 64u);
+    EXPECT_EQ(d.blocked_reason(3), "This column is empty");
+    EXPECT_EQ(d.blocked_reason(0), "");
+}
+
+// Read in pieces side by side: each meets the words in an order of its own.
+TEST(CsvLoaderWords, AFileReadInPiecesHasOneListOfWords)
+{
+    const std::vector<std::string> names = {"IDLE", "RUN", "FAULT", "", "STOP"};
+    std::string                    text  = "t,state,many\n";
+    std::vector<std::string>       expected;
+    for (int i = 0; text.size() < 5 * 1024 * 1024; ++i)
+    {
+        const std::string& name = names[static_cast<size_t>(i / 9973) % names.size()];
+        text += std::to_string(i) + "," + name + ",n" + std::to_string(i / 3000) + "\n";
+        expected.push_back(name);
+    }
+    const auto d = spectra::parse_csv_text(text);
+    ASSERT_EQ(d.num_rows, expected.size());
+    ASSERT_TRUE(d.has_states(1));
+    EXPECT_EQ(d.column_words[1], (std::vector<std::string>{"IDLE", "RUN", "FAULT", "STOP"}));
+    EXPECT_TRUE(words_of(d, 1) == expected);
+    // No piece has too many, all together have.
+    EXPECT_FALSE(d.has_states(2));
+    EXPECT_TRUE(d.holds_words(2));
 }

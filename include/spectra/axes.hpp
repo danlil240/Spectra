@@ -11,6 +11,7 @@
 #include <spectra/annotation.hpp>
 #include <spectra/color.hpp>
 #include <spectra/fwd.hpp>
+#include <spectra/marked_range.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series_shapes.hpp>
 #include <string>
@@ -19,6 +20,8 @@
 
 namespace spectra
 {
+
+class TimeZone;   // core/time_zone.hpp
 
 struct AxesShareGroup;
 
@@ -442,6 +445,12 @@ class Axes : public AxesBase
     /// @brief Add a stem plot.
     StemSeries& stem(std::span<const float> x, std::span<const float> y);
 
+    /// @brief Add a strip of coloured bands, one for each time a state held: @p states
+    /// has the state from each x on, "" for none.  See <spectra/series_states.hpp>.
+    StateSeries& states(std::span<const double> x, std::span<const std::string> states);
+    /// @brief Add an empty state series, for StateSeries::append_state() or set_data().
+    StateSeries& states();
+
     /// Shape annotation series (rectangles, circles, arrows, polygons, etc.)
     ShapeSeries& shapes();
 
@@ -480,6 +489,13 @@ class Axes : public AxesBase
     /// @brief Remove all annotations (invalidates references returned by text()/annotate()).
     void clear_annotations() { annotations_.clear(); }
 
+    /// @brief Named ranges of x (events), drawn as bands behind the data. They do not take
+    /// part in auto_fit(). A twinx() twin shows those of its host.
+    const std::vector<MarkedRange>& marked_ranges() const { return marked_ranges_; }
+    /// @brief Replace them all. Ranges without a finite start and end are left out; an end
+    /// before its start is swapped with it.
+    void marked_ranges(std::vector<MarkedRange> ranges);
+
     // Axis configuration
     /// @brief Set fixed x-axis limits (disables x autoscale).
     void xlim(double min, double max);
@@ -494,6 +510,22 @@ class Axes : public AxesBase
     std::optional<AxisLimits> explicit_xlim() const { return xlim_; }
     /// @brief The fixed y limits, or nothing while y is autoscaled.
     std::optional<AxisLimits> explicit_ylim() const { return ylim_; }
+    /// @brief Keep the automatic y range fitted to the samples inside the x range
+    /// instead of to all of them.
+    ///
+    /// The y range then follows every change of the x range and of the data; with
+    /// no sample inside the x range it covers all of them.  Turning it on drops
+    /// fixed y limits, and ylim() turns it off again.  Axes that share y
+    /// (sharey()) switch together and show the range that fits them all.
+    void keep_y_fitted(bool enabled);
+    bool keep_y_fitted() const { return keep_y_fitted_; }
+    /// @brief Whether the range of keep_y_fitted() runs from high to low.  Turning
+    /// that on keeps the direction the y axis has.
+    void fitted_y_reversed(bool reversed) { fitted_y_reversed_ = reversed; }
+    bool fitted_y_reversed() const { return fitted_y_reversed_; }
+    /// The range a window shows instead while the view is moving, so that y does
+    /// not jump during a drag (maintained by InputHandler; not saved).
+    void hold_fitted_y(std::optional<AxisLimits> y) { held_fitted_y_ = y; }
     /// @brief Set the axes title.
     void title(const std::string& t);
     /// @brief Set the x-axis label.
@@ -543,7 +575,8 @@ class Axes : public AxesBase
     /// Date-time axis: the values are Unix epoch seconds (UTC, e.g. from the
     /// double-precision plot()/line() overloads) and the ticks fall on calendar
     /// steps (seconds .. years) labelled as times and dates ("14:30", "Mar 05",
-    /// "2024"), with the date or year context in the axis corner.  Only applies
+    /// "2024"), with the date or year context in the axis corner.  The clock is
+    /// that of the figure's time zone (Figure::time_zone()).  Only applies
     /// while the axis scale is ScaleType::Linear.
     void xaxis_datetime(bool enabled)
     {
@@ -566,6 +599,16 @@ class Axes : public AxesBase
     };
     void           readout(Readout r) { readout_ = std::move(r); }
     const Readout& readout() const { return readout_; }
+
+    /// @internal The zone whose clock the date-time axes show: nullptr for the
+    /// times as they are in the data.  Figure::time_zone() sets it; it lives forever.
+    void date_zone(const TimeZone* zone)
+    {
+        date_zone_ = zone;
+        if (twin_)
+            twin_->date_zone_ = zone;
+    }
+    const TimeZone* date_zone() const { return date_zone_; }
 
     /// Unix time (seconds) that x = 0 stands for while the axis shows a time
     /// span as "seconds from start" instead of dates; 0 when the x values are
@@ -721,6 +764,10 @@ class Axes : public AxesBase
         x = auto_limits(true);
         y = auto_limits(false);
     }
+    /// @brief Limits that fit the samples of the visible series inside @p x to the
+    /// height, with the room fitted_limits() leaves.  False, and @p y as it was,
+    /// without such a sample.
+    bool fitted_y_limits(const AxisLimits& x, AxisLimits& y) const;
 
     // ── Continuous topic-driven auto-zoom ──
     //
@@ -807,11 +854,12 @@ class Axes : public AxesBase
     struct DataExtentCache
     {
         std::vector<std::uint64_t> key;
-        double                     x[3]  = {0.0, 0.0, 0.0};   // min, max, min_pos
-        double                     y[3]  = {0.0, 0.0, 0.0};
-        double                     sx[3] = {0.0, 0.0, 0.0};   // sticky (grid, bar baseline) extent
-        double                     sy[3] = {0.0, 0.0, 0.0};
-        bool                       valid = false;
+        double                     x[3]   = {0.0, 0.0, 0.0};   // min, max, min_pos
+        double                     y[3]   = {0.0, 0.0, 0.0};
+        double                     sx[3]  = {0.0, 0.0, 0.0};   // sticky (grid, bar baseline) extent
+        double                     sy[3]  = {0.0, 0.0, 0.0};
+        bool                       valid  = false;
+        bool                       states = false;   // has a StateSeries
     };
     const DataExtentCache& data_extent_cached() const;   // caller holds extent_mutex_
     // Union of the cached data extents of every member of a share group, x
@@ -831,9 +879,11 @@ class Axes : public AxesBase
         double                     axis_px  = 0.0;
         ScaleType                  scale    = ScaleType::Linear;
         bool                       datetime = false;
+        const TimeZone*            zone     = nullptr;
         int                        style    = 0;   // of the labels: tick_label_style()
         bool                       valid    = false;
         TickResult                 ticks;
+        std::vector<std::uint64_t> whole;   // samples known to be whole numbers
     };
     TickResult ticks_of(bool x_axis) const;
 
@@ -850,6 +900,12 @@ class Axes : public AxesBase
         double                     window_max = 0.0;
         bool                       y_found    = false;             // samples inside the window
         double                     y[3]       = {0.0, 0.0, 0.0};   // min, max, min_pos
+        bool                       has_fit    = false;   // fitted_y_limits() was asked for ...
+        AxisLimits                 fit_x{};              // ... this x range
+        AutoscaleMode              fit_mode  = AutoscaleMode::Padded;
+        ScaleType                  fit_scale = ScaleType::Linear;
+        bool                       fit_found = false;
+        AxisLimits                 fit{};
     };
     void                  refresh_live_cache() const;   // caller holds extent_mutex_
     std::optional<double> latest_data_x() const;
@@ -865,8 +921,14 @@ class Axes : public AxesBase
 
     std::optional<AxisLimits> xlim_;
     std::optional<AxisLimits> ylim_;
+    // keep_y_fitted(): only while ylim_ is empty.
+    bool                      keep_y_fitted_     = false;
+    bool                      fitted_y_reversed_ = false;
+    std::optional<AxisLimits> held_fitted_y_;
+    AxisLimits                kept_y_fit() const;
 
     std::vector<std::unique_ptr<TextAnnotation>> annotations_;
+    std::vector<MarkedRange>                     marked_ranges_;
 
     std::string               xlabel_;
     std::string               ylabel_;
@@ -875,6 +937,7 @@ class Axes : public AxesBase
     bool                      x_datetime_    = false;
     double                    x_time_origin_ = 0.0;   // see xaxis_time_origin()
     bool                      y_datetime_    = false;
+    const TimeZone*           date_zone_     = nullptr;
     Readout                   readout_;
     std::optional<TickResult> manual_xticks_;
     std::optional<TickResult> manual_yticks_;

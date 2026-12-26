@@ -379,7 +379,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     }});
 
     // File > Open... (Ctrl+O): .spectra workspaces / figures / layouts and
-    // data files (CSV/TSV, ULog, MCAP).
+    // data files (tables, ULog, MCAP).
     auto open_any = [&, file_name_of](const std::string& path) -> bool
     {
         // File types (and bag folders) that plugins open come first.
@@ -396,8 +396,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         if (std::filesystem::is_directory(path, ec))
         {
             toasts.error("Cannot open " + file_name_of(path),
-                         "It is a folder. Supported: .spectra, CSV/TSV, ULog, MCAP files (a ROS 2 "
-                         "bag folder needs the ROS 2 plugin)");
+                         "It is a folder. Open the files in it (a ROS 2 bag folder needs the "
+                         "ROS 2 plugin)");
             return false;
         }
         if (!std::filesystem::is_regular_file(path, ec))
@@ -410,15 +410,17 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 ui_ctx.log_browser_panel.report_missing(path);
             return false;
         }
-        const std::string ext = logs::lowercase_extension(path);
-        if (ext == "csv" || ext == "tsv" || ext == "txt")
+        const OpenFileKind kind = classify_open_file(
+            path,
+            [&](const std::string& f) { return ui_ctx.log_browser_panel.can_open(f); });
+        if (kind == OpenFileKind::Csv)
         {
             if (!imgui_ui)
                 return false;
             imgui_ui->request_csv_load(path);
             return true;
         }
-        if (ext != "spectra" && ext != "json" && ui_ctx.log_browser_panel.can_open(path))
+        if (kind == OpenFileKind::Log)
         {
             // open_log_file() also shows the panel and records a recent file.
             if (imgui_ui ? imgui_ui->open_log_file(path) : ui_ctx.log_browser_panel.open_file(path))
@@ -429,13 +431,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                          why.empty() ? std::string("The file could not be read") : why);
             return false;
         }
-        // .spectra / .json, or anything whose contents say it is one.
-        const SpectraFileKind kind = WorkspaceDocument::sniff_file(path);
-        if (ext == "spectra" || ext == "json" || kind == SpectraFileKind::WorkspaceDocument
-            || kind == SpectraFileKind::Figure)
+        if (kind == OpenFileKind::Layout)
             return ui_ctx.layout_session.open(path);
-        toasts.error("Cannot open " + file_name_of(path),
-                     "Supported: .spectra, CSV/TSV, ULog, MCAP");
+        toasts.error("Cannot open " + file_name_of(path), why_not_opened(path));
         return false;
     };
 

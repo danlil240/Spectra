@@ -7,6 +7,7 @@
     #include <spectra/figure.hpp>
     #include <spectra/logger.hpp>
     #include <spectra/series.hpp>
+    #include <spectra/series_states.hpp>
     #include <algorithm>
     #include <cctype>
     #include <cfloat>
@@ -22,6 +23,7 @@
     #include "math/data_transform.hpp"
     #include "math/expression_engine.hpp"
     #include "math/expression_points.hpp"
+    #include "ui/overlay/formula_series.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/imgui/popup_keys.hpp"
@@ -52,7 +54,8 @@ void for_each_side(const Figure& figure, Fn&& fn)
     }
 }
 
-// Every line and scatter series of the figure, in order: the formula's s0, s1, ...
+// Every series of the figure, in order: the formula's s0, s1, ...  Lines, scatters and
+// strips of states have samples.
 // x is as stored (with its offset), y is logical (Series::y_offset() added).
 struct FormulaSeries
 {
@@ -75,10 +78,7 @@ std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure, bool c
             {
                 if (!sp)
                     continue;
-                ExpressionSeriesData ref{detail::stored_x(*sp),
-                                         detail::stored_y(*sp),
-                                         sp->x_offset(),
-                                         sp->label()};
+                ExpressionSeriesData ref = formula_data(*sp);
                 if (copy)
                     ref.x = out->storage.emplace_back(detail::column_of(ref.x));
                 if (copy || sp->y_offset() != 0.0)
@@ -93,6 +93,7 @@ CompileResult compile_formula(ExpressionEngine& engine, const std::string& formu
 {
     CompileOptions options;
     options.plain_names = true;
+    options.state_names = true;
     return engine.compile(formula, options);
 }
 
@@ -340,22 +341,15 @@ void CustomTransformDialog::refresh_series_info()
             info.series = sp;
             info.label  = sp->label().empty() ? "series " + std::to_string(si + 1) : sp->label();
             info.axes_index = ai;
-            info.usable     = !series->refs[k].x.empty() && !sp->is_reference_line();
+            info.states     = !series->refs[k].states.empty();
+            info.usable = !series->refs[k].x.empty() && !sp->is_reference_line() && !info.states;
             for (const auto& b : before)
                 if (b.series == info.series)
                     info.chosen = b.chosen;
 
-            // The name when a formula reads this series by it: not "x", "pi",
-            // a name shared with an earlier series or one like s0_y.
-            info.insert_name       = "s" + std::to_string(k) + "_y";
-            const std::string name = series_formula_name(sp->label());
-            ExpressionEngine  engine;
-            if (!name.empty() && compile_formula(engine, name).ok)
-            {
-                const ExpressionPoints points(engine, series->refs);
-                if (points.series_read() == std::vector<size_t>{k})
-                    info.insert_name = name;
-            }
+            info.insert_name = formula_name(series->refs, k);
+            if (info.states)
+                info.insert_name += " == \"" + series->refs[k].states.front() + '"';
             series_info_.push_back(std::move(info));
         }
     };
@@ -383,7 +377,7 @@ bool CustomTransformDialog::series_changed() const
 
 SeriesTransformTarget CustomTransformDialog::target(size_t k) const
 {
-    if (!figure_ || k >= series_info_.size() || !series_info_[k].usable)
+    if (!figure_ || k >= series_info_.size() || !(series_info_[k].usable || series_info_[k].states))
         return {};
     auto& axes = figure_->axes_mut();
     if (series_info_[k].axes_index >= axes.size() || !axes[series_info_[k].axes_index])
@@ -735,7 +729,7 @@ void CustomTransformDialog::draw_series()
     {
         const SeriesInfo& info = series_info_[k];
         const Series*     sp   = info.series.get();
-        if (!sp || !info.usable)
+        if (!sp || !(info.usable || info.states))
             continue;
         ImGui::PushID(static_cast<int>(k));
         // Room for the colour in front of the name.
@@ -1092,7 +1086,8 @@ void CustomTransformDialog::draw_reference()
     }
 
     ImGui::TextColored(opaque(colors.text_secondary), "Operators");
-    ImGui::TextWrapped("+ - * / %% (remainder) ^ (power)  < <= > >= == !=  cond ? a : b");
+    ImGui::TextWrapped("+ - * / %% (remainder) ^ (power)  < <= > >= == !=  && ||  cond ? a : b  "
+                       "state == \"FAULT\" (1 or 0)");
     if (widgets::checkbox_field("The formula computes x instead of y", apply_to_x_))
         validate_formula();
 }
@@ -1364,13 +1359,13 @@ void CustomTransformDialog::validate_formula()
         return;
     }
 
-    reads_seconds_ = engine.is_stateful();
+    reads_seconds_ = engine.uses_time();
 
     // A name the formula cannot be given (a typo, a column name) would be NaN
     // at every point: refuse it and say which names exist.
     const auto             series = formula_series(figure_);
     const ExpressionPoints points(engine, series->refs);
-    validation_error_ = points.unknown_names_error();
+    validation_error_ = points.errors();
     formula_valid_    = validation_error_.empty();
     if (formula_valid_)
     {
@@ -1479,7 +1474,7 @@ bool CustomTransformDialog::apply()
     // the outputs are computed: apply_series_transform() computes all of
     // them before it changes any series.
     const auto series = formula_series(figure_);
-    if (!ExpressionPoints(*engine, series->refs).unknown_names().empty())
+    if (!ExpressionPoints(*engine, series->refs).errors().empty())
         return false;   // the series changed since validate_formula()
     const bool          to_x = apply_to_x_;
     SeriesTransformSpec spec;

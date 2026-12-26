@@ -2,6 +2,8 @@
 
 #include "launch_files.hpp"
 
+#include "io/file_type.hpp"
+#include "ui/data/table_file.hpp"
 #include "ui/workspace/native_plugin_manifest.hpp"
 
 #include <algorithm>
@@ -30,15 +32,35 @@ OpenFileKind classify_open_file(std::string_view                               p
                                 const std::function<bool(const std::string&)>& is_log)
 {
     const std::string ext = open_file_extension(path);
-    if (ext == "csv" || ext == "tsv" || ext == "txt")
+    const std::string file(path);
+    // The first bytes tell, whatever the name is.
+    switch (look_at_file(file).type)
+    {
+        case FileType::Ulog:
+        case FileType::Mcap:
+            return !is_log || is_log(file) ? OpenFileKind::Log : OpenFileKind::Unsupported;
+        case FileType::Spectra:
+            return OpenFileKind::Layout;
+        case FileType::Npy:
+        case FileType::Mat:
+            return OpenFileKind::Csv;
+        default:
+            break;
+    }
+    if (is_table_extension(ext))
         return OpenFileKind::Csv;
     if (ext == "spectra" || ext == "json")
         return OpenFileKind::Layout;
-    if (is_log)
-        return is_log(std::string(path)) ? OpenFileKind::Log : OpenFileKind::Unsupported;
-    if (ext == "ulg" || ext == "mcap")
+    if (is_log ? is_log(file) : ext == "ulg" || ext == "mcap")
         return OpenFileKind::Log;
-    return OpenFileKind::Unsupported;
+    return why_no_table(file).empty() ? OpenFileKind::Csv : OpenFileKind::Unsupported;
+}
+
+std::string why_not_opened(const std::string& path)
+{
+    return why_no_table(path)
+           + " Spectra opens tables (CSV and other text, NumPy, Excel, MATLAB), ULog and MCAP logs "
+             "and .spectra files.";
 }
 
 NativeFileTypes native_file_types(const std::vector<NativePluginManifest>& loadable)
@@ -132,10 +154,12 @@ LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
         else if (!accept_launch_path(f, types))
         {
             std::string warning =
-                "unsupported file type: " + f + " (CSV, TSV, ULog, MCAP, .spectra layout"
+                "unsupported file type: " + f + " (a table, ULog, MCAP, .spectra layout"
                 + (types.any_loadable ? " or a type a plugin opens" : "") + " expected)";
             if (const auto hint = addon_hint(f); !hint.empty())
                 warning.append(". ").append(hint);
+            else if (std::filesystem::is_regular_file(f, ec))
+                warning.append(". ").append(why_no_table(f));
             out.warnings.push_back(std::move(warning));
         }
         out.open.push_back(f);
@@ -150,6 +174,14 @@ std::string open_file_kind_label(std::string_view path)
         return "ULog";
     if (ext == "spectra" || ext == "json")
         return "Layout";
+    if (ext == "npy" || ext == "npz")
+        return "NumPy";
+    if (ext == "xlsx" || ext == "xlsm")
+        return "Excel";
+    if (ext == "mat")
+        return "MATLAB";
+    if (ext.empty())
+        return "File";
     std::string label = ext;
     std::transform(label.begin(),
                    label.end(),
@@ -399,7 +431,8 @@ std::string launch_usage()
            "\n"
            "GPU-accelerated scientific plotting application.\n"
            "\n"
-           "Files are opened as if dropped on the window: CSV/TSV files open the\n"
+           "Files are opened as if dropped on the window: CSV and other text with\n"
+           "columns, NumPy (.npy, .npz), Excel (.xlsx) and MATLAB (.mat) files open the\n"
            "column picker (one for all files with the same columns, to compare them),\n"
            "ULog (.ulg) and MCAP (.mcap) logs open in the Data panel,\n"
            "and .spectra layouts open like File > Open Layout.  Native plugins add\n"

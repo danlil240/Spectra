@@ -13,7 +13,7 @@ namespace spectra
 // (DataBinding::steps), so that a layout applies them again to the data it
 // loads.  A step is the TransformRegistry name with its parameters, several
 // are joined with ';': "Scale:2.5", "Clamp:-1:5;sqrt", "FFT:0:db:hann:dc"
-// (sample rate, then the options that are on).
+// (sample rate, then the options that are on).  A filter's: filter_step().
 
 // The step of a registry transform; "" when its name does not fit.
 std::string transform_step(const std::string& registry_name, const TransformParams& params = {});

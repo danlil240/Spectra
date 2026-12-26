@@ -416,6 +416,7 @@ MeasureFormat measure_format(const Axes& axes, double x_at, double y_at)
     f.y_resolution = pixel_resolution(f.yscale, axes.y_limits(), vp.h, y_at);
     f.x_datetime   = on_x.xaxis_datetime() && f.xscale == ScaleType::Linear;
     f.y_datetime   = axes.yaxis_datetime() && f.yscale == ScaleType::Linear;
+    f.zone         = axes.date_zone();
     return f;
 }
 
@@ -440,8 +441,8 @@ std::string ratio(double r)
 
 std::string point_text(double x, double y, const MeasureFormat& fmt)
 {
-    auto coord = [](double v, double res, bool datetime)
-    { return datetime ? format_datetime_readout(v, res) : format_value(v, res); };
+    auto coord = [&fmt](double v, double res, bool datetime)
+    { return datetime ? format_datetime_readout(v, res, fmt.zone) : format_value(v, res); };
     return coord(x, fmt.x_resolution, fmt.x_datetime) + ", "
            + coord(y, fmt.y_resolution, fmt.y_datetime);
 }
@@ -481,6 +482,12 @@ std::string x_difference_line(const Axes& axes, double from, double to, std::str
     std::vector<std::string> lines;
     add_dx_lines(m, fmt, lines);
     return lines.front();
+}
+
+std::string x_difference_text(const Axes& axes, double from, double to, std::string_view unit)
+{
+    const std::string line = x_difference_line(axes, from, to, unit);
+    return line.substr(line.find("  ") + 2);
 }
 
 std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFormat& fmt)

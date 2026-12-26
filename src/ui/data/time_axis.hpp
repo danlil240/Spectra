@@ -12,13 +12,12 @@
 
 #include <vector>
 
+#include "core/datetime_ticks.hpp"
+
 namespace spectra
 {
 
 class Axes;
-
-// x values at or above this are taken for Unix epoch seconds (year 2001+).
-inline constexpr double EPOCH_SECONDS_MIN = 1.0e9;
 
 // Seconds per unit of the Unix time `t`, told by its size: pandas, ROS and most
 // loggers write milli-, micro- or nanoseconds.  1 for seconds and anything smaller.
@@ -37,6 +36,11 @@ void set_x_axis_datetime(Axes& ax, bool on);
 // Same for several axes at once (subplots that share their x axis): they get
 // one common origin and their limits move together.
 void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on);
+
+// Whether the x of `ax`, on whichever time base, are known to be Unix times: numbers of
+// that size, or of a log.  Dates read from texts without a zone are not, and an axis of
+// those that was switched to seconds is not either.
+bool has_unix_times(const Axes& ax);
 
 // For a log series whose first sample is at Unix/boot time `first_time` and
 // that is about to be added to `ax`: the amount to subtract from its

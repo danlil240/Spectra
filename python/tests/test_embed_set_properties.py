@@ -84,7 +84,9 @@ def test_every_property_is_set(surface, table):
 def _lines(fig):
     fig.subplot(2, 2, 1).line(X, Y, label="a")
     fig.subplot(2, 2, 2).line([10.0, 20.0, 30.0], [30.0, 10.0, 20.0], label="b")
-    fig.subplot(2, 2, 3).line(X, Y)
+    dates = fig.subplot(2, 2, 3)
+    dates.line([1.8e9, 1.8e9 + 3600.0, 1.8e9 + 7200.0], Y)
+    dates.set(x_datetime=True)
 
 
 def _bars(fig):
@@ -121,7 +123,9 @@ NEEDS = {
     "marker_size": {"marker_style": "Circle"},
     "show_in_legend": {"label": "a"},
 }
-NEEDS_HERE = {("Axes3DState", "colorbar_label"): {"colorbar_visible": True},
+NEEDS_HERE = {("AxesState", "keep_y_fitted"): {"x_limits": (1.5, 2.5)},
+              ("AxesState", "fitted_y_reversed"): {"keep_y_fitted": True},
+              ("Axes3DState", "colorbar_label"): {"colorbar_visible": True},
               ("SurfaceState", "edge_color"): {"show_edges": True}}
 # Properties that do not show in these pictures.
 NOT_SHOWN = {

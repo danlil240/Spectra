@@ -99,6 +99,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <spectra/style.hpp>
 #include <string>

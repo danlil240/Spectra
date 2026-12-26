@@ -5,6 +5,7 @@
 #include <cmath>
 #include <filesystem>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <system_error>
 
 #include <spectra/figure.hpp>
@@ -12,12 +13,14 @@
 #include "core/data_origin.hpp"
 #include "core/data_binding.hpp"
 #include "core/figure_layout.hpp"
+#include "core/state_slots.hpp"
 #include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/transform_steps.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/csv_x_formula.hpp"
+#include "ui/data/table_file.hpp"
 #include "ui/data/time_axis.hpp"
 #include "ui/overlay/offview_hint.hpp"
 
@@ -99,9 +102,7 @@ bool FileCsvBindingProvider::ready(const std::string& path, const CsvOptions& op
         return true;
     if (jobs_.count(key) == 0)
     {
-        std::error_code ec;
-        const auto      size = fs::file_size(path, ec);
-        if (ec || size < BACKGROUND_BYTES)
+        if (table_work_bytes(path) < BACKGROUND_BYTES)
             return true;
         auto job    = std::make_unique<Job>();
         job->result = std::async(std::launch::async,
@@ -194,7 +195,8 @@ int find_column(const CsvData& data, const std::string& name)
         if (data.header(c) == name)
             return static_cast<int>(c);
     }
-    return -1;
+    const size_t before = data.column_before_names(name);
+    return before < data.columns.size() ? static_cast<int>(before) : -1;
 }
 
 BindingResult unresolved(std::string msg, std::string file = {})
@@ -278,8 +280,10 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
         {
             if (!csv_)
                 return unresolved("CSV files cannot be opened here");
-            if (!dynamic_cast<LineSeries*>(&series) && !dynamic_cast<ScatterSeries*>(&series))
-                return unresolved("only line and scatter series can take CSV data");
+            auto* const states = dynamic_cast<StateSeries*>(&series);
+            if (!states && !dynamic_cast<LineSeries*>(&series)
+                && !dynamic_cast<ScatterSeries*>(&series))
+                return unresolved("only line, scatter and state series can take CSV data");
 
             const std::string path = csv_->locate(binding->source);
             if (path.empty())
@@ -301,9 +305,19 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
                 x_col = find_column(data, binding->x_field);
                 if (x_col < 0)
                     return unresolved("no column '" + binding->x_field + "' in " + name, path);
+                if (data.holds_words(static_cast<size_t>(x_col)))
+                    return unresolved(
+                        "column '" + binding->x_field + "' in " + name + " holds text, no x values",
+                        path);
             }
+            const auto y_index = static_cast<size_t>(y_col);
+            if (data.holds_words(y_index) && !(states && data.has_states(y_index)))
+                return unresolved("column '" + binding->field + "' in " + name
+                                      + (states ? ": " + data.blocked_reason(y_index)
+                                                : " holds text, no numbers"),
+                                  path);
 
-            std::vector<double> y = data.columns[static_cast<size_t>(y_col)];
+            std::vector<double> y = data.columns[y_index];
             std::vector<double> x;
             // Dates that read both ways: as they were read when it was saved.
             const auto order = binding->x_dates == "dmy"   ? CsvDateOrder::DayFirst
@@ -334,6 +348,26 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
             }
 
             const std::size_t rows = y.size();
+            if (states)
+            {
+                if (data.has_states(y_index))
+                {
+                    states->set_data(x, y, data.column_words[y_index]);
+                }
+                else if (auto numbers = detail::number_states(SampleChunk({}, y),
+                                                              0.0,
+                                                              StateSeries::MAX_PLOTTED_STATES))
+                {
+                    states->set_data(x, numbers->indices, std::move(numbers->names));
+                }
+                else
+                {
+                    return unresolved("column '" + binding->field + "' in " + name + ": "
+                                          + states_blocked_reason(SampleChunk({}, y)),
+                                      path);
+                }
+                return {BindingStatus::Bound, std::to_string(rows) + " points from " + path, path};
+            }
             apply_transform_steps(steps, x, y);
             if (!apply_steps(binding->steps, x, y, error))
                 return unresolved(error, path);
@@ -390,14 +424,25 @@ class OneCsvFile final : public CsvBindingProvider
             return *data_;
         auto& other = read_other_ways_[csv_options_text(options)];
         if (!other)
-            other = std::make_unique<CsvData>(parse_csv(path, nullptr, nullptr, options));
+            other = std::make_shared<const CsvData>(parse_csv(path, nullptr, nullptr, options));
         return *other;
+    }
+    std::vector<std::shared_ptr<const CsvData>> other_tables() const
+    {
+        std::vector<std::shared_ptr<const CsvData>> out;
+        for (const auto& [options, table] : read_other_ways_)
+            if (table->error.empty() && table->options.table != data_->options.table
+                && std::ranges::none_of(out,
+                                        [&](const auto& t)
+                                        { return t->options.table == table->options.table; }))
+                out.push_back(table);
+        return out;
     }
 
    private:
-    std::string                                     path_;
-    std::shared_ptr<const CsvData>                  data_;
-    std::map<std::string, std::unique_ptr<CsvData>> read_other_ways_;
+    std::string                                           path_;
+    std::shared_ptr<const CsvData>                        data_;
+    std::map<std::string, std::shared_ptr<const CsvData>> read_other_ways_;
 };
 
 struct CsvSeries
@@ -604,6 +649,7 @@ CsvReload replace_csv(UndoManager*                      undo,
                                show_data(*ax, false);
                        }
                    });
+    result.other_tables = file.other_tables();
     return result;
 }
 

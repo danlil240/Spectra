@@ -146,6 +146,16 @@ void SeriesColumns::append_absolute(double x, double y, double& x_offset, double
     push(x - x_offset, y - y_offset);
 }
 
+void SeriesColumns::append_absolute_x(double x, double y, double& x_offset)
+{
+    const double before = x_offset;
+    double       none   = 0.0;
+    pick_stream_origins(x, 0.0, x_.column.has_values(), true, x_offset, none);
+    if (x_offset != before)
+        x_.picked = x_offset;
+    push(x - x_offset, y);
+}
+
 bool SeriesColumns::set_x_at(std::size_t index, double value)
 {
     data::Column& x = x_.column;

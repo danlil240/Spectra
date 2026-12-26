@@ -19,6 +19,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <sstream>
 
@@ -164,6 +165,8 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
             os << "      \"legend_position\": " << fig.legend_position << ",\n";
         if (!fig.plot_style.empty())
             os << R"(      "plot_style": ")" << escape_json(fig.plot_style) << "\",\n";
+        if (!fig.time_zone.empty())
+            os << R"(      "time_zone": ")" << escape_json(fig.time_zone) << "\",\n";
         if (fig.has_layout)
         {
             os << "      \"margin_top\": " << fig.margin_top << ",\n";
@@ -203,6 +206,8 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
             os << "          \"y_scale\": " << ax.y_scale << ",\n";
             os << "          \"x_datetime\": " << (ax.x_datetime ? "true" : "false") << ",\n";
             os << "          \"y_datetime\": " << (ax.y_datetime ? "true" : "false") << ",\n";
+            if (ax.keep_y)
+                os << "          \"keep_y_fitted\": true,\n";
             os << "          \"minor_grid\": " << (ax.minor_grid ? "true" : "false") << ",\n";
             os << "          \"minor_ticks\": " << (ax.minor_ticks ? "true" : "false") << ",\n";
             os << "          \"despine\": " << (ax.despine ? "true" : "false") << ",\n";
@@ -343,6 +348,28 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
             if (ti + 1 < fig.text_annotations.size())
                 os << ",";
             os << "\n";
+        }
+        os << "      ],\n";
+
+        // Marked ranges (last for the same reason)
+        os << "      \"marked_ranges\": [\n";
+        for (size_t ri = 0; ri < fig.marked_ranges.size(); ++ri)
+        {
+            const MarkedRange& r = fig.marked_ranges[ri].range;
+            os << "        {\n";
+            os << "          \"axes_index\": " << fig.marked_ranges[ri].axes_index << ",\n";
+            os << "          \"id\": " << r.id << ",\n";
+            os << std::format("          \"start\": {},\n", r.start);
+            os << std::format("          \"end\": {},\n", r.end);
+            if (r.color)
+                os << std::format("          \"color\": [{}, {}, {}, {}],\n",
+                                  r.color->r,
+                                  r.color->g,
+                                  r.color->b,
+                                  r.color->a);
+            os << R"(          "name": ")" << escape_json_text(r.name) << "\",\n";
+            os << R"(          "note": ")" << escape_json_text(r.note) << "\"\n";
+            os << (ri + 1 < fig.marked_ranges.size() ? "        },\n" : "        }\n");
         }
         os << "      ]\n";
 
@@ -852,6 +879,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
         // Optional key (any version); -1 = absent
         fig.legend_position = static_cast<int>(read_number_value(fig_json, "legend_position", -1));
         fig.plot_style      = read_string_value(fig_json, "plot_style");
+        fig.time_zone       = read_string_value(fig_json, "time_zone");
 
         // Optional figure layout keys (any version)
         if (read_number_value(fig_json, "subplot_hgap", -1.0) >= 0.0)
@@ -896,6 +924,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             ax.y_scale     = static_cast<int>(read_number_value(ax_json, "y_scale", 0));
             ax.x_datetime  = read_bool_value(ax_json, "x_datetime", false);
             ax.y_datetime  = read_bool_value(ax_json, "y_datetime", false);
+            ax.keep_y      = read_bool_value(ax_json, "keep_y_fitted", false);
             ax.minor_grid  = read_bool_value(ax_json, "minor_grid", true);
             ax.minor_ticks = read_bool_value(ax_json, "minor_ticks", false);
             ax.despine     = read_bool_value(ax_json, "despine", false);
@@ -1027,6 +1056,25 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             t.visible    = read_bool_value(t_json, "visible", true);
             t.style      = parse_json_number_array(t_json, "style");
             fig.text_annotations.push_back(std::move(t));
+        }
+
+        // Marked ranges (optional key)
+        fig.has_marked_ranges = json_find_key(fig_json, "marked_ranges") != std::string::npos;
+        for (const auto& r_json : parse_json_array(fig_json, "marked_ranges"))
+        {
+            WorkspaceData::MarkedRangeState r;
+            r.axes_index  = static_cast<size_t>(read_number_value(r_json, "axes_index", 0));
+            r.range.id    = static_cast<uint32_t>(read_number_value(r_json, "id", 0));
+            r.range.start = read_number_value(r_json, "start", 0);
+            r.range.end   = read_number_value(r_json, "end", 0);
+            r.range.name  = read_string_value(r_json, "name");
+            r.range.note  = read_string_value(r_json, "note");
+            if (const auto c = parse_json_number_array(r_json, "color"); c.size() == 4)
+                r.range.color = Color{static_cast<float>(c[0]),
+                                      static_cast<float>(c[1]),
+                                      static_cast<float>(c[2]),
+                                      static_cast<float>(c[3])};
+            fig.marked_ranges.push_back(std::move(r));
         }
 
         data.figures.push_back(std::move(fig));
@@ -1216,13 +1264,15 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
 
         WorkspaceData::FigureState fs;
         fs.has_text_annotations = true;   // captured from live axes (possibly none)
-        fs.title                = "";     // Figure has no title accessor yet
+        fs.has_marked_ranges    = true;
+        fs.title                = "";   // Figure has no title accessor yet
         fs.width                = fig->width();
         fs.height               = fig->height();
         fs.grid_rows            = fig->grid_rows();
         fs.grid_cols            = fig->grid_cols();
         fs.legend_position      = static_cast<int>(fig->legend().position);
         fs.plot_style           = fig->style_name();
+        fs.time_zone            = fig->time_zone();
         {
             const auto& st        = fig->style();
             fs.has_layout         = true;
@@ -1305,8 +1355,11 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                 as.y_scale      = static_cast<int>(ax2d->yscale());
                 as.x_datetime   = ax2d->xaxis_datetime();
                 as.y_datetime   = ax2d->yaxis_datetime();
+                as.keep_y       = ax2d->keep_y_fitted();
                 as.bar_mode     = static_cast<int>(ax2d->bar_mode());
 
+                for (const MarkedRange& r : ax2d->marked_ranges())
+                    fs.marked_ranges.push_back({axes_idx, r});
                 for (const auto& ann : ax2d->annotations())
                 {
                     if (!ann)
@@ -1396,6 +1449,11 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                     ss.type        = "scatter";
                     ss.marker_size = sc->size();
                     ss.point_count = sc->point_count();
+                }
+                else if (auto* states = dynamic_cast<StateSeries*>(s.get()))
+                {
+                    ss.type        = "states";
+                    ss.point_count = states->point_count();
                 }
                 else if (auto* ls3 = dynamic_cast<LineSeries3D*>(s.get()))
                 {
@@ -1645,6 +1703,10 @@ std::unique_ptr<Figure> Workspace::build_layout_figure(const WorkspaceData::Figu
             sc.size(ss.marker_size);
             s = &sc;
         }
+        else if (ss.type == "states")
+        {
+            s = &ax->states();
+        }
         else
         {
             continue;
@@ -1700,6 +1762,7 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
         // Plot style first; the per-axes state below then applies on top.
         if (!fs.plot_style.empty() && fs.plot_style != fig->style_name())
             fig->apply_style(fs.plot_style);
+        fig->time_zone(fs.time_zone);
         // Files without layout keys keep the figure's layout.
         if (fs.has_layout)
         {
@@ -1779,6 +1842,8 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
                     return;
                 ax2d->xlim(as.x_min, as.x_max);
                 ax2d->ylim(as.y_min, as.y_max);
+                if (as.keep_y)   // and runs the way those limits do
+                    ax2d->keep_y_fitted(true);
                 ax2d->set_grid_enabled(as.grid_visible);
                 auto to_scale = [](int v)
                 { return v >= 0 && v <= 3 ? static_cast<ScaleType>(v) : ScaleType::Linear; };
@@ -1789,6 +1854,15 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
                 ax2d->bar_mode(as.bar_mode >= 0 && as.bar_mode <= static_cast<int>(BarMode::Overlay)
                                    ? static_cast<BarMode>(as.bar_mode)
                                    : BarMode::Grouped);
+
+                if (fs.has_marked_ranges)
+                {
+                    std::vector<MarkedRange> ranges;
+                    for (const auto& r : fs.marked_ranges)
+                        if (r.axes_index == ai)
+                            ranges.push_back(r.range);
+                    ax2d->marked_ranges(std::move(ranges));
+                }
 
                 // Files without the key (older formats) keep the current ones.
                 if (fs.has_text_annotations)
@@ -1991,6 +2065,7 @@ WorkspaceValidationResult validate_workspace_data(WorkspaceData& data)
         // Validate series types
         static const std::unordered_set<std::string> kValidTypes = {"line",
                                                                     "scatter",
+                                                                    "states",
                                                                     "line3d",
                                                                     "scatter3d",
                                                                     "surface",

@@ -4,6 +4,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/style.hpp>
 
+#include <algorithm>
 #include <initializer_list>
 #include <string>
 
@@ -14,6 +15,7 @@
 #include "ui/figures/figure_manager.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/overlay/data_interaction.hpp"
+#include "ui/overlay/marker_actions.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/commands/series_clipboard.hpp"
@@ -88,10 +90,13 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
          "plot.vline_zero",
          "series.edit_style",
          "series.limits",
+         "events.find",
+         "events.marked",
          "series.cycle_selection",
          "series.cycle_selection_back",
          "data.copy_to_clipboard",
          "data.export_html_table",
+         "data.fit",
          "figure.add_subplot_below",
          "figure.add_subplot_right",
          "figure.next_tab",
@@ -109,6 +114,7 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
          "plot.as_histogram",
          "plot.as_line",
          "plot.as_scatter",
+         "plot.as_states",
          "view.clear_data_tips",
          "view.compare_toggle_nearest",
          "view.compare_toggle_sort",
@@ -123,6 +129,28 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
         needs_figure);
     for (const std::string& name : style::available())
         registry.set_unavailable("style." + name, needs_figure);
+
+    set({"view.fit_y_visible", "view.keep_y_fitted"},
+        [figure]()
+        {
+            const Figure* fig = figure();
+            if (!fig)
+                return Reason("No figure is open");
+            return first_plot(*fig) ? Reason() : Reason("This works on 2D plots only");
+        });
+
+    set({"axes.time_zone_data", "axes.time_zone_utc", "axes.time_zone_local"},
+        [figure]()
+        {
+            const Figure* fig = figure();
+            if (!fig)
+                return Reason("No figure is open");
+            const bool dates = std::ranges::any_of(
+                fig->axes(),
+                [](const auto& ax)
+                { return ax && (ax->xaxis_datetime() || ax->yaxis_datetime()); });
+            return dates ? Reason() : Reason("No axis of the figure shows dates");
+        });
 
     set({"file.data_bindings"},
         [ui]()
@@ -194,6 +222,13 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
             return clip && clip->has_data() ? Reason() : Reason("No series was copied");
         });
 
+    set({"table.go_to"},
+        [ui, figure]()
+        {
+            const bool file = ui->imgui_ui && !ui->imgui_ui->table_panel().file().empty();
+            return file || figure() ? Reason() : Reason("No figure is open");
+        });
+
     set({"edit.undo"},
         [ui]() { return ui->undo_mgr.can_undo() ? Reason() : Reason("Nothing to undo"); });
     set({"edit.redo"},
@@ -217,6 +252,15 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
                 return Reason();
             return Reason("No data tip is selected");
         });
+    set({"data.copy_data_tips", "data.export_data_tips"},
+        [ui, figure]()
+        {
+            const Figure* fig = figure();
+            return fig && ui->data_interaction
+                           && !figure_marker_indices(ui->data_interaction->markers(), *fig).empty()
+                       ? Reason()
+                       : Reason("The figure has no data tips: click a point to pin one");
+        });
     set({"view.clear_cursors"},
         [ui, figure]()
         {
@@ -235,6 +279,23 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
             return range && range->x.lo < range->x.hi
                        ? Reason()
                        : Reason("Place both cursors first, with the Cursors tool");
+        });
+
+    set({"events.next", "events.previous"},
+        [ui, figure]()
+        {
+            return ui->imgui_ui && ui->imgui_ui->events_panel().can_step(figure())
+                       ? Reason()
+                       : Reason("Search for events first, with Find Events");
+        });
+    set({"events.keep_range"},
+        [ui, figure]()
+        {
+            const Figure* fig  = figure();
+            const auto*   data = ui->data_interaction.get();
+            return fig && data && (data->region_range() || data->cursor_range(*fig))
+                       ? Reason()
+                       : Reason("Drag a range with the ROI tool, or place two cursors, first");
         });
 
     // One toast, whatever is pressed how often.

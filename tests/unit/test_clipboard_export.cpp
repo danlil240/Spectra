@@ -9,6 +9,7 @@
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <string>
 #include <vector>
 
@@ -276,6 +277,32 @@ TEST(ClipboardExport, TimesOnADateAxisAreWrittenAsDates)
     ax.line(std::vector<double>{0.0, 300000.0}, std::vector<double>{1.0, 2.0}).label("v");
     EXPECT_EQ(figure_series_table(fig, {}, ','), "x,v\n0,1\n300000,2\n");
 }
+
+// Times in another zone than UTC say which: with their offset in a file, which then
+// opens with the same times, and in the header of what is pasted.
+TEST(ClipboardExport, TimesOfAZoneSayWhichOneItIs)
+{
+    constexpr double T = 1735776000.0;   // 2025-01-02 00:00:00
+    Figure           fig;
+    Axes&            ax = fig.subplot(1, 1, 1);
+    ax.xlabel("date");
+    ax.xaxis_datetime(true);
+    ax.line(std::vector<double>{T, T + 86400.0}, std::vector<double>{1.0, 2.0}).label("v");
+    fig.time_zone("UTC");
+    EXPECT_EQ(figure_series_table(fig, {}, ','), "date,v\n2025-01-02,1\n2025-01-03,2\n");
+    EXPECT_EQ(figure_series_table(fig, {}, '\t'), "date (UTC)\tv\n2025-01-02\t1\n2025-01-03\t2\n");
+
+    fig.time_zone("-05:00");
+    const std::string csv = figure_series_table(fig, {}, ',');
+    EXPECT_EQ(csv, "date,v\n2025-01-01 19:00:00-05:00,1\n2025-01-02 19:00:00-05:00,2\n");
+    const CsvData read = parse_csv_text(csv);
+    ASSERT_EQ(read.columns.size(), 2u);
+    EXPECT_EQ(read.columns[0], (std::vector<double>{T, T + 86400.0}));
+    EXPECT_TRUE(read.has_zone(0));
+    EXPECT_EQ(figure_series_table(fig, {}, '\t'),
+              "date (UTC-5)\tv\n2025-01-01 19:00:00\t1\n2025-01-02 19:00:00\t2\n");
+}
+
 // Values on the right y axis (twinx()) were left out of the table without a word.
 TEST(FigureTable, HoldsTheSeriesOnTheRightAxis)
 {
@@ -298,7 +325,7 @@ TEST(FigureTable, HoldsTheSeriesOnTheRightAxis)
     options.only_series = {&b};
     EXPECT_EQ(figure_series_table(fig, options, ','), "t,b\n0,20\n1,21\n2,22\n3,23\n");
     options           = {};
-    options.only_axes = &ax;
+    options.only_axes = {&ax};
     EXPECT_EQ(figure_table_stats(fig, options).series, 2u);
     ax.xlim(0.5, 2.5);
     EXPECT_TRUE(figure_is_x_zoomed(fig));
@@ -402,3 +429,20 @@ TEST(FigureTable, AFailedExportLeavesTheOldFile)
     EXPECT_EQ(text, "the last export");
 }
 #endif
+
+TEST(ClipboardExport, StatesAreWrittenByName)
+{
+    StateSeries mode(std::vector<double>{0, 1, 2},
+                     std::vector<std::string>{"OK", "WARN, \"hot\"", ""});
+    mode.label("mode");
+    LineSeries speed(std::vector<float>{0, 1, 2}, std::vector<float>{5, 6, 7});
+    speed.label("speed");
+    EXPECT_EQ(series_to_delimited({&mode}, ','),
+              "mode_x,mode_y\n0,OK\n1,\"WARN, \"\"hot\"\"\"\n2,\n");
+    SeriesTableOptions options;
+    options.sep      = ',';
+    options.shared_x = true;
+    options.x_header = "t";
+    EXPECT_EQ(series_to_table({&speed, &mode}, options),
+              "t,speed,mode\n0,5,OK\n1,6,\"WARN, \"\"hot\"\"\"\n2,7,\n");
+}

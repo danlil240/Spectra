@@ -87,6 +87,11 @@ struct AppConfig
     /// panel.  The standalone `spectra` executable turns it on; the program must
     /// export Spectra's C functions to its plugins.
     bool load_plugins = false;
+
+    /// Open the first window, and its panels, as the last one was left, also when
+    /// that is not the size of the figure.  The user can switch it off in the
+    /// settings.  The standalone `spectra` executable turns it on.
+    bool remember_window = false;
 };
 
 class SessionRuntime;

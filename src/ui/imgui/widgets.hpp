@@ -6,6 +6,7 @@
     #include <span>
     #include <spectra/color.hpp>
     #include <string>
+    #include <vector>
 
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
@@ -112,6 +113,26 @@ bool combo_field_with_samples(const char*          label,
                               const char* const*   items,
                               int                  count,
                               const ComboSampleFn& draw_sample);
+
+// Combo dropdown for one of many names, with a box to search them.  @p first
+// are listed before @p names, each with the value it stands for.
+struct NamedChoice
+{
+    std::string label;
+    std::string value;
+};
+bool search_combo(const char*                     label,
+                  std::string&                    value,
+                  std::span<const NamedChoice>    first,
+                  const std::vector<std::string>& names);
+// The same as a field of the inspector.
+bool search_combo_field(const char*                     label,
+                        std::string&                    value,
+                        std::span<const NamedChoice>    first,
+                        const std::vector<std::string>& names);
+
+// "Local time (Europe/Berlin)", for a list of time zones.
+NamedChoice local_time_choice(std::string value);
 
 // ImGui::SetTooltip() with the padding, corners and border of the theme, also in
 // a window that has pushed its own (a flat bar without padding).

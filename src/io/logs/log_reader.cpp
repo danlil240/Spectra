@@ -44,7 +44,13 @@ bool LogReader::read_range(size_t field_index, double t0, double t1, LogSeries& 
     const auto hi    = last - all.time.begin();
     out.time.assign(first, last);
     out.values.assign(all.values.begin() + lo, all.values.begin() + hi);
+    out.names = std::move(all.names);
     return true;
+}
+
+bool is_whole_number_type(std::string_view type)
+{
+    return type == "bool" || (type.ends_with("_t") && type.find("int") <= 1);
 }
 
 std::optional<size_t> LogReader::find_field(std::string_view topic, std::string_view path) const
@@ -56,6 +62,13 @@ std::optional<size_t> LogReader::find_field(std::string_view topic, std::string_
             return i;
     }
     return std::nullopt;
+}
+
+std::optional<size_t> LogReader::find_number_field(std::string_view topic,
+                                                   std::string_view path) const
+{
+    const auto index = find_field(topic, path);
+    return index && !fields()[*index].text ? index : std::nullopt;
 }
 
 namespace

@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "core/series_columns.hpp"
+#include "core/state_strips.hpp"
 #include "core/text_metrics.hpp"
 
 namespace spectra::legend_layout
@@ -636,6 +637,15 @@ std::array<size_t, N> overlap_scores(const Axes&                          axes,
             }
         }
     }
+    for (const StateStrip& strip : state_strips(axes))
+        for (size_t b = 0; b < N; ++b)
+        {
+            const Rect& r  = boxes[b];
+            const Rect& s  = strip.row;
+            const float iw = std::min(r.x + r.w, s.x + s.w) - std::max(r.x, s.x);
+            const float ih = std::min(r.y + r.h, s.y + s.h) - std::max(r.y, s.y);
+            covered_area[b] += std::max(0.0f, iw) * std::max(0.0f, ih);
+        }
     std::array<size_t, N> scores{};
     for (size_t b = 0; b < N; ++b)
     {
@@ -1114,11 +1124,13 @@ inline std::vector<int> hidden_entry_indices(int n, int first, int shown)
 // the legend.  Works for 2D and 3D axes alike, so the window (ImGui) and the
 // GPU / PNG export legends list the same entries.  Hidden series stay listed
 // (dimmed) so they can be toggled back on.  A twinx() twin's entries follow
-// its host's.
+// its host's.  A plot with only strips of states names them on its y axis.
 inline std::vector<Series*> legend_entries(const AxesBase& axes)
 {
     std::vector<Series*> out;
-    auto                 add = [&out](const AxesBase& a)
+    if (const auto* a2 = dynamic_cast<const Axes*>(&axes); a2 && only_state_strips(*a2))
+        return out;
+    auto add = [&out](const AxesBase& a)
     {
         for (const auto& s : a.series())
         {

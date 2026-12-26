@@ -254,3 +254,45 @@ TEST(AxesFormatTransport, BinaryFigureFileRoundTrip)
     expect_restored(loaded);
     std::filesystem::remove(path);
 }
+
+// "Keep Y Fitted" stays on in every kind of saved figure, with the way the
+// axis runs.
+TEST(AxesFormatTransport, KeptYIsSaved)
+{
+    Figure fig({.width = 640, .height = 480});
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ax.plot(std::vector<float>{0, 1, 2, 3}, std::vector<float>{0, 10, 20, 1000});
+    ax.xlim(0.0, 2.0);
+    ax.ylim(5.0, 1.0);
+    ax.keep_y_fitted(true);
+    const AxisLimits y = ax.y_limits();
+    ASSERT_GT(y.min, y.max);
+    ASSERT_LT(y.min, 30.0);
+    const auto expect_kept = [&y](const Figure& f)
+    {
+        ASSERT_FALSE(f.axes().empty());
+        const Axes& a = *f.axes()[0];
+        EXPECT_TRUE(a.keep_y_fitted());
+        EXPECT_NEAR(a.y_limits().min, y.min, 1e-9);
+        EXPECT_NEAR(a.y_limits().max, y.max, 1e-9);
+    };
+    expect_kept(rebuild(fig));
+
+    std::stringstream file;
+    ASSERT_TRUE(FigureSerializer::save(file, fig));
+    Figure loaded;
+    ASSERT_TRUE(FigureSerializer::load(file, loaded));
+    expect_kept(loaded);
+
+    std::vector<Figure*> figs{&fig};
+    const std::string    json =
+        Workspace::serialize_json(Workspace::capture(figs, 0, "night", true, 320.0f, false));
+    WorkspaceData data;
+    ASSERT_TRUE(Workspace::deserialize_json(json, data));
+    Figure fresh({.width = 640, .height = 480});
+    fresh.subplot(1, 1, 1).plot(std::vector<float>{0, 1, 2, 3},
+                                std::vector<float>{0, 10, 20, 1000});
+    std::vector<Figure*> targets{&fresh};
+    ASSERT_TRUE(Workspace::apply(data, targets));
+    expect_kept(fresh);
+}

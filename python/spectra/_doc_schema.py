@@ -122,6 +122,9 @@ OBJECTS = {
         ("live_window", 37, 78, "Float", None, None),
         ("live_window_edge", 38, 80, "Obj", None, 'Coordinate'),
         ("axes_visible", 39, 82, "Bool", None, None),
+        ("keep_y_fitted", 40, 84, "Bool", None, None),
+        ("fitted_y_reversed", 41, 86, "Bool", None, None),
+        ("marked_ranges", 42, 88, "Vector", 'Obj', 'MarkedRange'),
     )),
     "BandData": (False, 1, 0, (
         ("x", 0, 4, "Vector", 'Float', None),
@@ -256,6 +259,7 @@ OBJECTS = {
         ("legend_fill", 21, 46, "Obj", None, 'Color'),
         ("legend_border", 22, 48, "Obj", None, 'Color'),
         ("spectrum", 23, 50, "Obj", None, 'SpectrumState'),
+        ("time_zone", 24, 52, "String", None, None),
     )),
     "HistogramData": (False, 1, 0, (
         ("values", 0, 4, "Vector", 'Float', None),
@@ -321,6 +325,14 @@ OBJECTS = {
         ("width", 0, 4, "Float", None, None),
         ("draw_style", 1, 6, "UByte", None, 'DrawStyle'),
         ("dense_mode", 2, 8, "UByte", None, 'DenseLineMode'),
+    )),
+    "MarkedRange": (False, 1, 0, (
+        ("start", 0, 4, "Double", None, None),
+        ("end", 1, 6, "Double", None, None),
+        ("name", 2, 8, "String", None, None),
+        ("note", 3, 10, "String", None, None),
+        ("color", 4, 12, "Obj", None, 'Color'),
+        ("id", 5, 14, "UInt", None, None),
     )),
     "MeshData": (False, 1, 0, (
         ("vertices", 0, 4, "Vector", 'Float', None),
@@ -476,6 +488,15 @@ OBJECTS = {
         ("amplitude", 9, 22, "Bool", None, None),
         ("detrend", 10, 24, "UByte", None, None),
     )),
+    "StatesData": (False, 1, 0, (
+        ("x", 0, 4, "Vector", 'Float', None),
+        ("x64", 1, 6, "Vector", 'Double', None),
+        ("states", 2, 8, "Vector", 'Int', None),
+        ("names", 3, 10, "Vector", 'String', None),
+        ("slots", 4, 12, "Vector", 'UInt', None),
+    )),
+    "StatesState": (False, 1, 0, (
+    )),
     "StemData": (False, 1, 0, (
         ("x", 0, 4, "Vector", 'Float', None),
         ("y", 1, 6, "Vector", 'Float', None),
@@ -570,8 +591,8 @@ ENUMS = {
     "MarkerStyle": (False, {'None': 0, 'Point': 1, 'Circle': 2, 'Plus': 3, 'Cross': 4, 'Star': 5, 'Square': 6, 'Diamond': 7, 'TriangleUp': 8, 'TriangleDown': 9, 'TriangleLeft': 10, 'TriangleRight': 11, 'Pentagon': 12, 'Hexagon': 13, 'FilledCircle': 14, 'FilledSquare': 15, 'FilledDiamond': 16, 'FilledTriangleUp': 17, 'HLine': 18, 'VLine': 19}, {}),
     "Projection": (False, {'Perspective': 0, 'Orthographic': 1}, {}),
     "ScaleType": (False, {'Linear': 0, 'Log10': 1, 'Log2': 2, 'Sqrt': 3}, {}),
-    "SeriesKind": (True, {'NONE': 0, 'LineState': 1, 'ScatterState': 2, 'ChunkedLineState': 3, 'ImageState': 4, 'ContourState': 5, 'BandState': 6, 'BoxPlotState': 7, 'ViolinState': 8, 'HistogramState': 9, 'BarState': 10, 'StemState': 11, 'ShapesState': 12, 'CustomState': 13, 'Line3DState': 14, 'Scatter3DState': 15, 'SurfaceState': 16, 'MeshState': 17, 'Shapes3DState': 18}, {1: 'LineState', 2: 'ScatterState', 3: 'ChunkedLineState', 4: 'ImageState', 5: 'ContourState', 6: 'BandState', 7: 'BoxPlotState', 8: 'ViolinState', 9: 'HistogramState', 10: 'BarState', 11: 'StemState', 12: 'ShapesState', 13: 'CustomState', 14: 'Line3DState', 15: 'Scatter3DState', 16: 'SurfaceState', 17: 'MeshState', 18: 'Shapes3DState'}),
-    "SeriesSamples": (True, {'NONE': 0, 'LineData': 1, 'ScatterData': 2, 'ChunkedLineData': 3, 'ImageData': 4, 'ContourData': 5, 'BandData': 6, 'BoxPlotData': 7, 'ViolinData': 8, 'HistogramData': 9, 'BarData': 10, 'StemData': 11, 'CustomData': 12, 'Line3DData': 13, 'Scatter3DData': 14, 'SurfaceData': 15, 'MeshData': 16}, {1: 'LineData', 2: 'ScatterData', 3: 'ChunkedLineData', 4: 'ImageData', 5: 'ContourData', 6: 'BandData', 7: 'BoxPlotData', 8: 'ViolinData', 9: 'HistogramData', 10: 'BarData', 11: 'StemData', 12: 'CustomData', 13: 'Line3DData', 14: 'Scatter3DData', 15: 'SurfaceData', 16: 'MeshData'}),
+    "SeriesKind": (True, {'NONE': 0, 'LineState': 1, 'ScatterState': 2, 'ChunkedLineState': 3, 'ImageState': 4, 'ContourState': 5, 'BandState': 6, 'BoxPlotState': 7, 'ViolinState': 8, 'HistogramState': 9, 'BarState': 10, 'StemState': 11, 'ShapesState': 12, 'CustomState': 13, 'Line3DState': 14, 'Scatter3DState': 15, 'SurfaceState': 16, 'MeshState': 17, 'Shapes3DState': 18, 'StatesState': 19}, {1: 'LineState', 2: 'ScatterState', 3: 'ChunkedLineState', 4: 'ImageState', 5: 'ContourState', 6: 'BandState', 7: 'BoxPlotState', 8: 'ViolinState', 9: 'HistogramState', 10: 'BarState', 11: 'StemState', 12: 'ShapesState', 13: 'CustomState', 14: 'Line3DState', 15: 'Scatter3DState', 16: 'SurfaceState', 17: 'MeshState', 18: 'Shapes3DState', 19: 'StatesState'}),
+    "SeriesSamples": (True, {'NONE': 0, 'LineData': 1, 'ScatterData': 2, 'ChunkedLineData': 3, 'ImageData': 4, 'ContourData': 5, 'BandData': 6, 'BoxPlotData': 7, 'ViolinData': 8, 'HistogramData': 9, 'BarData': 10, 'StemData': 11, 'CustomData': 12, 'Line3DData': 13, 'Scatter3DData': 14, 'SurfaceData': 15, 'MeshData': 16, 'StatesData': 17}, {1: 'LineData', 2: 'ScatterData', 3: 'ChunkedLineData', 4: 'ImageData', 5: 'ContourData', 6: 'BandData', 7: 'BoxPlotData', 8: 'ViolinData', 9: 'HistogramData', 10: 'BarData', 11: 'StemData', 12: 'CustomData', 13: 'Line3DData', 14: 'Scatter3DData', 15: 'SurfaceData', 16: 'MeshData', 17: 'StatesData'}),
     "Shape3DType": (False, {'Box': 0, 'Sphere': 1, 'Cylinder': 2, 'Cone': 3, 'Arrow3D': 4, 'Plane': 5}, {}),
     "ShapeType": (False, {'Rect': 0, 'Circle': 1, 'Ellipse': 2, 'Line': 3, 'Arrow': 4, 'Polygon': 5, 'Ring': 6, 'Text': 7}, {}),
     "ShareAxes": (False, {'None': 0, 'All': 1, 'Row': 2, 'Col': 3}, {}),
@@ -601,6 +622,7 @@ NODES = {
     "SeriesState": "spectra::Series",
     "Shapes3DState": "spectra::ShapeSeries3D",
     "ShapesState": "spectra::ShapeSeries",
+    "StatesState": "spectra::StateSeries",
     "StemState": "spectra::StemSeries",
     "SurfaceState": "spectra::SurfaceSeries",
     "ViolinState": "spectra::ViolinSeries",
@@ -716,6 +738,9 @@ PROPERTIES = {
         "live_window": ('number', 0.0, (0.0, 1e+30), 'Show the latest seconds of x data and follow new data; 0 = none.'),
         "live_window_edge": ('number or None', None, None, "The live window's pinned right edge. Absent = the latest sample."),
         "axes_visible": ('bool', True, None, 'The grid, border or box, ticks, labels and arrows; not the title or the data.'),
+        "keep_y_fitted": ('bool', False, None, 'The automatic y range fits the samples inside the x range, not all; drops y_limits.'),
+        "fitted_y_reversed": ('bool', False, None, 'The range of keep_y_fitted runs from high to low.'),
+        "marked_ranges": ('list of dict of start, end, name, note, color, id or None', [], None, 'Named ranges of x (events), drawn as bands behind the data.'),
     },
     "BandState": {
         "fill_opacity": ('number', 0.25, (0.0, 1.0), ''),
@@ -786,6 +811,7 @@ PROPERTIES = {
         "legend_fill": ('colour or None', None, None, "Absent = the theme's."),
         "legend_border": ('colour or None', None, None, "Absent = the theme's."),
         "spectrum": ('dict of view, window, nperseg, overlap, linear, unit, source, live, taken, amplitude, detrend or None', None, None, 'How a spectrum figure was made. Absent = not a spectrum figure.'),
+        "time_zone": ('string', '', None, 'The clock of the date axes: "UTC", "+02:00" or "Europe/Berlin". Empty = times as they are in the data.'),
     },
     "HistogramState": {
         "bins": ('int', 30, (1, 1000000), ''),
@@ -868,6 +894,8 @@ PROPERTIES = {
     },
     "ShapesState": {
         "shapes": ('list of dict of type, fill_color, line_color, fill_opacity, line_width, corner_radius, params, poly_x, poly_y, rotation, segments, arrow_head_frac, arrow_head_width, arrow_head_custom, text, text_font_size, text_align, text_valign, params64, poly_x64, poly_y64 or None', [], None, ''),
+    },
+    "StatesState": {
     },
     "StemState": {
         "baseline": ('number', 0.0, None, ''),

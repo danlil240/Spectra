@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ui/settings/export_settings.hpp"
+#include "ui/settings/remembered_window.hpp"
 #include "ui/theme/theme.hpp"
 
 namespace spectra
@@ -34,6 +35,9 @@ struct PlotDefaults
     // spectra::TickNumberFormat (0 Auto, 1 Plain, 2 Scientific) and "1,5" vs "1.5".
     int  tick_number_format = 0;
     bool decimal_comma      = false;
+    // Of date axes made from Unix times (spectra::set_default_time_zone): "UTC",
+    // "local" (this computer's) or a name like "Europe/Berlin".
+    std::string time_zone = "UTC";
 
     bool operator==(const PlotDefaults&) const = default;
 };
@@ -42,7 +46,7 @@ struct PlotDefaults
 PlotDefaults sanitize_plot_defaults(PlotDefaults p);
 
 // Makes the tick number format / decimal separator the process-wide tick
-// label style (spectra::set_tick_label_style).
+// label style (spectra::set_tick_label_style), and the time zone the default.
 void apply_tick_label_settings(const PlotDefaults& p);
 
 // A Custom Formula saved with Save Preset: listed in the Transforms menu.
@@ -80,6 +84,10 @@ struct SettingsData
     bool inspector_visible = false;
     bool nav_rail_visible  = true;
     bool timeline_visible  = false;
+    // The Spectra app opens as it was left (AppConfig::remember_window): its
+    // window, and the panels instead of the startup panels above.
+    bool             remember_window = true;
+    RememberedWindow window;
     // App UI scale (1.0 = 100%); clamped to ThemeManager::UI_SCALE_MIN..MAX.
     float ui_scale = 1.0f;
     // Views, panels and the wheel zoom glide, or go to their end at once.

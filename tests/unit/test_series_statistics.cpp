@@ -11,6 +11,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
 #include <spectra/series_stats.hpp>
@@ -388,6 +389,31 @@ TEST(AxesExtent, CoversWhatEveryKindOfSeriesShows)
     EXPECT_EQ(extent(), (std::vector<double>{2, 0, 1, 1, 6}));
     ax.box_plot().box_width(1.0f).add_box(1.0f, std::vector<float>{1, 2, 3, 4, 100});
     EXPECT_EQ(extent(), (std::vector<double>{5, 0.5, 1.5, 1, 100}));
+}
+
+TEST(SeriesDescriptionStates, SaysHowOftenAndHowLong)
+{
+    Figure       fig;
+    Axes&        ax = fig.subplot(1, 1, 1);
+    StateSeries& s  = ax.states(std::vector<double>{10, 11, 14, 15, 20},
+                               std::vector<std::string>{"OK", "FAULT", "", "OK", "OK"});
+    const auto   d  = describe_series(s);
+    EXPECT_EQ(d.points, 5u);
+    EXPECT_EQ(d.nonfinite, 1u);
+    ASSERT_EQ(d.sections.size(), 2u);
+    EXPECT_EQ(d.sections[0].title, "OK");
+    ASSERT_EQ(d.sections[0].values.size(), 2u);
+    EXPECT_EQ(d.sections[0].values[0].value, 2.0) << "bands";
+    EXPECT_EQ(d.sections[0].values[1].value, 6.0) << "seconds in all";
+    EXPECT_EQ(d.sections[1].title, "FAULT");
+    EXPECT_EQ(d.sections[1].values[1].value, 3.0);
+    EXPECT_TRUE(statistics_rows(fig, {}, false).empty()) << "words have no mean";
+    // It has an x and no y.
+    const AxesExtent e = compute_axes_extent(ax);
+    EXPECT_EQ(e.points, 5u);
+    EXPECT_EQ(e.x.lo, 10.0);
+    EXPECT_EQ(e.x.hi, 20.0);
+    EXPECT_GT(e.y.lo, e.y.hi);
 }
 
 // The Inspector asks on every frame; the samples are read only after a change.

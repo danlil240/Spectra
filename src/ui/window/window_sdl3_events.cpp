@@ -144,6 +144,18 @@ void WindowManager::process_sdl3_events()
                 break;
             }
 
+            case SDL_EVENT_WINDOW_MOVED:
+            case SDL_EVENT_WINDOW_MAXIMIZED:
+            case SDL_EVENT_WINDOW_RESTORED:
+            {
+                for (const auto* wctx : active_ptrs_)
+                    if (wctx && wctx->glfw_window
+                        && SDL_GetWindowID(static_cast<SDL_Window*>(wctx->glfw_window))
+                               == event.window.windowID)
+                        note_place(*wctx);
+                break;
+            }
+
             case SDL_EVENT_WINDOW_RESIZED:
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             {
@@ -164,6 +176,7 @@ void WindowManager::process_sdl3_events()
                             wctx->resize_time    = std::chrono::steady_clock::now();
                             update_display_scale(*wctx);
                         }
+                        note_place(*wctx);
                         request_redraw("sdl_resize");
                         SPECTRA_LOG_DEBUG("window_manager",
                                           "Window {} resize: {}x{}",
@@ -538,6 +551,8 @@ void WindowManager::process_sdl3_events()
                                         ((mods & SDL_MOD_CTRL_) != 0 || key == SDL_KEY_DELETE_
                                          || key == SDL_KEY_ESC_ || is_function_key(key));
                             }
+                            if (imgui_ui && imgui_ui->panel_uses_key(key, mods))
+                                is_app_shortcut = false;
                             if (is_app_shortcut && shortcut_mgr.on_key(key, action, mods))
                             {
                                 if (prev_ctx)

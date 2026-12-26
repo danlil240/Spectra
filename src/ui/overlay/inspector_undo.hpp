@@ -212,6 +212,7 @@ struct AxesPropsState
     // other fields is not in its step.  No part of describe_axes_change().
     std::optional<AxisLimits> xlim;
     std::optional<AxisLimits> ylim;
+    bool                      keep_y = false;
 };
 
 inline AxesPropsState capture_axes_props(const Axes& ax)
@@ -231,6 +232,7 @@ inline AxesPropsState capture_axes_props(const Axes& ax)
     st.bar_mode    = ax.bar_mode();
     st.xlim        = ax.explicit_xlim();
     st.ylim        = ax.explicit_ylim();
+    st.keep_y      = ax.keep_y_fitted();
     return st;
 }
 
@@ -269,6 +271,7 @@ inline void apply_axes_props(Axes& ax, const AxesPropsState& st)
             ax.ylim(st.ylim->min, st.ylim->max);
         else if (ax.explicit_ylim())
             ax.clear_ylim();
+        ax.keep_y_fitted(st.keep_y);
     }
     if (ax.bar_mode() != st.bar_mode)
         ax.bar_mode(st.bar_mode);
@@ -315,16 +318,18 @@ struct FigurePropsState
     LegendConfig legend;
     ShareAxes    share_x = ShareAxes::None;
     ShareAxes    share_y = ShareAxes::None;
+    std::string  time_zone;
 };
 
 inline FigurePropsState capture_figure_props(const Figure& fig)
 {
     FigurePropsState st;
-    st.suptitle = fig.suptitle();
-    st.style    = fig.style();
-    st.legend   = fig.legend();
-    st.share_x  = fig.share_x();
-    st.share_y  = fig.share_y();
+    st.suptitle  = fig.suptitle();
+    st.style     = fig.style();
+    st.legend    = fig.legend();
+    st.share_x   = fig.share_x();
+    st.share_y   = fig.share_y();
+    st.time_zone = fig.time_zone();
     return st;
 }
 
@@ -356,6 +361,8 @@ inline void apply_figure_props(Figure& fig, const FigurePropsState& st)
         fig.share_x(st.share_x);
     if (fig.share_y() != st.share_y)
         fig.share_y(st.share_y);
+    if (fig.time_zone() != st.time_zone)
+        fig.time_zone(st.time_zone);
 }
 
 inline std::string describe_figure_change(const FigurePropsState& a, const FigurePropsState& b)
@@ -386,6 +393,8 @@ inline std::string describe_figure_change(const FigurePropsState& a, const Figur
     }
     if (a.share_x != b.share_x || a.share_y != b.share_y)
         what.push_back("Shared axes");
+    if (a.time_zone != b.time_zone)
+        what.push_back("Time zone");
     if (what.empty())
         return {};
     return what.size() == 1 ? what.front() : "Figure properties";

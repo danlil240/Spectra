@@ -1,5 +1,8 @@
 #include "ulog_log_reader.hpp"
 
+#include <algorithm>
+#include <string_view>
+
 namespace spectra::logs
 {
 
@@ -95,6 +98,7 @@ bool ULogLogReader::open(const std::string& path)
     fields_.clear();
     slots_.clear();
     warnings_.clear();
+    left_out_.clear();
     error_.clear();
     path_ = path;
 
@@ -112,6 +116,7 @@ void ULogLogReader::attach(const ULogReader& source)
     fields_.clear();
     slots_.clear();
     warnings_.clear();
+    left_out_.clear();
     error_.clear();
     path_.clear();
 
@@ -142,7 +147,7 @@ void ULogLogReader::add_fields(const std::string&       topic,
 {
     for (const auto& f : format.fields)
     {
-        if (f.name.rfind("_padding", 0) == 0 || f.base_type == ULogFieldType::Char)
+        if (f.name.rfind("_padding", 0) == 0)
             continue;
         // The top-level timestamp is the time axis, not a value.
         if (depth == 0 && f.name == "timestamp")
@@ -172,6 +177,25 @@ void ULogLogReader::add_fields(const std::string&       topic,
             continue;
         }
 
+        if (f.base_type == ULogFieldType::Char)
+        {
+            const Slot     slot{&series, offset, f.base_type, static_cast<size_t>(count)};
+            const LogTexts texts = read_texts(slot, nullptr);
+            if (!texts.blocked().empty())
+                left_out_.push_back({topic, prefix + f.name, texts.blocked()});
+            if (!texts.blocked().empty() || texts.names().empty())
+                continue;
+            LogField lf;
+            lf.topic        = topic;
+            lf.path         = prefix + f.name;
+            lf.type         = "char[" + std::to_string(count) + "]";
+            lf.sample_count = series.rows.size();
+            lf.text         = true;
+            fields_.push_back(std::move(lf));
+            slots_.push_back(slot);
+            continue;
+        }
+
         const size_t elem = ulog_field_size(f.base_type);
         for (int i = 0; i < count; ++i)
         {
@@ -195,14 +219,37 @@ bool ULogLogReader::read(size_t field_index, LogSeries& out) const
 
     const Slot& slot = slots_[field_index];
     const auto& rows = slot.series->rows;
+    const bool  text = slot.type == ULogFieldType::Char;
     out.time.resize(rows.size());
-    out.values.resize(rows.size());
+    out.values.resize(text ? 0 : rows.size());
+    out.names.clear();
     for (size_t i = 0; i < rows.size(); ++i)
     {
-        out.time[i]   = static_cast<double>(rows[i].timestamp_us) * 1e-6;
-        out.values[i] = value_at(rows[i], slot.offset, slot.type);
+        out.time[i] = static_cast<double>(rows[i].timestamp_us) * 1e-6;
+        if (!text)
+            out.values[i] = value_at(rows[i], slot.offset, slot.type);
     }
+    if (text)
+        out.names = read_texts(slot, &out.values).names();
     return true;
+}
+
+LogTexts ULogLogReader::read_texts(const Slot& slot, std::vector<double>* indices)
+{
+    LogTexts texts;
+    for (const ULogDataRow row : slot.series->rows)
+    {
+        std::string_view text;
+        if (slot.offset < row.payload.size())
+            text = {reinterpret_cast<const char*>(row.payload.data() + slot.offset),
+                    std::min(slot.length, row.payload.size() - slot.offset)};
+        const double index = texts.add(text.substr(0, text.find('\0')));
+        if (indices)
+            indices->push_back(index);
+        else if (!texts.blocked().empty())
+            break;   // only that is asked for
+    }
+    return texts;
 }
 
 }   // namespace spectra::logs

@@ -1900,6 +1900,316 @@ TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)
     EXPECT_DOUBLE_EQ(axes().x_limits().min, x.min);
 }
 
+// ─── Fit Y to Visible, Keep Y Fitted ────────────────────────────────────────
+
+namespace
+{
+// x = 0..100 and y = scale * x, so the visible part of y follows from x.
+void add_slope(Axes& ax, double scale = 1.0)
+{
+    std::vector<double> x;
+    std::vector<double> y;
+    for (int i = 0; i <= 100; ++i)
+    {
+        x.push_back(i);
+        y.push_back(scale * i);
+    }
+    ax.line(x, y);
+}
+
+// The y range shows lo..hi with a small margin.
+void expect_fits(const Axes& ax, double lo, double hi)
+{
+    const AxisLimits y = ax.y_limits();
+    const double     m = 0.1 * std::abs(hi - lo);
+    EXPECT_LE(std::min(y.min, y.max), lo);
+    EXPECT_GE(std::min(y.min, y.max), lo - m);
+    EXPECT_GE(std::max(y.min, y.max), hi);
+    EXPECT_LE(std::max(y.min, y.max), hi + m);
+}
+}   // namespace
+
+class FitYFixture : public ViewInputFixture
+{
+   protected:
+    void SetUp() override
+    {
+        ViewInputFixture::SetUp();
+        add_slope(axes());
+        axes().xlim(10.0, 20.0);
+        axes().ylim(0.0, 100.0);
+        handler_.set_animation_controller(&anim_);
+    }
+
+    void frame() { handler_.update(1.0f / 60.0f); }
+    void settle()
+    {
+        for (int i = 0; i < 120; ++i)
+        {
+            anim_.update(1.0f / 60.0f);
+            frame();
+        }
+        EXPECT_FALSE(handler_.has_active_animations());
+    }
+    void keep(bool on = true)
+    {
+        handler_.set_keep_y_fitted(&axes(), on);
+        settle();
+    }
+
+    AnimationController anim_;
+};
+
+TEST_F(FitYFixture, FitYToVisibleFitsLinkedPlotsAndBothSidesInOneStep)
+{
+    Axes& right = axes().twinx();
+    add_slope(right, 1000.0);
+    auto  other_fig = std::make_unique<Figure>(FigureConfig{800, 600});
+    Axes& other     = other_fig->subplot(1, 1, 1);
+    add_slope(other, -1.0);
+    other.xlim(30.0, 40.0);
+    links_.link(&axes(), &other, LinkAxis::X);
+    other.xlim(10.0, 20.0);
+    other.ylim(-500.0, 500.0);
+
+    handler_.fit_y_visible(&axes());
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, 100.0);   // moves there
+    settle();
+    expect_fits(axes(), 10.0, 20.0);
+    expect_fits(right, 10000.0, 20000.0);
+    expect_fits(other, -20.0, -10.0);
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 10.0);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, 20.0);
+    EXPECT_FALSE(axes().keep_y_fitted());
+
+    ASSERT_NE(history(), nullptr);
+    EXPECT_EQ(history()->size(), 1u);
+    ASSERT_TRUE(undo_.undo());
+    settle();
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, 100.0);
+    EXPECT_DOUBLE_EQ(other.y_limits().max, 500.0);
+
+    // Already fitted: nothing to undo.
+    ASSERT_TRUE(undo_.redo());
+    settle();
+    expect_fits(axes(), 10.0, 20.0);
+    const size_t steps = history()->size();
+    handler_.fit_y_visible(&axes());
+    settle();
+    EXPECT_EQ(history()->size(), steps);
+}
+
+TEST_F(FitYFixture, ShiftAFitsYAndLeavesX)
+{
+    handler_.set_active_axes(&axes());
+    handler_.on_key(65, 1, 1);   // Shift+A
+    settle();
+    expect_fits(axes(), 10.0, 20.0);
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 10.0);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, 20.0);
+}
+
+TEST_F(FitYFixture, FitYToVisibleKeepsTheWayAxesRunAndWithoutSamplesChangesNothing)
+{
+    axes().ylim(100.0, 0.0);
+    handler_.fit_y_visible(&axes());
+    settle();
+    expect_fits(axes(), 10.0, 20.0);
+    EXPECT_GT(axes().y_limits().min, axes().y_limits().max);
+
+    axes().xlim(200.0, 300.0);
+    const AxisLimits before = axes().y_limits();
+    handler_.fit_y_visible(&axes());
+    settle();
+    EXPECT_DOUBLE_EQ(axes().y_limits().min, before.min);
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, before.max);
+
+    handler_.fit_y_visible(nullptr);
+    handler_.set_keep_y_fitted(nullptr, true);
+}
+
+TEST_F(FitYFixture, KeptYWaitsForTheEndOfADragThenMovesToTheFit)
+{
+    keep();
+    EXPECT_TRUE(axes().keep_y_fitted());
+    expect_fits(axes(), 10.0, 20.0);
+    const AxisLimits held = axes().y_limits();
+
+    // To the left by half the view, and up: the x range moves, y does not.
+    handler_.on_mouse_button(kLeft, kPress, 0, px(0.75), py(0.5));
+    for (double f : {0.6, 0.4, 0.25})
+    {
+        handler_.on_mouse_move(px(f), py(0.7));
+        frame();
+        EXPECT_DOUBLE_EQ(axes().y_limits().min, held.min);
+        EXPECT_DOUBLE_EQ(axes().y_limits().max, held.max);
+    }
+    EXPECT_NEAR(axes().x_limits().min, 15.0, 1e-6);
+    handler_.on_mouse_button(kLeft, kRelease, 0, px(0.25), py(0.7));
+
+    double top = held.max;
+    int    n   = 0;
+    for (; n < 120 && (n == 0 || handler_.has_active_animations()); ++n)
+    {
+        frame();
+        EXPECT_GE(axes().y_limits().max, top);   // never back
+        top = axes().y_limits().max;
+    }
+    EXPECT_GT(n, 4);   // not a jump
+    const AxisLimits x = axes().x_limits();
+    expect_fits(axes(), std::ceil(x.min), std::floor(x.max));
+    EXPECT_TRUE(axes().keep_y_fitted());
+
+    // One step back is the drag, with the y range that goes with it.
+    ASSERT_TRUE(handler_.view_back());
+    settle();
+    EXPECT_NEAR(axes().x_limits().min, 10.0, 1e-9);
+    expect_fits(axes(), 10.0, 20.0);
+    EXPECT_TRUE(axes().keep_y_fitted());
+}
+
+TEST_F(FitYFixture, KeptYFollowsTheWheelTheBoxAndTheApi)
+{
+    keep();
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.2));   // both axes: x only
+    settle();
+    AxisLimits x = axes().x_limits();
+    EXPECT_LT(x.max - x.min, 10.0);
+    expect_fits(axes(), std::ceil(x.min), std::floor(x.max));
+    EXPECT_TRUE(axes().keep_y_fitted());
+
+    axes().xlim(0.0, 100.0);
+    settle();
+    expect_fits(axes(), 0.0, 100.0);
+
+    // A box takes x; y is of the samples in it.
+    drag(kLeft, px(0.4), py(0.1), px(0.6), py(0.2), kCtrl);
+    settle();
+    x = axes().x_limits();
+    EXPECT_NEAR(x.min, 40.0, 0.5);
+    EXPECT_NEAR(x.max, 60.0, 0.5);
+    expect_fits(axes(), std::ceil(x.min), std::floor(x.max));
+    EXPECT_TRUE(axes().keep_y_fitted());
+}
+
+TEST_F(FitYFixture, AYRangeSetByHandLeavesTheModeAndUndoBringsItBack)
+{
+    keep();
+    const AxisLimits fitted = axes().y_limits();
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kCtrl);   // y only
+    settle();
+    EXPECT_FALSE(axes().keep_y_fitted());
+    EXPECT_LT(axes().y_limits().max - axes().y_limits().min, fitted.max - fitted.min);
+    ASSERT_TRUE(handler_.view_back());
+    settle();
+    EXPECT_TRUE(axes().keep_y_fitted());
+    EXPECT_NEAR(axes().y_limits().max, fitted.max, 1e-9);
+
+    axes().ylim(1.0, 2.0);   // from a program
+    EXPECT_FALSE(axes().keep_y_fitted());
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, 2.0);
+
+    // Off: the range on screen stays, and x changes no longer move it.
+    keep();
+    const AxisLimits shown = axes().y_limits();
+    keep(false);
+    EXPECT_FALSE(axes().keep_y_fitted());
+    axes().xlim(50.0, 60.0);
+    settle();
+    EXPECT_DOUBLE_EQ(axes().y_limits().min, shown.min);
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, shown.max);
+}
+
+TEST_F(FitYFixture, OnlyTheSideMovedByHandLeavesTheMode)
+{
+    Axes& right = axes().twinx();
+    add_slope(right, 1000.0);
+    keep();
+    ASSERT_TRUE(right.keep_y_fitted());
+    expect_fits(right, 10000.0, 20000.0);
+    right.ylim(0.0, 1.0e6);
+    axes().xlim(50.0, 60.0);
+    settle();
+    EXPECT_TRUE(axes().keep_y_fitted());
+    expect_fits(axes(), 50.0, 60.0);
+    EXPECT_FALSE(right.keep_y_fitted());
+    EXPECT_DOUBLE_EQ(right.y_limits().max, 1.0e6);
+}
+
+TEST_F(FitYFixture, KeptYOnLogReversedAndEmptyViews)
+{
+    axes().yscale(ScaleType::Log10);
+    axes().ylim(1000.0, 0.1);   // runs down
+    keep();
+    AxisLimits y = axes().y_limits();
+    EXPECT_GT(y.min, y.max);
+    EXPECT_GT(y.max, 5.0);
+    EXPECT_LE(y.max, 10.0);
+    EXPECT_LT(y.min, 40.0);
+
+    // No sample in view: the range stays.
+    axes().xlim(200.0, 300.0);
+    settle();
+    EXPECT_DOUBLE_EQ(axes().y_limits().min, y.min);
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, y.max);
+    axes().xlim(50.0, 60.0);
+    settle();
+    EXPECT_GT(axes().y_limits().max, 40.0);
+    EXPECT_GT(axes().y_limits().min, axes().y_limits().max);
+}
+
+// In a program without a window, and in an exported picture.
+TEST(KeepYFitted, FollowsXAndTheWayTheAxisRunsWithoutAnInputHandler)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    add_slope(ax);
+    ax.xlim(10.0, 20.0);
+    ax.ylim(100.0, 0.0);
+    ax.keep_y_fitted(true);
+    expect_fits(ax, 10.0, 20.0);
+    EXPECT_GT(ax.y_limits().min, ax.y_limits().max);
+    ax.xlim(50.0, 60.0);
+    expect_fits(ax, 50.0, 60.0);
+    EXPECT_GT(ax.y_limits().min, ax.y_limits().max);
+}
+
+TEST_F(FitYFixture, KeptYCountsVisibleSeriesAndBarsFromZero)
+{
+    std::vector<double> x{12.0, 15.0};
+    std::vector<double> y{500.0, 700.0};
+    auto&               tall = axes().line(x, y);
+    keep();
+    EXPECT_GT(axes().y_limits().max, 700.0);
+    tall.visible(false);
+    settle();
+    expect_fits(axes(), 10.0, 20.0);
+
+    tall.visible(true);
+    axes().clear_series();
+    axes().bar(x, y);
+    settle();
+    EXPECT_DOUBLE_EQ(axes().y_limits().min, 0.0);
+    EXPECT_GT(axes().y_limits().max, 700.0);
+}
+
+TEST_F(FitYFixture, ReducedMotionFitsAtOnceAndAClosedFigureIsForgotten)
+{
+    handler_.set_reduced_motion(true);
+    handler_.set_keep_y_fitted(&axes(), true);
+    frame();
+    frame();
+    expect_fits(axes(), 10.0, 20.0);
+    EXPECT_FALSE(handler_.has_active_animations());
+
+    handler_.set_reduced_motion(false);
+    axes().xlim(50.0, 60.0);
+    handler_.fit_y_visible(&axes());
+    handler_.clear_figure_cache(fig_.get());
+    fig_.reset();
+    handler_.update(1.0f / 60.0f);
+}
+
 // ─── Full window UI context: commands and shortcuts ─────────────────────────
 
 #ifdef SPECTRA_USE_IMGUI
@@ -2054,6 +2364,31 @@ TEST_F(ViewUiFixture, PaletteCommandsAndCtrlZUndoViewChangesInOrder)
     ASSERT_TRUE(press(kKeyY, kCtrl));
     EXPECT_NEAR(ax()->y_limits().min, 1.0, 1e-9);
     EXPECT_DOUBLE_EQ(ax()->x_limits().max, after_x.max);
+}
+
+TEST_F(ViewUiFixture, FitYCommands)
+{
+    add_slope(*ax());
+    const Command* once = ui_->cmd_registry.find("view.fit_y_visible");
+    const Command* keep = ui_->cmd_registry.find("view.keep_y_fitted");
+    ASSERT_TRUE(once && keep);
+    EXPECT_TRUE(once->unavailable_reason().empty());
+    ax()->ylim(-500.0, 500.0);
+    ASSERT_TRUE(press(65, kShift));   // Shift+A
+    for (int i = 0; i < 60; ++i)
+        ui_->input_handler.update(1.0f / 60.0f);
+    expect_fits(*ax(), 0.0, 10.0);
+    EXPECT_FALSE(keep->checked());
+
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.keep_y_fitted"));
+    EXPECT_TRUE(ax()->keep_y_fitted());
+    EXPECT_TRUE(keep->checked());
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.keep_y_fitted"));
+    EXPECT_FALSE(ax()->keep_y_fitted());
+
+    active_figure_ = nullptr;
+    ui_->fig_mgr   = nullptr;
+    EXPECT_FALSE(once->unavailable_reason().empty());
 }
 
 TEST_F(ViewUiFixture, ResetAndAutofitAreRecorded)

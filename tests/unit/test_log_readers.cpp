@@ -442,11 +442,16 @@ TEST(ULogLogReader, NestedTypesPaddingAndMultiInstance)
     ULogLogReader reader;
     ASSERT_TRUE(reader.open(path)) << reader.last_error();
 
-    // Two instances ("outer", "outer[1]"), each with arr[0..1].{a,b} + ok;
-    // padding and char fields are hidden.
-    ASSERT_EQ(reader.fields().size(), 10u);
+    // Two instances ("outer", "outer[1]"), each with arr[0..1].{a,b} + ok + name;
+    // padding is hidden, and a char array is one text.
+    ASSERT_EQ(reader.fields().size(), 12u);
     EXPECT_FALSE(reader.find_field("outer", "arr[0]._padding0").has_value());
     EXPECT_FALSE(reader.find_field("outer", "name[0]").has_value());
+    EXPECT_FALSE(reader.find_number_field("outer", "name").has_value());
+    LogSeries name;
+    ASSERT_TRUE(reader.read(field_index(reader, "outer", "name"), name));
+    EXPECT_EQ(name.names, std::vector<std::string>{"abcd"});
+    EXPECT_EQ(name.values, std::vector<double>{0.0});
 
     LogSeries s;
     ASSERT_TRUE(reader.read(field_index(reader, "outer", "arr[1].a"), s));
@@ -465,6 +470,65 @@ TEST(ULogLogReader, NestedTypesPaddingAndMultiInstance)
 
     EXPECT_FALSE(reader.read(99, s));
     std::filesystem::remove(path);
+}
+
+// The texts of a char array: up to the first zero, each different one once.
+TEST(ULogLogReader, CharArraysAreTextsWithFewValues)
+{
+    ULogBuilder b;
+    b.add_format("st:uint64_t timestamp;char[8] mode;char[8] id;char[4] none;uint8_t n;");
+    b.add_subscription(0, 1, "st");
+    const char* const modes[] = {"IDLE", "RUN", "", "RUN", "IDLE"};
+    for (int i = 0; i < 100; ++i)
+    {
+        std::vector<uint8_t> row(21, 0);
+        const std::string    mode = modes[i % 5];
+        const std::string    id   = "id" + std::to_string(i);
+        std::copy(mode.begin(), mode.end(), row.begin());
+        // What the text before left behind the zero does not count.
+        if (mode == "RUN")
+            row[4] = 'E';
+        std::copy(id.begin(), id.end(), row.begin() + 8);
+        row[20] = static_cast<uint8_t>(i);
+        b.add_data(1, 1'000'000 + static_cast<uint64_t>(i) * 1000, row.data(), row.size());
+    }
+    const std::string path = b.write_to_file(temp_path("texts.ulg"));
+    {
+        ULogLogReader reader;
+        ASSERT_TRUE(reader.open(path)) << reader.last_error();
+        const size_t    mode  = field_index(reader, "st", "mode");
+        const LogField& field = reader.fields()[mode];
+        EXPECT_TRUE(field.text);
+        EXPECT_EQ(field.type, "char[8]");
+        EXPECT_EQ(field.sample_count, 100u);
+        LogSeries s;
+        ASSERT_TRUE(reader.read(mode, s));
+        EXPECT_EQ(s.names, (std::vector<std::string>{"IDLE", "RUN"}));
+        ASSERT_EQ(s.values.size(), 100u);
+        EXPECT_EQ(s.values[1], 1.0);
+        EXPECT_TRUE(std::isnan(s.values[2]));
+        EXPECT_EQ(s.values[4], 0.0);
+        ASSERT_TRUE(reader.read_range(mode, 1.0005, 1.0035, s));
+        EXPECT_EQ(s.names.size(), 2u);
+        EXPECT_EQ(s.values.size(), 3u);
+
+        // Not in the list: too many different ones (said), and one that is always empty.
+        EXPECT_FALSE(reader.find_field("st", "id"));
+        EXPECT_FALSE(reader.find_field("st", "none"));
+        ASSERT_EQ(reader.left_out().size(), 1u);
+        EXPECT_EQ(reader.left_out()[0].path, "id");
+        EXPECT_EQ(reader.left_out()[0].reason, "a text with more than 64 different values");
+        EXPECT_FALSE(reader.fields()[field_index(reader, "st", "n")].text);
+    }
+    std::filesystem::remove(path);
+}
+
+TEST(ULogLogReader, WholeNumberTypes)
+{
+    for (const char* type : {"bool", "int8_t", "uint8_t", "int32_t", "uint64_t"})
+        EXPECT_TRUE(is_whole_number_type(type)) << type;
+    for (const char* type : {"float", "double", "char", "", "int", "point_t", "print_t"})
+        EXPECT_FALSE(is_whole_number_type(type)) << type;
 }
 
 // Positions and counters have more digits than a float: 47.3977419 degrees
@@ -585,6 +649,51 @@ TEST(Ros2Msg, ParsesSchemaWithDependencies)
 
     EXPECT_FALSE(schema.parse("x/Y", "int32 a\n===\nNOT A HEADER\n", &error));
     EXPECT_FALSE(schema.parse("x/Y", "int32[abc] a\n", &error));
+}
+
+TEST(Ros2Msg, ConstantsNameTheValuesOfTheirField)
+{
+    const auto names_of = [](const char* text, const char* field)
+    {
+        ros2msg::Schema schema;
+        std::string     error;
+        EXPECT_TRUE(schema.parse("a/B", text, &error)) << error;
+        std::string all;
+        if (const auto* root = schema.root())
+            for (const auto& f : root->fields)
+                if (f.name == field)
+                    for (const auto& [value, name] : f.value_names)
+                        all += name + "=" + std::to_string(static_cast<int>(value)) + " ";
+        return all;
+    };
+    // As in sensor_msgs/BatteryState: the name of the field stands in front.
+    const char* battery = "uint8 POWER_SUPPLY_STATUS_UNKNOWN = 0\n"
+                          "uint8 POWER_SUPPLY_STATUS_CHARGING = 1\n"
+                          "uint8 POWER_SUPPLY_HEALTH_GOOD=0x1  # fine\n"
+                          "uint8 power_supply_status\n"
+                          "uint8 power_supply_health\n"
+                          "uint8 power_supply_technology\n"
+                          "float32 voltage\n";
+    EXPECT_EQ(names_of(battery, "power_supply_status"), "UNKNOWN=0 CHARGING=1 ");
+    EXPECT_EQ(names_of(battery, "power_supply_health"), "GOOD=1 ");
+    EXPECT_EQ(names_of(battery, "power_supply_technology"), "");
+    // As in diagnostic_msgs/DiagnosticStatus: the only number of their type.
+    const char* diagnostic = "byte OK=0\nbyte WARN=1\nbyte ERROR=2\nbyte STALE=3\n"
+                             "byte level\nstring name\n";
+    EXPECT_EQ(names_of(diagnostic, "level"), "OK=0 WARN=1 ERROR=2 STALE=3 ");
+    // Two of them: nobody knows whose they are.  And one alone is a limit.
+    EXPECT_EQ(names_of("int8 A=-1\nint8 B=1\nint8 x\nint8 y\n", "x"), "");
+    EXPECT_EQ(names_of("int8 A=-1\nint8 B=1\nint8 x\nint16 y\n", "x"), "A=-1 B=1 ");
+    EXPECT_EQ(names_of("uint8 MAX=10\nuint8 x\n", "x"), "");
+    EXPECT_EQ(names_of("string A=x\nfloat32 B=1.5\nfloat32 x\n", "x"), "");
+    // The constants of a message are not those of the message after it.
+    const std::string two =
+        "int8 A=1\nint8 B=2\nint8 x\na/C c\n" + std::string(80, '=') + "\nMSG: a/C\nint8 z\n";
+    EXPECT_EQ(names_of(two.c_str(), "x"), "A=1 B=2 ");
+    ros2msg::Schema schema;
+    ASSERT_TRUE(schema.parse("a/B", two.c_str(), nullptr));
+    ASSERT_NE(schema.find("a/C"), nullptr);
+    EXPECT_TRUE(schema.find("a/C")->fields[0].value_names.empty());
 }
 
 TEST(Ros2Msg, DecodesCdrLittleAndBigEndian)
@@ -798,7 +907,7 @@ TEST_P(McapLogReaderTest, JsonAndRos2CdrChannels)
     ASSERT_EQ(reader->warnings().size(), 1u);
     EXPECT_NE(reader->warnings()[0].find("/proto"), std::string::npos);
 
-    // JSON: numbers, bools, nested objects and arrays; strings skipped.
+    // JSON: numbers, bools, nested objects, arrays and texts.
     LogSeries s;
     ASSERT_TRUE(reader->read(field_index(*reader, "/telemetry", "speed"), s));
     ASSERT_EQ(s.values.size(), 5u);
@@ -814,7 +923,11 @@ TEST_P(McapLogReaderTest, JsonAndRos2CdrChannels)
     EXPECT_FLOAT_EQ(s.values[0], 3.8f);
     ASSERT_TRUE(reader->read(field_index(*reader, "/telemetry", "lat"), s));
     EXPECT_EQ(s.values[0], 47.3977419);
-    EXPECT_FALSE(reader->find_field("/telemetry", "mode").has_value());
+    const size_t mode = field_index(*reader, "/telemetry", "mode");
+    EXPECT_TRUE(fields[mode].text);
+    ASSERT_TRUE(reader->read(mode, s));
+    EXPECT_EQ(s.names, std::vector<std::string>{"auto"});
+    EXPECT_EQ(s.values, std::vector<double>(5, 0.0));
 
     // ros2msg/CDR.
     const size_t px = field_index(*reader, "/pose", "pose.position.x");
@@ -826,6 +939,8 @@ TEST_P(McapLogReaderTest, JsonAndRos2CdrChannels)
     ASSERT_TRUE(reader->read(field_index(*reader, "/pose", "dyn[1]"), s));
     EXPECT_FLOAT_EQ(s.values[4], 12.0f);
     EXPECT_EQ(fields[field_index(*reader, "/pose", "header.stamp.sec")].type, "int32");
+    ASSERT_TRUE(reader->read(field_index(*reader, "/pose", "header.frame_id"), s));
+    EXPECT_EQ(s.names, std::vector<std::string>{"map"});
 
     std::filesystem::remove(path);
 }
@@ -1101,6 +1216,50 @@ TEST(McapLogReader, FieldsInAnotherOrderKeepTheirValues)
     EXPECT_EQ(values("b").values, (std::vector<double>{1, 2}));
     EXPECT_EQ(values("b").time, (std::vector<double>{1, 3}));
     EXPECT_EQ(values("c").values, (std::vector<double>{10, 11, 12, 13}));
+    std::filesystem::remove(path);
+}
+
+TEST(McapLogReader, StringsWithFewValuesAreStates)
+{
+    std::vector<JsonMessage> messages;
+    for (int i = 0; i < 100; ++i)
+    {
+        const std::string state = i % 10 == 9 ? "" : i % 10 < 5 ? "OK" : "FAULT";
+        messages.push_back({0,
+                            1.0 + i,
+                            R"({"state": ")" + state + R"(", "id": "n)" + std::to_string(i)
+                                + R"(", "names": ["a", "b"], "mixed": )"
+                                + (i % 2 == 0 ? std::to_string(i) : R"("n/a")") + "}"});
+    }
+    const std::string path = write_json_mcap("states.mcap", {"/a"}, {"{}"}, messages);
+    {
+        McapLogReader reader;
+        ASSERT_TRUE(reader.open(path)) << reader.last_error();
+        LogSeries    s;
+        const size_t state = field_index(reader, "/a", "state");
+        EXPECT_TRUE(reader.fields()[state].text);
+        ASSERT_TRUE(reader.read(state, s));
+        EXPECT_EQ(s.names, (std::vector<std::string>{"OK", "FAULT"}));
+        ASSERT_EQ(s.values.size(), 100u);
+        EXPECT_EQ(s.values[4], 0.0);
+        EXPECT_EQ(s.values[5], 1.0);
+        EXPECT_TRUE(std::isnan(s.values[9]));
+        ASSERT_TRUE(reader.read_range(state, 3.0, 8.0, s));
+        EXPECT_EQ(s.names.size(), 2u);
+
+        // Numbers win over a text now and then.
+        const size_t mixed = field_index(reader, "/a", "mixed");
+        EXPECT_FALSE(reader.fields()[mixed].text);
+        ASSERT_TRUE(reader.read(mixed, s));
+        EXPECT_EQ(s.values.size(), 50u);
+        EXPECT_TRUE(s.names.empty());
+
+        // A name for every message is no state, a list of names neither.
+        EXPECT_EQ(reader.fields().size(), 2u);
+        ASSERT_EQ(reader.left_out().size(), 1u);
+        EXPECT_EQ(reader.left_out()[0].path, "id");
+        EXPECT_EQ(reader.left_out()[0].reason, "a text with more than 64 different values");
+    }
     std::filesystem::remove(path);
 }
 

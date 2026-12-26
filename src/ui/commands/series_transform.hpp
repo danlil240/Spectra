@@ -103,6 +103,8 @@ struct SeriesTransformSpec
     // the result, so that a layout applies it again.  Empty: it cannot be, and
     // the result has no binding.
     std::string step;
+    // When set, called instead with the seconds one unit of the source's x is.
+    std::function<std::string(double seconds_per_x)> step_at{};
     // Output is in different units (derivative, FFT, log): in overwrite mode,
     // when every series of an axes was transformed, the axes' y label gets the
     // suffix too.  Copy mode never touches labels (the source keeps its units).

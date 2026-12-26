@@ -2,6 +2,7 @@
 
 #include "clipboard_export.hpp"
 #include "core/datetime_ticks.hpp"
+#include "core/time_zone.hpp"
 #include "core/stored_samples.hpp"
 #include "io/write_file.hpp"
 #include "ui/accessibility/accessible_summary.hpp"
@@ -22,6 +23,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 namespace spectra
@@ -77,9 +79,10 @@ struct Table
 // How the coordinates along one axis of a plot are named and written.
 struct AxisText
 {
-    std::string name;
-    bool        datetime = false;
-    double      offset   = 0.0;   // of the series
+    std::string     name;
+    bool            datetime = false;
+    double          offset   = 0.0;       // of the series
+    const TimeZone* zone     = nullptr;   // of the times
 };
 
 // Values as loaded: the series offset put back, every digit kept, times on a
@@ -91,10 +94,17 @@ Column value_column(const AxisText& axis, const data::SampleView& values)
                 [values, format = export_format_for_column(axis.offset, values)](size_t i)
                 { return format_export_value(values[i], format); }};
     // As many digits of the second as the times need.
-    int digits = 0;
-    for (size_t i = 0; i < values.size() && digits < 6; ++i)
+    int    digits = 0;
+    double first  = std::numeric_limits<double>::infinity();
+    double last   = -first;
+    for (size_t i = 0; i < values.size(); ++i)
     {
         const double t = axis.offset + values[i];
+        if (std::isfinite(t))
+        {
+            first = std::min(first, t);
+            last  = std::max(last, t);
+        }
         while (std::isfinite(t) && digits < 6)
         {
             const double scaled = t * std::pow(10.0, digits);
@@ -103,9 +113,12 @@ Column value_column(const AxisText& axis, const data::SampleView& values)
             ++digits;
         }
     }
-    return {axis.name, [values, offset = axis.offset, step = std::pow(10.0, -digits)](size_t i) {
-                return format_datetime_readout(offset + values[i], step);
-            }};
+    std::string head = axis.name;
+    if (axis.zone && first <= last && !is_time_of_day(first))
+        head += " (" + axis.zone->label(first, last) + ")";
+    return {std::move(head),
+            [values, offset = axis.offset, step = std::pow(10.0, -digits), zone = axis.zone](
+                size_t i) { return format_datetime_readout(offset + values[i], step, zone); }};
 }
 
 Column text_column(std::string head, const std::vector<std::string>& texts)
@@ -158,13 +171,19 @@ Table series_table(const Series& s, const AxisText& x, const AxisText& y, const 
     else if (dynamic_cast<const LineSeries*>(&s) || dynamic_cast<const ScatterSeries*>(&s))
         points({value_column(x, detail::stored_x(s)), value_column(y, detail::stored_y(s))},
                std::min(detail::stored_x(s).size(), detail::stored_y(s).size()));
+    else if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+        points({value_column(x, data::SampleView(states->columns().x())),
+                {"State", [states](size_t i) { return states->name_at(i); }}},
+               states->point_count());
     else if (const auto* stem = dynamic_cast<const StemSeries*>(&s))
         points({value_column(x, stem->stem_x()), value_column(y, stem->stem_y())},
                std::min(stem->stem_x().size(), stem->stem_y().size()));
     else if (const auto* band = dynamic_cast<const BandSeries*>(&s))
         points({value_column(x, band->x_values()),
-                value_column({y.name + " (lower)", y.datetime, y.offset}, band->lower_values()),
-                value_column({y.name + " (upper)", y.datetime, y.offset}, band->upper_values())},
+                value_column({y.name + " (lower)", y.datetime, y.offset, y.zone},
+                             band->lower_values()),
+                value_column({y.name + " (upper)", y.datetime, y.offset, y.zone},
+                             band->upper_values())},
                band->sample_count());
     else if (const auto* bars = dynamic_cast<const BarSeries*>(&s))
     {
@@ -180,8 +199,8 @@ Table series_table(const Series& s, const AxisText& x, const AxisText& y, const 
         const std::span<const float> edges = hist->bin_edges();
         const size_t                 bins =
             std::min(edges.empty() ? 0 : edges.size() - 1, hist->bin_counts().size());
-        points({value_column({x.name + " (from)", x.datetime, x.offset}, edges.first(bins)),
-                value_column({x.name + " (to)", x.datetime, x.offset}, edges.last(bins)),
+        points({value_column({x.name + " (from)", x.datetime, x.offset, x.zone}, edges.first(bins)),
+                value_column({x.name + " (to)", x.datetime, x.offset, x.zone}, edges.last(bins)),
                 value_column({hist->density() ? "Density" : "Count"}, hist->bin_counts())},
                bins);
     }
@@ -372,13 +391,14 @@ std::string figure_to_html_table(const Figure& fig, std::vector<std::string>* le
             {
                 if (!sp)
                     continue;
-                write_series(o,
-                             *sp,
-                             s_idx,
-                             {axis_name(xlabel, "X"), ax_ptr->xaxis_datetime()},
-                             {axis_name(ax->ylabel(), "Y"), ax->yaxis_datetime()},
-                             {},
-                             skipped);
+                write_series(
+                    o,
+                    *sp,
+                    s_idx,
+                    {axis_name(xlabel, "X"), ax_ptr->xaxis_datetime(), 0.0, ax_ptr->date_zone()},
+                    {axis_name(ax->ylabel(), "Y"), ax->yaxis_datetime(), 0.0, ax->date_zone()},
+                    {},
+                    skipped);
                 ++s_idx;
             }
         }

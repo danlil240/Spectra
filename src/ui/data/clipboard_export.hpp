@@ -11,6 +11,8 @@
 namespace spectra
 {
 
+class TimeZone;
+
 // Convert series data to tab-separated values (TSV) suitable for pasting
 // into spreadsheets, text editors, etc.
 //
@@ -30,6 +32,9 @@ struct ExportColumnFormat
     int    digits    = 0;       // significant digits, 0 = shortest
     bool   doubles   = false;   // some values are not floats
     double date_step = 0.0;     // > 0: dates (Unix seconds), written to this many seconds
+    // The clock of the dates (nullptr: UTC), and whether each one ends with its offset.
+    const TimeZone* zone        = nullptr;
+    bool            with_offset = false;
 };
 ExportColumnFormat export_format_for_column(double offset, const data::SampleView& stored);
 std::string        format_export_value(double stored, const ExportColumnFormat& format);
@@ -54,6 +59,10 @@ struct SeriesTableOptions
     std::string x_header;
     // Whether the x of the series are dates (unset = no): written as such.
     std::function<bool(const Series&)> x_is_date;
+    // The clock those dates are written in (unset or nullptr = UTC).  Where it is not
+    // UTC, times between commas end with their offset ("2026-10-25 02:30:00+02:00"), so
+    // that they read back as the same times; between tabs the header names it.
+    std::function<const TimeZone*(const Series&)> x_zone;
     // Keep only the rows whose x lies in the range this returns for the
     // series (false / unset = all rows).
     std::function<bool(const Series&, double& x_min, double& x_max)> x_range;
@@ -65,6 +74,9 @@ struct SeriesTableStats
     size_t rows    = 0;   // data rows (the longest series)
     size_t columns = 0;   // x and y columns
 };
+
+// One cell of a table: quoted as CSV needs it (RFC 4180); as it is between tabs.
+std::string delimited_cell(const std::string& text, char sep);
 
 std::string series_to_table(const std::vector<const Series*>& series,
                             const SeriesTableOptions&         options,
@@ -78,8 +90,8 @@ struct CsvExportOptions
     bool shared_x = true;
     // Non-empty: export only these series (the selection).
     std::vector<const Series*> only_series;
-    // Set: only the series of this axes (the ROI tool's subplot).
-    const Axes* only_axes = nullptr;
+    // Non-empty: only the series of these axes (the ROI tool's subplot).
+    std::vector<const Axes*> only_axes;
     // Only the rows with x in [x_min, x_max] (the ROI); wins over
     // visible_range_only.
     bool   x_range_set = false;

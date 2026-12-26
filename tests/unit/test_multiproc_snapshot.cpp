@@ -19,6 +19,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <string>
 #include <typeinfo>
@@ -446,6 +447,8 @@ TEST(MultiprocSnapshot, EverySeriesTypeReachesAWindow)
     add(a2.histogram(y, 4), "HistogramSeries");
     add(a2.bar(x, y), "BarSeries");
     add(a2.stem(x, y), "StemSeries");
+    add(a2.states(std::vector<double>{0.0, 1.0}, std::vector<std::string>{"A", "B"}),
+        "StateSeries");
     add(a2.shapes().rect(0.0f, 0.0f, 1.0f, 1.0f), "ShapeSeries");
     add(a2.chunked_line().set_data(x, y), "ChunkedLineSeries");
     a2.series_mut().push_back(std::make_unique<CustomSeries>("plugin_type"));

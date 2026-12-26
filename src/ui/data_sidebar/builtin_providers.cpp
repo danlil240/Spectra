@@ -162,7 +162,7 @@ void LogFileProvider::list_sources(std::vector<DataSource>& out)
                 DataField f;
                 f.group    = left_out[next].topic;
                 f.name     = left_out[next].path;
-                f.detail   = "not listed";
+                f.detail   = NOT_LISTED;
                 f.key      = fields.size() + next;
                 f.disabled = true;
                 f.reason   = left_out[next].reason;
@@ -186,8 +186,9 @@ void LogFileProvider::list_sources(std::vector<DataSource>& out)
             f.detail = std::to_string(lf.sample_count);
             if (!lf.unit.empty())
                 f.detail += " " + lf.unit;
-            f.unit = lf.unit;
-            f.key  = i;
+            f.unit  = lf.unit;
+            f.words = lf.text;
+            f.key   = i;
             src.fields.push_back(std::move(f));
         }
         add_left_out(nullptr);
@@ -228,9 +229,9 @@ PlotResult LogFileProvider::plot_field(uint64_t source_key, uint64_t field_key, 
         if (const auto& left_out = file->reader->left_out(); i < left_out.size())
             return {false, left_out[i].path + " is " + left_out[i].reason};
     }
-    LineSeries* s = panel_->plot_field(static_cast<uint32_t>(source_key),
-                                       static_cast<size_t>(field_key),
-                                       t.axes);
+    Series* s = panel_->plot_signal(static_cast<uint32_t>(source_key),
+                                    static_cast<size_t>(field_key),
+                                    t.axes);
     return {s != nullptr, panel_->status(), s};
 }
 
@@ -390,6 +391,11 @@ DragPayload TopicProvider::drag_payload(uint64_t /*source_key*/, uint64_t field_
     return make_payload(topics::TOPIC_DRAG_TYPE, topics::TopicsPanel::make_payload(it->second));
 }
 
+bool TopicProvider::plots_at_once() const
+{
+    return panel_ && panel_->subscribes_at_once();
+}
+
 bool TopicProvider::set_source_running(uint64_t source_key, bool run)
 {
     const auto it = source_names_.find(source_key);
@@ -443,12 +449,25 @@ static std::shared_ptr<const CsvData> with_computed_x(const CsvData&            
     return error.empty() ? std::make_shared<const CsvData>(std::move(with)) : data;
 }
 
+std::vector<CsvProvider::File>::iterator CsvProvider::find_table(const std::string& path,
+                                                                 const CsvData&     data)
+{
+    // Without a name when the file has only one table: it may have had, or have now, more.
+    const std::string& table = data.options.table;
+    return std::ranges::find_if(
+        files_,
+        [&](const File& f)
+        {
+            const std::string& of_file = f.data->options.table;
+            return f.path == path && (of_file == table || of_file.empty() || table.empty());
+        });
+}
+
 uint64_t CsvProvider::add_file(const std::string& path, std::shared_ptr<const CsvData> data)
 {
     if (!data || !data->error.empty() || data->num_cols == 0)
         return 0;
-    const auto old =
-        std::find_if(files_.begin(), files_.end(), [&](const File& f) { return f.path == path; });
+    const auto old = find_table(path, *data);
     if (old != files_.end())
     {
         // Read again: the user may have chosen how its dates are read.
@@ -500,9 +519,9 @@ bool CsvProvider::changed_on_disk(const File& file)
 
 bool CsvProvider::curves_outdated(const std::string& path) const
 {
-    const auto it =
-        std::find_if(files_.begin(), files_.end(), [&](const File& f) { return f.path == path; });
-    return it != files_.end() && (it->outdated || changed_on_disk(*it));
+    return std::ranges::any_of(files_,
+                               [&](const File& f)
+                               { return f.path == path && (f.outdated || changed_on_disk(f)); });
 }
 
 void CsvProvider::curves_reloaded(const std::string& path)
@@ -514,9 +533,10 @@ void CsvProvider::curves_reloaded(const std::string& path)
 
 void CsvProvider::replace_data(const std::string& path, std::shared_ptr<const CsvData> data)
 {
-    for (auto& f : files_)
-        if (f.path == path && data)
-            f.data = with_computed_x(*f.data, data);
+    if (!data)
+        return;
+    if (const auto it = find_table(path, *data); it != files_.end())
+        it->data = with_computed_x(*it->data, data);
 }
 
 uint64_t CsvProvider::add_file_like(uint64_t                       like,
@@ -539,10 +559,10 @@ uint64_t CsvProvider::add_file_like(uint64_t                       like,
     return id;
 }
 
-uint64_t CsvProvider::file_id(const std::string& path) const
+uint64_t CsvProvider::file_id(const std::string& path, const std::string* table) const
 {
     for (const auto& f : files_)
-        if (same_file(f.path, path))
+        if (same_file(f.path, path) && (!table || f.data->options.table == *table))
             return f.id;
     return 0;
 }
@@ -588,7 +608,9 @@ uint64_t CsvProvider::open_file(const std::string& path)
 void CsvProvider::list_files(std::vector<std::string>& out) const
 {
     for (const File& file : files_)
-        out.push_back(absolute_path(file.path));
+        if (const std::string path = absolute_path(file.path);
+            std::ranges::find(out, path) == out.end())
+            out.push_back(path);
     out.insert(out.end(), unloaded_.paths().begin(), unloaded_.paths().end());
 }
 
@@ -630,7 +652,9 @@ void CsvProvider::list_sources(std::vector<DataSource>& out)
         unloaded_.remove(file.path);
         const CsvData& d = *file.data;
         DataSource     src;
-        src.name    = csv_short_name(file.path, paths);
+        src.name = csv_short_name(file.path, paths);
+        if (!d.options.table.empty())
+            src.name += ": " + d.options.table;
         src.key     = file.id;
         src.detail  = count_text(d.num_rows, "row", "rows");
         src.tooltip = file.path + "\n" + src.detail;
@@ -643,10 +667,16 @@ void CsvProvider::list_sources(std::vector<DataSource>& out)
         {
             DataField f;
             f.name = d.header(c);
-            if (!d.plottable(c))
+            if (d.has_states(c))
+            {
+                f.detail = count_text(d.column_words[c].size(), "state", "states");
+                f.words  = true;
+            }
+            else if (!d.plottable(c))
             {
                 f.detail   = "text";
                 f.disabled = true;
+                f.reason   = d.blocked_reason(c);
             }
             else if (static_cast<int>(c) == xc)
             {
@@ -687,13 +717,11 @@ PlotResult CsvProvider::plot_field(uint64_t source_key, uint64_t field_key, cons
 
     // Same helper as the Column Picker: offsets, datetime axis, labels.
     std::string error;
-    LineSeries* line =
-        plot_csv_column(*t.axes, d, it->path, it->x_col, static_cast<size_t>(field_key), &error);
-    if (!line)
+    Series*     made =
+        plot_csv_signal(*t.axes, d, it->path, it->x_col, static_cast<size_t>(field_key), &error);
+    if (!made)
         return {false, error};
-    return {true,
-            "Plotted " + name + " (" + count_text(line->point_count(), "row", "rows") + ")",
-            line};
+    return {true, "Plotted " + name + " (" + count_text(d.num_rows, "row", "rows") + ")", made};
 }
 
 std::string CsvProvider::field_binding(uint64_t source_key, uint64_t field_key) const
@@ -724,6 +752,11 @@ bool CsvProvider::close_source(uint64_t source_key)
     return true;
 }
 
+void CsvProvider::remove_file(uint64_t id)
+{
+    std::erase_if(files_, [&](const File& f) { return f.id == id; });
+}
+
 bool CsvProvider::reopen_source(uint64_t source_key)
 {
     const auto it = std::find_if(closed_.begin(),
@@ -731,9 +764,11 @@ bool CsvProvider::reopen_source(uint64_t source_key)
                                  [&](const File& f) { return f.id == source_key; });
     if (it == closed_.end())
         return false;
-    const bool open_again = std::any_of(files_.begin(),
-                                        files_.end(),
-                                        [&](const File& f) { return f.path == it->path; });
+    const bool open_again = std::any_of(
+        files_.begin(),
+        files_.end(),
+        [&](const File& f)
+        { return f.path == it->path && f.data->options.table == it->data->options.table; });
     if (!open_again)
         files_.push_back(std::move(*it));
     closed_.erase(it);
@@ -748,7 +783,7 @@ void CsvProvider::open()
 
 std::string CsvProvider::empty_hint() const
 {
-    return "Load a CSV file, or drop one onto the window.";
+    return "Load a CSV, Excel, NumPy or MATLAB file, or drop one onto the window.";
 }
 
 // ─── Installation ────────────────────────────────────────────────────────────

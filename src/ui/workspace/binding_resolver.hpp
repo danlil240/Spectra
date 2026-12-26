@@ -237,6 +237,8 @@ struct CsvReload
     size_t      series = 0;   // that have new samples
     size_t      kept   = 0;   // that kept their own
     std::string failed{};     // why the first of those did, if any
+    // The other tables of the file that some of them are from (CsvOptions::table).
+    std::vector<std::shared_ptr<const CsvData>> other_tables{};
 };
 
 // Gives those series the samples of @p data, the file read again, as one undo

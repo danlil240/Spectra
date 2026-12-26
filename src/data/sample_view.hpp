@@ -21,6 +21,7 @@ class SampleView
     SampleView(const Floats& values) : floats_(values), size_(floats_.size())
     {
     }
+    explicit SampleView(std::span<const double> values) : doubles_(values), size_(values.size()) {}
     SampleView(const SampleChunk& chunk)
         : floats_(chunk.floats()), doubles_(chunk.doubles()), size_(chunk.size())
     {

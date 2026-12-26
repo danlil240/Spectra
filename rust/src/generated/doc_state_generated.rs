@@ -2525,10 +2525,10 @@ pub struct AxesKindUnionTableOffset {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_SERIES_KIND: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_SERIES_KIND: u8 = 18;
+pub const ENUM_MAX_SERIES_KIND: u8 = 19;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_SERIES_KIND: [SeriesKind; 19] = [
+pub const ENUM_VALUES_SERIES_KIND: [SeriesKind; 20] = [
   SeriesKind::NONE,
   SeriesKind::LineState,
   SeriesKind::ScatterState,
@@ -2548,6 +2548,7 @@ pub const ENUM_VALUES_SERIES_KIND: [SeriesKind; 19] = [
   SeriesKind::SurfaceState,
   SeriesKind::MeshState,
   SeriesKind::Shapes3DState,
+  SeriesKind::StatesState,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -2574,9 +2575,10 @@ impl SeriesKind {
   pub const SurfaceState: Self = Self(16);
   pub const MeshState: Self = Self(17);
   pub const Shapes3DState: Self = Self(18);
+  pub const StatesState: Self = Self(19);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 18;
+  pub const ENUM_MAX: u8 = 19;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NONE,
     Self::LineState,
@@ -2597,6 +2599,7 @@ impl SeriesKind {
     Self::SurfaceState,
     Self::MeshState,
     Self::Shapes3DState,
+    Self::StatesState,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -2620,6 +2623,7 @@ impl SeriesKind {
       Self::SurfaceState => Some("SurfaceState"),
       Self::MeshState => Some("MeshState"),
       Self::Shapes3DState => Some("Shapes3DState"),
+      Self::StatesState => Some("StatesState"),
       _ => None,
     }
   }
@@ -2680,10 +2684,10 @@ pub struct SeriesKindUnionTableOffset {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_SERIES_SAMPLES: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_SERIES_SAMPLES: u8 = 16;
+pub const ENUM_MAX_SERIES_SAMPLES: u8 = 17;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_SERIES_SAMPLES: [SeriesSamples; 17] = [
+pub const ENUM_VALUES_SERIES_SAMPLES: [SeriesSamples; 18] = [
   SeriesSamples::NONE,
   SeriesSamples::LineData,
   SeriesSamples::ScatterData,
@@ -2701,6 +2705,7 @@ pub const ENUM_VALUES_SERIES_SAMPLES: [SeriesSamples; 17] = [
   SeriesSamples::Scatter3DData,
   SeriesSamples::SurfaceData,
   SeriesSamples::MeshData,
+  SeriesSamples::StatesData,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -2725,9 +2730,10 @@ impl SeriesSamples {
   pub const Scatter3DData: Self = Self(14);
   pub const SurfaceData: Self = Self(15);
   pub const MeshData: Self = Self(16);
+  pub const StatesData: Self = Self(17);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 16;
+  pub const ENUM_MAX: u8 = 17;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NONE,
     Self::LineData,
@@ -2746,6 +2752,7 @@ impl SeriesSamples {
     Self::Scatter3DData,
     Self::SurfaceData,
     Self::MeshData,
+    Self::StatesData,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -2767,6 +2774,7 @@ impl SeriesSamples {
       Self::Scatter3DData => Some("Scatter3DData"),
       Self::SurfaceData => Some("SurfaceData"),
       Self::MeshData => Some("MeshData"),
+      Self::StatesData => Some("StatesData"),
       _ => None,
     }
   }
@@ -4442,6 +4450,188 @@ impl core::fmt::Debug for Ticks<'_> {
       ds.finish()
   }
 }
+pub enum MarkedRangeOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct MarkedRange<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for MarkedRange<'a> {
+  type Inner = MarkedRange<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> MarkedRange<'a> {
+  pub const VT_START: flatbuffers::VOffsetT = 4;
+  pub const VT_END: flatbuffers::VOffsetT = 6;
+  pub const VT_NAME: flatbuffers::VOffsetT = 8;
+  pub const VT_NOTE: flatbuffers::VOffsetT = 10;
+  pub const VT_COLOR: flatbuffers::VOffsetT = 12;
+  pub const VT_ID: flatbuffers::VOffsetT = 14;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    MarkedRange { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args MarkedRangeArgs<'args>
+  ) -> flatbuffers::WIPOffset<MarkedRange<'bldr>> {
+    let mut builder = MarkedRangeBuilder::new(_fbb);
+    builder.add_end(args.end);
+    builder.add_start(args.start);
+    builder.add_id(args.id);
+    if let Some(x) = args.color { builder.add_color(x); }
+    if let Some(x) = args.note { builder.add_note(x); }
+    if let Some(x) = args.name { builder.add_name(x); }
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn start(&self) -> f64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f64>(MarkedRange::VT_START, Some(0.0)).unwrap()}
+  }
+  #[inline]
+  pub fn end(&self) -> f64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f64>(MarkedRange::VT_END, Some(0.0)).unwrap()}
+  }
+  #[inline]
+  pub fn name(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(MarkedRange::VT_NAME, None)}
+  }
+  #[inline]
+  pub fn note(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(MarkedRange::VT_NOTE, None)}
+  }
+  #[inline]
+  pub fn color(&self) -> Option<&'a Color> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<Color>(MarkedRange::VT_COLOR, None)}
+  }
+  #[inline]
+  pub fn id(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(MarkedRange::VT_ID, Some(0)).unwrap()}
+  }
+}
+
+impl flatbuffers::Verifiable for MarkedRange<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<f64>("start", Self::VT_START, false)?
+     .visit_field::<f64>("end", Self::VT_END, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<&str>>("name", Self::VT_NAME, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<&str>>("note", Self::VT_NOTE, false)?
+     .visit_field::<Color>("color", Self::VT_COLOR, false)?
+     .visit_field::<u32>("id", Self::VT_ID, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct MarkedRangeArgs<'a> {
+    pub start: f64,
+    pub end: f64,
+    pub name: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub note: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub color: Option<&'a Color>,
+    pub id: u32,
+}
+impl<'a> Default for MarkedRangeArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    MarkedRangeArgs {
+      start: 0.0,
+      end: 0.0,
+      name: None,
+      note: None,
+      color: None,
+      id: 0,
+    }
+  }
+}
+
+pub struct MarkedRangeBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> MarkedRangeBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_start(&mut self, start: f64) {
+    self.fbb_.push_slot::<f64>(MarkedRange::VT_START, start, 0.0);
+  }
+  #[inline]
+  pub fn add_end(&mut self, end: f64) {
+    self.fbb_.push_slot::<f64>(MarkedRange::VT_END, end, 0.0);
+  }
+  #[inline]
+  pub fn add_name(&mut self, name: flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(MarkedRange::VT_NAME, name);
+  }
+  #[inline]
+  pub fn add_note(&mut self, note: flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(MarkedRange::VT_NOTE, note);
+  }
+  #[inline]
+  pub fn add_color(&mut self, color: &Color) {
+    self.fbb_.push_slot_always::<&Color>(MarkedRange::VT_COLOR, color);
+  }
+  #[inline]
+  pub fn add_id(&mut self, id: u32) {
+    self.fbb_.push_slot::<u32>(MarkedRange::VT_ID, id, 0);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> MarkedRangeBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    MarkedRangeBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<MarkedRange<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for MarkedRange<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("MarkedRange");
+      ds.field("start", &self.start());
+      ds.field("end", &self.end());
+      ds.field("name", &self.name());
+      ds.field("note", &self.note());
+      ds.field("color", &self.color());
+      ds.field("id", &self.id());
+      ds.finish()
+  }
+}
 pub enum ExplicitColorOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
@@ -6018,6 +6208,7 @@ impl<'a> FigureState<'a> {
   pub const VT_LEGEND_FILL: flatbuffers::VOffsetT = 46;
   pub const VT_LEGEND_BORDER: flatbuffers::VOffsetT = 48;
   pub const VT_SPECTRUM: flatbuffers::VOffsetT = 50;
+  pub const VT_TIME_ZONE: flatbuffers::VOffsetT = 52;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -6029,6 +6220,7 @@ impl<'a> FigureState<'a> {
     args: &'args FigureStateArgs<'args>
   ) -> flatbuffers::WIPOffset<FigureState<'bldr>> {
     let mut builder = FigureStateBuilder::new(_fbb);
+    if let Some(x) = args.time_zone { builder.add_time_zone(x); }
     if let Some(x) = args.spectrum { builder.add_spectrum(x); }
     if let Some(x) = args.legend_border { builder.add_legend_border(x); }
     if let Some(x) = args.legend_fill { builder.add_legend_fill(x); }
@@ -6238,6 +6430,15 @@ impl<'a> FigureState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<SpectrumState>>(FigureState::VT_SPECTRUM, None)}
   }
+  /// The clock of the date axes: "UTC", "+02:00" or "Europe/Berlin".
+  /// Empty = times as they are in the data.
+  #[inline]
+  pub fn time_zone(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(FigureState::VT_TIME_ZONE, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for FigureState<'_> {
@@ -6271,6 +6472,7 @@ impl flatbuffers::Verifiable for FigureState<'_> {
      .visit_field::<Color>("legend_fill", Self::VT_LEGEND_FILL, false)?
      .visit_field::<Color>("legend_border", Self::VT_LEGEND_BORDER, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<SpectrumState>>("spectrum", Self::VT_SPECTRUM, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<&str>>("time_zone", Self::VT_TIME_ZONE, false)?
      .finish();
     Ok(())
   }
@@ -6300,6 +6502,7 @@ pub struct FigureStateArgs<'a> {
     pub legend_fill: Option<&'a Color>,
     pub legend_border: Option<&'a Color>,
     pub spectrum: Option<flatbuffers::WIPOffset<SpectrumState<'a>>>,
+    pub time_zone: Option<flatbuffers::WIPOffset<&'a str>>,
 }
 impl<'a> Default for FigureStateArgs<'a> {
   #[inline]
@@ -6329,6 +6532,7 @@ impl<'a> Default for FigureStateArgs<'a> {
       legend_fill: None,
       legend_border: None,
       spectrum: None,
+      time_zone: None,
     }
   }
 }
@@ -6435,6 +6639,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> FigureStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<SpectrumState>>(FigureState::VT_SPECTRUM, spectrum);
   }
   #[inline]
+  pub fn add_time_zone(&mut self, time_zone: flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(FigureState::VT_TIME_ZONE, time_zone);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> FigureStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     FigureStateBuilder {
@@ -6476,6 +6684,7 @@ impl core::fmt::Debug for FigureState<'_> {
       ds.field("legend_fill", &self.legend_fill());
       ds.field("legend_border", &self.legend_border());
       ds.field("spectrum", &self.spectrum());
+      ds.field("time_zone", &self.time_zone());
       ds.finish()
   }
 }
@@ -6535,6 +6744,9 @@ impl<'a> AxesState<'a> {
   pub const VT_LIVE_WINDOW: flatbuffers::VOffsetT = 78;
   pub const VT_LIVE_WINDOW_EDGE: flatbuffers::VOffsetT = 80;
   pub const VT_AXES_VISIBLE: flatbuffers::VOffsetT = 82;
+  pub const VT_KEEP_Y_FITTED: flatbuffers::VOffsetT = 84;
+  pub const VT_FITTED_Y_REVERSED: flatbuffers::VOffsetT = 86;
+  pub const VT_MARKED_RANGES: flatbuffers::VOffsetT = 88;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -6547,6 +6759,7 @@ impl<'a> AxesState<'a> {
   ) -> flatbuffers::WIPOffset<AxesState<'bldr>> {
     let mut builder = AxesStateBuilder::new(_fbb);
     builder.add_x_time_origin(args.x_time_origin);
+    if let Some(x) = args.marked_ranges { builder.add_marked_ranges(x); }
     if let Some(x) = args.live_window_edge { builder.add_live_window_edge(x); }
     builder.add_live_window(args.live_window);
     if let Some(x) = args.readout_y_name { builder.add_readout_y_name(x); }
@@ -6569,6 +6782,8 @@ impl<'a> AxesState<'a> {
     if let Some(x) = args.ylabel { builder.add_ylabel(x); }
     if let Some(x) = args.xlabel { builder.add_xlabel(x); }
     if let Some(x) = args.title { builder.add_title(x); }
+    builder.add_fitted_y_reversed(args.fitted_y_reversed);
+    builder.add_keep_y_fitted(args.keep_y_fitted);
     builder.add_axes_visible(args.axes_visible);
     builder.add_readout_slope(args.readout_slope);
     builder.add_colorbar_visible(args.colorbar_visible);
@@ -6889,6 +7104,30 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(AxesState::VT_AXES_VISIBLE, Some(true)).unwrap()}
   }
+  /// The automatic y range fits the samples inside the x range, not all; drops y_limits.
+  #[inline]
+  pub fn keep_y_fitted(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(AxesState::VT_KEEP_Y_FITTED, Some(false)).unwrap()}
+  }
+  /// The range of keep_y_fitted runs from high to low.
+  #[inline]
+  pub fn fitted_y_reversed(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(AxesState::VT_FITTED_Y_REVERSED, Some(false)).unwrap()}
+  }
+  /// Named ranges of x (events), drawn as bands behind the data.
+  #[inline]
+  pub fn marked_ranges(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<MarkedRange<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<MarkedRange>>>>(AxesState::VT_MARKED_RANGES, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for AxesState<'_> {
@@ -6938,6 +7177,9 @@ impl flatbuffers::Verifiable for AxesState<'_> {
      .visit_field::<f32>("live_window", Self::VT_LIVE_WINDOW, false)?
      .visit_field::<Coordinate>("live_window_edge", Self::VT_LIVE_WINDOW_EDGE, false)?
      .visit_field::<bool>("axes_visible", Self::VT_AXES_VISIBLE, false)?
+     .visit_field::<bool>("keep_y_fitted", Self::VT_KEEP_Y_FITTED, false)?
+     .visit_field::<bool>("fitted_y_reversed", Self::VT_FITTED_Y_REVERSED, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<MarkedRange>>>>("marked_ranges", Self::VT_MARKED_RANGES, false)?
      .finish();
     Ok(())
   }
@@ -6983,6 +7225,9 @@ pub struct AxesStateArgs<'a> {
     pub live_window: f32,
     pub live_window_edge: Option<&'a Coordinate>,
     pub axes_visible: bool,
+    pub keep_y_fitted: bool,
+    pub fitted_y_reversed: bool,
+    pub marked_ranges: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<MarkedRange<'a>>>>>,
 }
 impl<'a> Default for AxesStateArgs<'a> {
   #[inline]
@@ -7028,6 +7273,9 @@ impl<'a> Default for AxesStateArgs<'a> {
       live_window: 0.0,
       live_window_edge: None,
       axes_visible: true,
+      keep_y_fitted: false,
+      fitted_y_reversed: false,
+      marked_ranges: None,
     }
   }
 }
@@ -7198,6 +7446,18 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> AxesStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot::<bool>(AxesState::VT_AXES_VISIBLE, axes_visible, true);
   }
   #[inline]
+  pub fn add_keep_y_fitted(&mut self, keep_y_fitted: bool) {
+    self.fbb_.push_slot::<bool>(AxesState::VT_KEEP_Y_FITTED, keep_y_fitted, false);
+  }
+  #[inline]
+  pub fn add_fitted_y_reversed(&mut self, fitted_y_reversed: bool) {
+    self.fbb_.push_slot::<bool>(AxesState::VT_FITTED_Y_REVERSED, fitted_y_reversed, false);
+  }
+  #[inline]
+  pub fn add_marked_ranges(&mut self, marked_ranges: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<MarkedRange<'b >>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(AxesState::VT_MARKED_RANGES, marked_ranges);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> AxesStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     AxesStateBuilder {
@@ -7255,6 +7515,9 @@ impl core::fmt::Debug for AxesState<'_> {
       ds.field("live_window", &self.live_window());
       ds.field("live_window_edge", &self.live_window_edge());
       ds.field("axes_visible", &self.axes_visible());
+      ds.field("keep_y_fitted", &self.keep_y_fitted());
+      ds.field("fitted_y_reversed", &self.fitted_y_reversed());
+      ds.field("marked_ranges", &self.marked_ranges());
       ds.finish()
   }
 }
@@ -12404,6 +12667,86 @@ impl core::fmt::Debug for Shapes3DState<'_> {
       ds.finish()
   }
 }
+pub enum StatesStateOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+/// Bands of colour over the x axis, one for each time a state held.
+pub struct StatesState<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for StatesState<'a> {
+  type Inner = StatesState<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> StatesState<'a> {
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    StatesState { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    _args: &'args StatesStateArgs
+  ) -> flatbuffers::WIPOffset<StatesState<'bldr>> {
+    let mut builder = StatesStateBuilder::new(_fbb);
+    builder.finish()
+  }
+
+}
+
+impl flatbuffers::Verifiable for StatesState<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct StatesStateArgs {
+}
+impl<'a> Default for StatesStateArgs {
+  #[inline]
+  fn default() -> Self {
+    StatesStateArgs {
+    }
+  }
+}
+
+pub struct StatesStateBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> StatesStateBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> StatesStateBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    StatesStateBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<StatesState<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for StatesState<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("StatesState");
+      ds.finish()
+  }
+}
 pub enum AxesEntryOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
@@ -13029,6 +13372,21 @@ impl<'a> SeriesEntry<'a> {
     }
   }
 
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn kind_as_states_state(&self) -> Option<StatesState<'a>> {
+    if self.kind_type() == SeriesKind::StatesState {
+      self.kind().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { StatesState::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
 }
 
 impl flatbuffers::Verifiable for SeriesEntry<'_> {
@@ -13060,6 +13418,7 @@ impl flatbuffers::Verifiable for SeriesEntry<'_> {
           SeriesKind::SurfaceState => v.verify_union_variant::<flatbuffers::ForwardsUOffset<SurfaceState>>("SeriesKind::SurfaceState", pos),
           SeriesKind::MeshState => v.verify_union_variant::<flatbuffers::ForwardsUOffset<MeshState>>("SeriesKind::MeshState", pos),
           SeriesKind::Shapes3DState => v.verify_union_variant::<flatbuffers::ForwardsUOffset<Shapes3DState>>("SeriesKind::Shapes3DState", pos),
+          SeriesKind::StatesState => v.verify_union_variant::<flatbuffers::ForwardsUOffset<StatesState>>("SeriesKind::StatesState", pos),
           _ => Ok(()),
         }
      })?
@@ -13263,6 +13622,13 @@ impl core::fmt::Debug for SeriesEntry<'_> {
         },
         SeriesKind::Shapes3DState => {
           if let Some(x) = self.kind_as_shapes_3_dstate() {
+            ds.field("kind", &x)
+          } else {
+            ds.field("kind", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        SeriesKind::StatesState => {
+          if let Some(x) = self.kind_as_states_state() {
             ds.field("kind", &x)
           } else {
             ds.field("kind", &"InvalidFlatbuffer: Union discriminant does not match value.")
@@ -16022,6 +16388,171 @@ impl core::fmt::Debug for MeshData<'_> {
       ds.finish()
   }
 }
+pub enum StatesDataOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct StatesData<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for StatesData<'a> {
+  type Inner = StatesData<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> StatesData<'a> {
+  pub const VT_X: flatbuffers::VOffsetT = 4;
+  pub const VT_X64: flatbuffers::VOffsetT = 6;
+  pub const VT_STATES: flatbuffers::VOffsetT = 8;
+  pub const VT_NAMES: flatbuffers::VOffsetT = 10;
+  pub const VT_SLOTS: flatbuffers::VOffsetT = 12;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    StatesData { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args StatesDataArgs<'args>
+  ) -> flatbuffers::WIPOffset<StatesData<'bldr>> {
+    let mut builder = StatesDataBuilder::new(_fbb);
+    if let Some(x) = args.slots { builder.add_slots(x); }
+    if let Some(x) = args.names { builder.add_names(x); }
+    if let Some(x) = args.states { builder.add_states(x); }
+    if let Some(x) = args.x64 { builder.add_x64(x); }
+    if let Some(x) = args.x { builder.add_x(x); }
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn x(&self) -> Option<flatbuffers::Vector<'a, f32>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f32>>>(StatesData::VT_X, None)}
+  }
+  #[inline]
+  pub fn x64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(StatesData::VT_X64, None)}
+  }
+  #[inline]
+  pub fn states(&self) -> Option<flatbuffers::Vector<'a, i32>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, i32>>>(StatesData::VT_STATES, None)}
+  }
+  #[inline]
+  pub fn names(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>>>(StatesData::VT_NAMES, None)}
+  }
+  #[inline]
+  pub fn slots(&self) -> Option<flatbuffers::Vector<'a, u32>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u32>>>(StatesData::VT_SLOTS, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for StatesData<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("x", Self::VT_X, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("x64", Self::VT_X64, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, i32>>>("states", Self::VT_STATES, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<&'_ str>>>>("names", Self::VT_NAMES, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u32>>>("slots", Self::VT_SLOTS, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct StatesDataArgs<'a> {
+    pub x: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
+    pub x64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub states: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, i32>>>,
+    pub names: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>>>,
+    pub slots: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u32>>>,
+}
+impl<'a> Default for StatesDataArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    StatesDataArgs {
+      x: None,
+      x64: None,
+      states: None,
+      names: None,
+      slots: None,
+    }
+  }
+}
+
+pub struct StatesDataBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> StatesDataBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_x(&mut self, x: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f32>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(StatesData::VT_X, x);
+  }
+  #[inline]
+  pub fn add_x64(&mut self, x64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(StatesData::VT_X64, x64);
+  }
+  #[inline]
+  pub fn add_states(&mut self, states: flatbuffers::WIPOffset<flatbuffers::Vector<'b , i32>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(StatesData::VT_STATES, states);
+  }
+  #[inline]
+  pub fn add_names(&mut self, names: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<&'b  str>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(StatesData::VT_NAMES, names);
+  }
+  #[inline]
+  pub fn add_slots(&mut self, slots: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u32>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(StatesData::VT_SLOTS, slots);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> StatesDataBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    StatesDataBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<StatesData<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for StatesData<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("StatesData");
+      ds.field("x", &self.x());
+      ds.field("x64", &self.x64());
+      ds.field("states", &self.states());
+      ds.field("names", &self.names());
+      ds.field("slots", &self.slots());
+      ds.finish()
+  }
+}
 pub enum SeriesDataOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
@@ -16329,6 +16860,21 @@ impl<'a> SeriesData<'a> {
     }
   }
 
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn samples_as_states_data(&self) -> Option<StatesData<'a>> {
+    if self.samples_type() == SeriesSamples::StatesData {
+      self.samples().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { StatesData::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
 }
 
 impl flatbuffers::Verifiable for SeriesData<'_> {
@@ -16358,6 +16904,7 @@ impl flatbuffers::Verifiable for SeriesData<'_> {
           SeriesSamples::Scatter3DData => v.verify_union_variant::<flatbuffers::ForwardsUOffset<Scatter3DData>>("SeriesSamples::Scatter3DData", pos),
           SeriesSamples::SurfaceData => v.verify_union_variant::<flatbuffers::ForwardsUOffset<SurfaceData>>("SeriesSamples::SurfaceData", pos),
           SeriesSamples::MeshData => v.verify_union_variant::<flatbuffers::ForwardsUOffset<MeshData>>("SeriesSamples::MeshData", pos),
+          SeriesSamples::StatesData => v.verify_union_variant::<flatbuffers::ForwardsUOffset<StatesData>>("SeriesSamples::StatesData", pos),
           _ => Ok(()),
         }
      })?
@@ -16533,6 +17080,13 @@ impl core::fmt::Debug for SeriesData<'_> {
         },
         SeriesSamples::MeshData => {
           if let Some(x) = self.samples_as_mesh_data() {
+            ds.field("samples", &x)
+          } else {
+            ds.field("samples", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        SeriesSamples::StatesData => {
+          if let Some(x) = self.samples_as_states_data() {
             ds.field("samples", &x)
           } else {
             ds.field("samples", &"InvalidFlatbuffer: Union discriminant does not match value.")

@@ -19,9 +19,11 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "core/datetime_ticks.hpp"
+#include "core/time_zone.hpp"
 #include "core/stored_samples.hpp"
 
 namespace spectra
@@ -32,12 +34,14 @@ namespace
 
 // "from A to B" without the words: enough digits to tell the ends apart, times on a
 // date axis as dates.
-std::string fmt_range(double lo, double hi, bool datetime)
+std::string fmt_range(double lo, double hi, bool datetime, const TimeZone* zone = nullptr)
 {
     if (datetime)
     {
         const double step = std::abs(hi - lo) / 100.0;
-        return format_datetime_readout(lo, step) + " to " + format_datetime_readout(hi, step);
+        return format_datetime_readout(lo, step, zone) + " to "
+               + format_datetime_readout(hi, step, zone)
+               + (zone ? " " + zone->label(std::min(lo, hi), std::max(lo, hi)) : "");
     }
     const double step   = std::abs(hi - lo) / 1000.0;
     int          digits = 4;
@@ -77,7 +81,8 @@ struct SeriesFacts
         double      hi   = 0.0;
         bool        y    = false;   // along the y axis
     };
-    std::vector<Range> ranges;
+    std::vector<Range>       ranges;
+    std::vector<std::string> names;   // of states
 };
 
 SeriesFacts series_facts(const Series& s)
@@ -112,6 +117,11 @@ SeriesFacts series_facts(const Series& s)
     {
         count(detail::stored_y(s).size(), "points");
         range("Y range", detail::stored_y(s), s.y_offset(), true);
+    }
+    else if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+    {
+        count(states->state_names().size(), states->state_names().size() == 1 ? "state" : "states");
+        out.names = states->state_names();
     }
     else if (const auto* stem = dynamic_cast<const StemSeries*>(&s))
     {
@@ -190,7 +200,8 @@ SeriesFacts series_facts(const Series& s)
 std::string series_summary(const Series&         series,
                            size_t                series_index,
                            const SummaryOptions& options,
-                           bool                  y_datetime)
+                           bool                  y_datetime,
+                           const TimeZone*       zone = nullptr)
 {
     std::ostringstream ss;
 
@@ -205,7 +216,12 @@ std::string series_summary(const Series&         series,
         ss << " (" << facts.count << ")";
     if (options.include_series_ranges)
         for (const auto& r : facts.ranges)
-            ss << ", " << r.name << ": " << fmt_range(r.lo, r.hi, y_datetime && r.y);
+            ss << ", " << r.name << ": " << fmt_range(r.lo, r.hi, y_datetime && r.y, zone);
+    static constexpr size_t NAMED = 8;
+    for (size_t i = 0; i < facts.names.size() && i < NAMED; ++i)
+        ss << (i == 0 ? ": " : ", ") << facts.names[i];
+    if (facts.names.size() > NAMED)
+        ss << ", and " << facts.names.size() - NAMED << " more";
 
     if (options.include_lod_info)
     {
@@ -226,13 +242,14 @@ std::string series_summary(const Series&         series,
 void add_series(std::ostringstream&                         ss,
                 const std::vector<std::unique_ptr<Series>>& series,
                 const SummaryOptions&                       options,
-                bool                                        y_datetime)
+                bool                                        y_datetime,
+                const TimeZone*                             zone = nullptr)
 {
     ss << ": " << series.size() << " series";
     const size_t limit =
         std::min(series.size(), static_cast<size_t>(std::max(options.max_series_in_summary, 0)));
     for (size_t i = 0; i < limit; ++i)
-        ss << " — " << series_summary(*series[i], i, options, y_datetime);
+        ss << " — " << series_summary(*series[i], i, options, y_datetime, zone);
     if (series.size() > limit)
         ss << " — (and " << (series.size() - limit) << " more)";
 }
@@ -263,6 +280,8 @@ std::string series_kind_name(const Series& s)
         return "line";
     if (dynamic_cast<const ScatterSeries*>(&s))
         return "scatter";
+    if (dynamic_cast<const StateSeries*>(&s))
+        return "states";
     if (dynamic_cast<const BarSeries*>(&s))
         return "bar chart";
     if (dynamic_cast<const HistogramSeries*>(&s))
@@ -320,14 +339,17 @@ std::string accessible_axes_summary(const Axes&           axes,
         ss << " ('" << t << "')";
     add_labels(ss, {{"X", axes.xlabel()}, {"Y", axes.ylabel()}});
 
-    const auto add_view = [&ss](const char* axis, const AxisLimits& limits, bool datetime)
-    { ss << ", " << axis << " view: " << fmt_range(limits.min, limits.max, datetime); };
+    const auto add_view = [&](const char* axis, const AxisLimits& limits, bool datetime)
+    {
+        ss << ", " << axis
+           << " view: " << fmt_range(limits.min, limits.max, datetime, axes.date_zone());
+    };
     if (options.include_axis_ranges)
     {
         add_view("X", axes.x_limits(), axes.xaxis_datetime());
         add_view("Y", axes.y_limits(), axes.yaxis_datetime());
     }
-    add_series(ss, axes.series(), options, axes.yaxis_datetime());
+    add_series(ss, axes.series(), options, axes.yaxis_datetime(), axes.date_zone());
 
     if (const Axes* right = axes.twin())
     {
@@ -335,7 +357,7 @@ std::string accessible_axes_summary(const Axes&           axes,
         add_labels(ss, {{"Y", right->ylabel()}});
         if (options.include_axis_ranges)
             add_view("Y", right->y_limits(), right->yaxis_datetime());
-        add_series(ss, right->series(), options, right->yaxis_datetime());
+        add_series(ss, right->series(), options, right->yaxis_datetime(), axes.date_zone());
     }
 
     return ss.str();

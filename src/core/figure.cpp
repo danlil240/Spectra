@@ -10,6 +10,7 @@
 
 #include "axes3d.hpp"
 #include "core/figure_layout.hpp"
+#include "core/time_zone.hpp"
 #include "layout.hpp"
 #include "utf8_path.hpp"
 
@@ -157,6 +158,7 @@ Axes& Figure::subplot(int rows, int cols, int index)
     if (!axes_[idx])
     {
         axes_[idx] = std::make_unique<Axes>();
+        axes_[idx]->date_zone(TimeZone::of_figure(time_zone_));
         if (style_sheet_)
             axes_[idx]->apply_style(*style_sheet_);
         if (share_x_ != ShareAxes::None || share_y_ != ShareAxes::None)
@@ -164,6 +166,15 @@ Axes& Figure::subplot(int rows, int cols, int index)
     }
 
     return *axes_[idx];
+}
+
+void Figure::time_zone(std::string_view name)
+{
+    time_zone_           = std::string(name);
+    const TimeZone* zone = TimeZone::of_figure(name);
+    for (auto& ax : axes_)
+        if (ax)
+            ax->date_zone(zone);
 }
 
 void Figure::share_x(ShareAxes mode)

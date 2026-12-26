@@ -4,6 +4,7 @@
 #include <limits>
 #include <memory>
 #include <spectra/axes.hpp>
+#include <spectra/chunked_series.hpp>
 #include <spectra/series_stats.hpp>
 #include <string>
 #include <vector>
@@ -700,4 +701,86 @@ TEST(TickLabelStyle, FormatAndDecimalSeparator)
     // Anything but ',' is a point; unknown formats fall back to Auto.
     set_tick_label_style({static_cast<TickNumberFormat>(7), ';'});
     EXPECT_EQ(tick_label_style(), TickLabelStyle{});
+}
+
+// ─── Whole numbers ───────────────────────────────────────────────────────────
+
+namespace
+{
+
+// The y ticks of a plot 120 px high (one tick per 80 px or so) over [lo, hi].
+std::vector<double> short_plot_ticks(Axes& ax, double lo, double hi, float height = 120.0f)
+{
+    ax.set_viewport({0.0f, 0.0f, 600.0f, height});
+    ax.ylim(lo, hi);
+    return ax.compute_y_ticks().positions;
+}
+
+bool all_whole(const std::vector<double>& ticks)
+{
+    return !ticks.empty()
+           && std::all_of(ticks.begin(), ticks.end(), [](double v) { return v == std::round(v); });
+}
+
+}   // namespace
+
+TEST(TickGeneration, WholeValuesHaveWholeTicks)
+{
+    const std::vector<float> x     = {0, 1, 2, 3};
+    const std::vector<float> flag  = {0, 1, std::nanf(""), 1};
+    const std::vector<float> real  = {0, 1, 0.5f, 1};
+    const std::vector<float> large = {0, 400, 900, 100};
+    {
+        Axes ax;
+        ax.line(x, flag).draw_style(DrawStyle::StepsPost);
+        EXPECT_EQ(short_plot_ticks(ax, -0.05, 1.05, 400.0f), (std::vector<double>{0, 1}));
+        EXPECT_TRUE(all_whole(short_plot_ticks(ax, -0.1, 3.1, 600.0f)));
+        // Zoomed in between two of them there would be no tick at all.
+        EXPECT_GE(short_plot_ticks(ax, 0.2, 0.8, 400.0f).size(), 2u);
+        // One value that is not whole, or the samples of a second line.
+        LineSeries& other = ax.line(x, real);
+        EXPECT_FALSE(all_whole(short_plot_ticks(ax, -0.05, 1.05, 400.0f)));
+        other.visible(false);
+        EXPECT_TRUE(all_whole(short_plot_ticks(ax, -0.05, 1.05, 400.0f)));
+    }
+    {
+        // A line passes through the numbers in between.
+        Axes ax;
+        ax.line(x, flag);
+        EXPECT_FALSE(all_whole(short_plot_ticks(ax, -0.05, 1.05, 400.0f)));
+        EXPECT_FALSE(all_whole(short_plot_ticks(ax, -1.0, 1.0, 400.0f)));
+        EXPECT_TRUE(all_whole(short_plot_ticks(ax, -0.1, 3.1, 600.0f)));
+    }
+    {
+        Axes ax;
+        ax.chunked_line().set_data(x, flag);
+        EXPECT_TRUE(all_whole(short_plot_ticks(ax, -0.1, 3.1, 600.0f)));
+        ax.chunked_line().set_data(x, real);
+        EXPECT_FALSE(all_whole(short_plot_ticks(ax, -0.1, 3.1, 600.0f)));
+    }
+    {
+        Axes ax;
+        ax.scatter(x, large);
+        EXPECT_EQ(short_plot_ticks(ax, 0.0, 1000.0, 400.0f),
+                  (std::vector<double>{0, 200, 400, 600, 800, 1000}));
+    }
+}
+
+TEST(TickGeneration, WholeTicksFollowAGrowingSeries)
+{
+    Axes        ax;
+    LineSeries& line = ax.line(std::vector<float>{0, 1}, std::vector<float>{0, 1});
+    line.draw_style(DrawStyle::StepsPost);
+    EXPECT_TRUE(all_whole(short_plot_ticks(ax, -0.05, 1.05, 400.0f)));
+    line.append(2.0f, 0.0f);
+    EXPECT_TRUE(all_whole(short_plot_ticks(ax, -0.05, 1.05, 400.0f)));
+    line.append(3.0f, 0.25f);
+    EXPECT_FALSE(all_whole(short_plot_ticks(ax, -0.05, 1.05, 400.0f)));
+    line.append(4.0f, 1.0f);
+    EXPECT_FALSE(all_whole(short_plot_ticks(ax, -0.05, 1.05, 400.0f)));
+    line.set_y(std::vector<float>{0, 1, 1, 0, 1});
+    EXPECT_TRUE(all_whole(short_plot_ticks(ax, -0.05, 1.05, 400.0f)));
+    // No value at all.
+    line.set_y(std::vector<float>(5, std::nanf("")));
+    EXPECT_FALSE(all_whole(short_plot_ticks(ax, -0.05, 1.05, 400.0f)));
 }

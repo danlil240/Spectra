@@ -88,6 +88,7 @@ Axes* add_subplot(Figure& fig, const Axes* near, bool right)
         {
             made.xaxis_datetime(source->xaxis_datetime());
             made.xaxis_time_origin(source->xaxis_time_origin());
+            made.marked_ranges(source->marked_ranges());
         }
         return &made;
     };

@@ -1035,6 +1035,40 @@ TEST(DocStateAxes, AxesVisible)
     check_property(s, AxesProp::AxesVisible);
 }
 
+TEST(DocStateAxes, KeepYFitted)
+{
+    spectra::doc::fb::AxesStateT s;
+    s.keep_y_fitted = true;
+    check_property(s, AxesProp::KeepYFitted);
+}
+
+TEST(DocStateAxes, FittedYReversed)
+{
+    spectra::doc::fb::AxesStateT s;
+    s.fitted_y_reversed = true;
+    check_property(s, AxesProp::FittedYReversed);
+}
+
+TEST(DocStateAxes, MarkedRanges)
+{
+    spectra::doc::fb::AxesStateT s;
+    s.marked_ranges.push_back(std::make_unique<spectra::doc::fb::MarkedRangeT>());
+    s.marked_ranges.back()->start = 1.5;
+    s.marked_ranges.back()->end = 1.5;
+    s.marked_ranges.back()->name = "name";
+    s.marked_ranges.back()->note = "note";
+    s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.marked_ranges.back()->id = 1;
+    s.marked_ranges.push_back(std::make_unique<spectra::doc::fb::MarkedRangeT>());
+    s.marked_ranges.back()->start = 1.5;
+    s.marked_ranges.back()->end = 1.5;
+    s.marked_ranges.back()->name = "name";
+    s.marked_ranges.back()->note = "note";
+    s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.marked_ranges.back()->id = 1;
+    check_property(s, AxesProp::MarkedRanges);
+}
+
 TEST(DocStateAxes, AllProperties)
 {
     spectra::doc::fb::AxesStateT s;
@@ -1042,7 +1076,6 @@ TEST(DocStateAxes, AllProperties)
     s.xlabel = "xlabel";
     s.ylabel = "ylabel";
     s.x_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
-    s.y_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
     s.autoscale_mode = spectra::doc::fb::AutoscaleMode::Fit;
     s.xscale = spectra::doc::fb::ScaleType::Log10;
     s.yscale = spectra::doc::fb::ScaleType::Log10;
@@ -1082,6 +1115,22 @@ TEST(DocStateAxes, AllProperties)
     s.live_window = 1.5f;
     s.live_window_edge = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     s.axes_visible = false;
+    s.keep_y_fitted = true;
+    s.fitted_y_reversed = true;
+    s.marked_ranges.push_back(std::make_unique<spectra::doc::fb::MarkedRangeT>());
+    s.marked_ranges.back()->start = 1.5;
+    s.marked_ranges.back()->end = 1.5;
+    s.marked_ranges.back()->name = "name";
+    s.marked_ranges.back()->note = "note";
+    s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.marked_ranges.back()->id = 1;
+    s.marked_ranges.push_back(std::make_unique<spectra::doc::fb::MarkedRangeT>());
+    s.marked_ranges.back()->start = 1.5;
+    s.marked_ranges.back()->end = 1.5;
+    s.marked_ranges.back()->name = "name";
+    s.marked_ranges.back()->note = "note";
+    s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.marked_ranges.back()->id = 1;
     check_state(s);
 }
 
@@ -1092,7 +1141,6 @@ TEST(DocStateAxes, ResetsToDefaults)
     s.xlabel = "xlabel";
     s.ylabel = "ylabel";
     s.x_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
-    s.y_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
     s.autoscale_mode = spectra::doc::fb::AutoscaleMode::Fit;
     s.xscale = spectra::doc::fb::ScaleType::Log10;
     s.yscale = spectra::doc::fb::ScaleType::Log10;
@@ -1132,6 +1180,22 @@ TEST(DocStateAxes, ResetsToDefaults)
     s.live_window = 1.5f;
     s.live_window_edge = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     s.axes_visible = false;
+    s.keep_y_fitted = true;
+    s.fitted_y_reversed = true;
+    s.marked_ranges.push_back(std::make_unique<spectra::doc::fb::MarkedRangeT>());
+    s.marked_ranges.back()->start = 1.5;
+    s.marked_ranges.back()->end = 1.5;
+    s.marked_ranges.back()->name = "name";
+    s.marked_ranges.back()->note = "note";
+    s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.marked_ranges.back()->id = 1;
+    s.marked_ranges.push_back(std::make_unique<spectra::doc::fb::MarkedRangeT>());
+    s.marked_ranges.back()->start = 1.5;
+    s.marked_ranges.back()->end = 1.5;
+    s.marked_ranges.back()->name = "name";
+    s.marked_ranges.back()->note = "note";
+    s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.marked_ranges.back()->id = 1;
     check_reset(s);
 }
 
@@ -1760,6 +1824,13 @@ TEST(DocStateFigure, Spectrum)
     check_property(s, FigureProp::Spectrum);
 }
 
+TEST(DocStateFigure, TimeZone)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.time_zone = "time_zone";
+    check_property(s, FigureProp::TimeZone);
+}
+
 TEST(DocStateFigure, AllProperties)
 {
     spectra::doc::fb::FigureStateT s;
@@ -1798,6 +1869,7 @@ TEST(DocStateFigure, AllProperties)
     s.spectrum->taken = "taken";
     s.spectrum->amplitude = true;
     s.spectrum->detrend = 1;
+    s.time_zone = "time_zone";
     check_state(s);
 }
 
@@ -1839,6 +1911,7 @@ TEST(DocStateFigure, ResetsToDefaults)
     s.spectrum->taken = "taken";
     s.spectrum->amplitude = true;
     s.spectrum->detrend = 1;
+    s.time_zone = "time_zone";
     check_reset(s);
 }
 
@@ -2840,6 +2913,23 @@ TEST(DocStateShapes, ResetsToDefaults)
     s.shapes.back()->text_font_size = 1.5f;
     s.shapes.back()->text_align = 1;
     s.shapes.back()->text_valign = 2;
+    check_reset(s);
+}
+
+TEST(DocStateStates, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::StatesStateT>();
+}
+
+TEST(DocStateStates, AllProperties)
+{
+    spectra::doc::fb::StatesStateT s;
+    check_state(s);
+}
+
+TEST(DocStateStates, ResetsToDefaults)
+{
+    spectra::doc::fb::StatesStateT s;
     check_reset(s);
 }
 

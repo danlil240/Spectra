@@ -54,9 +54,8 @@ ImVec4 level_color(LimitLevel level)
                                                     : th.text_secondary);
 }
 
-std::string with_unit(std::string text, const Axes& axes)
+std::string with_unit(std::string text, const std::string& unit)
 {
-    const std::string unit = cursors::x_unit(axes);
     return unit.empty() ? text : text + " " + unit;
 }
 
@@ -156,6 +155,18 @@ std::optional<LimitsPanel::GoTo> LimitsPanel::draw_list(const std::vector<Row>& 
                 go = GoTo{x_axes, std::min(v.start, v.end), std::max(v.start, v.end)};
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
                 ImGui::SetTooltip("%s\nShow it in the plot", name_of(*row.entry->series).c_str());
+            if (ImGui::BeginPopupContextItem("##violation"))
+            {
+                const GoTo it{x_axes, std::min(v.start, v.end), std::max(v.start, v.end)};
+                if (ImGui::MenuItem("Zoom To"))
+                    go = it;
+                if (ImGui::MenuItem("Keep as Event..."))
+                {
+                    go       = it;
+                    go->keep = true;
+                }
+                ImGui::EndPopup();
+            }
             ImGui::TableNextColumn();
             ImGui::TextColored(level_color(v.level),
                                "%s %s",
@@ -164,9 +175,11 @@ std::optional<LimitsPanel::GoTo> LimitsPanel::draw_list(const std::vector<Row>& 
             const XRange view{x_axes->x_limits().min, x_axes->x_limits().max};
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(
-                with_unit(statistics_text(x_axes, 'x', v.start, view), *x_axes).c_str());
+                with_unit(statistics_text(x_axes, 'x', v.start, view), cursors::x_unit(*x_axes))
+                    .c_str());
             ImGui::TableNextColumn();
-            std::string lasted = with_unit(statistics_text(x_axes, 0, v.duration(), {}), *x_axes);
+            std::string lasted = with_unit(statistics_text(x_axes, 0, v.duration(), {}),
+                                           cursors::length_unit(*x_axes));
             if (v.active)
                 lasted += " so far";
             ImGui::TextUnformatted(lasted.c_str());

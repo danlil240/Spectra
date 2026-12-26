@@ -19,7 +19,7 @@ struct NativePluginManifest;
 // How a file is opened.
 enum class OpenFileKind
 {
-    Csv,           // .csv / .tsv / .txt -> CSV column picker
+    Csv,           // a table: .csv, .npz, .xlsx... or text with columns -> CSV column picker
     Log,           // .ulg / .mcap (whatever the log reader registry opens) -> log browser
     Layout,        // .spectra / .json -> File > Open Layout
     Unsupported,   // anything else
@@ -28,11 +28,15 @@ enum class OpenFileKind
 // Lower-case extension without the dot ("" when there is none).
 std::string open_file_extension(std::string_view path);
 
-// Classifies @p path by its extension.  @p is_log, when set, decides whether a
-// file that is neither CSV nor a layout is a log the log browser can open (the
-// log reader registry); without it, .ulg and .mcap count as logs.
+// Classifies @p path by its first bytes, then by its extension, and a file with
+// another name by whether there is a table in it.  @p is_log, when set, decides
+// whether a file that is neither CSV nor a layout is a log the log browser can open
+// (the log reader registry); without it, .ulg and .mcap count as logs.
 OpenFileKind classify_open_file(std::string_view                               path,
                                 const std::function<bool(const std::string&)>& is_log = {});
+
+// Why a file is Unsupported, for the user: "It is a PNG image. Spectra opens ...".
+std::string why_not_opened(const std::string& path);
 
 // File types that loadable native plugins open (from their manifests; no
 // library is opened to find out).
@@ -74,7 +78,7 @@ LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
                                      const NativeFileTypes&          types);
 
 // Short tag for the start page's recent list ("CSV", "TSV", "ULog", "MCAP",
-// "Layout"); the upper-case extension otherwise.
+// "Excel", "Layout"); the upper-case extension otherwise.
 std::string open_file_kind_label(std::string_view path);
 
 // ─── Command line ────────────────────────────────────────────────────────────

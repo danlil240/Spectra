@@ -68,6 +68,8 @@ json field_to_json(const AutoPlotField& f)
         j["log"] = static_cast<int>(f.log_id);   // absent means the primary log
     if (f.right_axis)
         j["right_axis"] = true;
+    if (f.steps)
+        j["steps"] = true;
     if (!f.alternatives.empty())
     {
         json alts = json::array();
@@ -135,6 +137,7 @@ bool field_from_json(const json& j, AutoPlotField& out)
     out.live       = get_bool(j, "live", false);
     out.log_id     = get_number(j, "log", 0.0) >= 1.0 ? 1 : 0;
     out.right_axis = get_bool(j, "right_axis", false);
+    out.steps      = get_bool(j, "steps", false);
     return true;
 }
 

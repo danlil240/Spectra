@@ -67,7 +67,8 @@ inline bool plot_is_panning(const InputHandler& input)
     if (input.is_middle_pan_dragging())
         return true;
     return input.tool_mode() == ToolMode::Pan && input.mode() == InteractionMode::Dragging
-           && !input.box_zoom_rect().active && !input.is_tip_dragging();
+           && !input.box_zoom_rect().active && !input.is_tip_dragging()
+           && !input.is_event_edge_dragging();
 }
 
 // Command that selects @p tool ("tool.pan", ...).

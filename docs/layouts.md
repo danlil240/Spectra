@@ -68,17 +68,26 @@ loads: `csv://flight.csv?x=time&steps=Scale:2;Abs#alt`,
 `ulog://sensor_gps.alt?steps=Offset:-120`. Steps are the transforms' names with
 their parameters: `Scale:<factor>`, `Offset:<value>`, `Clamp:<min>:<max>`,
 `FFT:<sample rate, 0 = automatic>` followed by `:db`, `:hann` and `:dc` for the
-options that are on. The result of a custom formula or of a combination of
+options that are on. A filter is `Filter:<name>` with its window in seconds or samples or its
+frequency in Hz, and the seconds that one unit of x is: `Filter:Median:0.5:0.001`,
+`Filter:MovingAverage:11:samples`, `Filter:LowPass:5:1:both`, `Filter:BandStop:50:2:1:forward`,
+`Filter:Detrend` (`both`: without delay). The result of a custom formula or of a combination of
 several series has no binding, and neither has an x computed with `xformula` when
 it is drawn as a curve itself.
 
 `xformula` is new in Spectra 0.9.0: older versions draw such a curve against the
-row number.
+row number. Filters came after Spectra 0.9.0: that version lists such
+a curve as unresolved.
 
 Import options chosen when the CSV file was opened are in the binding too:
 `csv://scope.csv?x=TIME&read=header:6;separator:tab;decimal:comma#CH1`. The
 column names stand in line 6 (`header:0`: the file has none), and the separator is
 `comma`, `semicolon`, `tab`, `pipe` or `space`.
+
+Excel, NumPy and MATLAB files have `csv://` bindings too, with the names that the
+column picker shows: `csv://run.npz?x=t#pos[:,0]`. The sheet of a workbook with
+several, or the table of a file with arrays of several lengths, is one of these options:
+`csv://tests.xlsx?x=time&read=table:Run 2#speed`.
 
 A layout is not a saved document: **File > Save** (`Ctrl+S`) writes a
 workspace that contains the data; a layout only says where the data comes

@@ -29,6 +29,8 @@
 //   accepts only some strings (a style name).
 //   sample: "none" leaves a field out of them and of the clients' properties:
 //   hand code fills it when needed.
+// - drops: "..." names a field that the object lets go of when this one is set;
+//   the generated tests that set every field leave that one out.
 // - A /// comment on a node field is what a user of the property has to know
 //   (units, what 0 or absent means).  It is printed in docs/python_properties.md;
 //   notes on the mapping stay // comments.
@@ -54,6 +56,7 @@ attribute "node";       // table: a document node, mapped to the named C++ class
 attribute "cpp_type";   // enum: the C++ enum it mirrors
 attribute "range";      // number: "lo hi", the values the C++ setter keeps
 attribute "sample";     // string: a value the C++ setter accepts, for the tests
+attribute "drops";      // node field: the one it takes the place of
 attribute "get";        // node field: the C++ getter (default: the field name)
 attribute "set";        // node field: the C++ setter (default: the field name)
 attribute "member";     // node field: a C++ data member instead of get / set
@@ -90,6 +93,19 @@ table Ticks
 {
     positions: [double];
     labels: [string];
+}
+
+// A named stretch of the x axis (spectra::MarkedRange).
+table MarkedRange
+{
+    start: double;
+    end: double;
+    name: string;
+    note: string;
+    // Absent = the theme's accent colour
+    color: Color;
+    // The same in several axes of the figure: one event; 0 = none
+    id: uint;
 }
 
 enum ScaleType : ubyte (cpp_type: "spectra::ScaleType") { Linear, Log10, Log2, Sqrt }
@@ -357,6 +373,9 @@ table FigureState (node: "spectra::Figure")
     legend_border: Color (save, undo, affects: "style", map: "manual");
     /// How a spectrum figure was made. Absent = not a spectrum figure.
     spectrum: SpectrumState (save, undo, affects: "none", map: "manual");
+    /// The clock of the date axes: "UTC", "+02:00" or "Europe/Berlin".
+    /// Empty = times as they are in the data.
+    time_zone: string (save, undo, affects: "layout");
 }
 
 // 2D axes (spectra::Axes).  Its annotations, twin and grid cell are in
@@ -438,6 +457,13 @@ table AxesState (node: "spectra::Axes")
     live_window_edge: Coordinate (save, undo, affects: "view", map: "manual");
     /// The grid, border or box, ticks, labels and arrows; not the title or the data.
     axes_visible: bool = true (save, undo, affects: "layout", set: "show_axes");
+    // Before fitted_y_reversed, which it resets.
+    /// The automatic y range fits the samples inside the x range, not all; drops y_limits.
+    keep_y_fitted: bool = false (save, undo, affects: "view", drops: "y_limits");
+    /// The range of keep_y_fitted runs from high to low.
+    fitted_y_reversed: bool = false (save, undo, affects: "view");
+    /// Named ranges of x (events), drawn as bands behind the data.
+    marked_ranges: [MarkedRange] (save, undo, affects: "style", map: "manual");
 }
 
 // 3D axes (spectra::Axes3D).  The camera position follows from its orbit
@@ -799,6 +825,11 @@ table Shapes3DState (node: "spectra::ShapeSeries3D")
     shininess: float = 0 (save, undo, affects: "style");
 }
 
+/// Bands of colour over the x axis, one for each time a state held.
+table StatesState (node: "spectra::StateSeries")
+{
+}
+
 // ─── The tree ────────────────────────────────────────────────────────────────
 // Not nodes: these hold the nodes and their places.  Each axes and series has
 // an ID, unique among the figure's axes and series together and kept across
@@ -810,7 +841,7 @@ union SeriesKind
 {
     LineState, ScatterState, ChunkedLineState, ImageState, ContourState, BandState,
     BoxPlotState, ViolinState, HistogramState, BarState, StemState, ShapesState, CustomState,
-    Line3DState, Scatter3DState, SurfaceState, MeshState, Shapes3DState
+    Line3DState, Scatter3DState, SurfaceState, MeshState, Shapes3DState, StatesState
 }
 
 table AxesEntry
@@ -924,12 +955,24 @@ table SurfaceData
 // vertices: {x, y, z, nx, ny, nz} per vertex; indices: triangles.
 table MeshData { vertices: [float]; indices: [uint]; vertices64: [double]; }
 
+// states: for each x an index into names, -1 = none.  slots: the palette slot each
+// name had, for the same colours again; a reader that has given one of them to
+// another name takes a free one.
+table StatesData
+{
+    x: [float];
+    x64: [double];                       // instead of x, as in LineData
+    states: [int];
+    names: [string];
+    slots: [uint];
+}
+
 // Shape series have no samples: their shapes are a property.
 union SeriesSamples
 {
     LineData, ScatterData, ChunkedLineData, ImageData, ContourData, BandData, BoxPlotData,
     ViolinData, HistogramData, BarData, StemData, CustomData, Line3DData, Scatter3DData,
-    SurfaceData, MeshData
+    SurfaceData, MeshData, StatesData
 }
 
 table SeriesData

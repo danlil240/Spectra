@@ -33,6 +33,9 @@ class Series;
 namespace spectra::ui::data_sidebar
 {
 
+// DataField::detail of a field that its log reader leaves out.
+inline constexpr const char* NOT_LISTED = "not listed";
+
 // One plottable signal.
 struct DataField
 {
@@ -43,6 +46,7 @@ struct DataField
     bool        disabled = false;   // listed but not plottable (e.g. a text column)
     std::string reason{};           // why it is disabled ("" = it is not numeric)
     std::string unit{};             // "rad", "" when the source does not say
+    bool        words = false;      // holds words: plotted as states, cannot be an x
 
     bool operator==(const DataField&) const = default;
 };
@@ -119,6 +123,11 @@ class DataProvider
     virtual PlotResult plot_field(uint64_t          source_key,
                                   uint64_t          field_key,
                                   const PlotTarget& target) = 0;
+
+    // False when the curve comes only after plot_field() returned (a topic that
+    // another process draws).  It cannot be plotted in a new subplot then, which
+    // goes away again when nothing is in it.
+    virtual bool plots_at_once() const { return true; }
 
     // Data binding URI (core/data_binding.hpp) a series plotted from
     // this field carries, "" when fields are not bound.  The sidebar uses it to

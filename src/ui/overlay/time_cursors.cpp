@@ -4,6 +4,7 @@
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include <bit>
@@ -103,15 +104,16 @@ bool is_curve(const Series& s)
 {
     return dynamic_cast<const LineSeries*>(&s) || dynamic_cast<const ScatterSeries*>(&s)
            || dynamic_cast<const ChunkedLineSeries*>(&s) || dynamic_cast<const StemSeries*>(&s)
-           || dynamic_cast<const BandSeries*>(&s);
+           || dynamic_cast<const BandSeries*>(&s) || dynamic_cast<const StateSeries*>(&s);
 }
 
-// Has a value at an x (sample_series_at_x()).
+// Has a value at an x (sample_series_at_x()), or a state.
 bool has_values(const Series& s)
 {
     return dynamic_cast<const LineSeries*>(&s) || dynamic_cast<const ScatterSeries*>(&s)
            || dynamic_cast<const ChunkedLineSeries*>(&s) || dynamic_cast<const StemSeries*>(&s)
-           || dynamic_cast<const BarSeries*>(&s) || dynamic_cast<const HistogramSeries*>(&s);
+           || dynamic_cast<const BarSeries*>(&s) || dynamic_cast<const HistogramSeries*>(&s)
+           || dynamic_cast<const StateSeries*>(&s);
 }
 
 bool has_curves(const Axes& axes)
@@ -198,6 +200,11 @@ std::optional<CursorRange> between(const Figure&          figure,
 std::string x_unit(const Axes& axes)
 {
     return axes.xaxis_datetime() ? std::string() : x_label(axes).unit;
+}
+
+std::string length_unit(const Axes& axes)
+{
+    return axes.xaxis_datetime() ? "s" : x_unit(axes);
 }
 
 std::vector<std::string> difference_lines(const Axes& axes, double from, double to)
@@ -367,8 +374,19 @@ bool Table::refresh(const Figure&          figure,
                 v = sample.y;
             return v;
         };
+        const auto state = [](const StateSeries& states, const std::optional<TimeCursor>& cursor)
+        {
+            const StateRun* run = cursor ? states.run_at(cursor->x) : nullptr;
+            return run ? states.state_names()[static_cast<size_t>(run->state)] : std::string();
+        };
         for (Row& row : rows_)
         {
+            if (const auto* states = dynamic_cast<const StateSeries*>(row.series))
+            {
+                row.state_a = state(*states, pair.a);
+                row.state_b = state(*states, pair.b);
+                continue;
+            }
             row.at_a = value(row, pair.a);
             row.at_b = value(row, pair.b);
         }
@@ -448,8 +466,10 @@ std::string Table::tsv(const Axes* reference, const CursorPair& pair) const
            + "\t\t\t\t\n";
     for (const Row& r : rows_)
     {
-        out += r.name + '\t' + (r.right_axis ? "right" : "left") + '\t' + text(r.axes, 'y', r.at_a)
-               + '\t' + text(r.axes, 'y', r.at_b) + '\t' + text(nullptr, 0, r.change()) + '\t';
+        // A series has either values or states.
+        out += r.name + '\t' + (r.right_axis ? "right" : "left") + '\t' + r.state_a
+               + text(r.axes, 'y', r.at_a) + '\t' + r.state_b + text(r.axes, 'y', r.at_b) + '\t'
+               + text(nullptr, 0, r.change()) + '\t';
         if (r.samples > 0)
             out += exact_text(r.axes, 'y', r.min) + '\t' + exact_text(r.axes, 'y', r.max) + '\t'
                    + exact_text(r.axes, 'y', r.mean);

@@ -19,6 +19,8 @@ namespace
 {
 
 constexpr std::string_view k_header = "spectra-view 1";
+constexpr std::string_view k_auto_x = " auto-x";
+constexpr std::string_view k_auto_y = " auto-y";
 
 // The axes of a figure in the order the view is stored, 2D and 3D ones.
 template <typename Fn>
@@ -71,6 +73,8 @@ struct AxesView
 {
     bool        is_3d = false;
     double      lim[6]{};
+    bool        auto_x = false;   // the limits are only the ones the data had
+    bool        auto_y = false;
     std::string camera;
 };
 
@@ -117,6 +121,11 @@ std::string capture_view_state(const std::vector<const Figure*>& figures)
                         out += ' ';
                         put(out, l.max);
                     }
+                    // Older versions read no further than the limits.
+                    if (!a2->explicit_xlim())
+                        out += k_auto_x;
+                    if (!a2->explicit_ylim())
+                        out += k_auto_y;
                     out += '\n';
                 }
                 else
@@ -180,6 +189,9 @@ bool apply_view_state(std::string_view text, const std::vector<Figure*>& figures
                 return false;
             ++have;
         }
+        const std::string_view rest(p, static_cast<size_t>(end - p));
+        v.auto_x = rest.find(k_auto_x) != std::string_view::npos;
+        v.auto_y = rest.find(k_auto_y) != std::string_view::npos;
         if (want == 0)
             v.lim[0] = v.lim[1] = std::nan("");   // placeholder: nothing to apply
         axes.push_back(std::move(v));
@@ -234,8 +246,13 @@ bool apply_view_state(std::string_view text, const std::vector<Figure*>& figures
                                {
                                    if (finite_range(v.lim[0], v.lim[1]))
                                        a2->xlim(v.lim[0], v.lim[1]);
-                                   if (finite_range(v.lim[2], v.lim[3]))
+                                   // One kept fitted is where x puts it.
+                                   if (finite_range(v.lim[2], v.lim[3]) && !a2->keep_y_fitted())
                                        a2->ylim(v.lim[2], v.lim[3]);
+                                   if (v.auto_x)
+                                       a2->clear_xlim();
+                                   if (v.auto_y)
+                                       a2->clear_ylim();
                                }
                            });
     }

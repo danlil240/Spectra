@@ -1,6 +1,7 @@
 #include "csv_loader.hpp"
 
 #include "core/utf8.hpp"
+#include "ui/data/table_file.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -18,6 +19,7 @@
 #include <memory>
 #include <new>
 #include <span>
+#include <spectra/series_states.hpp>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -452,7 +454,7 @@ bool parse_named_date(std::string_view s, size_t& pos, int& year, int& month, in
            && (year_first ? parse_number(s, pos, 2, day) : parse_year(pos));
 }
 
-bool try_parse_datetime(std::string_view view, double& out)
+bool try_parse_datetime(std::string_view view, double& out, bool* zoned = nullptr)
 {
     view = trim_view(view);
     if (view.empty())
@@ -528,6 +530,8 @@ bool try_parse_datetime(std::string_view view, double& out)
         seconds -= timezone_offset;
     }
 
+    if (zoned)
+        *zoned = has_timezone;
     out = seconds;
     return true;
 }
@@ -684,6 +688,7 @@ struct DateColumn
     bool   has_numbers = false;
     size_t bare_dates  = 0;
     size_t bare_end    = 0;   // position in the text after the last of them
+    size_t zoned       = 0;   // dates that say their zone
 
     bool read_too_soon() const { return has_numbers && bare_dates > 0; }
     bool agrees_with(const DateColumn& other) const
@@ -701,6 +706,7 @@ struct DateColumn
         month_first_only += later.month_first_only;
         has_numbers = has_numbers || later.has_numbers;
         bare_dates += later.bare_dates;
+        zoned += later.zoned;
     }
 };
 
@@ -1071,6 +1077,7 @@ struct SampleRow
     size_t           pos         = 0;   // in the file
     size_t           line        = 1;   // its number, from 1
     bool             after_blank = false;
+    size_t           comments    = 0;   // how many comment lines are above it
     // By split_sample():
     std::vector<std::string> cells;
     size_t                   values = 0;   // numbers, dates and times
@@ -1193,6 +1200,73 @@ TableStart find_table(const std::vector<SampleRow>& rows, bool complete, const F
     return table;
 }
 
+// "# time,a,b" above rows of three cells: the names in it, none when it holds
+// something else.
+std::vector<std::string> names_in_comment(std::string_view line,
+                                          size_t           columns,
+                                          const Format&    format)
+{
+    line.remove_prefix(std::min(line.find_first_not_of("#/ \t"), line.size()));
+    std::vector<std::string_view> fields;
+    std::string                   scratch;
+    // numpy.savetxt(header="time,a,b") writes commas above rows with spaces.
+    for (const char delim : {format.delim, ',', '\t', ';', '|', ' '})
+    {
+        // "made on Monday" above rows with commas.
+        if (delim == ' ' && format.delim != ' ' && format.delim != '\t')
+            continue;
+        split_line(line, delim, fields, scratch);
+        const auto is_name = [](std::string_view f)
+        { return !f.empty() && std::string_view(",;|").find(f.back()) == std::string_view::npos; };
+        // One word names one column, a sentence does not.
+        if (fields.size() == columns && std::ranges::all_of(fields, is_name)
+            && !is_value(fields[0], format)
+            && (columns > 1 || line.find_first_of(" \t") == std::string_view::npos))
+            return {fields.begin(), fields.end()};
+    }
+    return {};
+}
+
+using CommentLine = std::pair<size_t, std::string_view>;   // its number and text
+
+// The names in the last of `comments`, and its index.  Units may stand below
+// the names: "# time,a,b" and "# [s],[m],[m]", or "# s,m,m".
+std::vector<std::string> names_above(std::span<const CommentLine> comments,
+                                     size_t                       columns,
+                                     const Format&                format,
+                                     size_t&                      at)
+{
+    if (comments.empty())
+        return {};
+    at                                   = comments.size() - 1;
+    std::vector<std::string> names       = names_in_comment(comments[at].second, columns, format);
+    const auto               in_brackets = [](const std::string& name)
+    {
+        return (name.front() == '[' && name.back() == ']')
+               || (name.front() == '(' && name.back() == ')');
+    };
+    const std::unordered_set<std::string> different(names.begin(), names.end());
+    if (names.empty() || at == 0
+        || (different.size() == names.size() && !std::ranges::all_of(names, in_brackets)))
+        return names;
+    std::vector<std::string> above = names_in_comment(comments[at - 1].second, columns, format);
+    if (above.empty())
+        return names;
+    --at;
+    return above;
+}
+
+// UTF-16 text, which starts with a byte order mark, as UTF-8.  Others are left as
+// they are, and false is returned.
+bool decode_utf16(std::string_view text, std::string& out)
+{
+    const bool little = text.starts_with("\xFF\xFE");
+    if (!little && !text.starts_with("\xFE\xFF"))
+        return false;
+    out = utf16_to_utf8(text.substr(2), !little);
+    return true;
+}
+
 // What was counted while the cells of one column were read.
 struct ColumnCounts
 {
@@ -1232,6 +1306,7 @@ struct Piece
     bool                                  crosses_end    = false;
     std::vector<ColumnCounts>             columns{};
     std::vector<std::vector<std::string>> preview{};
+    std::vector<std::vector<std::string>> words{};   // of the text columns (read_words())
 };
 
 // Calls fn(item) for every item, on up to `threads` threads.
@@ -1306,6 +1381,7 @@ struct RowReader
 
     void read(Piece& piece) const;
     void read_digits_again(const Piece& piece, const std::vector<ColumnCounts>& counts) const;
+    void read_words(Piece& piece, std::vector<uint8_t> is_text) const;
 
     // A date that starts with the year or has a month name.  Bare digits only
     // come here while the column may still be one of dates.
@@ -1314,7 +1390,8 @@ struct RowReader
                           size_t           row_end,
                           double&          value) const
     {
-        if (!looks_like_datetime_candidate(field) || !try_parse_datetime(field, value))
+        bool zoned = false;
+        if (!looks_like_datetime_candidate(field) || !try_parse_datetime(field, value, &zoned))
             return false;
         const bool bare = std::isdigit(static_cast<unsigned char>(field[4])) != 0
                           && std::all_of(field.begin() + 5,
@@ -1325,6 +1402,8 @@ struct RowReader
                                          });
         if ((bare && !in_plausible_year(value)) || !col.accept(DateColumn::Form::YearFirst))
             return false;
+        if (zoned)
+            ++col.zoned;
         if (bare)
         {
             ++col.bare_dates;
@@ -1463,6 +1542,80 @@ void RowReader::read_digits_again(const Piece& piece, const std::vector<ColumnCo
     }
 }
 
+// "None" is a word here: a fault column has it for a state.
+bool is_empty_word(std::string_view field)
+{
+    return field.empty()
+           || (says_no_value(field) && !same_word(field, "none") && !same_word(field, "nil"));
+}
+
+// Most words of a column that is still plotted as states.
+constexpr size_t MAX_WORDS = StateSeries::MAX_PLOTTED_STATES;
+
+// Gives every cell of the text columns the index of its word in piece.words.  A column
+// with too many of them is left where that shows.
+void RowReader::read_words(Piece& piece, std::vector<uint8_t> is_text) const
+{
+    piece.words.assign(ncols, {});
+    size_t left = static_cast<size_t>(std::count(is_text.begin(), is_text.end(), 1));
+    std::vector<std::string_view> fields;
+    std::string                   scratch;
+    size_t                        pos = piece.begin;
+    for (size_t row = piece.first_row; pos < piece.end && left > 0;)
+    {
+        const std::string_view line = next_line(text, pos);
+        if (is_skippable_line(line))
+            continue;
+        split_line(line, format.delim, fields, scratch);
+        for (size_t c = 0; c < ncols && c < fields.size(); ++c)
+        {
+            if (is_text[c] == 0 || is_empty_word(fields[c]))
+                continue;
+            auto& words = piece.words[c];
+            auto  known = std::find(words.begin(), words.end(), fields[c]);
+            if (known == words.end())
+            {
+                words.emplace_back(fields[c]);
+                known = words.end() - 1;
+                if (words.size() > MAX_WORDS)
+                {
+                    is_text[c] = 0;
+                    --left;
+                }
+            }
+            columns[c][row] = static_cast<double>(known - words.begin());
+        }
+        if ((++row & 0xFFF) == 0 && is_set(cancel))
+            return;
+    }
+}
+
+// The words of a text column from all pieces, and its cells numbered by them.
+std::vector<std::string> join_words(std::vector<double>&      column,
+                                    const std::vector<Piece>& pieces,
+                                    size_t                    c)
+{
+    std::vector<std::string>         all;
+    std::vector<std::vector<double>> index(pieces.size());
+    for (size_t i = 0; i < pieces.size(); ++i)
+        for (const std::string& word : pieces[i].words[c])
+        {
+            auto known = std::find(all.begin(), all.end(), word);
+            if (known == all.end())
+            {
+                all.push_back(word);
+                known = all.end() - 1;
+            }
+            index[i].push_back(static_cast<double>(known - all.begin()));
+        }
+    const bool too_many = all.size() > MAX_WORDS;
+    for (size_t i = 0; i < pieces.size(); ++i)
+        for (double& cell : std::span(column).subspan(pieces[i].first_row, pieces[i].rows))
+            cell = too_many || std::isnan(cell) ? std::numeric_limits<double>::quiet_NaN()
+                                                : index[i][static_cast<size_t>(cell)];
+    return too_many ? std::vector<std::string>{} : all;
+}
+
 // True when the pieces read the file as one reader does from top to bottom.
 bool fit_together(const std::vector<Piece>& pieces)
 {
@@ -1505,6 +1658,13 @@ std::string csv_options_text(const CsvOptions& options)
             add("separator", name);
     if (options.decimal != 0)
         add("decimal", options.decimal == ',' ? "comma" : "point");
+    if (!options.table.empty())
+    {
+        std::string name;
+        for (const char c : options.table)
+            name += c == '%' ? "%25" : c == ';' ? "%3B" : std::string(1, c);
+        add("table", name);
+    }
     return out;
 }
 
@@ -1525,6 +1685,13 @@ CsvOptions csv_options_from_text(std::string_view text)
             options.header_line = line;
         if (key == "decimal" && (value == "comma" || value == "point"))
             options.decimal = value == "comma" ? ',' : '.';
+        if (key == "table")
+            for (size_t i = 0; i < value.size(); ++i)
+            {
+                const std::string_view code = value.substr(i, 3);
+                options.table += code == "%25" ? '%' : code == "%3B" ? ';' : value[i];
+                i += code == "%25" || code == "%3B" ? 2 : 0;
+            }
         for (const auto& [sign, name] : SEPARATOR_NAMES)
             if (key == "separator" && value == name)
                 options.separator = sign;
@@ -1539,6 +1706,18 @@ bool CsvData::plottable(size_t column) const
     return column >= column_is_text.size() || column_is_text[column] == 0;
 }
 
+std::string CsvData::blocked_reason(size_t column) const
+{
+    if (plottable(column) || has_states(column))
+        return {};
+    if (column >= num_cols)
+        return "Not in this file";
+    if (column >= column_many_words.size() || column_many_words[column] == 0)
+        return "This column is empty";
+    return "This column has more than " + std::to_string(StateSeries::MAX_PLOTTED_STATES)
+           + " different texts, too many to plot as states";
+}
+
 std::string CsvData::header(size_t column) const
 {
     if (column < headers.size() && !headers[column].empty())
@@ -1546,7 +1725,18 @@ std::string CsvData::header(size_t column) const
     return "Column " + std::to_string(column + 1);
 }
 
-static void disambiguate_headers(std::vector<std::string>& headers)
+size_t CsvData::column_before_names(std::string_view name) const
+{
+    static constexpr std::string_view COLUMN = "Column ";
+    size_t                            pos    = COLUMN.size();
+    int                               number = 0;
+    if (!names_in_comment || !name.starts_with(COLUMN) || !parse_number(name, pos, 9, number)
+        || pos != name.size() || number < 1 || static_cast<size_t>(number) > num_cols)
+        return std::string::npos;
+    return static_cast<size_t>(number) - 1;
+}
+
+void disambiguate_headers(std::vector<std::string>& headers)
 {
     // "t,value,value" -> "t", "value", "value (2)": the picker, legend and
     // Data sidebar can tell the columns apart.  Empty names stay empty
@@ -1640,7 +1830,34 @@ CsvData parse_csv(const std::string&       path,
                   const std::atomic<bool>* cancel,
                   const CsvOptions&        options)
 {
-    return within_memory([&] { return parse_file(path, progress, cancel, options); });
+    return within_memory(
+        [&]
+        {
+            std::string why;
+            if (const TableReader read = find_table_reader(path, why))
+            {
+                CsvData result =
+                    read(path, {.options = options, .progress = progress, .cancel = cancel});
+                if (!result.error.empty())
+                    result.options = options;   // which table it is about
+                return result;
+            }
+            return why.empty() ? parse_file(path, progress, cancel, options) : table_error(why);
+        });
+}
+
+CsvData parse_csv_head(const std::string& path, const CsvOptions& options)
+{
+    static constexpr size_t HEAD_ROWS = 1000;
+    return within_memory(
+        [&]
+        {
+            std::string why;
+            if (const TableReader read = find_table_reader(path, why))
+                return read(path, {.options = options, .max_rows = HEAD_ROWS});
+            return why.empty() ? parse_table(read_csv_head(path), nullptr, nullptr, options)
+                               : table_error(why);
+        });
 }
 
 CsvData parse_csv_text(std::string_view         text,
@@ -1661,7 +1878,10 @@ static CsvData parse_table(std::string_view         text,
     if (progress)
         progress->store(0.0f, std::memory_order_relaxed);
 
-    // A NUL byte means a binary file (an image renamed to .csv, UTF-16...).
+    std::string decoded;
+    if (decode_utf16(text, decoded))
+        text = decoded;
+    // A NUL byte means a binary file (an image renamed to .csv...).
     if (std::memchr(text.data(), '\0', std::min<size_t>(text.size(), 1 << 16)) != nullptr)
     {
         result.error = "Not a text file (it contains binary data)";
@@ -1682,14 +1902,15 @@ static CsvData parse_table(std::string_view         text,
 
     // The first rows show the separator and where the table begins.  Comments and
     // blank lines are skipped.  An Excel "sep=;" line names the separator.
-    static constexpr size_t SAMPLE_ROWS   = 200;
-    static constexpr size_t LISTED_LINES  = 40;
-    static constexpr size_t LISTED_LENGTH = 100;
-    std::vector<SampleRow>  sample;
-    char                    forced_delim = options.separator;
-    size_t                  pos          = 0;
-    size_t                  next_number  = 1;
-    bool                    after_blank  = false;
+    static constexpr size_t  SAMPLE_ROWS   = 200;
+    static constexpr size_t  LISTED_LINES  = 40;
+    static constexpr size_t  LISTED_LENGTH = 100;
+    std::vector<SampleRow>   sample;
+    std::vector<CommentLine> comments;
+    char                     forced_delim = options.separator;
+    size_t                   pos          = 0;
+    size_t                   next_number  = 1;
+    bool                     after_blank  = false;
     while (pos < text.size() && sample.size() < SAMPLE_ROWS)
     {
         SampleRow row;
@@ -1711,7 +1932,12 @@ static CsvData parse_table(std::string_view         text,
             result.first_lines.emplace_back(row.line, std::move(shown));
         }
         if (is_skippable_line(row.text))
+        {
+            if (!t.empty())
+                comments.emplace_back(row.line, t);
             continue;
+        }
+        row.comments = comments.size();
         if (sample.empty() && t.size() == 5 && t.starts_with("sep="))
         {
             if (forced_delim == 0)
@@ -1807,7 +2033,21 @@ static CsvData parse_table(std::string_view         text,
         // Without a header a short first row must not hide later columns.
         for (size_t r = table.row; r < sample.size(); ++r)
             result.num_cols = std::max(result.num_cols, sample[r].cells.size());
-        for (size_t i = 0; i < result.num_cols; ++i)
+        if (options.header_line == CsvOptions::AUTO_HEADER)
+        {
+            const size_t first = table.row > 0 ? sample[table.row - 1].comments : 0;
+            size_t       at    = 0;
+            result.headers =
+                names_above(std::span(comments).subspan(first, sample[table.row].comments - first),
+                            result.num_cols,
+                            format,
+                            at);
+            result.names_in_comment = !result.headers.empty();
+            if (result.names_in_comment)
+                result.header_line = comments[first + at].first;
+            disambiguate_headers(result.headers);
+        }
+        for (size_t i = result.headers.size(); i < result.num_cols; ++i)
             result.headers.push_back("Column " + std::to_string(i + 1));
     }
     if (result.num_cols == 0)
@@ -1866,8 +2106,32 @@ static CsvData parse_table(std::string_view         text,
     for_each_at_once(pieces,
                      pieces.size(),
                      [&](const Piece& piece) { reader.read_digits_again(piece, counts); });
+
+    // Mostly words (or nothing at all): a text column.
+    result.column_is_text.resize(ncols, 0);
+    for (size_t c = 0; c < ncols; ++c)
+    {
+        result.column_is_text[c] = (counts[c].numeric == 0 || counts[c].text > counts[c].numeric);
+        // Its few numbers are words too.
+        if (result.column_is_text[c] != 0 && counts[c].numeric > 0)
+            std::ranges::fill(result.columns[c], std::numeric_limits<double>::quiet_NaN());
+    }
+    for_each_at_once(pieces,
+                     pieces.size(),
+                     [&](Piece& piece) { reader.read_words(piece, result.column_is_text); });
     if (is_set(cancel))
         return cancelled_csv();
+    result.column_words.resize(ncols);
+    result.column_many_words.resize(ncols, 0);
+    for (size_t c = 0; c < ncols; ++c)
+    {
+        if (result.column_is_text[c] == 0)
+            continue;
+        result.column_words[c] = join_words(result.columns[c], pieces, c);
+        result.column_many_words[c] =
+            result.column_words[c].empty()
+            && std::ranges::any_of(pieces, [c](const Piece& p) { return !p.words[c].empty(); });
+    }
 
     // Blank lines and comments left room between the pieces.
     size_t rows           = 0;
@@ -1893,16 +2157,16 @@ static CsvData parse_table(std::string_view         text,
     result.num_rows = rows;
     result.column_date_order.resize(ncols, CsvDateOrder::None);
     result.column_date_ambiguous.resize(ncols, 0);
-    result.column_is_text.resize(ncols, 0);
     result.column_is_datetime.resize(ncols, 0);
+    result.column_has_zone.resize(ncols, 0);
     size_t total_numeric       = 0;
     size_t first_unreadable_at = 0;
     for (size_t c = 0; c < ncols; ++c)
     {
         total_numeric += counts[c].numeric;
-        // Mostly words (or nothing at all): a text column, not plottable.
-        result.column_is_text[c] = (counts[c].numeric == 0 || counts[c].text > counts[c].numeric);
-        result.column_is_datetime[c] = (counts[c].datetime * 2 > counts[c].numeric);
+        result.column_is_datetime[c] =
+            result.column_is_text[c] == 0 && counts[c].datetime * 2 > counts[c].numeric;
+        result.column_has_zone[c] = counts[c].dates.zoned == counts[c].numeric;
         if (result.column_is_text[c] == 0 && counts[c].unreadable > 0)
         {
             if (result.unreadable_cells == 0 || counts[c].first_unreadable < first_unreadable_at)
@@ -1955,6 +2219,8 @@ std::string read_csv_head(const std::string& path)
     in.read(text.data(), static_cast<std::streamsize>(text.size()));
     const bool cut = static_cast<size_t>(in.gcount()) == text.size();
     text.resize(static_cast<size_t>(in.gcount()));
+    if (std::string decoded; decode_utf16(text, decoded))
+        text = std::move(decoded);
     // The last row may be half of one.
     if (const size_t end = text.find_last_of("\r\n"); cut && end != std::string::npos)
         text.resize(end + 1);
@@ -1963,14 +2229,15 @@ std::string read_csv_head(const std::string& path)
 
 std::string csv_problems(const CsvData& data)
 {
-    std::string out;
+    const std::string line = data.source == CsvSource::Sheet ? "row " : "line ";
+    std::string       out;
     if (const size_t n = data.unreadable_cells; n > 0)
         out = std::to_string(n) + (n == 1 ? " cell is" : " cells are")
-              + " not a number and left as " + (n == 1 ? "a gap (line " : "gaps (first in line ")
+              + " not a number and left as " + (n == 1 ? "a gap (" : "gaps (first in ") + line
               + std::to_string(data.first_unreadable_line) + ").";
     if (const size_t n = data.long_rows; n > 0)
         out += (out.empty() ? "" : " ") + std::to_string(n) + (n == 1 ? " row has" : " rows have")
-               + " more cells than there are columns (" + (n == 1 ? "line " : "first in line ")
+               + " more cells than there are columns (" + (n == 1 ? "" : "first in ") + line
                + std::to_string(data.first_long_line) + "): the rest is ignored.";
     return out;
 }

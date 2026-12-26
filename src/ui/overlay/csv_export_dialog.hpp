@@ -70,12 +70,27 @@ class CsvExportDialog
                            ui::ToastQueue*                         toasts,
                            const std::function<void(const char*)>& set_clipboard);
 
-    /// ROI tool: copy / export the rows of `axes` with x in [x_min, x_max].
-    /// The export asks for a file and is written on a later draw().
-    void copy_region(const Figure& figure, const Axes* axes, double x_min, double x_max);
-    void export_region(const Figure& figure, const Axes* axes, double x_min, double x_max);
+    /// ROI tool and events: copy / export the rows of these axes with x in [x_min, x_max].
+    /// The export asks for a file and is written on a later draw().  @p name: of the range,
+    /// for the file name.
+    void copy_region(const Figure&            figure,
+                     std::vector<const Axes*> axes,
+                     double                   x_min,
+                     double                   x_max);
+    void export_region(const Figure&            figure,
+                       std::vector<const Axes*> axes,
+                       double                   x_min,
+                       double                   x_max,
+                       const std::string&       name = "roi");
+    /// Asks for a file for the finished CSV text @p csv.
+    void export_list(const std::string& name, std::string csv);
 
    private:
+    // Asks where to save, with "<figure>_<name>.csv" proposed.
+    void        ask_path(const std::string&                      title,
+                         const std::string&                      suggested,
+                         std::function<void(const std::string&)> chosen);
+    std::string stem_with(const std::string& name) const;
     // Writes the table to @p path and says so; @p what follows the counts.
     bool export_to(const Figure&           figure,
                    const std::string&      path,

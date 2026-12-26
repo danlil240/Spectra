@@ -55,6 +55,10 @@ struct AxesView
     bool auto_x    = false;
     bool auto_y    = false;
     bool following = false;
+    // Axes::keep_y_fitted(): y is where that puts it.
+    bool keep_y = false;
+    // In another figure than the step, and changed by it.
+    bool elsewhere = false;
 };
 
 // The view of @p ax now.

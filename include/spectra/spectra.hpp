@@ -16,12 +16,14 @@
 #include <spectra/frame.hpp>
 #include <spectra/fwd.hpp>
 #include <spectra/logger.hpp>
+#include <spectra/marked_range.hpp>
 #include <spectra/math3d.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/style.hpp>
 
 // ─── Convenience API ─────────────────────────────────────────────────────────

@@ -139,6 +139,22 @@ TEST(SpectrumFigure, TimeUnitFromTheAxisLabel)
     EXPECT_STREQ(spectrum_time_unit_symbol(SpectrumTimeUnit::Microseconds), "\xC2\xB5s");
 }
 
+// The columns of a CSV file below each other: only the lowest plot has the label of x.
+TEST(SpectrumFigure, TimeUnitFromTheLabelOfThePlotsThatShareX)
+{
+    Figure fig;
+    Axes&  top    = fig.subplot(2, 1, 1);
+    Axes&  bottom = fig.subplot(2, 1, 2);
+    bottom.xlabel("time_ms");
+    EXPECT_EQ(x_time_unit(&top), SpectrumTimeUnit::Seconds);
+    fig.share_x(ShareAxes::All);
+    EXPECT_EQ(x_time_unit(&top), SpectrumTimeUnit::Milliseconds);
+    EXPECT_EQ(x_time_unit(&bottom), SpectrumTimeUnit::Milliseconds);
+    EXPECT_EQ(x_time_unit(&top, SpectrumTimeUnit::Seconds), SpectrumTimeUnit::Seconds);
+    top.xlabel("Time (s)");   // its own comes first
+    EXPECT_EQ(x_time_unit(&top), SpectrumTimeUnit::Seconds);
+}
+
 TEST(SpectrumFigure, SpectrogramIsAnImageWithAColorbar)
 {
     Figure             source;

@@ -34,6 +34,9 @@ arrows go from control to control. **Esc** gives it back to the plot. On macOS o
 | Drag, wheel or double-click on an axis | Pan, zoom or fit that axis only | |
 
 - **A** fits the active plot and **R** all plots. **Home** goes back to the original view.
+- **Shift+A** fits only the y axes, to what is in view: zoom in on a moment, press it, and every plot with a linked
+  x axis uses its whole height. Turn on **View > Keep Y Fitted** and it happens after each zoom and pan. Setting the
+  y range of an axis by hand takes that axis out of it. The setting is saved with the figure.
 - The arrow keys pan, **+** and **-** zoom.
 - A figure with more subplots than fit the window scrolls: turn the wheel beside the plots, or press **PageUp**
   and **PageDown**.
@@ -59,9 +62,9 @@ Closing a window closes its figures. Unsaved changes are asked about first.
 ## Panels
 
 The buttons at the left of the window and **View > Panels** open the panels: Data, Inspector, Timeline, Topics,
-Log Browser, Plugins and Settings, and those of the add-ons.
+Log Browser, Plugins, [Data Table](#data-table) and Settings, and those of the add-ons.
 
-Topics, Log Browser, Plugins and the panels of add-ons can be moved:
+Topics, Log Browser, Plugins, Data Table and the panels of add-ons can be moved:
 
 - **Drag the header** of a panel out of the Spectra window, also to another monitor. Drag it back to dock it:
   a side of the window lights up where the panel would go.
@@ -72,19 +75,73 @@ Topics, Log Browser, Plugins and the panels of add-ons can be moved:
 Fields can be dragged from a panel outside the window onto a plot. On native Wayland and in the browser a panel
 floats inside the Spectra window instead of leaving it.
 
+Spectra opens as you left it: the size and place of the window, the open panels, their sides and widths. When the
+monitor it was on is gone, the window opens on one that is there. A second Spectra opens a little beside the first.
+On native Wayland the desktop decides where a window goes. **View > Reset Layout** puts the panels back at their
+usual places, and **Settings > UI Defaults > Remember window and panels** switches all of this off.
+
 In a small window, opening a panel can close the side panel that was opened first, so that the plots keep
 enough room.
+
+### Plot several signals at once
+
+In the Data panel, **Ctrl + click** and **Shift + click** select more fields, and so do **Shift+Up** and
+**Shift+Down**. **Ctrl+A** selects all shown fields of the file. Then:
+
+- **Enter** plots them all in the active plot. When all of them are plotted already, it removes them.
+- **Drag** one of them onto a plot to put them all there. Hold **Shift** at the drop to get a new subplot for each.
+- **Right-click** one of them for the same and more, such as **Plot in New Figure**.
+
+One **Ctrl+Z** takes all of it back. **Esc** ends the selection.
+
+## States: columns of words
+
+A column of words (`OK`, `WARN`, `FAULT`) is plotted as a strip of coloured bands: a band lasts until the word changes,
+an empty cell is a gap, and the word stands in the band when it fits. Point at a band to read the word and how long it lasts.
+
+- **Plot it** like any other column, from the column picker or the Data panel. Next to curves the strip stands at the
+  bottom of the plot. For a low plot of its own under the curves, right-click the column in the Data panel >
+  **Plot in New Subplot**.
+- **Numbers that mean a state**, such as a mode, a flag or a counter with few values: right-click the curve >
+  **Plot as > States**, or pick the column in the Data panel > **Plot as > States**. In a ROS recording the bands have the
+  names that the message type gives to the numbers. **Plot as > Line** goes back.
+- The same word has the same colour in every strip.
+- **Logs:** texts in ULog and MCAP files are in the list too.
+- A column with more than 64 different words cannot be plotted as states.
+
+Statistics, transforms and tools that need numbers leave strips out. A [formula](#custom-formula) can use them:
+`state == "FAULT"`.
 
 ## Read values
 
 - **Data tip:** click a curve. **Left** and **Right** step the selected tip by one sample, **Ctrl+Left** and
   **Ctrl+Right** jump to the next peak or trough. **Shift + click** another point for a second tip with the
   difference to the first. **D** adds a tip in the middle of the view, **Shift+Escape** removes all tips.
+  The **Data Tips** button at the left lists them. **Copy as TSV** and **Export CSV...** there give the series, x and
+  y of each tip, and its difference to the first tip or to the one you choose at **Differences from**.
 - **Crosshair:** **C**. Subplots with linked axes show it at the same place.
 - **Compare at X:** **Shift+C** lists the value of every curve at the pointer.
 - **Measure:** **M**, then drag between two points.
 - **Two cursors across the plots:** **X**, see [below](#two-cursors-across-the-plots).
 - **Statistics:** **Tools > Statistics...**
+- **Find when something happened:** **Ctrl+F**, see [below](#find-events).
+- **All numbers:** the [Data Table](#data-table).
+
+### Dates and time zones
+
+An x axis with dates says which time it shows: **UTC**, or for example **UTC+2**. Nothing there means that the file has
+no time zone; the dates are then as in the file.
+
+- **Axes > Time Zone** (or right-click a plot) switches the figure to local time, to UTC or back to the times of the
+  data. **Time Zone** in the Inspector has all time zones. The choice is saved with the figure, so it looks the same on
+  another computer.
+- The tooltip, cursors, data tips, the status bar, copied tables and exported images have the same zone. A **CSV** file
+  has it too, so that Spectra reads the same moments again.
+- When the clocks go back, an hour comes twice: the tick where the second one starts says its offset, as in
+  **02:00 UTC+1**.
+- **Settings > UI Defaults > Time zone of dates** is for figures without a choice of their own.
+
+A live plot starts with a date axis when the time of its samples is Unix time. **Axes > X Axis as Date/Time** switches it off.
 
 ### Two cursors across the plots
 
@@ -108,6 +165,31 @@ The cursors stay when you pick another tool. **Tools > Statistics...** and **Fil
 choice for the samples between them. A plot over something else, such as the spectrum of a signal, has no
 cursors unless you link its x axis. They are not saved with the figure and are not in exported images.
 
+### Data Table
+
+**View > Panels > Data Table** lists the samples of the figure on screen, with a column for each curve. For a CSV
+file right-click it in the Data panel and choose **Show as Table**; it need not be plotted. The table only shows values:
+change them in the [Data Editor](#edit-data).
+
+- **Rows:** a row is a sample of the first curve. Curves with the same timestamps show their own samples. A curve with
+  other timestamps shows its value at the time of the row, in grey, read the way the cursors read it. **Rows** at the top
+  takes the timestamps of another curve. Curves over something else, such as a spectrum, are left out.
+- **Go to a time:** **Ctrl+G**, then a number, a time of day or a date and time.
+- **Dates** are in the time zone of the figure, which the header names, as in the plot.
+- **Click a row** to mark its time in the plots. While the two cursors are in use, the row moves cursor **A** instead.
+  **Double-click** it, or press **Enter**, to move the plot there when that time is out of view.
+- **Crosshair:** with the crosshair on (**C**), the table follows the pointer in the plot.
+- **Sort:** click a header; click again for the other direction, and once more for the order of the samples.
+- **Filter:** type a condition, such as `current > 8` or `abs(roll) > 0.5`. The names are those of the columns; `t` is the
+  time and `i` the number of the sample. The end of a long name is enough when no other column ends the same.
+  `a > 8 && b < 2` means that both are true, `||` that one of them is.
+- **Select cells** by dragging, or with **Shift** and the arrow keys. Below the table you see their count, sum, mean,
+  minimum and maximum. **Ctrl+C** copies them for a spreadsheet; the right-click menu can add the names of the columns.
+- **Columns:** drag the edge of a header to change the width and the header itself to move the column. Right-click a
+  header to hide columns.
+
+Filter the rows, click one of them and clear the filter again to see what was before and after it.
+
 ### Limits and alarms
 
 Right-click a line or a scatter > **Limits...**, or pick **Tools > Limits and Alarms...**, and type any of the four
@@ -119,12 +201,59 @@ still within it.
 - **In the legend** the name has that colour while the last sample is beyond a limit. A dot on the line sample
   stays when the signal was beyond one earlier. The **Topics** panel colours the topic in the same way.
 - **The Limits window** lists every violation in the figure, the newest first: the signal, the level, when it
-  started, how long it lasted and the peak. Click one to zoom to it. **Copy as TSV** copies the list.
+  started, how long it lasted and the peak. Click one to zoom to it. Right-click one to keep it as an
+  [event](#mark-events). **Copy as TSV** copies the list.
 
 Live signals are checked as their samples arrive, also in tabs that are not in front. Violations stay in the list
 when a live plot has dropped their samples; the newest 1000 of each signal are kept. The list is made
 again when the data or the limits change, and it is not saved. The limits are saved with the figure and in
 [layouts](layouts.md), and undo takes a change back.
+
+### Find events
+
+Press **Ctrl+F** and type a condition over the curves of the figure, such as `current_a > 8` or
+`speed > 1400 && current_a < 2`. The **Events** window lists every time it is true, with the start, the end, the
+duration and the highest value (the lowest, for a condition such as `speed < 300`). Names, numbers and functions
+are those of [Custom Formula](#custom-formula); **Insert curve** lists the names. Combine conditions with `&&`
+(and) and `||` (or).
+
+The list above the field has more to look for:
+
+| Choice | What it finds |
+|---|---|
+| **Rises through**, **Falls through** | From where a curve goes through a value until it is back |
+| **Peaks above** | The tops of a curve that are higher than a value |
+| **Gaps longer than** | Where a curve has no samples for longer than a time. Empty: 10 times the usual time between two samples |
+
+- **F3** and **Shift+F3** go to the next and the previous hit, and a click on a row goes to that one. The view
+  moves only when the hit is not in it, and keeps its zoom. Right-click a row for **Zoom To**.
+- A mark on the x axis of each plot shows where the hits are, as long as the window is open.
+- **Options** leaves out short hits and joins those that are close together. When noise cuts a hit into many,
+  **Join close hits** sets that for you. For the choices with a value, changes smaller than the noise of the curve
+  do not count; you can type another size there.
+- **Copy as TSV** and **Export CSV...** take the list along.
+
+The list follows live data and edits. A missing sample neither starts nor ends a hit.
+
+### Mark events
+
+Give a stretch of the x axis a name, such as "Take-off" or "Motor 3 failed":
+
+- Drag a box with the ROI tool (**I**) and choose **Keep as Event...**, or
+- right-click a hit in the **Events** window or a violation in the **Limits** window > **Keep as Event...**, or
+- place two cursors and pick **Tools > Keep Range as Event...**
+
+The event is a band with its name behind the data, in every plot over the same x axis. It is saved with the
+figure and in [layouts](layouts.md), and is in exported images.
+
+| To | Do this |
+|---|---|
+| Move its start or end | Drag that edge in the plot, with the Pan, Select or ROI tool |
+| Change the name, note or color | Right-click the band > **Event: ... > Edit...**, or double-click its row |
+| See all events | **Tools > Marked Events**. A click on a row shows the event |
+| Zoom to it, copy or export its samples, remove it | The same right-click menu, on the band or on the row |
+
+**Copy Data** and **Export CSV** take the samples of one subplot or of all. Undo takes every change back.
 
 ### A region of the plot (ROI)
 
@@ -134,7 +263,8 @@ Press **I** and drag a box. It shows the statistics of the samples in the box, w
 |---|---|
 | **Copy Stats** | Copies the statistics as text |
 | **Zoom to ROI** | Zooms the plot to the box |
-| **Copy x range**, **Export x range...** | Copies the samples, or saves them as CSV. They take **every** series over the x range of the box, also samples above or below it |
+| **Copy x range**, **Export x range...** | Copies the samples, or saves them as CSV. They take **every** series over the x range of the box, also samples above or below it. With several plots over the same x axis, the export asks for this one or all |
+| **Keep as Event...** | Names the x range of the box and [marks it](#mark-events) in the plots |
 | **Dismiss** | Removes the box |
 
 ## Edit data
@@ -147,6 +277,31 @@ Press **I** and drag a box. It shows the statistics of the samples in the box, w
 - Click a sample in the plot, and the table goes to its row.
 
 Editing changes the curve in Spectra, not the file it came from.
+
+### Files with a table
+
+Tables open in the column picker, whatever they are written in:
+
+| File | What becomes a column |
+|---|---|
+| CSV, TSV and other text | A column of the text. The name of the file does not matter: `.dat`, `.log`, `.asc`, `.out` or none is fine when there are rows of numbers in it |
+| Excel (`.xlsx`, `.xlsm`) | A column of a sheet. Formulas have the value that Excel saved, cells with an error are gaps, and cells that Excel shows as dates are dates |
+| NumPy (`.npy`, `.npz`) | An array, a column of a matrix (`pos[:,0]`) or a field of a structured array. `datetime64` is a date, complex numbers are two columns |
+| MATLAB (`.mat`, versions 5 to 7) | An array, a column of a matrix (`pos(:,1)`) or a field of a struct (`log.gyro`) |
+
+A workbook with several sheets has a **Sheet** list at the top of the picker. Arrays of one length are one table; when a file
+has arrays of several lengths, choose which under **Table**. Each sheet or table that you open gets its own entry in the
+Data panel, and a layout remembers which one a curve is from. What cannot be plotted, such as a single number (`fs = 1000`) or an array with
+three dimensions, is named below the name of the file.
+
+If a file does not open, the message says what it is. MATLAB files of version 7.3, HDF5 and Parquet are not read: save them
+as `-v7` in MATLAB, or with `numpy.savez` in Python.
+
+Spectra finds out how a CSV file is written: the separator, the decimal sign, dates, and where the names of the
+columns are. They are in the row above the numbers, or in a comment above them, as `numpy.savetxt(header="time,a,b")`
+writes it: `# time,a,b`. The text can be UTF-8, UTF-16 with a byte order mark (**Unicode Text** in Excel, `>` in
+Windows PowerShell) or Windows-1252. If something was read wrong, choose it under **Import options...** in the column
+picker.
 
 ### When a CSV file changed
 
@@ -176,10 +331,36 @@ The menu has:
 - **Scale:** Normalize 0-1, Standardize, Scale, Offset, Clamp
 - **Calculus:** Derivative (`dy/dx`), **Step Difference** (each sample minus the one before, without dividing by the
   time between them), Cumulative Sum
-- **Signal:** FFT. **Filter:** Low-pass
+- **Signal:** FFT
+- **Filter:** smooths a curve or takes frequencies out, see below
 - **Show Spectrum** and **Show Spectrogram**, in a new figure
 
 Where a function has no value, such as the logarithm of 0, the curve gets a gap.
+
+### Filters
+
+**Transforms > Filter** has these filters. Each opens a window with a preview of what the plot shows; **Detrend** asks
+nothing.
+
+| Filter | What it does | Delay |
+|---|---|---|
+| **Moving Average** | The mean of the samples in a window around each one | none |
+| **Median** | The median of that window: takes single spikes out and keeps steps | none |
+| **Gaussian** | A mean in which near samples count more. The width is its standard deviation | none |
+| **Exponential** | Follows the signal with a time constant, from the past only | about the time constant |
+| **Low-pass**, **High-pass** | Keep what is slower, or faster, than the cutoff (second order) | none, or as in a real-time filter |
+| **Band-stop** | Takes one frequency out, such as 50 Hz hum. The width says how much around it goes too | none, or as in a real-time filter |
+| **Detrend** | Takes off the straight line that fits the curve best | none |
+
+- The window is a number of samples or of seconds. In seconds it works for samples at uneven times too.
+- **No delay** runs a low-pass, high-pass or band-stop forwards and backwards over the samples, so that peaks stay where
+  they are. Switch it off to see what a filter in a real-time system gives.
+- A gap stays a gap, and the samples on both sides of a long one do not mix.
+- A frequency must be below 0.45 times the sampling rate. The window says so when it is not.
+- The time axis can be in milliseconds or another unit: Spectra reads it from the axis label, and **x is in**
+  changes it.
+- A CSV file that is reloaded, and a layout, get the filter again. On a live topic the result has the samples up to now, as
+  with every transform: a formula with the functions over time below goes on with the topic.
 
 ### Combine curves
 
@@ -198,11 +379,44 @@ interpolated.
 - **Curves by name:** click a curve to put its name in, for example `speed - target`. A formula that names curves and does not use
   `y` gives one result, at the timestamps of all of them. A curve whose name cannot stand in a formula is called `s0_y`,
   `s1_y` and so on.
+- **Functions over time** look back from each sample, with the time in seconds:
+
+  | Function | Gives |
+  |---|---|
+  | `mean(y, 2)`, `median(y, 2)`, `rmin(y, 2)`, `rmax(y, 2)`, `rstd(y, 2)` | The mean, median, lowest, highest value and standard deviation of the last 2 seconds |
+  | `delay(y, 0.5)` | The value 0.5 seconds before |
+  | `cummax(y)`, `cummin(y)` | The highest and lowest value so far |
+  | `hold(y)` | The last value, also where `y` has a gap |
+  | `since(y > 0)` | The seconds since the condition last became true; a gap before the first time |
+  | `highpass(y, 5)`, `bandstop(y, 50, 5)` | What is faster than 5 Hz; everything but 50 Hz and 5 Hz around it |
+
+  `deriv(y) - mean(deriv(y), 1)` and `delay(speed, 0.2) - target` work too. In formulas on live topics they give the same as
+  on a recording, and the samples need not come at even times. They use the past only, so a mean is late by half its window:
+  a [filter](#filters) is not.
+- **States:** `state == "FAULT"` is 1 while the strip `state` shows that word and 0 otherwise, `!=` is the opposite.
+  `state == "RUN" ? speed : nan` keeps the speed only while it runs.
 - **Functions and variables** lists everything a formula can use.
 - **Save Preset** adds a named formula to the Transforms menu.
 
 **Gaps:** if a curve that is read stops for more than 10 times its usual sample spacing, Combine and formulas leave a gap
 there instead of drawing a line through missing data.
+
+## Fit a curve
+
+Right-click a line or a scatter > **Fit...**, or pick **Tools > Fit Curve...**. The window shows the curve over the samples
+while you choose, and its numbers:
+
+- **Curve:** a line, a polynomial of degree 2 to 5, an exponential `a·e^(b·x) + c`, a power `a·x^b`, a sine, or your own
+  formula. In a formula of `x` every other name is a number to find: `a * exp(-x / tau) + c`. If the search does not find
+  them, type values that are near under **Start at**.
+- **Samples:** all, those in view, or those between the two cursors.
+- **The numbers** have their standard errors (±). **R²** is the part of the variation that the curve explains, and **RMSE**
+  how far the samples are from it, in the unit of y. **Copy** copies the equation and the numbers with all digits.
+- **Residuals in a new subplot** plots each sample minus the curve.
+
+**Add Curve** puts the curve in the plot, named after its equation. When x is a date, or far from 0, the equation counts from
+the start of the samples, as `t`. Samples without a value are left out. If no curve of the kind fits, the window says so and adds
+nothing. The curve does not change when the samples do: fit again.
 
 ## Export
 
@@ -251,7 +465,8 @@ If the x axis shows dates, the file has dates as well.
 - **Motion:** *As the system asks*, *Full* or *Reduced*. With *Reduced*, views and panels go to their end at once
   instead of gliding.
 - **Shortcuts:** change any key.
-- **UI Defaults:** the panels that open at the start; line width, text size, legend position and number format of new plots.
+- **UI Defaults:** whether Spectra opens as it was left; the panels that more windows open with; line width, text size,
+  legend position and number format of new plots; the time zone of dates.
 
 **Undo:** Ctrl+Z takes back changes to plots, data and layout; Ctrl+Y or Ctrl+Shift+Z does them again.
 **Edit** names the step. Choosing a theme or palette is not an undo step.

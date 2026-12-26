@@ -120,8 +120,14 @@ set(SPECTRA_UNIT_TESTS
     test_crosshair_mapping
     test_series_probe
     test_time_cursors
+    test_time_zone
     test_value_limits
+    test_find_events
+    test_marked_events
+    test_events_panel
     test_nearest_search
+    test_data_table
+    test_table_panel
     test_offview_hint
     test_log_overlays
     test_bugfix_core_series
@@ -197,6 +203,7 @@ set(SPECTRA_UNIT_TESTS
     test_ops_undo
     test_undo_memory
     test_series_transform
+    test_series_fit
     test_command_palette_registry
     test_command_palette_ui
     test_welcome_actions
@@ -341,6 +348,7 @@ set(SPECTRA_UNIT_TESTS
     test_csv_loader
     test_csv_plot
     test_csv_x_formula
+    test_table_files
     test_ulog_reader
     test_log_readers
     test_log_browser_panel
@@ -390,6 +398,7 @@ set(SPECTRA_UNIT_TESTS
     test_plugin_manifest
     test_column
     test_series_columns
+    test_state_series
     test_double_samples
     test_mapped_file
     test_line_breaks
@@ -406,6 +415,7 @@ set(SPECTRA_UNIT_TESTS
     test_expression_eval
     test_expression_engine
     test_expression_functions
+    test_curve_fit
     test_spectrum_figure
     test_px4_log_plots
     test_visual_correctness
@@ -699,7 +709,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         continue()
     endif()
     # The log browser panel, the data sidebar and the Export dialog back end are part of the ImGui UI.
-    if(_test MATCHES "^test_(log_browser_panel|px4_log_file_view|data_sidebar|offscreen_export_gpu|popup_keys|command_palette_ui)$" AND NOT DEFINED imgui_SOURCE_DIR)
+    if(_test MATCHES "^test_(log_browser_panel|events_panel|table_panel|px4_log_file_view|data_sidebar|offscreen_export_gpu|popup_keys|command_palette_ui)$" AND NOT DEFINED imgui_SOURCE_DIR)
         continue()
     endif()
     # Tests of the PX4 add-on (spectra_px4), not of core Spectra.
@@ -753,7 +763,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         # during a theme transition; settings_layout drives the Settings modal;
         # font_fallback checks ImGui decodes code points above U+FFFF;
         # window_ops checks a data tip goes with a series a live op removes.
-        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|px4_log_file_view|mavlink_live|data_sidebar|double_precision_data|data_interaction|nearest_search|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|timeline_editor|font_fallback|marker_actions|window_ops|ui_bridge|file_dialog|data_editor|popup_keys|command_palette_ui|automation_figure_handlers)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|events_panel|data_table|table_panel|px4_log_file_view|mavlink_live|data_sidebar|double_precision_data|data_interaction|nearest_search|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|timeline_editor|font_fallback|marker_actions|window_ops|ui_bridge|file_dialog|data_editor|popup_keys|command_palette_ui|automation_figure_handlers)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.
@@ -2725,7 +2735,7 @@ endif()
 if(TARGET spectra_px4)
     set(_px4_tests
         test_mavlink_codec test_mavlink_transport test_px4_bridge test_px4_csv_export
-        test_px4_derived test_px4_launch test_px4_log_fields test_px4_panel_helpers
+        test_px4_derived test_px4_events test_px4_launch test_px4_log_fields test_px4_panel_helpers
         test_px4_plot_kinds test_px4_presets test_px4_session test_px4_timeline)
     # The ULog panel on the committed fixture (tests/data/ulog), through ImGui.
     if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)

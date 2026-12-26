@@ -30,9 +30,13 @@
     #include "ui/input/plot_cursor.hpp"
     #include "ui/commands/series_combine.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
+    #include "ui/overlay/filter_dialog.hpp"
+    #include "ui/overlay/fit_dialog.hpp"
     #include "ui/overlay/plot_overlay_dialog.hpp"
     #include "ui/overlay/cursor_panel.hpp"
+    #include "ui/overlay/events_panel.hpp"
     #include "ui/overlay/limits_panel.hpp"
+    #include "ui/overlay/table_panel.hpp"
     #include "ui/overlay/statistics_panel.hpp"
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -325,8 +329,11 @@ class ImGuiIntegration
     void apply_menu_transform(const std::string& name);
     // Transforms > Combine: one series from the selected ones.
     void apply_menu_combine(SeriesCombineOp op);
-    // Transforms > Low-pass...: the Custom Formula dialog with that formula.
-    void open_lowpass_dialog();
+    // Transforms > Filter: opens the dialog, or applies one that asks nothing.
+    void        run_filter(data::FilterKind kind);
+    std::string apply_filter(const std::vector<SeriesTransformTarget>& targets,
+                             const data::FilterSettings&               settings);
+    void        select_transform_targets(const std::vector<SeriesTransformTarget>& targets);
     // Keeps the registry's "transform." commands (transform_commands.hpp) in
     // step with the transforms there are; cheap when nothing changed.
     void sync_transform_commands();
@@ -702,7 +709,7 @@ class ImGuiIntegration
     // Opens the CSV export options (File > Export > CSV Data) for the active figure.
     void open_csv_export_options();
     // ROI tool: copy (or export to a .csv) the rows of @p axes in [x_min, x_max].
-    void region_csv_action(bool export_csv, const Axes* axes, double x_min, double x_max);
+    void region_action(RegionSelect::Action action, const Axes& axes, double x_min, double x_max);
 
     // Tab drag controller (owned externally by WindowUIContext)
     void set_tab_drag_controller(TabDragController* tdc) { tab_drag_controller_ = tdc; }
@@ -763,7 +770,7 @@ class ImGuiIntegration
     // one is loaded once the column picker of the previous one is closed.  Those with
     // the columns of the file in the picker can be plotted with it (csv_more_files()).
     void request_csv_load(const std::string& path);
-    // Show the "Open CSV" file dialog on the next build_ui() call.
+    // Show the "Open Table" file dialog on the next build_ui() call.
     void request_open_csv_dialog() { pending_open_csv_ = true; }
 
     // CSV column picker state (read by tests and automation).
@@ -888,7 +895,16 @@ class ImGuiIntegration
     // The Limits window, on @p series or, when null, on one with limits.
     void                   open_limits(Series* series) { limits_panel_.open(series); }
     const limits::Monitor& limit_monitor() const { return limit_monitor_; }
-    // Closes the Statistics or the Data Bindings window if it has the focus (Esc).
+    // The Fit window, on this series or, when null, on the selected or first one.
+    void             open_fit(Series* series);
+    ui::EventsPanel& events_panel() { return events_panel_; }
+    // The Data Table panel.
+    ui::TablePanel&       table_panel() { return table_panel_; }
+    const ui::TablePanel& table_panel() const { return table_panel_; }
+    // The panel with the keyboard acts on this key itself: Ctrl+C in the cells of the
+    // Data Table copies those, and Delete does not take a series away from there.
+    bool panel_uses_key(int key, int glfw_mods) const;
+    // Closes the Statistics, the Events or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
     // The next window opens at the top left of the plot area for the first time.
     void place_tool_window() const;
@@ -1095,6 +1111,11 @@ class ImGuiIntegration
                        SeriesTransformSpec                       spec,
                        SeriesTransformMode                       mode,
                        const std::string&                        name);
+    // The second half of it.
+    void tell_transform(const SeriesTransformResult& result,
+                        const SeriesTransformSpec&   spec,
+                        SeriesTransformMode          mode,
+                        const std::string&           name);
     // Pill at the top of the canvas naming the active CVD preview, with "Off".
     void draw_cvd_preview_badge();
     void draw_plot_overlay_dialog();
@@ -1111,6 +1132,7 @@ class ImGuiIntegration
     void draw_topic_drop_target_welcome();
     void draw_log_field_drop_target(Figure& figure);
     void draw_log_field_drop_target_welcome();
+    void draw_data_field_drop_target_welcome();
     // Data sidebar fields without a native drop target (DATA_FIELD_DRAG_TYPE).
     void draw_data_field_drop_target(Figure& figure);
     // A legend entry dragged onto another plot, of any visible pane: the
@@ -1157,6 +1179,8 @@ class ImGuiIntegration
     // Custom transform dialog (user-defined formula transforms)
     ui::CustomTransformDialog custom_transform_dialog_;
     ui::PlotOverlayDialog     plot_overlay_dialog_;
+    FilterDialog              filter_dialog_;
+    FitDialog                 fit_dialog_;
 
     // Lightweight parameter dialog for Scale / Offset / Clamp / FFT transforms
     bool        xform_param_open_ = false;
@@ -1203,6 +1227,13 @@ class ImGuiIntegration
     ui::LimitsPanel limits_panel_;
     void            update_limits(const Figure& shown);
     void            draw_limits_panel();
+    ui::EventsPanel events_panel_;
+    void            draw_events_panel();
+    void            run_event_action(const ui::EventsPanel::Action& action);
+    ui::TablePanel  table_panel_;
+    void            draw_table_panel();
+    // The cursors are in use: a row of the table moves cursor A.
+    bool row_moves_cursor() const;
 
     std::function<bool(const SpectrumSettings&)>     spectrum_redraw_;
     std::function<bool()>                            spectrum_is_active_;
@@ -1699,6 +1730,8 @@ class ImGuiIntegration
     std::string                 csv_error_;
     bool                        csv_import_options_ = false;   // their row is shown
     size_t                      csv_reload_count_   = 0;       // see csv_reload_count()
+    uint64_t                    csv_listed_         = 0;       // in the Data panel, by this picker
+    bool                        csv_focus_filter_   = false;   // on the next frame
     // The user chose other ones: the file is read again after the frame.
     std::optional<CsvOptions> csv_read_again_;
 
@@ -1783,7 +1816,7 @@ class ImGuiIntegration
     // command line).  Called from build_ui() and build_empty_ui().
     void process_pending_opens();
 
-    // Native "Open CSV" dialog; on success parses the file and opens the column picker.
+    // Native "Open Table" dialog; on success parses the file and opens the column picker.
     // Shared by the canvas welcome button and the empty-app welcome.
     void open_csv_with_dialog();
     // Parses `path` and opens the column picker.  Files above a few MB are
@@ -1806,6 +1839,7 @@ class ImGuiIntegration
     void leave_csv_picker();   // Cancel
     void finish_csv_replacement(std::shared_ptr<const CsvData> data);
     void draw_csv_import_options(const CsvData& data);
+    void draw_csv_tables(const CsvData& data);
     // The rows below "X axis" when x is made from several columns.  True while
     // the formula has the keys.
     bool        draw_csv_computed_x(const CsvData& data);

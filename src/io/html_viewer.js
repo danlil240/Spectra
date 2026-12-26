@@ -5,6 +5,7 @@
 // textContent.  Layout, frame and ticks follow core/figure_layout.cpp,
 // draw/axes_frame.cpp, core/axis_ticks.cpp and core/datetime_ticks.cpp;
 // tests/unit/test_html_export.cpp compares the ticks with those of the C++ code.
+// Dates are in the zone of the figure, or without one: never in that of the browser.
 (function () {
 'use strict';
 
@@ -46,15 +47,16 @@ function sorted(c) {
   }
   return c.sorted;
 }
-// First index whose value is not below x.
-function lowerBound(v, x) {
-  let lo = 0, hi = v.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (v[mid] < x) lo = mid + 1; else hi = mid;
+// The first of the indices from lo to n that is not `before` a place.
+function firstNot(lo, n, before) {
+  while (lo < n) {
+    const mid = (lo + n) >> 1;
+    if (before(mid)) lo = mid + 1; else n = mid;
   }
   return lo;
 }
+// First index whose value is not below x.
+function lowerBound(v, x) { return firstNot(0, v.length, (i) => v[i] < x); }
 
 // ─── Text ───────────────────────────────────────────────────────────────────
 
@@ -244,7 +246,8 @@ function nearestStep(steps, raw) {
   steps.forEach((s, i) => { if (Math.abs(Math.log(s / raw)) < Math.abs(Math.log(steps[best] / raw))) best = i; });
   return best;
 }
-// o: {px, target, side: labels side by side, whole: categories, cats}
+// o: {px, target, side: labels side by side, whole: categories, cats, least: with so
+// many whole numbers in the range no ticks between them}
 function linearTicks(lo, hi, o) {
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) return { at: [], labels: [], offset: '' };
   if (hi < lo) [lo, hi] = [hi, lo];
@@ -267,7 +270,7 @@ function linearTicks(lo, hi, o) {
     }
   }
   const whole = o.whole && range >= 2;
-  const steps = stepCandidates(raw, whole);
+  const steps = stepCandidates(raw, whole || (o.least > 0 && Math.floor(hi) - Math.ceil(lo) + 1 >= o.least));
   let i = 0;
   if (whole) while (i + 1 < steps.length && steps[i] * perUnit < 30) ++i;
   else i = nearestStep(steps, raw);
@@ -427,7 +430,75 @@ const isoDate = (c) => year4(c.year) + '-' + pad2(c.month) + '-' + pad2(c.day);
 const monthDay = (c) => MONTHS[c.month - 1] + ' ' + pad2(c.day);
 const seconds = (s, decimals) => s.toFixed(decimals).padStart(decimals + 3, '0');
 
-function timePositions(lo, hi, [unit, count]) {
+// The clock of a zone (core/time_zone.cpp): seconds east of UTC, and when they change.
+class Zone {
+  constructor({ first, changes }) {
+    this.at = changes.map((c) => c[0]);
+    this.offsets = [first, ...changes.map((c) => c[1])];
+  }
+  after(t) { return firstNot(0, this.at.length, (i) => this.at[i] <= t); }   // the first change after t
+  offset(t) { return this.offsets[this.after(t)]; }
+  toWall(t) { return t + this.offset(t); }
+  // When the clock shows this first, or passes it where it is put forward.
+  fromWall(wall) {
+    for (let i = this.after(wall - 2 * DAY); ; ++i) {
+      const t = wall - this.offsets[i];
+      if (i >= this.at.length || t < this.at[i]) return i ? Math.max(t, this.at[i - 1]) : t;
+    }
+  }
+  // Whether it shows the same at another time near t: when it is put back.
+  repeats(t) {
+    const i = this.after(t), back = (k) => this.offsets[k] - this.offsets[k + 1];
+    return (i > 0 && t < this.at[i - 1] + back(i - 1)) || (i < this.at.length && t >= this.at[i] - back(i) && back(i) > 0);
+  }
+  changes(lo, hi) { return this.at.slice(this.after(lo), this.after(hi)); }
+  label(lo, hi) {
+    const all = [...new Set([lo, ...this.changes(lo, hi)].map((t) => this.offset(t)))];
+    if (all.length === 1) return zoneLabel(all[0]);
+    return all.length === 2 ? zoneLabel(all[0]) + '/' + hours(all[1])
+      : 'UTC' + hours(Math.min(...all)) + '…' + hours(Math.max(...all));
+  }
+}
+function hours(offset) {
+  const a = Math.abs(offset), part = (v) => (v ? ':' + pad2(v) : '');
+  return (offset < 0 ? '-' : '+') + Math.floor(a / 3600) + (a % 3600 ? ':' + pad2(Math.floor(a / 60) % 60) : '') + part(a % 60);
+}
+function zoneLabel(offset) { return offset ? 'UTC' + hours(offset) : 'UTC'; }
+const clock = fig.zone ? new Zone(fig.zone) : null;
+// What a clock of the zone shows.
+function civilIn(t, zone) { return civil(zone && !timeOfDay(t) ? zone.toWall(t) : t); }
+
+function timePositions(lo, hi, step, zone) {
+  if (!zone) return utcPositions(lo, hi, step);
+  const [unit, , nominal] = step, out = [];
+  const add = (t) => { if (out.length < MAX_TICKS && (!out.length || t > out[out.length - 1])) out.push(t); };
+  if (unit >= DAYS) {
+    // The start of the day, also where the clock skips midnight.
+    for (const wall of utcPositions(zone.toWall(lo), zone.toWall(hi), step)) {
+      const t = zone.fromWall(wall);
+      if (t >= lo - 1e-6 && t <= hi + 1e-6) add(t);
+    }
+    return out;
+  }
+  // Whole hours of the clock before each change and of the one after it.
+  let from = lo;
+  const ends = [...zone.changes(lo, hi), hi];
+  ends.forEach((end, i) => {
+    const last = i + 1 === ends.length, offset = zone.offset(from);
+    let first = i > 0;
+    for (const wall of utcPositions(from + offset, end + offset, step)) {
+      const t = wall - offset;
+      if (!last && t >= end) break;
+      // Room for the label that names the change.
+      if (first && out.length && t - out[out.length - 1] < 0.75 * nominal) out.pop();
+      first = false;
+      add(t);
+    }
+    from = end;
+  });
+  return out;
+}
+function utcPositions(lo, hi, [unit, count]) {
   const out = [];
   const inside = (t) => t >= lo - 1e-6 && t <= hi + 1e-6;
   if (unit <= HOUR) {
@@ -455,15 +526,15 @@ function timePositions(lo, hi, [unit, count]) {
   }
   return out;
 }
-function yearSpan(at) {
-  const a = civil(at[0]).year, b = civil(at[at.length - 1]).year;
+function yearSpan(at, zone) {
+  const a = civilIn(at[0], zone).year, b = civilIn(at[at.length - 1], zone).year;
   return a === b ? String(a) : a + '–' + b;
 }
-function timeLabels(at, [unit, count], reversed) {
+function timeLabels(at, [unit, count], reversed, zone) {
   const r = { at, labels: [], offset: '' };
   let january = false;
   for (const t of at) {
-    const c = civil(t);
+    const c = civilIn(t, zone);
     const midnight = c.hour === 0 && c.minute === 0 && !timeOfDay(t);
     if (unit === FRACTION) {
       const d = Math.min(Math.max(Math.ceil(-Math.log10(count) - 1e-9), 1), 6);
@@ -479,38 +550,50 @@ function timeLabels(at, [unit, count], reversed) {
     else { january = true; r.labels.push(String(c.year)); }
   }
   if (!at.length) return r;
-  const corner = reversed ? Math.min(...at) : Math.max(...at);
-  const c = civil(unit === FRACTION ? corner + count * 0.5 : corner);
+  const low = Math.min(...at), high = Math.max(...at), corner = reversed ? low : high;
+  // The first tick after a change of the clock names the new one.
+  if (zone && unit < DAYS)
+    for (const change of zone.changes(low, high)) {
+      let next = -1;
+      at.forEach((t, i) => { if (t >= change && (next < 0 || t < at[next])) next = i; });
+      if (next >= 0) r.labels[next] += ' ' + zoneLabel(zone.offset(change));
+    }
+  const c = civilIn(unit === FRACTION ? corner + count * 0.5 : corner, zone);
   const dated = !timeOfDay(corner);
   if (unit === FRACTION) r.offset = (dated ? isoDate(c) + ' ' : '') + pad2(c.hour) + ':' + pad2(c.minute);
   else if (unit <= HOUR) r.offset = dated ? isoDate(c) : '';
-  else if (unit === DAYS || (unit === MONTH && !january)) r.offset = yearSpan(at);
+  else if (unit === DAYS || (unit === MONTH && !january)) r.offset = yearSpan(at, zone);
+  if (zone && dated) r.offset += (r.offset ? ' ' : '') + zone.label(low, high);
   return r;
+}
+// Whether labels side by side do not touch.  With a zone each pair counts for itself:
+// the one label that names a change is wider than the others.
+function labelsFit(r, perSecond, each) {
+  const w = r.labels.map((l) => rawWidth(l, 13)), widest = Math.max(0, ...w);
+  return r.at.every((t, i) => !i || (t - r.at[i - 1]) * perSecond >= (each ? (w[i - 1] + w[i]) / 2 : widest) + LABEL_GAP);
 }
 function timeTicks(lo, hi, o) {
   const reversed = hi < lo;
   if (reversed) [lo, hi] = [hi, lo];
   const range = hi - lo;
   if (Math.max(Math.abs(lo), Math.abs(hi)) > 1e15 || !(range > 0) || range < STEPS[0][2]) return linearTicks(lo, hi, o);
+  const zone = timeOfDay(lo) && timeOfDay(hi) ? null : o.zone;
   const px = o.px > 1 ? o.px : 540, perSecond = px / range, raw = range * o.target / px;
   let i = 0;
   while (i + 1 < STEPS.length && STEPS[i][2] < raw * 0.75) ++i;
-  let at = timePositions(lo, hi, STEPS[i]);
-  while (at.length < 2 && i > 0 && STEPS[i - 1][2] * perSecond >= 0.35 * o.target) at = timePositions(lo, hi, STEPS[--i]);
-  let r = timeLabels(at, STEPS[i], reversed);
+  let at = timePositions(lo, hi, STEPS[i], zone);
+  while (at.length < 2 && i > 0 && STEPS[i - 1][2] * perSecond >= 0.35 * o.target) at = timePositions(lo, hi, STEPS[--i], zone);
+  let r = timeLabels(at, STEPS[i], reversed, zone);
   while (i + 1 < STEPS.length) {
-    let gap = Infinity;
-    for (let k = 1; k < r.at.length; ++k) gap = Math.min(gap, r.at[k] - r.at[k - 1]);
-    const widest = r.labels.reduce((w, l) => Math.max(w, rawWidth(l, 13)), 0);
-    if ((!o.side || r.at.length < 2 || gap * perSecond >= widest + LABEL_GAP) && r.at.length < MAX_TICKS) break;
+    if ((!o.side || labelsFit(r, perSecond, !!zone)) && r.at.length < MAX_TICKS) break;
     ++i;
-    r = timeLabels(timePositions(lo, hi, STEPS[i]), STEPS[i], reversed);
+    r = timeLabels(timePositions(lo, hi, STEPS[i], zone), STEPS[i], reversed, zone);
   }
   return r.at.length ? r : linearTicks(lo, hi, o);
 }
 // Labels for given times: the coarsest unit that names all of them.
-function labelTimes(at, reversed) {
-  const c = at.map(civil);
+function labelTimes(at, reversed, zone) {
+  const c = at.map((t) => civilIn(t, zone));
   const midnight = (t) => t.hour === 0 && t.minute === 0 && t.second === 0;
   let step = [FRACTION, 1e-6];
   if (c.every((t) => midnight(t) && t.month === 1 && t.day === 1)) step = [YEAR, 1];
@@ -522,7 +605,7 @@ function labelTimes(at, reversed) {
     const k = pow10(d);
     if (c.every((t) => Math.abs(t.second * k - Math.round(t.second * k)) < 5e-7 * k)) { step = [FRACTION, 1 / k]; break; }
   }
-  const r = timeLabels(at, step, reversed);
+  const r = timeLabels(at, step, reversed, zone);
   if (!at.length || step[0] >= DAYS) return r;
   const a = c[0], b = c[c.length - 1];
   const oneDay = isoDate(a) === isoDate(b), oneMinute = oneDay && a.hour === b.hour && a.minute === b.minute;
@@ -531,13 +614,19 @@ function labelTimes(at, reversed) {
     if (step[0] === FRACTION && !oneMinute) r.labels[i] = pad2(t.hour) + ':' + pad2(t.minute) + ':' + r.labels[i];
     if (!oneDay && !named) r.labels[i] = monthDay(t) + ' ' + r.labels[i];
   });
-  if (step[0] === FRACTION && !oneMinute) r.offset = timeOfDay(at[0]) ? '' : isoDate(reversed ? a : b);
+  if (step[0] === FRACTION && !oneMinute && r.offset)
+    r.offset = timeOfDay(at[0]) ? '' : isoDate(reversed ? a : b) + (zone ? ' ' + zone.label(Math.min(...at), Math.max(...at)) : '');
   return r;
 }
 // A time with the digits that one pixel can tell apart.
-function timeReadout(t, resolution) {
+function timeReadout(t, resolution, zone) {
   if (!Number.isFinite(t)) return general(t, 6);
-  let decimals = 0, showSeconds = true;
+  const timed = timeOfDay(t);
+  let suffix = '', decimals = 0, showSeconds = true;
+  if (zone && !timed) {
+    if (zone.repeats(t)) suffix = ' ' + zoneLabel(zone.offset(t));
+    t = zone.toWall(t);
+  }
   if (resolution > 0 && Number.isFinite(resolution)) {
     if (resolution >= DAY) return isoDate(civil(t));
     if (resolution >= 60) showSeconds = false;
@@ -546,9 +635,9 @@ function timeReadout(t, resolution) {
   const k = pow10(decimals);
   const c = civil(showSeconds ? Math.round(t * k) / k : Math.floor(t / 60) * 60);
   const time = pad2(c.hour) + ':' + pad2(c.minute);
-  const out = timeOfDay(t) ? time : isoDate(c) + ' ' + time;
-  if (!showSeconds) return out;
-  return out + ':' + (decimals ? seconds(c.second, decimals) : pad2(Math.floor(c.second + 1e-9)));
+  const out = timed ? time : isoDate(c) + ' ' + time;
+  if (!showSeconds) return out + suffix;
+  return out + ':' + (decimals ? seconds(c.second, decimals) : pad2(Math.floor(c.second + 1e-9))) + suffix;
 }
 
 // ── Named categories and fixed ticks (core/axes.cpp) ──
@@ -568,7 +657,7 @@ function namedTicks(names, lo, hi, o) {
   const kept = all.filter((c, i) => i % stride === 0);
   return { at: kept.map((c) => c[0]), labels: kept.map((c) => c[1]), offset: '' };
 }
-function fixedTicks(ticks, lo, hi, time) {
+function fixedTicks(ticks, lo, hi, time, zone) {
   const reversed = hi < lo;
   if (reversed) [lo, hi] = [hi, lo];
   const eps = (hi - lo) * 1e-9;
@@ -580,7 +669,7 @@ function fixedTicks(ticks, lo, hi, time) {
   const keep = ticks.at.map((v) => v !== null && v >= lo - eps && v <= hi + eps);
   const at = ticks.at.filter((v, i) => keep[i]);
   if (ticks.labels) return { at, labels: ticks.labels.filter((l, i) => keep[i]), offset: '' };
-  if (time) return labelTimes(at, reversed);
+  if (time) return labelTimes(at, reversed, zone);
   let decimals = 0;
   while (decimals <= 9 && !at.every((v) => Math.abs(v - Math.round(v * pow10(decimals)) / pow10(decimals))
                                            <= Math.max(spacing * 1e-9, Math.abs(v) * 1e-15))) ++decimals;
@@ -613,11 +702,14 @@ function minorTicks(scale, at, lo, hi) {
   return out;
 }
 function ticksFor(d, lo, hi, o) {
-  if (d.ticks) return fixedTicks(d.ticks, lo, hi, d.time);
+  if (d.ticks) return fixedTicks(d.ticks, lo, hi, d.time, o.zone);
   if (!d.scale && o.names && o.names.length) return namedTicks(o.names, lo, hi, o);
   if (d.scale === 'sqrt') return sqrtTicks(lo, hi, o);
   if (d.scale) return logTicks(lo, hi, d.scale === 'log2' ? 2 : 10, o);
-  return d.time ? timeTicks(lo, hi, o) : linearTicks(lo, hi, o);
+  if (d.time) return timeTicks(lo, hi, o);
+  // Values that are all whole numbers have no ticks between them.
+  const close = !o.whole && Math.abs(hi - lo) * o.target / (o.px > 1 ? o.px : 540) < 4;
+  return linearTicks(lo, hi, close ? o : { ...o, least: 0 });
 }
 
 // ─── Axes ───────────────────────────────────────────────────────────────────
@@ -635,7 +727,8 @@ class Axis {
     this.isX = isX;
     this.scale = SCALES[d.scale || 'linear'];
     this.linear = !d.scale;
-    this.home = [d.min, d.max];
+    this.home = d.back ? [d.max, d.min] : [d.min, d.max];
+    this.auto = !!d.auto;   // until a gesture sets the range
     [this.min, this.max] = this.home;
     this.place(0, 1);
   }
@@ -675,9 +768,12 @@ class Axis {
     const at = this.a0 + (p - this.p0) / this.k, d = shift / this.k * f;
     return [this.scale.from(at + (this.a0 - at) * f - d), this.scale.from(at + (this.a1 - at) * f - d)];
   }
+  // Whether the range keeps to what x shows.
+  follows() { return this.auto && !!this.d.fitted; }
   ticks() {
+    if (this.rows && !this.d.ticks) return this.rows();
     const o = { px: Math.abs(this.p1 - this.p0), target: this.isX ? 90 : 80, side: this.isX,
-                whole: this.whole, cats: this.cats, names: this.names };
+                whole: this.whole, cats: this.cats, names: this.names, least: this.least, zone: clock };
     const key = [this.min, this.max, o.px, this.catKey].join();
     if (this.tickKey !== key) {
       this.tickKey = key;
@@ -699,9 +795,13 @@ class Axis {
     this.cats = set.every((v) => v === Math.round(v)) ? set : [];
     this.names = names.sort((a, b) => a[0] - b[0]);
     this.catKey = series.map((s) => (s.hidden ? 0 : 1)).join('');
+    // Whole numbers: all values are, and between the points of a line there are others,
+    // so that 0, 1 and 2 alone are too few ticks for one.
+    const curves = this.isX ? [] : series.filter((s) => !s.hidden && !s.d.noWhole).map((s) => s.d);
+    this.least = !curves.some((d) => !d.noValue) || !curves.every((d) => d.whole) ? 0 : curves.some((d) => d.whole === 1) ? 4 : 2;
   }
   // Values of the axis as the app reads them out.
-  read(v) { return this.d.time ? timeReadout(v, Math.min(1, Math.abs((this.max - this.min) / (this.p1 - this.p0)))) : readout(v); }
+  read(v) { return this.d.time ? timeReadout(v, Math.min(1, Math.abs((this.max - this.min) / (this.p1 - this.p0))), clock) : readout(v); }
 }
 
 class Plot {
@@ -716,6 +816,10 @@ class Plot {
       series: side.series.map((s) => ({ d: s, side: index, hidden: !!s.off })),
     }));
     this.hold = { left: 0, right: 0, over: 0, xRow: false, yRow: false };
+    // The strips of states from the top row to the last, and whether there is nothing else.
+    this.strips = this.sides.slice().reverse().flatMap((side) => side.series.filter((s) => s.d.strip));
+    this.onlyStrips = this.strips.length > 0 && this.sides.every((side) => side.series.every((s) => s.d.strip || s.d.noFit));
+    if (this.onlyStrips) this.sides.forEach((side, i) => { side.y.rows = () => stripTicks(this, i); });
     this.collect();
   }
   collect() {
@@ -731,6 +835,215 @@ class Plot {
   showY(i) { return !this.d.hidden && !this.sides[i].y.d.bare && !(i === 0 && this.innerY); }
 }
 
+// ─── Strips of states (core/state_strips.cpp, draw/state_bands.cpp) ─────────
+
+const STRIP_GAP = 3, BAND_PX = 2;
+function rowsOverData(plot, plotHeight) {
+  const h = Math.round(plot.d.tickPx * 1.6), f = Math.min(1, 0.4 * plotHeight / (plot.strips.length * (h + STRIP_GAP)));
+  return { h: h * f, gap: STRIP_GAP * f };
+}
+// The rows of the strips that are shown: {s, y, h}, at the bottom of the plot.
+function stripRows(plot) {
+  const { vp, strips } = plot, seen = strips.filter((s) => !s.hidden), all = strips.length;
+  if (!seen.length || !(vp.h > 0)) return [];
+  let rows = rowsOverData(plot, vp.h);
+  if (plot.onlyStrips) {
+    const gap = Math.min(STRIP_GAP, vp.h * 0.2 / all);
+    rows = { h: Math.min(plot.d.tickPx * 3.2, (vp.h - gap) / all - gap), gap };
+  }
+  return seen.map((s, i) => ({ s, y: vp.y + vp.h - (seen.length - i) * (rows.h + rows.gap), h: rows.h }));
+}
+// Their names at the height of their rows, for a plot with nothing else.
+function stripTicks(plot, side) {
+  const rows = stripRows(plot).filter((r) => r.s.side === side);
+  return { at: rows.map((r) => plot.sides[side].y.value(r.y + r.h / 2)), labels: rows.map((r) => r.s.d.strip.row), offset: '' };
+}
+// The height of a plot with nothing but strips; 0 for others.
+function stripsHeight(plot) {
+  return plot.onlyStrips ? Math.round(plot.strips.length * (plot.d.tickPx * 2.2 + STRIP_GAP) + STRIP_GAP) : 0;
+}
+// How much of the y range below the data they need, as a part of it.
+function stripRoom(plot) {
+  const seen = plot.strips.filter((s) => !s.hidden).length;
+  if (!seen || plot.onlyStrips || !(plot.vp.h > 0)) return 0;
+  const { h, gap } = rowsOverData(plot, plot.vp.h), part = seen * (h + gap) / plot.vp.h;
+  return part / (1 - part);
+}
+// The bands of a strip in view, from the left: {x0, x1, state}.  None is narrower than
+// two pixels; one that short covers what follows.
+function stripBands(plot, strip) {
+  const X = column(strip.x), E = column(strip.e), S = column(strip.s).v, bands = [];
+  const left = plot.vp.x, right = left + plot.vp.w, reversed = plot.x.k < 0;
+  const pixel = (v) => {
+    const p = plot.x.px(v);
+    return Math.min(Math.max(reversed ? left + right - p : p, left - 1), right + 1);
+  };
+  const begin = (i) => pixel(X.v[i] + X.o), end = (i) => pixel(E.v[i] + E.o);
+  for (let pen = left, i = 0; pen < right;) {
+    i = firstNot(i, X.n, (k) => end(k) < pen || (end(k) === pen && begin(k) < pen));
+    if (i === X.n || begin(i) > right) break;
+    const x0 = Math.min(Math.max(begin(i), pen), right - BAND_PX), x1 = Math.min(Math.max(end(i), x0 + BAND_PX), right);
+    pen = Math.max(x1, pen + 1e-3);
+    const last = bands[bands.length - 1];
+    if (last && last.state === S[i] && last.x1 >= x0 - 0.01) last.x1 = x1; else bands.push({ x0, x1, state: S[i] });
+  }
+  return reversed ? bands.map((b) => ({ ...b, x0: left + right - b.x1, x1: left + right - b.x0 })) : bands;
+}
+function drawStrips(ctx, plot) {
+  const snap = (v) => Math.round(v * ratio) / ratio, { tickPx } = plot.d;
+  for (const { s, y, h } of stripRows(plot)) {
+    const { strip } = s.d, bands = stripBands(plot, strip);
+    ctx.globalAlpha = strip.op;
+    for (const b of bands) {
+      ctx.fillStyle = strip.states[b.state][1];
+      ctx.fillRect(snap(b.x0), snap(y), snap(b.x1) - snap(b.x0), snap(y + h) - snap(y));
+    }
+    ctx.globalAlpha = 1;
+    for (const { x0, x1, state } of bands) {
+      const [name, , ink] = strip.states[state];
+      if (tickPx <= h && textWidth(name, tickPx) + 6 <= x1 - x0) drawText(ctx, name, (x0 + x1) / 2, y + h / 2, tickPx, ink, 1, 1);
+    }
+  }
+}
+// The band of the strip at x, or -1.
+function runAt(strip, x) {
+  const X = column(strip.x), E = column(strip.e), begin = (i) => X.v[i] + X.o, end = (i) => E.v[i] + E.o;
+  const i = firstNot(0, X.n, (k) => begin(k) <= x) - 1;
+  if (i < 0) return -1;
+  return x < end(i) || x === begin(i) || (i === X.n - 1 && x === end(i)) ? i : -1;
+}
+
+// ─── Marked ranges (draw/marked_ranges.cpp) ─────────────────────────────────
+
+// The bands in view, with the place of their names: inside, or beside a narrow one.
+function markedBands(plot) {
+  const { vp, d } = plot, right = vp.x + vp.w, out = [];
+  for (const r of d.ranges || []) {
+    let a = plot.x.px(r.a), b = plot.x.px(r.b);
+    if (!Number.isFinite(a + b)) continue;
+    if (a > b) [a, b] = [b, a];
+    if (b < vp.x || a > right) continue;
+    out.push({ r, x0: Math.max(a, vp.x), x1: Math.min(b, right), starts: a >= vp.x, ends: b <= right });
+  }
+  const line = d.tickPx * LINE, gap = d.tickPx * 0.35;
+  const rows = Array.from({ length: Math.min(Math.max(Math.floor(vp.h * 0.4 / line), 0), 6) }, () => []);
+  for (const band of out.slice().sort((p, q) => p.x0 - q.x0)) {
+    const f = fit(band.r.t, d.tickPx, d.tickPx, vp.w / 2);
+    if (!f.t) continue;
+    const w = textWidth(f.t, d.tickPx);
+    let x = band.x0 + gap;
+    if (x + w + gap > band.x1 && band.x1 + gap + w <= right) x = band.x1 + gap;
+    else if (x + w > right) x = band.x0 - gap - w >= vp.x ? band.x0 - gap - w : right - w;
+    let row = rows.findIndex((used) => used.every(([p, q]) => x - gap >= q || x + w + gap <= p));
+    if (row < 0) row = rows.length; else rows[row].push([x - gap, x + w + gap]);
+    const y = vp.y + gap + row * line;
+    if (y + line <= vp.y + vp.h / 2) band.name = { t: f.t, x, y, w, cut: f.cut };
+  }
+  return out;
+}
+
+// ─── Ranges that y takes by itself (core/axes.cpp) ──────────────────────────
+
+class Extent {
+  constructor() { this.lo = Infinity; this.hi = -Infinity; this.above0 = Infinity; }
+  take(v) {
+    if (v - v !== 0) return;
+    this.lo = Math.min(this.lo, v);
+    this.hi = Math.max(this.hi, v);
+    if (v > 0) this.above0 = Math.min(this.above0, v);
+  }
+}
+// What the series has between two x.
+function reachOf(d, x0, x1, all) {
+  const points = (X, Y) => {
+    let any = false;
+    const run = sorted(X);
+    for (let i = run ? Math.max(0, lowerBound(X.v, x0 - X.o) - 1) : 0; i < X.n; ++i) {
+      const x = X.v[i] + X.o;
+      if (x > x1 && run) break;
+      if (x >= x0 && x <= x1) { all.take(Y.v[i] + Y.o); any = true; }
+    }
+    return any;
+  };
+  if (d.pts) {
+    if (!d.pts.only && points(column(d.pts.x), column(d.pts.y))) for (const v of d.stick || []) all.take(v);
+  } else if (d.boxes) {
+    const [l, r, t, b] = [d.boxes.x0, d.boxes.x1, d.boxes.y0, d.boxes.y1].map(column);
+    const seen = (x) => x >= x0 && x <= x1;
+    for (let i = 0; i < l.n; ++i) {
+      const a = l.v[i] + l.o, c = r.v[i] + r.o;
+      if (seen(a) || seen(c) || seen((a + c) / 2)) { all.take(t.v[i] + t.o); all.take(b.v[i] + b.o); }
+    }
+  } else if (d.grid) {
+    if (d.grid[0] <= x1 && d.grid[1] >= x0) d.stick.forEach((v) => all.take(v));
+  } else for (const p of d.parts) {
+    if (p.k === 'band') { points(column(p.x), column(p.lo)); points(column(p.x), column(p.hi)); }
+    else if (p.x && p.y && !p.endless) points(column(p.x), column(p.y));
+    else if (p.at) for (const i of [0, 2]) if (p.at[i] >= x0 && p.at[i] <= x1) all.take(p.at[i + 1]);
+  }
+}
+// The y range of the data between two x, with a little room; null when there is none.
+function fitted(plot, i, x0, x1) {
+  const { y: { d }, series } = plot.sides[i];
+  const counted = series.filter((s) => !s.d.noFit), seen = counted.filter((s) => !s.hidden);
+  const all = new Extent(), stick = new Extent();
+  for (const s of seen.length ? seen : counted) {
+    reachOf(s.d, Math.min(x0, x1), Math.max(x0, x1), all);
+    for (const v of s.d.stick || []) stick.take(v);
+  }
+  if (!(all.lo <= all.hi)) return null;
+  const single = (v) => { const a = Math.abs(v); return a > 0 && a < 0.05 ? a / 2 : Math.max(0.5, 1e-12 * a); };
+  let { lo, hi } = all;
+  if (d.scale === 'log10' || d.scale === 'log2') {
+    if (all.above0 === Infinity) return null;
+    lo = all.above0;
+    if (hi <= lo) return [lo / 2, hi * 2];
+    const f = d.tight ? 1 : Math.pow(hi / lo, 0.05);
+    return [lo / f, hi * f];
+  }
+  if (d.scale === 'sqrt' && !d.tight) {
+    const { to, from } = SCALES.sqrt, a = to(lo), b = to(hi), pad = (b - a) * 0.05 || single(a);
+    return [from(a - pad), from(b + pad)];
+  }
+  const pad = d.tight ? (hi === lo ? single(lo) : 0) : (hi - lo) * 0.05 || single(lo);
+  lo -= pad;
+  hi += pad;
+  // The room ends at the foot of bars and at the edge of an image.
+  if (!d.tight && !d.scale && stick.lo <= stick.hi) {
+    if (all.lo >= stick.lo && lo < stick.lo) lo = stick.lo;
+    if (all.hi <= stick.hi && hi > stick.hi && stick.hi > lo) hi = stick.hi;
+  }
+  return [lo, hi];
+}
+// The first view of the plot: nothing is zoomed and no curve is hidden or shown.
+function untouched(plot, i) {
+  return plot.x.min === plot.x.home[0] && plot.x.max === plot.x.home[1]
+    && plot.sides[i].series.every((s) => s.hidden === !!s.d.off);
+}
+// Gives the y axes that no gesture has set their range: with room for the strips below
+// the data, and fitted to what x shows if they keep to that; not while it `moves`.
+function setAutoRanges(moves) {
+  for (const plot of plots) if (!plot.d.picture) plot.sides.forEach((side, i) => {
+    const y = side.y;
+    if (!y.auto || (moves && y.d.fitted)) return;
+    const group = i ? [plot] : plots.filter((p) => !p.d.picture && p.d.yg === plot.d.yg);
+    const room = Math.max(...group.map(stripRoom));
+    if (!room && !y.d.fitted && !group.some((p) => p.strips.length)) return;
+    let range = [y.d.min, y.d.max];
+    if (y.d.fitted && !group.every((p) => untouched(p, i))) {
+      let found = group.map((p) => fitted(p, i, p.x.min, p.x.max)).filter(Boolean);
+      if (!found.length) found = group.map((p) => fitted(p, i, -Infinity, Infinity)).filter(Boolean);
+      if (found.length) range = [Math.min(...found.map((r) => r[0])), Math.max(...found.map((r) => r[1]))];
+    }
+    if (room > 0) {
+      const lo = y.scale.to(range[0]), hi = y.scale.to(range[1]);
+      range[0] = y.scale.from(lo - (hi - lo) * room);
+    }
+    if (y.d.back) range.reverse();
+    if (range[0] !== y.min || range[1] !== y.max) y.set(...range);
+  });
+}
+
 // ─── Layout (core/figure_layout.cpp) ────────────────────────────────────────
 
 const plots = fig.plots.map((p) => new Plot(p));
@@ -738,6 +1051,7 @@ let width = 0, height = 0, ratio = 1;   // of the stage; device pixels per CSS p
 let cut = [];                           // labels that were cut off: where, and the whole text
 let titleRect = null;
 let lastMove = -1e9;
+let moveEnded = false;                  // since the last layout: what waited for it can follow
 
 function labelRoom(plot, i, moving) {
   if (plot.d.hidden) return 0;
@@ -791,7 +1105,8 @@ function outerX(plot, cols) {
 
 function layout() {
   const now = performance.now();
-  const moving = now - lastMove < SETTLE_MS;
+  const moving = now - lastMove < SETTLE_MS, held = pointers.size > 0 || (moving && !moveEnded);
+  moveEnded = false;
   width = Math.max(1, document.documentElement.clientWidth);
   const room = Math.max(120, window.innerHeight - foot.offsetHeight);
   // Next to each other only as many plots as there is room for.
@@ -810,13 +1125,20 @@ function layout() {
   const list = (n, v) => new Array(n).fill(v);
   let s = { l: ml, r: mr, t: mt, b: mb, cg: list(cols - 1, gapH), rg: list(rows - 1, gapV) };
   const sum = (a) => a.reduce((x, y) => x + y, 0);
+  // Rows with nothing but strips of states are as high as those need.
+  let own = list(rows, 0).map((v, r) => {
+    const heights = plots.filter((p) => Math.floor(p.slot / cols) === r).map((p) => (p.d.picture ? 0 : stripsHeight(p)));
+    return heights.length && heights.every(Boolean) ? Math.max(...heights) : 0;
+  });
+  if (own.every(Boolean)) own = list(rows, 0);
+  const shared = own.filter((h) => !h).length;
   const grid = () => {
-    const cw = Math.max(20, (width - s.l - s.r - sum(s.cg)) / cols);
-    height = Math.max(room, band + s.t + s.b + sum(s.rg) + least * rows);
-    const ch = (height - band - s.t - s.b - sum(s.rg)) / rows;
+    const cw = Math.max(20, (width - s.l - s.r - sum(s.cg)) / cols), fixed = s.t + s.b + sum(s.rg) + sum(own) + band;
+    height = Math.max(room, fixed + least * shared);
+    const heights = own.map((h) => h || (height - fixed) / shared);
     return (slot) => {
       const c = slot % cols, r = Math.floor(slot / cols);
-      return [s.l + c * cw + sum(s.cg.slice(0, c)), band + s.t + r * ch + sum(s.rg.slice(0, r)), cw, ch];
+      return [s.l + c * cw + sum(s.cg.slice(0, c)), band + s.t + sum(heights.slice(0, r)) + sum(s.rg.slice(0, r)), cw, heights[r]];
     };
   };
   // Twice: how much the labels need depends on the ticks, and those on the size.
@@ -828,6 +1150,7 @@ function layout() {
       if (p.d.picture) p.vp = { x, y, w, h };
       else p.setViewport(x, y, Math.max(10, w - Math.min(after[p.slot % cols], w * 0.7)), h);
     }
+    setAutoRanges(held);
     if (pass === 2) break;
     const L = list(cols, 0), R = list(cols, 0), T = list(rows, 0), B = list(rows, 0);
     after = list(cols, 0);
@@ -1542,17 +1865,29 @@ function drawPlot(ctx, plot) {
   const minorY = (i) => minorTicks(sides[i].y.d.scale, yt[i].at, sides[i].y.min, sides[i].y.max)
     .map((v) => sides[i].y.px(v)).filter(inY);
 
+  const marked = markedBands(plot);
+  for (const { r, x0, x1, starts, ends } of marked) {
+    ctx.fillStyle = r.c;
+    ctx.fillRect(x0, vp.y, x1 - x0, vp.h);
+    const edges = [starts && x0, ends && x1 > x0 && x1].filter((x) => x !== false);
+    strokes(ctx, edges.map((x) => [crisp(x), vp.y, crisp(x), bottom]), r.e, 1);
+  }
   if (d.grid && !d.hidden) {
     const cross = (a, b) => [...a.map((x) => [crisp(x), vp.y, crisp(x), bottom]), ...b.map((y) => [vp.x, crisp(y), right, crisp(y)])];
     if (d.minorGrid) strokes(ctx, cross(minorX(), minorY(0)), theme.minor, Math.max(1, d.gridW / 2));
     strokes(ctx, cross(xs.filter(inX), ys[0].filter(inY)), d.gridC || theme.grid, d.gridW);
   }
+  drawStrips(ctx, plot);
 
   ctx.save();
   ctx.beginPath();
   ctx.rect(vp.x, vp.y, vp.w, vp.h);
   ctx.clip();
   for (const side of sides) for (const s of side.series) if (!s.hidden) drawSeries(ctx, plot, side, s);
+  for (const { r, name } of marked) if (name) {
+    drawText(ctx, name.t, name.x, name.y, d.tickPx, theme.text, 0, 0, 0, { color: theme.bg, w: 2 });
+    if (name.cut) cut.push({ x: name.x, y: name.y, w: name.w, h: d.tickPx * LINE, t: r.t });
+  }
   for (const side of sides) {
     for (const s of side.series) if (!s.hidden && s.d.texts) for (const t of s.d.texts) drawAnnotation(ctx, t, plot.x, side.y);
     for (const t of side.texts) drawAnnotation(ctx, t, plot.x, side.y);
@@ -1710,6 +2045,12 @@ function swatch(row) {
     q.beginPath();
     q.rect(W / 2 - 5, -5, 10, 10);
     q.fill();
+  } else if (row.k === 'states') {
+    q.globalAlpha = alphaOf(row.c);
+    row.cs.forEach((c, i) => {
+      q.fillStyle = c;
+      q.fillRect(W / 2 - 9 + 18 * i / row.cs.length, -5, 18 / row.cs.length, 10);
+    });
   } else if (row.k === 'stem') {
     lineStyle(q, row.c, 2.5);
     q.beginPath();
@@ -1762,6 +2103,7 @@ function covered(plot, corners, w, h) {
   c.height = Math.max(1, Math.ceil(vp.h * f));
   const q = c.getContext('2d', { willReadFrequently: true });
   q.setTransform(f, 0, 0, f, -vp.x * f, -vp.y * f);
+  drawStrips(q, plot);
   for (const side of plot.sides) for (const s of side.series) if (!s.hidden) drawSeries(q, plot, side, s);
   return corners.map(([x, y]) => {
     const px = q.getImageData((x - vp.x) * f, (y - vp.y) * f, Math.max(1, w * f), Math.max(1, h * f)).data;
@@ -1945,6 +2287,20 @@ function boxHit(plot, px, py) {
   });
   return hit;
 }
+// The band of a strip of states: its state, and from when to when it lasts.
+function stripHit(plot, px, py) {
+  const row = stripRows(plot).find((r) => py >= r.y && py <= r.y + r.h);
+  if (!row) return null;
+  const { strip, name } = row.s.d;
+  let i = runAt(strip, plot.x.value(px));
+  if (i < 0) i = runAt(strip, plot.x.value(px - 1));   // one that is drawn wider than it is
+  if (i < 0) return null;
+  const at = (ref) => { const c = column(ref); return c.v[i] + c.o; };
+  const state = strip.states[at(strip.s)], many = strip.n ? at(strip.n) : 1;
+  return { plot, color: state[3], head: name,
+           rows: [...(many > 1 ? [['Bands', String(many)], ['Longest', state[0]]] : [['State', state[0]]]),
+                  ['From', plot.x.read(at(strip.x))], ['To', plot.x.read(at(strip.e))]] };
+}
 function areaHit(plot, px, py) {
   let hit = null;
   const x = plot.x.value(px);
@@ -1988,7 +2344,7 @@ function probe(px, py, reach) {
   const plot = plots.find((p) => !p.d.picture && inside(p.vp, px, py));
   if (!plot) return hideTip();
   const close = nearestPoint(plot, px, py, 10);
-  const hit = close ? pointHit(plot, close) : boxHit(plot, px, py) || areaHit(plot, px, py);
+  const hit = close ? pointHit(plot, close) : stripHit(plot, px, py) || boxHit(plot, px, py) || areaHit(plot, px, py);
   if (hit) return showTip(hit, px, py);
   const far = nearestPoint(plot, px, py, reach);
   return far ? showTip(pointHit(plot, far), px, py) : hideTip();
@@ -2031,7 +2387,8 @@ function setX(plot, lo, hi) {
 }
 function setY(plot, i, lo, hi) {
   if (!plot.sides[i].y.set(lo, hi)) return;
-  if (i === 0) for (const p of plots) if (p !== plot && !p.d.picture && p.d.yg === plot.d.yg) p.sides[0].y.set(lo, hi);
+  plot.sides[i].y.auto = false;
+  if (i === 0) for (const p of plots) if (p !== plot && !p.d.picture && p.d.yg === plot.d.yg) { p.sides[0].y.set(lo, hi); p.sides[0].y.auto = false; }
 }
 // What a gesture at a place moves: the plot, or one of its axes.
 function targetAt(px, py) {
@@ -2049,20 +2406,25 @@ function targetAt(px, py) {
   }
   return best;
 }
-// Zooms by fx, fy around a pixel and moves by dx, dy pixels.
+// Zooms by fx, fy around a pixel and moves by dx, dy pixels.  A y axis that keeps to
+// what x shows moves only with a gesture on y alone, and stays then where it was put.
 function change(t, px, py, fx, fy, dx, dy) {
   const plot = t.plot;
   if (t.x && (fx !== 1 || dx)) setX(plot, ...plot.x.zoomed(px, fx, dx));
-  plot.sides.forEach((side, i) => { if (t.y[i] && (fy !== 1 || dy)) setY(plot, i, ...side.y.zoomed(py, fy, dy)); });
+  plot.sides.forEach((side, i) => {
+    if (t.y[i] && (fy !== 1 || dy) && !(t.x && side.y.follows())) setY(plot, i, ...side.y.zoomed(py, fy, dy));
+  });
   refresh(true);
 }
 function reset(t) {
   if (t.x) for (const p of plots) if (!p.d.picture && p.d.xg === t.plot.d.xg) p.x.set(...p.x.home);
+  const first = (y) => { y.set(...y.home); y.auto = !!y.d.auto; };
   t.plot.sides.forEach((side, i) => {
     if (!t.y[i]) return;
-    side.y.set(...side.y.home);
-    if (i === 0) for (const p of plots) if (!p.d.picture && p.d.yg === t.plot.d.yg) p.sides[0].y.set(...p.sides[0].y.home);
+    first(side.y);
+    if (i === 0) for (const p of plots) if (!p.d.picture && p.d.yg === t.plot.d.yg) first(p.sides[0].y);
   });
+  moveEnded = true;
   refresh(true);
 }
 
@@ -2119,7 +2481,8 @@ over.addEventListener('pointermove', (e) => {
   if (!drag.moved) { drag.moved = true; hideTip(); over.style.cursor = drag.mode === 'pan' ? 'grabbing' : 'crosshair'; }
   if (drag.mode === 'box') {
     const vp = drag.t.plot.vp, cx = (v) => Math.min(Math.max(v, vp.x), vp.x + vp.w), cy = (v) => Math.min(Math.max(v, vp.y), vp.y + vp.h);
-    selection = [drag.t.plot, cx(drag.x0), cy(drag.y0), cx(x), cy(y)];
+    const tall = drag.t.plot.sides[0].y.follows();   // y keeps to what x shows
+    selection = [drag.t.plot, cx(drag.x0), tall ? vp.y : cy(drag.y0), cx(x), tall ? vp.y + vp.h : cy(y)];
     drawOver();
   } else if (drag.mode === 'zoom') {
     change(drag.t, drag.x0, drag.y0, Math.exp((drag.x - x) / 150), Math.exp((y - drag.y) / 150), 0, 0);
@@ -2131,6 +2494,7 @@ function release(e) {
   const [x, y] = at(e);
   const known = pointers.delete(e.pointerId), was = drag;
   drag = null;
+  if (was && (was.moved || was.mode === 'pinch')) { moveEnded = true; refresh(true); }
   if (!known || e.type === 'pointercancel') { selection = null; drawOver(); return; }
   if (selection) {
     const [plot, x0, y0, x1, y1] = selection;
@@ -2140,9 +2504,10 @@ function release(e) {
         const u = axis.value(Math.min(a, b)), v = axis.value(Math.max(a, b));
         return axis.k > 0 ? [u, v] : [v, u];
       };
-      const ylim = plot.sides.map((s) => span(s.y, y0, y1));
+      const ylim = plot.sides[0].y.follows() ? [] : plot.sides.map((s) => span(s.y, y0, y1));
       setX(plot, ...span(plot.x, x0, x1));
       ylim.forEach((l, i) => setY(plot, i, ...l));
+      moveEnded = true;
       refresh(true);
     }
     drawOver();
@@ -2174,7 +2539,8 @@ over.addEventListener('wheel', (e) => {
   const turned = Math.min(Math.max((e.deltaY || e.deltaX) * lines, -400), 400);
   const f = Math.exp(turned * 0.0016);
   hideTip();
-  change(t, x, y, e.ctrlKey && t.y.some(Boolean) ? 1 : f, e.shiftKey && t.x ? 1 : f, 0, 0);
+  const onlyY = e.ctrlKey && t.y.some(Boolean);
+  change(onlyY ? { ...t, x: false } : t, x, y, f, e.shiftKey && t.x ? 1 : f, 0, 0);
 }, { passive: false });
 
 function onKey(plot, e) {
@@ -2193,6 +2559,7 @@ function onKey(plot, e) {
     case 'Escape': hideTip(); return;
     default: return;
   }
+  moveEnded = true;
   hideTip();
   e.preventDefault();
 }
@@ -2276,6 +2643,11 @@ window.spectraViewer = {
   minorTicks,
   timeReadout,
   readout,
+  zone: (d) => new Zone(d),
+  setAutoRanges,
+  markedBands,
+  stripRows,
+  stripBands,
   refresh() { layout(); draw(); drawOver(); },
 };
 

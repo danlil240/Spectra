@@ -437,9 +437,13 @@ also without a network connection. Nobody needs Spectra to look at it:
 - Drag to move, turn the wheel or pinch to zoom, **Ctrl + drag** for a zoom box, double-click for the first view. Linked
   plots move together.
 - The page shows the values at the pointer. A click on a legend entry hides that curve.
+- Marked ranges and strips of states are in it, and dates are in the time zone of the figure wherever the page is
+  opened. The page has the names of marked ranges, not their notes.
+- A y axis that stays fitted to the visible data does so in the page too.
 - **The page contains the data**, also of hidden curves and outside the visible range. Whoever has the file has the data.
 - A series with more than 200,000 points is thinned out: the page keeps the lowest and the highest point of every
-  stretch and says so at the bottom.
+  stretch and says so at the bottom. A strip with more than 200,000 bands keeps the longest ones, and puts short ones
+  together that follow each other.
 - 3D plots are pictures in the page: they do not turn or zoom.
 
 In code: `save_html()` or a name that ends in `.html` in C++, `savefig("name.html")` in Python.

@@ -30,6 +30,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <string>
 #include <string_view>
@@ -46,13 +47,17 @@
 #include "core/legend_layout.hpp"
 #include "core/mathtext.hpp"
 #include "core/series_columns.hpp"
+#include "core/state_strips.hpp"
 #include "core/stored_samples.hpp"
 #include "core/text_metrics.hpp"
+#include "core/time_zone.hpp"
 #include "core/utf8.hpp"
 #include "draw/legend.hpp"
 #include "draw/limit_draws.hpp"
+#include "draw/marked_ranges.hpp"
 #include "draw/scatter_marker.hpp"
 #include "draw/series_module.hpp"
+#include "draw/state_bands.hpp"
 #include "html_viewer_embedded.hpp"
 #include "io/font_subset.hpp"
 #include "io/vector_scene.hpp"
@@ -288,6 +293,134 @@ class CustomShapes final : public CustomVectorSink
     }
 };
 
+// Bands of a strip of states, some of them in one.
+struct PageRun
+{
+    double      begin = 0.0;
+    double      end   = 0.0;
+    int         state = StateSeries::NO_STATE;   // that held longest
+    std::size_t count = 0;
+};
+
+// At most about @p limit bands: the longest ones, and the longest gaps between them,
+// stay as they are.  Those between them are put together, a few that follow each other
+// in one.
+std::vector<PageRun> page_runs(std::span<const StateRun> runs, std::size_t limit)
+{
+    std::vector<PageRun> out;
+    if (runs.size() <= limit)
+    {
+        for (const StateRun& r : runs)
+            out.push_back({r.begin, r.end, r.state, 1});
+        return out;
+    }
+    std::vector<StateRun> all;   // with the gaps
+    for (const StateRun& r : runs)
+    {
+        if (!all.empty() && r.begin > all.back().end)
+            all.push_back({all.back().end, r.begin, StateSeries::NO_STATE});
+        all.push_back(r);
+    }
+    const std::size_t   part = std::max<std::size_t>(1, limit / 3);
+    std::vector<double> lengths;
+    for (const StateRun& r : all)
+        lengths.push_back(r.end - r.begin);
+    std::ranges::nth_element(lengths,
+                             lengths.begin() + static_cast<std::ptrdiff_t>(part),
+                             std::ranges::greater{});
+    const double      longest = lengths[part];   // of those that are put together
+    const std::size_t most    = (all.size() + part - 1) / part;
+
+    PageRun     now;
+    std::size_t taken = 0;   // in `now`, with the gaps
+    double      held  = 0.0;
+    const auto  flush = [&]
+    {
+        if (now.count > 0)
+            out.push_back(now);
+        now   = {};
+        taken = 0;
+    };
+    for (const StateRun& r : all)
+    {
+        const double length = r.end - r.begin;
+        if (length > longest || taken == most)
+            flush();
+        if (r.state != StateSeries::NO_STATE)
+        {
+            if (now.count++ == 0)
+                now.begin = r.begin;
+            if (now.count == 1 || length > held)
+            {
+                now.state = r.state;
+                held      = length;
+            }
+            now.end = r.end;
+        }
+        ++taken;
+        if (length > longest)
+            flush();
+    }
+    flush();
+    return out;
+}
+
+// What the values of a curve say about whole-number ticks (core/whole_values.hpp).
+struct WholeValuesOf
+{
+    bool counts = true;    // on the axis at all
+    bool all    = false;   // they are all whole numbers
+    bool any    = false;   // it has a value
+};
+
+WholeValuesOf whole_values_of(const Series& s)
+{
+    WholeValuesOf out;
+    if (s.excluded_from_autoscale() || s.is_reference_line()
+        || dynamic_cast<const StateSeries*>(&s))
+    {
+        out.counts = false;
+        return out;
+    }
+    const auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s);
+    const auto  whole   = [](double v) { return v == std::nearbyint(v); };
+    if ((!chunked && !dynamic_cast<const LineSeries*>(&s)
+         && !dynamic_cast<const ScatterSeries*>(&s))
+        || !whole(s.y_offset()))
+        return out;
+    const data::SampleView y = chunked ? detail::StoredSamples::y(*chunked) : detail::stored_y(s);
+    out.all                  = true;
+    y.for_each_run(0,
+                   y.size(),
+                   [&](auto run, std::size_t)
+                   {
+                       for (const auto stored : run)
+                       {
+                           const auto v = static_cast<double>(stored);
+                           if (!out.all || !std::isfinite(v))
+                               continue;
+                           out.any = true;
+                           out.all = whole(v);
+                       }
+                   });
+    return out;
+}
+
+// The one value that all finite samples have, or NaN.
+double constant_value(std::span<const float> v)
+{
+    double value = std::numeric_limits<double>::quiet_NaN();
+    for (const float f : v)
+    {
+        if (!std::isfinite(f) || f == value)
+            continue;
+        if (!std::isnan(value))
+            return std::numeric_limits<double>::quiet_NaN();
+        value = f;
+    }
+    return value;
+}
+
 class PageWriter
 {
    public:
@@ -458,6 +591,10 @@ class PageWriter
     void series(const Axes& a, const Series& s);
     void module_series(const SeriesModule& module, const Series& s, const Color& color);
     void band(const BandSeries& s, const Color& color);
+    void strip(const StateSeries& s);
+    void fitting(const Axes& a, const Series& s);
+    void ranges(const Axes& a);
+    void zone();
     void image(const ImageSeries& img, float alpha);
     void custom(const CustomSeries& s, const Color& color);
     void shape_parts(const ShapeSeries& s, const Color& color);
@@ -472,6 +609,7 @@ class PageWriter
     void annotations(const Axes& a);
     void notes(size_t index);
     void picture(const AxesBase& a);
+    static double       strip_room(const Axes& a);
     std::vector<size_t> x_groups() const;
     std::vector<size_t> y_groups() const;
 
@@ -727,6 +865,127 @@ void PageWriter::band(const BandSeries& s, const Color& c)
         j_.field("ew", s.edge_width() + LINE_EXTRA_PX);
     }
     j_.close('}');
+}
+
+void PageWriter::strip(const StateSeries& s)
+{
+    const std::vector<PageRun> runs   = page_runs(s.runs(), HTML_MAX_POINTS);
+    const bool                 joined = runs.size() < s.runs().size();
+    std::vector<double>        begin, end, state, count;
+    for (const PageRun& r : runs)
+    {
+        begin.push_back(r.begin + s.x_offset());
+        end.push_back(r.end + s.x_offset());
+        state.push_back(r.state);
+        count.push_back(static_cast<double>(r.count));
+    }
+    j_.key("strip").open('{');
+    text("row", s.label());
+    j_.field("op", std::clamp(s.color().a * s.opacity(), 0.0f, 1.0f));
+    column("x", begin);
+    column("e", end);
+    if (s.state_names().size() <= 256)
+    {
+        const std::vector<uint8_t> bytes(state.begin(), state.end());
+        j_.key("s").open('[').value(blob(bytes)).value(1).value(0).close(']');
+    }
+    else
+        column("s", state);
+    if (joined)
+    {
+        column("n", count);
+        remarks_.push_back(
+            std::format("{} has {} bands. This file has {} of them: where they are "
+                        "shortest, one stands for several and has the colour of the state that "
+                        "held longest.",
+                        called(s),
+                        s.runs().size(),
+                        runs.size()));
+    }
+    // Name, colours of the band, of the name on it and of the state.
+    j_.key("states").open('[');
+    for (size_t i = 0; i < s.state_names().size(); ++i)
+    {
+        const Color fill = state_fill(s.state_color(i), style_.background);
+        j_.open('[');
+        text(s.state_names()[i]);
+        j_.value(css_color(fill)).value(css_color(state_ink(fill, style_.text_primary)));
+        j_.value(css_color(s.state_color(i))).close(']');
+    }
+    j_.close(']').close('}');
+}
+
+// What the y axis @p a has to know of a series for its ticks and, when it stays fitted,
+// for its range.
+void PageWriter::fitting(const Axes& a, const Series& s)
+{
+    if (a.yscale() == ScaleType::Linear && !a.yaxis_datetime())
+    {
+        const WholeValuesOf whole  = whole_values_of(s);
+        const auto*         line   = dynamic_cast<const LineSeries*>(&s);
+        const bool          joined = ((line && line->draw_style() == DrawStyle::Default)
+                             || dynamic_cast<const ChunkedLineSeries*>(&s))
+                            && s.line_style() != LineStyle::None;
+        if (whole.all)
+            j_.field("whole", joined ? 1 : 2);   // between the points of a line are others
+        j_.flag("noWhole", !whole.counts).flag("noValue", !whole.any);
+    }
+    j_.flag("noFit", s.excluded_from_autoscale());
+    if (!a.keep_y_fitted())
+        return;
+
+    // The room beside the data ends at these values, as in Axes: a bar stands on the axis.
+    std::vector<double> stick;
+    const auto          add = [&stick](double v)
+    {
+        if (std::isfinite(v))
+            stick.push_back(v);
+    };
+    const auto grid = [this](double x0, double x1)
+    { j_.key("grid").open('[').value(std::min(x0, x1)).value(std::max(x0, x1)).close(']'); };
+    const double yo = s.y_offset();
+    if (const auto* bars = dynamic_cast<const BarSeries*>(&s))
+    {
+        if (bars->orientation() == BarOrientation::Vertical)
+            add(bars->value_origin() + yo);
+    }
+    else if (dynamic_cast<const HistogramSeries*>(&s))
+        add(yo);
+    else if (const auto* stems = dynamic_cast<const StemSeries*>(&s))
+        add(stems->baseline() + yo);
+    else if (const auto* between = dynamic_cast<const BandSeries*>(&s))
+    {
+        add(constant_value(between->lower_values()) + yo);
+        add(constant_value(between->upper_values()) + yo);
+    }
+    else if (const auto* img = dynamic_cast<const ImageSeries*>(&s); img && !img->empty())
+    {
+        grid(img->x0(), img->x1());
+        add(img->y0());
+        add(img->y1());
+        // Its first edge above 0, where a log axis starts.
+        const size_t cells = std::max<size_t>(img->rows() - (img->node_aligned() ? 1 : 0), 1);
+        const double lo    = std::min(img->y0(), img->y1());
+        const double step  = std::abs(img->y1() - img->y0()) / static_cast<double>(cells);
+        if (lo <= 0.0 && step > 0.0)
+            add(std::min(lo + (std::floor(-lo / step) + 1.0) * step,
+                         std::max(img->y0(), img->y1())));
+    }
+    else if (const auto* contour = dynamic_cast<const ContourSeries*>(&s);
+             contour && !contour->x_coords().empty() && !contour->y_coords().empty())
+    {
+        const auto [x0, x1] = std::ranges::minmax(contour->x_coords());
+        const auto [y0, y1] = std::ranges::minmax(contour->y_coords());
+        grid(x0 + s.x_offset() + contour->x_origin(), x1 + s.x_offset() + contour->x_origin());
+        add(y0 + yo + contour->y_origin());
+        add(y1 + yo + contour->y_origin());
+    }
+    if (stick.empty())
+        return;
+    j_.key("stick").open('[');
+    for (const double v : stick)
+        j_.value(v);
+    j_.close(']');
 }
 
 void PageWriter::image(const ImageSeries& img, float alpha)
@@ -1235,6 +1494,7 @@ void PageWriter::series(const Axes& a, const Series& s)
     text("name", legend_text(a, s));
     color("c", c);
     j_.flag("off", !s.visible());
+    fitting(a, s);
     categories(s);
     if (const auto* cs = dynamic_cast<const CustomSeries*>(&s))
     {
@@ -1247,6 +1507,11 @@ void PageWriter::series(const Axes& a, const Series& s)
         j_.key("parts").open('[');
         band(*b, c);
         j_.close(']');
+    }
+    else if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+    {
+        strip(*states);
+        j_.key("parts").open('[').close(']');
     }
     else if (const SeriesModule* module = find_series_module(s))
         module_series(*module, s, c);
@@ -1281,9 +1546,25 @@ void PageWriter::series(const Axes& a, const Series& s)
 
 void PageWriter::axis(const Axes& a, bool x_axis)
 {
-    const ScaleType  scale = x_axis ? a.xscale() : a.yscale();
-    const AxisLimits lim   = sanitize_log_limits(scale, x_axis ? a.x_limits() : a.y_limits());
-    j_.open('{').field("min", lim.min).field("max", lim.max);
+    const ScaleType scale = x_axis ? a.xscale() : a.yscale();
+    AxisLimits      lim   = sanitize_log_limits(scale, x_axis ? a.x_limits() : a.y_limits());
+    const bool      kept  = !x_axis && a.keep_y_fitted();
+    const bool      back  = kept && a.fitted_y_reversed();
+    // An automatic range has room for the strips of states below the data.  How much of
+    // it they need depends on the size of the plot, so the viewer adds it.
+    const bool automatic =
+        kept || (!x_axis && !a.explicit_ylim() && a.autoscale_mode() != AutoscaleMode::Manual);
+    if (back)
+        std::swap(lim.min, lim.max);
+    if (const double room = automatic ? strip_room(a) : 0.0; room > 0.0)
+    {
+        const double lo = to_axis_space(scale, lim.min);
+        const double hi = to_axis_space(scale, lim.max);
+        lim.min         = from_axis_space(scale, hi - (hi - lo) / (1.0 + room));
+    }
+    j_.open('{').field("min", lim.min).field("max", lim.max).flag("auto", automatic);
+    j_.flag("fitted", kept).flag("back", back);
+    j_.flag("tight", kept && a.autoscale_mode() == AutoscaleMode::Tight);
     if (scale != ScaleType::Linear)
         j_.field("scale",
                  is_sqrt_scale(scale)       ? "sqrt"
@@ -1311,6 +1592,48 @@ void PageWriter::axis(const Axes& a, bool x_axis)
         j_.close('}');
     }
     j_.close('}');
+}
+
+// The bands of Axes::marked_ranges(), and the names on them.
+void PageWriter::ranges(const Axes& a)
+{
+    if (a.marked_ranges().empty())
+        return;
+    j_.key("ranges").open('[');
+    for (const MarkedRange& r : a.marked_ranges())
+    {
+        Color fill = r.color.value_or(style_.marked_range);
+        Color edge = fill;
+        fill.a *= MarkedBand::FILL_OPACITY;
+        edge.a *= MarkedBand::EDGE_OPACITY;
+        use(r.name);
+        j_.open('{').field("a", r.start).field("b", r.end).field("t", r.name);
+        color("c", fill);
+        color("e", edge);
+        j_.close('}');
+    }
+    j_.close(']');
+}
+
+// The clock of the date axes: how far it is from UTC (seconds) until the first change,
+// and the changes with the offset from then on.
+void PageWriter::zone()
+{
+    const TimeZone* zone = nullptr;
+    for (const auto& a : figure_.axes())
+        if (a && a->date_zone()
+            && (a->xaxis_datetime() || a->yaxis_datetime()
+                || (a->twin() && a->twin()->yaxis_datetime())))
+            zone = a->date_zone();
+    if (!zone)
+        return;
+    const std::vector<double> changes = zone->changes(-INF, INF);
+    j_.key("zone").open('{');
+    j_.field("first", zone->offset(changes.empty() ? 0.0 : changes.front() - 1.0));
+    j_.key("changes").open('[');
+    for (const double at : changes)
+        j_.open('[').value(at).value(zone->offset(at)).close(']');
+    j_.close(']').close('}');
 }
 
 // The y axis and the series of the plot, or of its right axis.
@@ -1519,6 +1842,13 @@ void PageWriter::legend(const AxesBase& a)
             case SwatchKind::Fill:
                 j_.field("k", "fill");
                 break;
+            case SwatchKind::States:
+                j_.field("k", "states").key("cs").open('[');
+                if (const auto* states = dynamic_cast<const StateSeries*>(s))
+                    for (const Color& band : state_sample(*states, style_.background))
+                        j_.value(css_color(band));
+                j_.close(']');
+                break;
         }
         j_.close('}');
     }
@@ -1589,6 +1919,7 @@ void PageWriter::axes(const Axes& a, size_t index)
         j_.key("right");
         side(*twin, true);
     }
+    ranges(a);
     colorbar(a);
     legend(a);
     notes(index);
@@ -1618,6 +1949,22 @@ std::vector<size_t> PageWriter::x_groups() const
             if (k < axes.size() && linked.front() < axes.size())
                 join(linked.front(), k);
     return group;
+}
+
+// How much an automatic y range grows below the data for the strips of states, as a
+// part of it.  Plots that share y have the room that one of them needs most.
+double PageWriter::strip_room(const Axes& a)
+{
+    const auto of = [](const Axes& m)
+    {
+        const ScaleType  scale = m.yscale();
+        const AxisLimits one{from_axis_space(scale, 0.0), from_axis_space(scale, 1.0)};
+        return -to_axis_space(scale, with_strip_room(m, one).min);
+    };
+    double room = of(a);
+    for (const Axes* m : a.shared_y_axes())
+        room = std::max(room, of(*m));
+    return room;
 }
 
 std::vector<size_t> PageWriter::y_groups() const
@@ -1652,6 +1999,7 @@ std::string PageWriter::page()
     j_.field("minRow", fs.min_subplot_height);
     j_.field("numbers", static_cast<int>(ticks.format));
     j_.flag("comma", ticks.decimal_separator == ',');
+    zone();
 
     const std::vector<size_t> gx = x_groups();
     const std::vector<size_t> gy = y_groups();

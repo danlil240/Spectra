@@ -818,6 +818,9 @@ Linux the same code is a loaded plugin, `plugins/libspectra_px4.so`
 loaded.
 
 `spectra-window` loads only plugins whose manifest has `"window_agent": true`.
+`spectra --export`, which has no window, loads only those with `"log_fields": true`
+and asks their `log_fields()` for what they compute from a ULog (the PX4 add-on:
+roll, pitch and yaw in degrees).
 When any other native plugin can be loaded, `spectra` runs in-process instead of
 attaching to a running backend. Core Spectra includes no add-on code;
 `tools/check_core_addon_free.py` checks that.

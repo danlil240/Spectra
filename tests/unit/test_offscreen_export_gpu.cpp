@@ -38,6 +38,7 @@
 #include "ui/data/axis_link_state.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/settings/export_settings.hpp"
+#include "ui/workspace/binding_resolver.hpp"
 #include "ui/workspace/figure_copy.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 #include "ui/workspace/layout.hpp"
@@ -686,7 +687,7 @@ class LayoutExport : public OffscreenExportGpu
         const LaunchArgs parsed = parse_launch_args(static_cast<int>(argv.size()), argv.data());
         EXPECT_EQ(parsed.error, "");
         std::ostringstream out, err;
-        const int          code = export_layout(parsed, out, err);
+        const int          code = export_layout(parsed, out, err, addons_);
         out_                    = out.str();
         err_                    = err.str();
         return code;
@@ -708,6 +709,7 @@ class LayoutExport : public OffscreenExportGpu
 
     test::EnvGuard config_{"SPECTRA_CONFIG_DIR"};
     std::string    out_, err_;
+    LogFieldsFn    addons_;
 };
 
 TEST_F(LayoutExport, WritesEveryFormatWithTheDataOfTheLayout)
@@ -901,6 +903,81 @@ TEST_F(LayoutExport, LogsAreReadToo)
     EXPECT_NE(err_.find("without the time shift of flight.ulg (+2.00)"), std::string::npos) << err_;
     EXPECT_NE(read_all(dir_ / "saved.svg").find(">400<"), std::string::npos);
     refused({"@run.csv", "@other.ulg", "@today.ulg"}, "today.ulg: the layout has no ULog left");
+}
+
+// "climb" is not in the log: the add-on computes it from what is.
+TEST_F(LayoutExport, WhatAnAddonComputesFromALogIsThere)
+{
+    ULogBuilder b;
+    b.add_format("gps:uint64_t timestamp;float alt;");
+    b.add_subscription(0, 1, "gps");
+    for (size_t i = 0; i < 4; ++i)
+    {
+        const float alt = 10.0f + static_cast<float>(i);
+        b.add_data(1, 1'000'000 * (i + 1), reinterpret_cast<const uint8_t*>(&alt), sizeof alt);
+    }
+    b.write_to_file(path("flight.ulg"));
+    b.write_to_file(path("today.ulg"));
+
+    struct Addon : UlogBindingProvider
+    {
+        BindingResult bind_ulog(const std::string&, const std::string& field, Series& s) override
+        {
+            if (field != "climb")
+                return {BindingStatus::Unresolved, "not a field of the add-on"};
+            dynamic_cast<LineSeries&>(s)
+                .set_x(std::vector<double>{1.0, 4.0})
+                .set_y(std::vector<double>{700.0, 703.0});
+            return {BindingStatus::Bound, ""};
+        }
+    };
+    std::vector<std::string> asked;
+    addons_ = [&asked](const ui::logs::LogBrowserPanel& logs)
+    {
+        for (const auto& log : logs.files())
+            asked.push_back(log.name);
+        return std::make_unique<Addon>();
+    };
+    const auto figure_of = [&](const std::string& field)
+    {
+        auto fig = std::make_unique<Figure>(FigureConfig{.width = 400, .height = 300});
+        fig->subplot(1, 1, 1)
+            .line(std::vector<float>{0, 1}, std::vector<float>{7, 8})
+            .label("curve")
+            .set_data_binding("ulog://gps." + field
+                              + "?file=" + ui::logs::log_source(path("flight.ulg")));
+        fig->axes()[0]->auto_fit();
+        return fig;
+    };
+    const auto save = [&](const std::string& field)
+    {
+        const auto    fig  = figure_of(field);
+        WorkspaceData data = Workspace::capture({fig.get()}, 0, "night", true, 300.0f, false);
+        Workspace::make_layout(data);
+        ASSERT_TRUE(Workspace::save(path("dash.spectra"), data));
+    };
+    save("climb");
+    ASSERT_EQ(run({"--export", "@climb.svg"}), 0) << err_;
+    EXPECT_EQ(asked, std::vector<std::string>{"flight.ulg"});
+    EXPECT_NE(read_all(dir_ / "climb.svg").find(">701<"), std::string::npos);
+    save("alt");
+    ASSERT_EQ(run({"--export", "@alt.svg"}), 0) << err_;
+    EXPECT_NE(read_all(dir_ / "alt.svg").find(">11<"), std::string::npos);
+    save("speed");
+    EXPECT_EQ(run({"--export", "@no.svg"}), 1);
+    EXPECT_NE(err_.find("no gps.speed in flight.ulg (curve)"), std::string::npos) << err_;
+
+    // Saved with its data, which another log takes the place of.
+    ASSERT_TRUE(FigureSerializer::save(path("dash.spectra"), *figure_of("climb")));
+    ASSERT_EQ(run({"--export", "@today.svg", "@today.ulg"}), 0) << err_;
+    EXPECT_EQ(asked.back(), "today.ulg");
+    EXPECT_NE(read_all(dir_ / "today.svg").find(">701<"), std::string::npos);
+
+    // No add-on is loaded for a layout of tables.
+    asked.clear();
+    save_layout({"csv://run.csv?x=t#speed"});
+    ASSERT_EQ(run({"--export", "@table.svg"}), 0) << err_;
+    EXPECT_TRUE(asked.empty());
 }
 
 TEST_F(LayoutExport, SizeResolutionAndTheme)

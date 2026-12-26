@@ -42,6 +42,8 @@ struct NativePluginManifest
     // spectra-window (the windows of Python and Rust programs) loads it too;
     // others make spectra run in-process.
     bool window_agent = false;
+    // NativePlugin::log_fields() has something to give: `spectra --export` loads it.
+    bool log_fields = false;
 
     // The library's full path (the manifest's directory + library).
     std::string library_path() const;

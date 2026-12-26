@@ -10,15 +10,22 @@
 #include <spectra/app.hpp>
 #include <spectra/logger.hpp>
 
+#include "adapters/data_source_registry.hpp"
+#include "io/logs/log_reader_registry.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
 #include "ipc/transport.hpp"
 #include "platform/win32_process.hpp"
+#include "ui/app/app_native_plugin_host.hpp"
 #include "ui/app/export_layout.hpp"
+#include "ui/app/file_open_handlers.hpp"
 #include "ui/app/launch_files.hpp"
 #include "ui/app/stdin_spool.hpp"
 #include "ui/native_dialog_policy.hpp"
+#include "ui/settings/settings_store.hpp"
+#include "ui/workspace/builtin_native_plugins.hpp"
 #include "ui/workspace/host_build_id.hpp"
+#include "ui/workspace/native_plugin_loader.hpp"
 #include "ui/workspace/native_plugin_manifest.hpp"
 
 #ifdef SPECTRA_WITH_PX4_PLUGIN
@@ -34,6 +41,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -212,6 +220,46 @@ std::vector<spectra::NativePluginManifest> loadable_native_plugins()
     return out;
 }
 
+// The add-ons for --export, which has no window: those that read more from a log than
+// what is written in it.  They are loaded when the first log needs them.
+class ExportAddons
+{
+   public:
+    std::unique_ptr<spectra::UlogBindingProvider> log_fields(
+        const spectra::ui::logs::LogBrowserPanel& logs)
+    {
+        if (!loaded_)
+            load();
+        return loader_.log_fields(logs);
+    }
+
+   private:
+    void load()
+    {
+        loaded_ = true;
+#ifdef SPECTRA_WITH_PX4_PLUGIN
+        spectra::px4::register_px4_builtin_plugin();
+#endif
+        loader_.load_builtin(spectra::builtin_native_plugins());
+        std::vector<spectra::NativePluginManifest> manifests = loadable_native_plugins();
+        std::erase_if(manifests,
+                      [](const spectra::NativePluginManifest& m) { return !m.log_fields; });
+        if (manifests.empty())
+            return;
+        spectra::ui::settings::SettingsStore settings;
+        settings.load();
+        loader_.set_disabled_names(settings.data().disabled_native_plugins);
+        loader_.load(manifests, [](const char* name) -> const char* { return std::getenv(name); });
+    }
+
+    spectra::logs::LogReaderRegistry log_readers_;
+    spectra::DataSourceRegistry      data_sources_;
+    spectra::FileOpenHandlers        file_handlers_;
+    spectra::AppNativePluginHost     host_{log_readers_, data_sources_, file_handlers_, {}};
+    spectra::NativePluginLoader      loader_{host_};
+    bool                             loaded_ = false;
+};
+
 }   // namespace
 
 int main(int argc, char* argv[])
@@ -257,7 +305,12 @@ int main(int argc, char* argv[])
         // What goes wrong is said on stderr, once.
         spectra::setup_dual_logging(spectra::default_console_log_level(spectra::LogLevel::Critical),
                                     spectra::default_file_log_level());
-        return spectra::export_layout(args, std::cout, std::cerr);
+        ExportAddons addons;
+        return spectra::export_layout(args,
+                                      std::cout,
+                                      std::cerr,
+                                      [&addons](const spectra::ui::logs::LogBrowserPanel& logs)
+                                      { return addons.log_fields(logs); });
     }
 
     // Native plugins this process will load (manifests only, nothing opened

@@ -374,6 +374,19 @@ void NativePluginLoader::detach_window(WindowHost& window)
     attached_.erase(it);
 }
 
+std::unique_ptr<UlogBindingProvider> NativePluginLoader::log_fields(
+    const ui::logs::LogBrowserPanel& logs)
+{
+    std::unique_ptr<UlogBindingProvider> out;
+    for (size_t i = 0; i < plugins_.size() && !out;)
+    {
+        if (!plugins_[i].enabled
+            || call_or_drop(i, [&](NativePlugin& plugin) { out = plugin.log_fields(logs); }))
+            ++i;
+    }
+    return out;
+}
+
 void NativePluginLoader::shutdown()
 {
     if (shut_down_)

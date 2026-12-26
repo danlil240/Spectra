@@ -262,7 +262,19 @@ std::string curves_left_out(const WorkspaceData& saved, const LayoutOpenResult& 
     return out;
 }
 
-void open_layout(const std::string& path, const GivenFiles& given, OpenedFile& out)
+// What the add-ons read from @p logs, null when there is no ULog.
+std::unique_ptr<UlogBindingProvider> addon_fields(const LogFieldsFn&               log_fields,
+                                                  const ui::logs::LogBrowserPanel& logs)
+{
+    const bool any =
+        std::ranges::any_of(logs.files(), [](const auto& f) { return is_ulog(f.path); });
+    return any && log_fields ? log_fields(logs) : nullptr;
+}
+
+void open_layout(const std::string& path,
+                 const GivenFiles&  given,
+                 const LogFieldsFn& log_fields,
+                 OpenedFile&        out)
 {
     WorkspaceData data;
     if (!Workspace::load(path, data))
@@ -309,6 +321,7 @@ void open_layout(const std::string& path, const GivenFiles& given, OpenedFile& o
     out.error = open_logs(data, path, log_matches, logs);
     if (!out.error.empty())
         return;
+    const auto addon     = addon_fields(log_fields, logs);
     const auto from_logs = [&](const DataBinding& binding,
                                Series&            series,
                                FigureId           figure_id,
@@ -317,6 +330,12 @@ void open_layout(const std::string& path, const GivenFiles& given, OpenedFile& o
         const Figure* figure = out.registry.get(figure_id);
         if (!figure || axes_index >= figure->axes().size() || !figure->axes()[axes_index])
             return {BindingStatus::Unresolved, "the plot is gone"};
+        // As in a window: first the add-on's reading of a field, and what it computes.
+        if (addon && binding.scheme == BindingScheme::Ulog)
+            if (const auto read =
+                    addon->bind_ulog_of(binding.file, binding.source, binding.field, series);
+                read.status == BindingStatus::Bound)
+                return read;
         BindingResult read =
             ui::logs::read_log_field(logs, binding, *figure->axes()[axes_index], series);
         if (read.status == BindingStatus::Unresolved && !logs.file_with(binding))
@@ -378,7 +397,7 @@ void open_with_data(const std::string& path, bool one_figure, OpenedFile& out)
 }
 
 // The columns and fields of @p given take the place of what figures with data show.
-void replace_data(const GivenFiles& given, OpenedFile& out)
+void replace_data(const GivenFiles& given, const LogFieldsFn& log_fields, OpenedFile& out)
 {
     std::vector<std::string>   bindings;
     std::vector<const Series*> curves;
@@ -431,10 +450,13 @@ void replace_data(const GivenFiles& given, OpenedFile& out)
     {
         if (!out.error.empty())
             return;
-        if (logs.open_file(m.file))
-            done(m, ui::logs::replace_log(nullptr, logs, nullptr, m.source, m.file, false).curves);
-        else
+        if (!logs.open_file(m.file))
+        {
             out.error = logs.status();
+            return;
+        }
+        const auto addon = addon_fields(log_fields, logs);
+        done(m, ui::logs::replace_log(nullptr, logs, addon.get(), m.source, m.file, false).curves);
     }
     for (const CsvMatch& m : matches)
     {
@@ -563,7 +585,10 @@ std::string draw(const LaunchArgs& args, OpenedFile& file, const Figure& figure,
 
 }   // namespace
 
-int export_layout(const LaunchArgs& args, std::ostream& out, std::ostream& err)
+int export_layout(const LaunchArgs&  args,
+                  std::ostream&      out,
+                  std::ostream&      err,
+                  const LogFieldsFn& log_fields)
 {
     const auto fail = [&err](const std::string& why)
     {
@@ -599,13 +624,13 @@ int export_layout(const LaunchArgs& args, std::ostream& out, std::ostream& err)
     switch (const auto kind = WorkspaceDocument::sniff_file(args.layout))
     {
         case SpectraFileKind::Json:
-            open_layout(args.layout, given, file);
+            open_layout(args.layout, given, log_fields, file);
             break;
         case SpectraFileKind::WorkspaceDocument:
         case SpectraFileKind::Figure:
             open_with_data(args.layout, kind == SpectraFileKind::Figure, file);
             if (file.error.empty() && !args.files.empty())
-                replace_data(given, file);
+                replace_data(given, log_fields, file);
             refresh_tips(file.figures, file.overlays);
             break;
         case SpectraFileKind::Missing:

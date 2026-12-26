@@ -411,6 +411,10 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
                                                                  binding->field,
                                                                  series)
                                            : logs_(*binding, series, figure_id, axes_index);
+                // An add-on fills lines only.
+                if (px4 && logs_ && result.status != BindingStatus::Bound
+                    && !dynamic_cast<const LineSeries*>(&series))
+                    result = logs_(*binding, series, figure_id, axes_index);
                 if (result.status != BindingStatus::Bound || binding->steps.empty())
                     return result;
                 std::vector<double> x  = absolute(detail::stored_x(series),
@@ -487,8 +491,10 @@ std::vector<CsvSeries> series_of_csv(std::span<Figure* const> figures, const std
         for (Axes* axes : axes_with_twins(*figure))
             for (const auto& series : axes->series())
             {
-                const auto binding = series ? parse_data_binding(series->data_binding())
-                                            : std::optional<DataBinding>{};
+                auto binding = series ? parse_data_binding(series->data_binding())
+                                      : std::optional<DataBinding>{};
+                if (binding && binding->scheme == BindingScheme::Csv)   // written by hand: C:\runs
+                    binding->source = fs::path(binding->source).generic_string();
                 if (binding && reads_file(*binding, source))
                     found.push_back({figure, axes, series.get()});
             }

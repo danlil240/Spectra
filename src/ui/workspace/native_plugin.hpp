@@ -189,6 +189,14 @@ class NativePlugin
     virtual void detach_window(WindowHost& window) = 0;
     // After every window is detached; the library stays loaded afterwards.
     virtual void shutdown() = 0;
+    // Reads the ulog:// curves of a layout from the open logs @p logs, which outlive it, with
+    // the fields that the plugin computes; null when it has none.  For `--export`, where no
+    // window is attached: the manifest says "log_fields", or the plugin is not loaded there.
+    virtual std::unique_ptr<UlogBindingProvider> log_fields(
+        const ui::logs::LogBrowserPanel& /*logs*/)
+    {
+        return nullptr;
+    }
     // What went wrong while loaded (an error the plugin caught), shown in the
     // Plugins panel; "" when all is well.
     virtual std::string problem() const { return {}; }

@@ -1500,6 +1500,33 @@ TEST(LayoutResolve, TransformsOfALogField)
     EXPECT_EQ(line.point_count(), 0u);
 }
 
+// An add-on fills lines only: a strip of states is read as without it.
+TEST(LayoutResolve, StatesOfALogFieldBesideAnAddon)
+{
+    struct Px4 : UlogBindingProvider
+    {
+        BindingResult bind_ulog(const std::string&, const std::string&, Series& s) override
+        {
+            if (!dynamic_cast<LineSeries*>(&s))
+                return {BindingStatus::Unresolved, "only line series can take ULog data"};
+            return {BindingStatus::Bound, "of the add-on"};
+        }
+    } px4;
+    const BindingResolver resolver(nullptr,
+                                   nullptr,
+                                   &px4,
+                                   nullptr,
+                                   [](const DataBinding&, Series&, FigureId, uint32_t)
+                                   { return BindingResult{BindingStatus::Bound, "of the log"}; });
+    LineSeries            line;
+    StateSeries           strip;
+    EXPECT_EQ(resolver.resolve("ulog://vehicle_status.nav_state", line, 1, 0).message,
+              "of the add-on");
+    const auto read = resolver.resolve("ulog://vehicle_status.nav_state", strip, 1, 0);
+    EXPECT_EQ(read.status, BindingStatus::Bound);
+    EXPECT_EQ(read.message, "of the log");
+}
+
 // The curves come once a log is open, whether that is opened before the layout
 // or after it.
 TEST(LayoutSession, ALogOpenedAfterTheLayoutFillsIt)

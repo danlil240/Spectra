@@ -27,6 +27,7 @@
     #include "adapters/px4/ui/px4_log_playhead.hpp"
     #include "adapters/px4/ui/px4_log_plots.hpp"
     #include "adapters/px4/ui/px4_ulog_binding.hpp"
+    #include "io/logs/ulog_log_reader.hpp"
     #include <spectra/figure.hpp>
 
     #include "spectra/logger.hpp"
@@ -1032,6 +1033,32 @@ class Px4Plugin final : public NativePlugin
     void shutdown() override
     {
         problem_.guard("shutdown", [&] { windows_.clear(); });
+    }
+
+    std::unique_ptr<UlogBindingProvider> log_fields(const ui::logs::LogBrowserPanel& logs) override
+    {
+        return std::make_unique<Px4UlogBindingProvider>(
+            Px4UlogBindingProvider::SourceFn{},
+            Px4UlogBindingProvider::LineFn{},
+            [&logs](const std::string& file)
+            {
+                Px4UlogBindingProvider::Log out;
+                const auto use = [&](const ui::logs::LogBrowserPanel::OpenFile& log)
+                {
+                    const auto* ulog = dynamic_cast<const logs::ULogLogReader*>(log.reader.get());
+                    if (ulog)
+                        out = {Px4LogFields(*ulog), log.source};
+                };
+                if (!file.empty())
+                {
+                    if (const auto* log = logs.file_named(file))
+                        use(*log);
+                }
+                else   // the one opened last
+                    for (const auto& log : logs.files())
+                        use(log);
+                return out;
+            });
     }
 
     std::string problem() const override { return problem_.text; }

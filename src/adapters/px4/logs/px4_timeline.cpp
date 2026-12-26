@@ -1,5 +1,6 @@
 #include "adapters/px4/logs/px4_timeline.hpp"
 
+#include "adapters/px4/logs/px4_events.hpp"
 #include "io/logs/log_reader.hpp"
 #include "io/logs/ulog_log_reader.hpp"
 
@@ -55,12 +56,16 @@ void add_parameter_events(const ULogReader& reader, Px4Timeline& tl)
 
 void add_message_events(const ULogReader& reader, Px4Timeline& tl)
 {
+    // PX4 logs events from before the log too: they are not on its plots.
+    constexpr uint64_t kBeforeStartUs = 1'000'000;
+    const uint64_t     start          = reader.metadata().start_time_us;
+
     std::vector<Px4Event> all;
-    for (const ULogLogMessage& m : reader.log_messages())
+    for (const ULogLogMessage& m : px4_messages(reader).lines)
     {
         // The level is the ASCII digit '0' (emergency) .. '7' (debug).
         const int level = m.log_level >= '0' ? m.log_level - '0' : m.log_level;
-        if (level > kPx4MessageMaxLevel)
+        if (level > kPx4MessageMaxLevel || m.timestamp_us + kBeforeStartUs < start)
             continue;
         Px4Event ev;
         ev.t     = static_cast<double>(m.timestamp_us) * 1e-6;

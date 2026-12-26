@@ -247,6 +247,28 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
         </div>
       </section>
 
+      <section class="section" id="events">
+        <div class="container">
+          <h2>Events</h2>
+          <p>Newer versions of PX4 log why they did something as numbered events, and
+          pack the texts for them into the same log. Spectra lists these events
+          with the logged messages, for example <em>Critical battery level: switching to
+          RTL in 5 seconds</em>, where the message only says <em>Failsafe
+          activated</em>. Nothing is downloaded.</p>
+          <ul>
+            <li>A message that only repeats an event is left out. The event keeps the name
+            of its module, so the filter <code>failsafe</code> finds it.</li>
+            <li>PX4 sends the whole list of failing arming checks whenever one of them
+            changes. Spectra lists a check when it appears, and only when the flight
+            mode in use needs it.</li>
+            <li>Events and messages of level <em>Warning</em> or worse are also lines on the
+            plots.</li>
+          </ul>
+          <p>A log without these texts shows its messages alone. If the texts are
+          damaged, the Messages tab says so.</p>
+        </div>
+      </section>
+
       <section class="section">
         <div class="container">
           <h2>UI Panels</h2>
@@ -258,7 +280,7 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
               The filter finds topics and fields (<code>gyro</code>,
               <code>temperature</code>, <code>local_position.vx</code>), and each
               topic shows its number of messages and its rate. The Messages tab lists
-              the logged messages by severity and text; click one to centre the
+              the logged messages and <a href="#events">PX4's events</a> by severity and text; click one to centre the
               plots on it, double-click it to zoom to it. A double-click on a field
               adds it to the plot you clicked last. <em>Time</em> sets what time 0 is, and <em>Compare</em> draws
               another open log against this one.</p>

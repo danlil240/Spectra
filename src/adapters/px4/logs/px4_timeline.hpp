@@ -202,7 +202,7 @@ std::string px4_message_event_text(std::string_view level, std::string_view mess
 
 // Modes from vehicle_status.nav_state (the last span ends at the log end),
 // arming and failsafe changes from vehicle_status, parameter changes and a
-// few logged warnings, and the longest dropouts.  A log without
+// few logged warnings and events (px4_messages()), and the longest dropouts.  A log without
 // vehicle_status has no spans and no arming / failsafe events.  Never fails: a missing piece is
 // just absent.
 Px4Timeline build_px4_timeline(const ULogReader& reader);

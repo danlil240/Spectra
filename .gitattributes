@@ -38,6 +38,7 @@ packaging/apt/* text eol=lf
 *.db3           binary
 *.ulg           binary
 *.mcap          binary
+*.xz            binary
 *.ttf           binary
 *.otf           binary
 *.spv           binary

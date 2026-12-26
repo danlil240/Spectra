@@ -20,7 +20,7 @@ constexpr const char*      PLUGIN_HEADING = "Plugins";   // of transform_menu_gr
 // "CumulativeSum" -> "cumulative_sum", "FFT" -> "fft"
 std::string snake_case(const std::string& name)
 {
-    const auto upper = [](char c) { return std::isupper(static_cast<unsigned char>(c)) != 0; };
+    const auto  upper = [](char c) { return std::isupper(static_cast<unsigned char>(c)) != 0; };
     std::string out;
     for (size_t i = 0; i < name.size(); ++i)
     {
@@ -91,12 +91,14 @@ void sync_transform_commands(CommandRegistry&                registry,
 
     for (const TransformMenuGroup& group : transform_menu_groups(names))
         for (const TransformMenuEntry& entry : group.entries)
-            add(transform_command_id(entry.name),
+            add(
+                transform_command_id(entry.name),
                 "Transform: " + entry.label,
                 [apply = actions.apply, name = entry.name]() { apply(name); },
                 actions.apply_unavailable);
     for (const CombineCommand& c : COMBINE)
-        add(c.id,
+        add(
+            c.id,
             c.label,
             [combine = actions.combine, op = c.op]() { combine(op); },
             [why = actions.combine_unavailable, op = c.op]() { return why(op); });

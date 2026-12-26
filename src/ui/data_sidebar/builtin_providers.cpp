@@ -777,17 +777,17 @@ PlotTarget active_figure_target(FigureManager& figures, UndoManager* undo, const
     }
     Axes* ax = (!fig->axes().empty() && fig->axes().front()) ? fig->axes().front().get()
                                                              : &first_plot_or_new(undo, *fig);
-    for (const auto& own : fig->axes())
+    const auto& plots = fig->axes();
+    for (const auto& own : plots)
     {
         if (preferred && own.get() == preferred)
             ax = own.get();
     }
-    t.axes          = ax;
-    t.figure_id     = id;
-    const auto& all = fig->all_axes();
-    for (size_t i = 0; i < all.size(); ++i)
+    t.axes      = ax;
+    t.figure_id = id;
+    for (size_t i = 0; i < plots.size(); ++i)
     {
-        if (all[i].get() == ax)
+        if (plots[i].get() == ax)
             t.axes_index = static_cast<uint32_t>(i);
     }
     return t;

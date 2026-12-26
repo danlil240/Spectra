@@ -2102,7 +2102,8 @@ TEST(TransformCommands, OneForEachTransformAndGoneWithIt)
     EXPECT_TRUE(reg.execute("transform.custom.My filter"));
     EXPECT_TRUE(reg.execute("transform.low_pass"));
     EXPECT_TRUE(reg.execute("transform.combine.sum"));
-    EXPECT_EQ(applied, (std::vector<std::string>{"Derivative", "My filter", "low-pass", "combine"}));
+    EXPECT_EQ(applied,
+              (std::vector<std::string>{"Derivative", "My filter", "low-pass", "combine"}));
 
     sync_transform_commands(reg, {"Scale", "Derivative"}, actions);
     EXPECT_EQ(reg.find("transform.custom.My filter"), nullptr);

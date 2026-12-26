@@ -15,9 +15,9 @@ namespace spectra
 
 class CommandRegistry;
 
-inline constexpr const char* TRANSFORM_CATEGORY         = "Transforms";
-inline constexpr const char* TRANSFORM_LOWPASS_COMMAND  = "transform.low_pass";
-inline constexpr const char* TRANSFORM_FORMULA_COMMAND  = "transform.custom_formula";
+inline constexpr const char* TRANSFORM_CATEGORY        = "Transforms";
+inline constexpr const char* TRANSFORM_LOWPASS_COMMAND = "transform.low_pass";
+inline constexpr const char* TRANSFORM_FORMULA_COMMAND = "transform.custom_formula";
 
 // "transform.cumulative_sum" for a transform of Spectra; one of a plugin or a
 // saved formula is "transform.custom." and its name.

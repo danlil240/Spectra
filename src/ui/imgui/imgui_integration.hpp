@@ -1265,10 +1265,10 @@ class ImGuiIntegration
     const CommandRegistry*   transform_commands_in_ = nullptr;
     // A menu row that runs a command and shows its keys; without a registry
     // (headless) it calls `direct`.
-    MenuItem command_menu_item(const std::string&    label,
-                               const std::string&    command_id,
-                               std::function<void()> direct,
-                               bool                  enabled = true);
+    MenuItem         command_menu_item(const std::string&    label,
+                                       const std::string&    command_id,
+                                       std::function<void()> direct,
+                                       bool                  enabled = true);
     ShortcutManager* shortcut_manager_ = nullptr;
     UndoManager*     undo_manager_     = nullptr;
 

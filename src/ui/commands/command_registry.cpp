@@ -345,7 +345,7 @@ std::vector<CommandSearchResult> CommandRegistry::search(const std::string& quer
         bool        first;
     };
     std::vector<AltQuery> alt_queries;
-    const std::string        q_lower = lower_copy(query);
+    const std::string     q_lower = lower_copy(query);
     for (const Synonym& syn : k_synonyms)
     {
         const size_t at = q_lower.find(syn.typed);

@@ -1308,7 +1308,7 @@ TEST(DataSidebarProviders, ActiveFigureTargetPrefersThePlotGiven)
 
     const PlotTarget t = active_figure_target(figures, nullptr, &second);
     EXPECT_EQ(t.axes, &second);
-    EXPECT_EQ(fig->all_axes().at(t.axes_index).get(), &second);
+    EXPECT_EQ(fig->axes().at(t.axes_index).get(), &second);   // the topics go by the index
 
     Figure other;
     EXPECT_EQ(active_figure_target(figures, nullptr, &other.subplot(1, 1, 1)).axes, first.axes);

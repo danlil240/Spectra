@@ -1160,9 +1160,9 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
 }
 
 ImGuiIntegration::MenuItem ImGuiIntegration::command_menu_item(const std::string&    label,
-                                                              const std::string&    command_id,
-                                                              std::function<void()> direct,
-                                                              bool                  enabled)
+                                                               const std::string&    command_id,
+                                                               std::function<void()> direct,
+                                                               bool                  enabled)
 {
     MenuItem item(label);
     if (!command_registry_ || !command_registry_->find(command_id))
@@ -1355,7 +1355,7 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
         MenuItem lowpass = command_menu_item("Low-pass...",
                                              TRANSFORM_LOWPASS_COMMAND,
                                              [this]() { open_lowpass_dialog(); });
-        lowpass.tooltip = []() -> std::string
+        lowpass.tooltip  = []() -> std::string
         { return "First-order low-pass, cutoff in Hz: Custom Formula lowpass(y, 5)"; };
         xform_items.push_back(std::move(lowpass));
     }

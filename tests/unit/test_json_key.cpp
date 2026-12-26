@@ -50,16 +50,21 @@ TEST(JsonKey, WhitespaceBeforeColonIsAccepted)
     EXPECT_EQ(json_get_int(json, "x", -1), 3);
 }
 
+// The texts are not in the macros: MSVC does not read raw strings with \" there.
 TEST(JsonKey, AStringEndsAtItsOwnQuote)
 {
-    EXPECT_EQ(json_string_end(R"("a\"b\\" "next")", 0), 7u);
-    EXPECT_EQ(json_string_end(R"("open\")", 0), 7u);   // does not end: the size
+    const std::string two = R"("a\"b\\" "next")";
+    EXPECT_EQ(json_string_end(two, 0), 7u);
+    const std::string open = R"("open\")";
+    EXPECT_EQ(json_string_end(open, 0), open.size());
 }
 
 TEST(JsonKey, AnObjectEndsAtItsOwnBrace)
 {
-    const std::string json = R"({"a": {"t": "}{\"}"}, "b": "{"} {})";
+    const std::string json  = R"({"a": {"t": "}{\"}"}, "b": "{"} {})";
+    const size_t      inner = json.find("}, ");
     EXPECT_EQ(json_object_end(json, 0), json.size() - 4);
-    EXPECT_EQ(json_object_end(json, 6), json.find(", \"b\"") - 1);
-    EXPECT_EQ(json_object_end(R"({"a": "}")", 0), std::string::npos);
+    EXPECT_EQ(json_object_end(json, 6), inner);
+    const std::string open = R"({"a": "}")";
+    EXPECT_EQ(json_object_end(open, 0), std::string::npos);
 }

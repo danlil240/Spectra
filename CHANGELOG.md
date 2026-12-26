@@ -21,6 +21,8 @@ summarise the main changes rather than listing every commit.
   compared with.
 - The same field of two logs in one plot is named by its file: `gps/alt (flight1)`, `gps/alt (flight2)`.
 - From the 41st series on, the colours are new hues instead of those of series 11 to 40 again.
+- Legends beside a plot show longer names where there is room, and in narrow plots shorten the names instead
+  of moving onto the curves.
 
 ### Fixed
 

@@ -344,6 +344,37 @@ TEST_F(FrameLoop, AWindowThatWaitsForItsDisplayDoesNotHoldUpTheOther)
     EXPECT_GT(frames_of(*second), waiting + 5);
 }
 
+// A window on a slow display that is drawn all the time (a drag in its plot): the wait
+// for that display must end when the animation on a faster one is due.
+TEST_F(FrameLoop, AWindowOnASlowDisplayDoesNotSlowAnAnimationOnAFasterOne)
+{
+    WindowContext* second = open_second_window();
+    ASSERT_NE(second, nullptr);
+    settle();
+    const auto ticks = animate(50.0f);
+
+    // As if the second window were on a display of 10 Hz that presenting does not wait for.
+    const auto mode                = second->swapchain.present_mode;
+    second->swapchain.present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+    second->refresh_rate           = 10.0f;
+    second->refresh_rate_at        = std::chrono::steady_clock::now() + std::chrono::hours(1);
+    second->ui_ctx->display_gate.clear();
+
+    *ticks            = 0;
+    const int  beside = frames_of(*second);
+    const auto start  = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < std::chrono::seconds(1))
+    {
+        app_->session()->redraw_tracker().mark_dirty("test", second->id);
+        app_->step();
+    }
+    const int slow                 = frames_of(*second) - beside;
+    second->swapchain.present_mode = mode;
+    second->refresh_rate_at        = {};
+    EXPECT_NEAR(*ticks, 50, 8);
+    EXPECT_NEAR(slow, 10, 4);
+}
+
 // Something changes all the time (a drag in the plot, a slider): the windows are
 // drawn as often as the display shows a frame, also where presenting does not wait.
 TEST_F(FrameLoop, WindowsAreNotDrawnMoreOftenThanTheDisplayShowsThem)

@@ -173,19 +173,19 @@ void SessionRuntime::wait_for_display(WindowManager& windows)
             && !w->swapchain_invalidated && redraw_tracker_.will_redraw(w->id))
             next.push_back(w);
 
-    // Until the first of them may be drawn.
-    double wait_s = next.empty() ? 0.0 : 0.1;
+    // Until the first of them may be drawn, but not past the next frame of an
+    // animation, which may be in a window on a faster display.
+    using Clock        = AnimationTickGate::Clock;
+    const auto& gate   = animation_tick_gate_;
+    double      wait_s = next.empty() ? 0.0 : gate.wait_timeout_seconds(Clock::now(), 0.1);
     for (const auto* w : next)
         wait_s = std::min(wait_s, seconds_to_next_frame(*w));
     if (wait_s > 0.0)
         sleep_exactly(wait_s);
 
-    // Not past the next frame of an animation, which may be in another window.
-    const auto most =
-        static_cast<uint64_t>(1e9
-                              * animation_tick_gate_.wait_timeout_seconds(
-                                  AnimationTickGate::Clock::now(),
-                                  static_cast<double>(VulkanBackend::FRAME_WAIT_NS) * 1e-9));
+    const double frame_wait_s = static_cast<double>(VulkanBackend::FRAME_WAIT_NS) * 1e-9;
+    const double most_s       = gate.wait_timeout_seconds(Clock::now(), frame_wait_s);
+    const auto   most         = static_cast<uint64_t>(1e9 * most_s);
     if (next.size() == 1)
     {
         vk.acquire_frame(*next.front(), most);

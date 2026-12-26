@@ -127,6 +127,9 @@ class LogBrowserPanel
     // panel.  Returns false and sets status() on failure.
     bool open_file(const std::string& path);
     void close_file(uint32_t file_id);
+    // Reads a log that close_file() closed again, under the id it had (undo of Close).  False
+    // when it was not closed, cannot be read, or has been opened again since.
+    bool reopen_file(uint32_t file_id);
 
     enum class OpenState
     {
@@ -278,6 +281,14 @@ class LogBrowserPanel
 
     std::vector<OpenFile> files_;
     uint32_t              next_file_id_ = 1;
+    // Logs closed lately, the newest last (see reopen_file()).
+    struct ClosedFile
+    {
+        uint32_t    id = 0;
+        std::string path;
+    };
+    std::vector<ClosedFile>   closed_;
+    std::optional<ClosedFile> reopening_;
     // The lines plotted here, to tell the fields of two logs apart.
     struct PlottedField
     {

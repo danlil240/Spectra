@@ -11,6 +11,10 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- Closing a log in the Data sidebar can be undone with Ctrl+Z, as closing a CSV file can.
+
 ### Changed
 
 - With two ULogs compared, the lines of the second log are dashed and have the colours of the lines they are

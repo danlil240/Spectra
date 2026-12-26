@@ -250,6 +250,51 @@ TEST(LogBrowserPanel, TheSameFieldOfTwoLogsIsNamedByItsFile)
         std::filesystem::remove(p);
 }
 
+// Closing a log in the Data sidebar is an undo step, as closing a CSV file is.
+TEST(LogFileProvider, ClosingALogCanBeUndone)
+{
+    using namespace spectra::ui::data_sidebar;
+    LogBrowserPanel panel;
+    ASSERT_TRUE(panel.open_file(fixture_ulog())) << panel.status();
+    const uint32_t       id = panel.files()[0].id;
+    DataSidebar          sidebar;
+    BuiltinProviderHooks hooks;
+    hooks.log_panel = &panel;
+    sidebar.set_csv_provider(install_builtin_providers(sidebar.model(), hooks));
+    spectra::UndoManager undo;
+    sidebar.set_undo_manager(&undo);
+    sidebar.model().refresh();
+    const auto source_row = [&]
+    {
+        const auto& rows = sidebar.model().rows();
+        size_t      i    = 0;
+        while (i < rows.size() && rows[i].kind != RowKind::Source)
+            ++i;
+        return i;
+    };
+
+    ASSERT_TRUE(sidebar.close_source_row(source_row()));
+    EXPECT_TRUE(panel.files().empty());
+    EXPECT_NE(sidebar.model().status().find("Ctrl+Z"), std::string::npos)
+        << sidebar.model().status();
+    ASSERT_TRUE(undo.can_undo());
+    EXPECT_EQ(undo.undo_description(), "Close px4_fixture.ulg");
+
+    // The same log: fields dragged or marked before still belong to it.
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(panel.files().size(), 1u);
+    EXPECT_EQ(panel.files()[0].id, id);
+    EXPECT_FALSE(panel.files()[0].reader->fields().empty());
+    EXPECT_EQ(sidebar.model().source_count(), 1u);
+    ASSERT_TRUE(undo.redo());
+    EXPECT_TRUE(panel.files().empty());
+
+    // Opened again meanwhile: undo adds no second copy.
+    ASSERT_TRUE(panel.open_file(fixture_ulog()));
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(panel.files().size(), 1u);
+}
+
 TEST(LogBrowserPanel, UsesAxesProviderWithoutTarget)
 {
     LogBrowserPanel panel;   // no registry wired: built-in readers

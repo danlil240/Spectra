@@ -229,6 +229,7 @@ void LogBrowserPanel::poll_loading()
     loads_.pop_front();
     const bool read = job->result.get();
     start_next_load();
+    const bool reopened = reopening_ && reopening_->path == job->path;
 
     OpenState state = OpenState::Opened;
     if (job->cancel)
@@ -248,6 +249,8 @@ void LogBrowserPanel::poll_loading()
         job->reader->set_load_hooks({});
         add_file(job->path, std::move(job->reader));
     }
+    if (reopened)
+        reopening_.reset();
     if (job->done)
         job->done(state);
 }
@@ -255,14 +258,14 @@ void LogBrowserPanel::poll_loading()
 void LogBrowserPanel::add_file(const std::string& path, std::unique_ptr<sl::LogReader> reader)
 {
     // Re-opening a file replaces its entry (fresh contents, new id so stale
-    // drag payloads cannot address the new field list).
+    // drag payloads cannot address the new field list).  Undo of Close keeps the id.
     files_.erase(std::remove_if(files_.begin(),
                                 files_.end(),
                                 [&](const OpenFile& f) { return f.path == path; }),
                  files_.end());
 
     OpenFile f;
-    f.id     = next_file_id_++;
+    f.id     = reopening_ && reopening_->path == path ? reopening_->id : next_file_id_++;
     f.path   = path;
     f.name   = std::filesystem::path(path).filename().string();
     f.tree   = sl::build_field_tree(reader->fields());
@@ -380,12 +383,42 @@ void LogBrowserPanel::ask_save_path(const std::string&                      defa
 
 void LogBrowserPanel::close_file(uint32_t file_id)
 {
+    if (const OpenFile* f = find_file(file_id))
+    {
+        // Only the most recent closes can be undone.
+        static constexpr size_t KEEP_CLOSED = 8;
+        if (closed_.size() >= KEEP_CLOSED)
+            closed_.erase(closed_.begin());
+        closed_.push_back({f->id, f->path});
+    }
     files_.erase(std::remove_if(files_.begin(),
                                 files_.end(),
                                 [&](const OpenFile& f) { return f.id == file_id; }),
                  files_.end());
     if (files_changed_)
         files_changed_("");
+}
+
+bool LogBrowserPanel::reopen_file(uint32_t file_id)
+{
+    const auto it =
+        std::ranges::find_if(closed_, [&](const ClosedFile& f) { return f.id == file_id; });
+    if (it == closed_.end())
+        return false;
+    const ClosedFile file = std::move(*it);
+    closed_.erase(it);
+    if (is_loading(file.path)
+        || std::ranges::any_of(files_, [&](const OpenFile& f) { return f.path == file.path; }))
+        return false;
+    reopening_              = file;
+    const bool      visible = visible_;
+    const OpenState state   = open(file.path);
+    visible_                = visible;
+    if (state != OpenState::Loading)
+        reopening_.reset();
+    if (state == OpenState::Failed)
+        closed_.push_back(file);   // it may be back later
+    return state != OpenState::Failed;
 }
 
 const LogBrowserPanel::OpenFile* LogBrowserPanel::find_file(uint32_t file_id) const

@@ -131,22 +131,20 @@ bool DataSidebar::close_source_row(size_t row)
     if (!prov->close_source(key))
         return false;
     model_.refresh();
-    // A CSV file can be brought back (Ctrl+Z); the series plotted from it
-    // were never touched.
-    if (read && undo_ && csv_ && prov == csv_)
+    // A file can be brought back (Ctrl+Z); the series plotted from it were never touched.
+    if (read && undo_ && prov->supports_reopen())
     {
-        CsvProvider* csv = csv_;
-        UndoAction   action;
+        UndoAction action;
         action.description = "Close " + name;
-        action.undo_fn     = [this, csv, key, name]()
+        action.undo_fn     = [this, prov, key, name]()
         {
-            if (csv->reopen_source(key))
+            if (prov->reopen_source(key))
                 model_.set_status("Reopened " + name, false);
             model_.refresh();
         };
-        action.redo_fn = [this, csv, key, name]()
+        action.redo_fn = [this, prov, key, name]()
         {
-            if (csv->close_source(key))
+            if (prov->close_source(key))
                 model_.set_status("Closed " + name, false);
             model_.refresh();
         };

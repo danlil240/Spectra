@@ -97,6 +97,11 @@ struct Logs : ::testing::Test
         EXPECT_TRUE(logs.open_file(path)) << logs.status();
         return logs.files().empty() ? 0 : logs.files().back().id;
     }
+    uint32_t id_of_file(const std::string& path) const
+    {
+        const auto* file = logs.file_named(log_source(path));
+        return file ? file->id : 0;
+    }
     LineSeries* plot(uint32_t file, const char* field, Axes& ax)
     {
         const auto i = logs.find_file(file)->reader->find_field("gps", field);
@@ -225,6 +230,37 @@ TEST_F(Logs, TheOtherLogDoesNotGetTheTimeShift)
     undo.undo();
     EXPECT_EQ(alt->time_shift(), 1.7);
     EXPECT_NEAR(xs(*alt)[0], 2.7, 1e-9);
+}
+
+// Recordings with Unix times are shown from their start: each from its own.
+TEST_F(Logs, ARecordingOfAnotherDayCountsFromItsOwnStart)
+{
+    constexpr double  MONDAY  = 1.7e9;
+    constexpr double  TUESDAY = MONDAY + 86400.0;
+    const std::string monday  = write_log("monday.ulg", {"alt"}, 1.0f, MONDAY);
+    const std::string tuesday = write_log("tuesday.ulg", {"alt"}, 100.0f, TUESDAY);
+    LineSeries*       alt     = plot(open(monday), "alt", top);
+    ASSERT_TRUE(alt);
+    const std::vector<double> from_start{0.0, 1.0, 2.0, 3.0};
+    ASSERT_EQ(top.xaxis_time_origin(), MONDAY);
+    ASSERT_EQ(xs(*alt), from_start);
+
+    open(tuesday);
+    EXPECT_EQ(replace(monday, tuesday).curves.series, 1u);
+    EXPECT_EQ(first_y(alt), 100.0);
+    EXPECT_EQ(top.xaxis_time_origin(), TUESDAY);
+    EXPECT_EQ(xs(*alt), from_start);
+    undo.undo();
+    EXPECT_EQ(top.xaxis_time_origin(), MONDAY);
+    EXPECT_EQ(xs(*alt), from_start);
+
+    // Beside a curve of another log the plot keeps its origin.
+    open(tuesday);
+    add_log_to_plots(logs, nullptr, figure, id_of_file(tuesday));
+    ASSERT_EQ(top.series().size(), 2u);
+    EXPECT_EQ(xs(*top.series()[1]), (std::vector<double>{86400.0, 86401.0, 86402.0, 86403.0}));
+    for (const std::string& path : {monday, tuesday})
+        std::filesystem::remove(path);
 }
 
 TEST_F(Logs, ALogThatWasOpenKeepsItsOwnCurvesAndStaysOpenOnUndo)

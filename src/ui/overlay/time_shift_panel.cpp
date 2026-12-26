@@ -11,8 +11,10 @@
     #include <imgui.h>
     #include <spectra/axes.hpp>
     #include <spectra/figure.hpp>
+    #include <string_view>
     #include <utility>
 
+    #include "core/bidi.hpp"
     #include "core/x_unit.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/overlay/overlay_scale.hpp"
@@ -56,6 +58,16 @@ void row(const char* label)
     ImGui::TextUnformatted(label);
     ImGui::TableNextColumn();
     ImGui::SetNextItemWidth(-FLT_MIN);
+}
+
+// A name as a label.  Dear ImGui draws the letters from left to right, and not what
+// follows "##".
+std::string label_of(std::string_view name)
+{
+    std::string text = visual_order(name);
+    for (std::size_t at = 0; (at = text.find("##", at)) != std::string::npos; at += 2)
+        text.insert(at + 1, 1, ' ');
+    return text;
 }
 
 // "6 curves of run2.csv move, in 2 figures."
@@ -110,7 +122,7 @@ void TimeShiftPanel::draw_amount(const ShiftGroup&  group,
     if (!unit.empty())
     {
         ImGui::SameLine();
-        ImGui::TextUnformatted(unit.c_str());
+        ImGui::TextUnformatted(visual_order(unit).c_str());
     }
     ImGui::SameLine(0.0f, 14.0f * overlay_scale());
     ImGui::BeginDisabled(group.shift() == 0.0);
@@ -122,7 +134,7 @@ void TimeShiftPanel::draw_amount(const ShiftGroup&  group,
     ImGui::TableNextColumn();
     ImGui::TableNextColumn();
     ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(theme().text_secondary));
-    ImGui::TextWrapped("%s Above 0 is to the right.", what_moves(group).c_str());
+    ImGui::TextWrapped("%s", visual_order(what_moves(group) + " Above 0 is to the right.").c_str());
     ImGui::PopStyleColor();
 }
 
@@ -220,19 +232,20 @@ void TimeShiftPanel::draw_finder(const Context&     context,
     const bool        to_zero = can_zero && (to_zero_ || (curves && others.empty()));
     const char* const the_other =
         by_ == By::Cursors ? "The other cursor" : "A tip on another curve";
-    const std::string zero = unit.empty() ? "x = 0" : "0 " + unit;
+    const std::string zero = unit.empty() ? "x = 0" : label_of("0 " + unit);
     row(curves ? "With" : "To");
     if (ImGui::BeginCombo("##with",
                           to_zero                  ? zero.c_str()
                           : !curves                ? the_other
                           : chosen == others.end() ? "No other curve"
-                                                   : chosen->name.c_str()))
+                                                   : label_of(chosen->name).c_str()))
     {
         if (curves)
             for (const align::Choice& other : others)
             {
                 ImGui::PushID(other.series);
-                if (ImGui::Selectable(other.name.c_str(), !to_zero && other.series == fixed_.get()))
+                if (ImGui::Selectable(label_of(other.name).c_str(),
+                                      !to_zero && other.series == fixed_.get()))
                 {
                     fixed_   = other.series;
                     to_zero_ = false;
@@ -292,12 +305,12 @@ void TimeShiftPanel::draw_finder(const Context&     context,
         std::string text = "Shift found: " + time_shift_text(*found_.total, unit);
         if (found_.quality)
             text += std::format(", match {:.0f} %", 100.0 * std::max(0.0, *found_.quality));
-        ImGui::TextUnformatted(text.c_str());
+        ImGui::TextUnformatted(visual_order(text).c_str());
     }
     if (!found_.text.empty())
         ImGui::TextColored(to_imvec4(found_.warning ? theme().warning : theme().text_secondary),
                            "%s",
-                           found_.text.c_str());
+                           visual_order(found_.text).c_str());
     ImGui::PopTextWrapPos();
     // Less than the times are exact to is no shift.
     const double now  = group.shift();
@@ -364,12 +377,12 @@ void TimeShiftPanel::draw(const Context& context)
         row("Curve");
         const auto entry = std::ranges::find(all, moving, &align::Choice::series);
         if (ImGui::BeginCombo("##curve",
-                              entry != all.end() ? entry->name.c_str() : moving->label().c_str()))
+                              label_of(entry != all.end() ? entry->name : moving->label()).c_str()))
         {
             for (const align::Choice& c : all)
             {
                 ImGui::PushID(c.series);
-                if (ImGui::Selectable(c.name.c_str(), c.series == moving))
+                if (ImGui::Selectable(label_of(c.name).c_str(), c.series == moving))
                     open(c.series);
                 ImGui::PopID();
             }

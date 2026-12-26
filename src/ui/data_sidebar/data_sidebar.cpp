@@ -393,15 +393,16 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
                 status_alpha(ImGui::GetTime() - status_shown_at_, model_.status_is_error());
             if (!model_.status().empty() && status_a > 0.0f)
             {
-                ImDrawList* sdl = ImGui::GetWindowDrawList();
+                const std::string message = visual_order(model_.status());
+                ImDrawList*       sdl     = ImGui::GetWindowDrawList();
                 sdl->PushClipRect(sp, ImVec2(sp.x + sw, sp.y + line_h), true);
                 sdl->AddText(
                     sp,
                     ui::to_imu32(model_.status_is_error() ? th.error : th.text_secondary, status_a),
-                    model_.status().c_str());
+                    message.c_str());
                 sdl->PopClipRect();
-                if (ImGui::IsItemHovered() && ImGui::CalcTextSize(model_.status().c_str()).x > sw)
-                    ImGui::SetTooltip("%s", model_.status().c_str());
+                if (ImGui::IsItemHovered() && ImGui::CalcTextSize(message.c_str()).x > sw)
+                    ImGui::SetTooltip("%s", message.c_str());
             }
             ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_1 * s));
         }

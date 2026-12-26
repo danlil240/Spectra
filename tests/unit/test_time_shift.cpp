@@ -20,6 +20,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/bidi.hpp"
 #include "core/data_binding.hpp"
 #include "core/legend_layout.hpp"
 #include "core/x_unit.hpp"
@@ -702,6 +703,18 @@ struct Window
         }
     }
 
+    // All texts of the next frame as they are drawn.
+    std::string texts()
+    {
+        ImGui::NewFrame();
+        ImGui::LogToBuffer();
+        panel.draw(context);
+        std::string text = GImGui->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::Render();
+        return text;
+    }
+
     // Clicks the item @p id of @p window; false when it is not there.
     bool click(const char* window, ImGuiID id)
     {
@@ -770,6 +783,29 @@ TEST(TimeShiftWindow, ShiftsOnceByTheCursors)
     EXPECT_EQ(runs.b1->time_shift(), -1.5);
     ASSERT_TRUE(window.click("Reset"));
     EXPECT_EQ(runs.b1->time_shift(), 0.0);
+}
+
+// Dear ImGui draws letters from left to right, and nothing from "##" on.
+TEST(TimeShiftWindow, ShowsNamesAsTheyAreRead)
+{
+    Runs              runs;
+    const std::string height = "\xd7\x92\xd7\x95\xd7\x91\xd7\x94";   // Hebrew
+    const std::string flight = "\xd7\x98\xd7\x99\xd7\xa1\xd7\x94";
+    runs.a1->label(height);
+    runs.b1->label(height);
+    runs.b1->set_data_binding(csv_binding_uri("/runs/" + flight + ".csv", "time", height));
+    runs.b2->label("motor##2");
+    Window window;
+    window.context = {.figure = &runs.figure, .figures = runs.figures};
+    window.panel.open(runs.b1);
+    ASSERT_TRUE(window.click("##curve"));   // the list with every name
+    const std::string all = window.texts();
+    EXPECT_NE(all.find(visual_order(height)), std::string::npos) << all;
+    EXPECT_NE(all.find(visual_order("1 curve of " + flight + ".csv moves.")), std::string::npos)
+        << all;
+    EXPECT_NE(all.find("motor# #2"), std::string::npos) << all;
+    EXPECT_EQ(all.find(height), std::string::npos) << all;
+    EXPECT_EQ(all.find(flight), std::string::npos) << all;
 }
 
 TEST(TimeShiftWindow, OutlivesTheCurveItWasOpenedOn)

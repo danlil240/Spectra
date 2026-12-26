@@ -12,6 +12,7 @@
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 
+#include "core/bidi.hpp"
 #include "core/data_binding.hpp"
 #include "core/figure_layout.hpp"
 #include "ui/app/launch_files.hpp"
@@ -511,21 +512,21 @@ void LayoutSession::draw_log_row()
             && (shown.empty() || selected_ == static_cast<int>(i)))
             shown = result.file;
     }
-    if (!missing && !closed.empty())
-        ImGui::TextWrapped("%s is not open.",
-                           std::filesystem::path(closed).filename().string().c_str());
-    else if (!missing && any(BindingStatus::Unresolved))
-        ImGui::TextWrapped("The open log does not have %s.", first_names(not_there).c_str());
+    std::string needed;   // in one piece: the order of the letters is that of the sentence
     if (missing)
     {
         std::string names;
         for (const std::string& log : logs_)
             names += (names.empty() ? "" : ", ") + std::filesystem::path(log).filename().string();
-        ImGui::TextWrapped(
-            "%s",
-            names.empty() ? "This layout needs a flight log or a recording."
-                          : ("This layout needs a log. It was made from " + names + ".").c_str());
+        needed = names.empty() ? "This layout needs a flight log or a recording."
+                               : "This layout needs a log. It was made from " + names + ".";
     }
+    else if (!closed.empty())
+        needed = std::filesystem::path(closed).filename().string() + " is not open.";
+    else if (any(BindingStatus::Unresolved))
+        needed = "The open log does not have " + first_names(not_there) + ".";
+    if (!needed.empty())
+        ImGui::TextWrapped("%s", visual_order(needed).c_str());
     const bool opens = missing || !closed.empty();
     if (!ImGui::Button(opens ? "Open log..." : "Replace log..."))
         return;

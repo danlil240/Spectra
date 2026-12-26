@@ -30,7 +30,7 @@ fig, (ax1, ax2) = plt.subplots(2, 1, sharex=True)
 ax1.plot(x, np.sin(x), "r--", label="sin")
 ax1.legend()
 ax2.errorbar(x[::10], np.cos(x[::10]), yerr=0.1, fmt="o")
-plt.savefig("waves.pdf")   # PNG, SVG or PDF, rendered offscreen
+plt.savefig("waves.pdf")   # PNG, SVG, PDF or HTML, rendered offscreen
 plt.show()
 ```
 

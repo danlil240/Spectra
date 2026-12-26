@@ -150,8 +150,8 @@ an agent can fill in:
 
 After the first save, `file.save` writes to the same file without asking.
 
-- `file.export_png`, `file.export_svg`, `file.export_pdf` and `file.export_csv` first show an
-  options dialog. Take a `capture_window`, click **Export...**, then fill in the path box. For a
+- `file.export_png`, `file.export_svg`, `file.export_pdf`, `file.export_html` and `file.export_csv`
+  first show an options dialog. Take a `capture_window`, click **Export...**, then fill in the path box. For a
   plain PNG, `capture_screenshot` is one call.
 - Opening a CSV shows a column picker: take a `capture_window` and click **Plot N series**.
 - Close leftover dialogs with their Cancel button; Escape does not close all of them.
@@ -174,7 +174,7 @@ A topic published by any process shows up in the running app:
 | Area | Command ids |
 |---|---|
 | Files | `file.open`, `file.open_log`, `file.open_layout`, `file.load_figure`, `file.save`, `file.save_as`, `file.save_figure`, `file.save_layout`, `file.data_bindings` |
-| Export | `file.export_dialog`, `file.export_again`, `file.export_png`, `file.export_svg`, `file.export_pdf`, `file.export_csv`, `file.copy_to_clipboard`, `data.copy_to_clipboard`, `data.export_html_table`, `tools.screenshot_window` |
+| Export | `file.export_dialog`, `file.export_again`, `file.export_png`, `file.export_svg`, `file.export_pdf`, `file.export_html`, `file.export_csv`, `file.copy_to_clipboard`, `data.copy_to_clipboard`, `data.export_html_table`, `tools.screenshot_window` |
 | Older session state | `file.save_workspace`, `file.load_workspace` (window state only, no data: use `file.save`) |
 | Figures | `figure.new`, `figure.close`, `figure.reopen_closed`, `figure.next_tab`, `figure.prev_tab`, `figure.tab_1` to `figure.tab_9`, `figure.move_to_window`, `figure.add_subplot_right`, `figure.add_subplot_below` |
 | App | `app.new_window`, `app.close_window`, `app.quit`, `app.cancel`, `app.command_palette` |

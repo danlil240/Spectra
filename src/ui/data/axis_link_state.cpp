@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <utility>
 #include <spectra/figure.hpp>
 
 #include "core/json_key.hpp"
@@ -122,6 +123,23 @@ void restore_axis_links(AxisLinkManager&            mgr,
         [&at](int index) { return static_cast<Axes*>(at(index, 0)); },
         [&at](int index) { return dynamic_cast<Axes3D*>(at(index, 1)); },
         keep_existing);
+}
+
+std::vector<std::vector<size_t>> linked_x_plots(const AxisLinkManager& mgr, const Figure& figure)
+{
+    std::vector<std::vector<size_t>> out;
+    for (const auto& [id, group] : mgr.groups())
+    {
+        if (!has_flag(group.axis, LinkAxis::X))
+            continue;
+        std::vector<size_t> plots;
+        for (size_t i = 0; i < figure.axes().size(); ++i)
+            if (figure.axes()[i] && group.contains(figure.axes()[i].get()))
+                plots.push_back(i);
+        if (plots.size() > 1)
+            out.push_back(std::move(plots));
+    }
+    return out;
 }
 
 uint64_t axis_links_fingerprint(const AxisLinkManager&                                 mgr,

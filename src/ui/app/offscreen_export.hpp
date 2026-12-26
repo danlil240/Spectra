@@ -22,6 +22,7 @@
 namespace spectra
 {
 
+class Figure;
 struct FigureCopy;
 class VulkanBackend;
 
@@ -45,6 +46,10 @@ struct OffscreenExportJob
     /// starting another one can.  It must outlive the job.  Null: a new device.
     const VulkanBackend* device_of = nullptr;
 };
+
+/// The height that shows all plots of a figure that scrolls in its window; 0
+/// when they fit.
+uint32_t full_export_height(const Figure& figure);
 
 /// A unique temporary file path with the given extension (no file is created).
 std::string offscreen_temp_path(const std::string& extension);

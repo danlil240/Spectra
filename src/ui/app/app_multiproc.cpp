@@ -345,6 +345,7 @@ void App::run_multiproc()
 
             if (!fig->export_req_.pdf_path.empty())
                 write_pending_pdf(*fig, theme_mgr_.get());
+            write_pending_html(*fig, theme_mgr_.get());
         }
 
         if (backend_)

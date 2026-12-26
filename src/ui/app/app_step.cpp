@@ -1442,6 +1442,11 @@ void App::write_pending_exports_offscreen()
                 o.vectors_only = req.pdf_vectors_only;
                 render_figure_copy(*fig, req.pdf_path, "pdf", o);
             }
+            if (!req.html_path.empty())
+                render_figure_copy(*fig,
+                                   req.html_path,
+                                   "html",
+                                   ExportOptions{.theme = theme(req.html_theme)});
             if (!req.video_path.empty())
             {
                 recording_failed_ = true;
@@ -1737,6 +1742,8 @@ size_t App::flush_exports()
             ++written;
         if (!fig->export_req_.pdf_path.empty() && write_pending_pdf(*fig, theme_mgr_.get()))
             ++written;
+        if (!fig->export_req_.html_path.empty() && write_pending_html(*fig, theme_mgr_.get()))
+            ++written;
     }
     return written;
 }
@@ -1936,6 +1943,7 @@ void App::shutdown_runtime()
 
         write_pending_svg(f, theme_mgr_.get(), &svg_host);
         write_pending_pdf(f, theme_mgr_.get(), &svg_host);
+        write_pending_html(f, theme_mgr_.get(), &svg_host);
     }
 
     // Unload plugins while everything they registered into is still alive:

@@ -28,6 +28,7 @@
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/data/axis_link_state.hpp"
     #include "ui/data/csv_plot.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
     #include "ui/data_sidebar/palette_signals.hpp"
@@ -1212,9 +1213,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->export_dialog.set_overlay_fn(
         [ui_raw = ui.get()](const Figure& figure)
         {
-            return ui_raw->data_interaction
-                       ? ui_raw->data_interaction->capture_overlay_snapshot(figure)
-                       : OverlaySnapshot{};
+            OverlaySnapshot snapshot =
+                ui_raw->data_interaction
+                    ? ui_raw->data_interaction->capture_overlay_snapshot(figure)
+                    : OverlaySnapshot{};
+            snapshot.linked_x = linked_x_plots(ui_raw->axis_link_mgr, figure);
+            return snapshot;
         });
     if (ui->imgui_ui)
     {

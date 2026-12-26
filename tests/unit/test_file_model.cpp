@@ -2258,6 +2258,7 @@ TEST_F(FileModelFixture, FileCommandsAndShortcuts)
         {"file.export_png", ""},
         {"file.export_svg", ""},
         {"file.export_pdf", "Ctrl+Alt+E"},
+        {"file.export_html", ""},
         {"file.export_csv", ""},
         {"figure.close", "Ctrl+W"},
     };
@@ -2321,6 +2322,7 @@ TEST_F(FileModelFixture, FileMenuHasOpenSaveAndExportSubmenu)
                            "file.export_png",
                            "file.export_svg",
                            "file.export_pdf",
+                           "file.export_html",
                            "file.export_csv"})
         EXPECT_NE(std::find(export_ids.begin(), export_ids.end(), id), export_ids.end()) << id;
     // The dialog with size / DPI / theme / style comes first.

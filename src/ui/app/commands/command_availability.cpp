@@ -67,6 +67,7 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
          "file.export_png",
          "file.export_svg",
          "file.export_pdf",
+         "file.export_html",
          "file.export_csv",
          "file.copy_to_clipboard",
          "tools.screenshot_window",

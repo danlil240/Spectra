@@ -283,11 +283,12 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
         m.command("file.export_png", "Export PNG...");
     else
     {
-        // The three formats in one "Export" row.
+        // The formats in one "Export" row.
         MenuBuilder exports(registry);
         exports.command("file.export_png", "PNG...");
         exports.command("file.export_svg", "SVG...");
         exports.command("file.export_pdf", "PDF...");
+        exports.command("file.export_html", "Interactive HTML...");
         std::vector<AxesMenuItem> children = exports.finish();
         if (children.size() == 1)
         {

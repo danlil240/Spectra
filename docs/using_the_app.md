@@ -208,7 +208,7 @@ there instead of drawing a line through missing data.
 
 | Key | What it does |
 |---|---|
-| **Ctrl+Shift+E** | Export Figure: format (PNG, SVG, PDF), theme, style, size, DPI and a preview |
+| **Ctrl+Shift+E** | Export Figure: format (PNG, SVG, PDF, Interactive HTML), theme, style, size, DPI and a preview |
 | **Ctrl+E** | Repeats the last export of the figure; the first time it opens the dialog |
 | **Ctrl+Shift+C** | Copies the figure as an image |
 | **Ctrl+Shift+D** | Copies the data for a spreadsheet |
@@ -216,6 +216,19 @@ there instead of drawing a line through missing data.
 **Large series in SVG and PDF:** a series with more than 100,000 shapes is put into the file as a picture, because
 most viewers open such a file slowly or not at all. Tick **Large series as shapes** to keep the shapes. In code this is
 `vectors_only`, in C++ (`ExportOptions`), Python and Rust.
+
+**Interactive HTML** (**File > Export > Interactive HTML...**) writes the figure as one page that opens in any browser,
+also without a network connection. Nobody needs Spectra to look at it:
+
+- Drag to move, turn the wheel or pinch to zoom, **Ctrl + drag** for a zoom box, double-click for the first view. Linked
+  plots move together.
+- The page shows the values at the pointer. A click on a legend entry hides that curve.
+- **The page contains the data**, also of hidden curves and outside the visible range. Whoever has the file has the data.
+- A series with more than 200,000 points is thinned out: the page keeps the lowest and the highest point of every
+  stretch and says so at the bottom.
+- 3D plots are pictures in the page: they do not turn or zoom.
+
+In code: `save_html()` or a name that ends in `.html` in C++, `savefig("name.html")` in Python.
 
 **CSV** (**File > Export > CSV Data...**) has three options:
 

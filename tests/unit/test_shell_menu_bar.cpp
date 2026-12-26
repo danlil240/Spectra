@@ -574,6 +574,7 @@ TEST(ShellMenuSkeleton, ExportCascadeIsTheSameInEveryApp)
                                         "file.export_png",
                                         "file.export_svg",
                                         "file.export_pdf",
+                                        "file.export_html",
                                         "px4.file.export_csv",
                                         "data.export_html_table",
                                         "file.save_layout"}));

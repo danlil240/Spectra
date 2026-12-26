@@ -1,6 +1,6 @@
 // Export options dialog back end (ui/app/offscreen_export): a copy of a figure
 // is rendered with a headless App at the dialog's size / style / transparency,
-// to PNG, SVG and PDF, plus the preview image.  Needs a Vulkan device
+// to PNG, SVG, PDF and HTML, plus the preview image.  Needs a Vulkan device
 // (lavapipe in CI), so this test carries the "gpu" label.
 
 #include <gtest/gtest.h>
@@ -9,17 +9,21 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "env_guard.hpp"
 #include "render/backend.hpp"
 #include "stb_image.h"
 #include "ui/app/offscreen_export.hpp"
@@ -171,6 +175,48 @@ TEST_F(OffscreenExportGpu, NotesAndDataTipsAreInTheFile)
     const std::string plain = read_all(job_.out_path);
     EXPECT_EQ(plain.find("costs"), std::string::npos);
     EXPECT_EQ(plain.find("pinned"), std::string::npos);
+}
+
+// The page draws them itself, at their points, and moves linked plots together.
+TEST_F(OffscreenExportGpu, AnHtmlPageHasTheNotesTheDataTipsAndTheLinks)
+{
+    fig_.subplot(2, 1, 1).twinx().line(std::vector<float>{0.0f, 4.0f}, std::vector<float>{5, 6});
+    fig_.subplot(2, 1, 2).line(std::vector<float>{0.0f, 4.0f}, std::vector<float>{1, 2});
+    OverlaySnapshot                  overlay;
+    OverlaySnapshot::AnnotationEntry note;
+    note.data_x = 1.0;
+    note.data_y = 2.0;
+    note.text   = "first\nsecond </script>";
+    overlay.annotations.push_back(note);
+    OverlaySnapshot::MarkerEntry tip;
+    tip.data_x       = 3.0;
+    tip.data_y       = 5.5;
+    tip.series_label = "right one";
+    // The curves of the right axis count after those of the left one.
+    tip.series_index = static_cast<int>(fig_.axes()[0]->series().size());
+    tip.readout      = "X: 3\nY: 5.5";
+    overlay.markers.push_back(tip);
+    overlay.linked_x.push_back({0, 1});
+    const FigureCopy copy(fig_, &overlay);
+
+    job_.figure   = &copy;
+    job_.format   = ExportFormat::Html;
+    job_.out_path = (dir_ / "notes.html").string();
+    std::string error;
+    ASSERT_TRUE(run_offscreen_export(job_, &error)) << error;
+    const std::string page = read_all(job_.out_path);
+    EXPECT_EQ(page.rfind("<!DOCTYPE html>", 0), 0u);
+    EXPECT_NE(page.find("\"first\",\"second \\u003c/script\\u003e\""), std::string::npos);
+    EXPECT_EQ(page.find("second </script>"), std::string::npos);
+    EXPECT_NE(page.find("\"right one\",\"X: 3\",\"Y: 5.5\""), std::string::npos);
+    EXPECT_NE(page.find("\"right\":1"), std::string::npos);
+    // The second plot follows the x axis of the first one.
+    EXPECT_NE(page.find("\"slot\":1,\"xg\":0"), std::string::npos);
+
+    job_.notes    = false;
+    job_.out_path = (dir_ / "plain.html").string();
+    ASSERT_TRUE(run_offscreen_export(job_, &error)) << error;
+    EXPECT_EQ(read_all(job_.out_path).find("right one"), std::string::npos);
 }
 
 TEST_F(OffscreenExportGpu, UnknownStyleFails)

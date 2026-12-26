@@ -26,6 +26,7 @@ void register_menu_commands(CommandRegistry& reg)
     add("file.export_png", "Export PNG", "Ctrl+S");
     add("file.export_svg", "Export SVG", "Ctrl+Shift+S");
     add("file.export_pdf", "Export PDF", "");
+    add("file.export_html", "Export Interactive HTML", "");
     add("series.copy", "Copy Series", "Ctrl+C");
     add("series.cut", "Cut Series", "Ctrl+X");
     add("series.delete", "Delete Series", "Delete");
@@ -111,7 +112,8 @@ TEST(AxesContextMenu, SingleAxesNoSelectionHasUsefulActions)
                            "file.copy_to_clipboard",
                            "file.export_png",
                            "file.export_svg",
-                           "file.export_pdf"})
+                           "file.export_pdf",
+                           "file.export_html"})
     {
         EXPECT_NE(find_command(items, id), nullptr) << id;
     }
@@ -423,7 +425,7 @@ TEST(AxesContextMenu, LinkAndExportItemsSitInSubmenus)
     EXPECT_NE(find_kind(link->children, AxesMenuItemKind::UnlinkAll), nullptr);
     const AxesMenuItem* exports = find_submenu(items, "Export");
     ASSERT_NE(exports, nullptr);
-    ASSERT_EQ(exports->children.size(), 3u);
+    ASSERT_EQ(exports->children.size(), 4u);
     EXPECT_EQ(exports->children[0].label, "PNG...");
     EXPECT_EQ(exports->children[0].shortcut, "Ctrl+S");
     EXPECT_NE(find_command(items, "file.copy_to_clipboard"), nullptr);   // still one click

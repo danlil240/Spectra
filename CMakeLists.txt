@@ -149,6 +149,26 @@ foreach(_preset flight_overview attitude_tracking rate_tracking position_trackin
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_preset_json})
 endforeach()
 
+# The viewer of interactive HTML exports.  Browsers run it only when it has the
+# hash that the page names, which they take of the text with Unix line ends.
+set(_viewer_hashes "")
+foreach(_part js css)
+    set(_viewer ${CMAKE_CURRENT_BINARY_DIR}/generated/html_viewer.${_part})
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/io/html_viewer.${_part} ${_viewer}
+                   @ONLY NEWLINE_STYLE UNIX)
+    embed_binary_file(
+        INPUT    ${_viewer}
+        OUTPUT   ${CMAKE_CURRENT_BINARY_DIR}/generated/html_viewer_${_part}.hpp
+        VARIABLE HtmlViewer_${_part}
+    )
+    file(SHA256 ${_viewer} _hash)
+    string(APPEND _viewer_hashes
+           "#include \"html_viewer_${_part}.hpp\"\n"
+           "inline constexpr char HtmlViewer_${_part}_sha256[] = \"${_hash}\";\n")
+endforeach()
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/html_viewer_embedded.hpp
+     CONTENT "#pragma once\n\n${_viewer_hashes}" @ONLY)
+
 # Static by default.  Declared here because ROS2 Lyrical's ament_cmake_ros_core
 # otherwise defaults it to ON, and spectra-core does not link as a shared library.
 if(SPECTRA_IS_TOP_LEVEL)

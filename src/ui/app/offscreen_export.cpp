@@ -12,14 +12,18 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
 
 #include "core/text_metrics.hpp"
+#include "io/html_export.hpp"
 #include "platform/clipboard_image.hpp"
 #include "render/backend.hpp"
 #include "stb_image.h"
@@ -54,6 +58,13 @@ std::string offscreen_temp_path(const std::string& extension)
                              + std::to_string(stamp) + "-" + std::to_string(counter.fetch_add(1))
                              + "." + extension;
     return (dir / name).string();
+}
+
+uint32_t full_export_height(const Figure& figure)
+{
+    return figure.needs_scroll(static_cast<float>(figure.height()))
+               ? static_cast<uint32_t>(std::lround(figure.content_height()))
+               : 0;
 }
 
 void render_offscreen_image(OffscreenExportJob job, OffscreenPngQueue::Image& image)
@@ -356,6 +367,60 @@ void add_window_overlay(Figure& fig, const OverlaySnapshot& overlay, bool notes)
     }
 }
 
+// Notes and data tips of 2D plots, and linked axes, for an HTML page.
+std::shared_ptr<const HtmlExtras> html_extras(const OverlaySnapshot& overlay,
+                                              bool                   notes,
+                                              const Figure&          fig)
+{
+    auto       out      = std::make_shared<HtmlExtras>();
+    const auto lines_of = [](const std::string& text)
+    {
+        std::vector<std::string> lines;
+        std::istringstream       in(text);
+        for (std::string line; std::getline(in, line);)
+            if (std::erase(line, '\r'); !line.empty())
+                lines.push_back(line);
+        return lines;
+    };
+    out->linked_x = overlay.linked_x;
+    if (!notes)
+        return out;
+    for (const auto& n : overlay.annotations)
+    {
+        HtmlExtras::Note note;
+        note.axes  = n.axes_index;
+        note.x     = n.data_x;
+        note.y     = n.data_y;
+        note.dx    = n.offset_x;
+        note.dy    = n.offset_y;
+        note.edge  = n.color;
+        note.lines = lines_of(n.text);
+        if (n.text_color.a > 0.0f)
+            note.ink = n.text_color;
+        out->notes.push_back(std::move(note));
+    }
+    for (const auto& m : overlay.markers)
+    {
+        if (m.is_3d || m.axes_index >= fig.axes().size() || !fig.axes()[m.axes_index])
+            continue;
+        HtmlExtras::Note tip;
+        tip.axes = m.axes_index;
+        tip.x    = m.data_x;
+        tip.y    = m.data_y;
+        // Series of the right axis are counted after those of the left one.
+        const auto hosted = static_cast<int>(fig.axes()[m.axes_index]->series().size());
+        tip.right         = m.series_index >= hosted && fig.axes()[m.axes_index]->twin();
+        tip.series        = tip.right ? m.series_index - hosted : m.series_index;
+        tip.lines         = lines_of(m.series_label);
+        if (tip.lines.size() > 1)
+            tip.lines.resize(1);
+        for (std::string& l : lines_of(m.readout))
+            tip.lines.push_back(std::move(l));
+        out->notes.push_back(std::move(tip));
+    }
+    return out;
+}
+
 }   // namespace
 
 bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
@@ -398,8 +463,11 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
     fig->set_size(job.size.layout_width, job.size.layout_height);
     // A file is one frame: never let a live figure keep the runtime spinning.
     fig->anim_ = FigureAnimState{};
+    // The page draws the notes itself: they stay at their points while it zooms.
     if (job.figure->overlay)
-        add_window_overlay(*fig, *job.figure->overlay, job.notes);
+        add_window_overlay(*fig,
+                           *job.figure->overlay,
+                           job.notes && job.format != ui::settings::ExportFormat::Html);
 
     ExportOptions opts;
     opts.theme        = job.export_theme;
@@ -413,6 +481,11 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
             break;
         case ui::settings::ExportFormat::Pdf:
             queued = fig->save_pdf(job.out_path, opts);
+            break;
+        case ui::settings::ExportFormat::Html:
+            queued = fig->save_html(job.out_path, opts);
+            if (queued && job.figure->overlay)
+                fig->export_req_.html_extras = html_extras(*job.figure->overlay, job.notes, *fig);
             break;
         case ui::settings::ExportFormat::Png:
         default:

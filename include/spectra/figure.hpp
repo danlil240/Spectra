@@ -141,7 +141,9 @@ class AnimationBuilder
     std::function<void(Frame&)> on_frame_;
 };
 
-/// @brief Pending export requests (PNG / SVG / PDF / video).  Populated by Figure::save_*
+struct HtmlExtras;   // io/html_export.hpp
+
+/// @brief Pending export requests (PNG / SVG / PDF / HTML / video).  Populated by Figure::save_*
 /// and AnimationBuilder::record(); consumed by the runtime after rendering.
 struct FigureExportRequest
 {
@@ -163,28 +165,33 @@ struct FigureExportRequest
     std::string pdf_theme;   ///< empty = active app theme
     bool        pdf_transparent  = false;
     bool        pdf_vectors_only = false;
-    std::string video_path;
+    std::string html_path;
+    std::string html_theme;   ///< empty = active app theme
+    /// What the window shows on the figure: notes, data tips, linked axes.
+    std::shared_ptr<const HtmlExtras> html_extras;
+    std::string                       video_path;
 };
 
-/// @brief Optional settings for one Figure::save_png() / save_svg() / save_pdf() call.
+/// @brief Optional settings for one Figure::save_png() / save_svg() / save_pdf() /
+/// save_html() call.
 struct ExportOptions
 {
-    uint32_t width  = 0;   ///< PNG width in pixels (0 = figure width); ignored for SVG / PDF
-    uint32_t height = 0;   ///< PNG height in pixels (0 = figure height); ignored for SVG / PDF
+    uint32_t width  = 0;   ///< PNG width in pixels (0 = figure width); ignored for the others
+    uint32_t height = 0;   ///< PNG height in pixels (0 = figure height); ignored for the others
     /// Theme this export is drawn with, e.g. "light" or "dark" (any registered
     /// theme name).  Empty uses the app's active theme.  Only this file is
     /// affected; an unknown name logs a warning and falls back to the active theme.
     std::string theme;
     /// Leave the figure background out: a PNG gets a transparent background
     /// (offscreen / headless rendering only; a capture of an on-screen window
-    /// stays opaque), an SVG / PDF no background rectangle.
+    /// stays opaque), an SVG / PDF no background rectangle.  Ignored for HTML.
     bool transparent = false;
     /// PNG resolution in pixels per inch, stored in the file (pHYs chunk) so
     /// print and layout tools place it at its physical size.  0 = not written.
     float dpi = 0.0f;
     /// SVG / PDF: write every series as shapes.  By default a series of more than
     /// about 100,000 shapes is embedded as a picture, because viewers open such a
-    /// file slowly or not at all.  Ignored for PNG.
+    /// file slowly or not at all.  Ignored for PNG and HTML.
     bool vectors_only = false;
 };
 
@@ -278,6 +285,12 @@ class Figure
     bool save_pdf(const std::string& path);
     /// @brief Request a PDF vector export with per-export options (theme).
     bool save_pdf(const std::string& path, const ExportOptions& options);
+    /// @brief Request an interactive HTML page: one file with the figure's data and
+    /// a viewer that opens in any browser, without a network connection (see
+    /// save_png() for the return value).  Whoever has the file has the data.
+    bool save_html(const std::string& path);
+    /// @brief Request an interactive HTML page with per-export options (theme).
+    bool save_html(const std::string& path, const ExportOptions& options);
     /// @brief Copy a rendered image of the figure to the system clipboard.
     void copy_to_clipboard();
 
@@ -448,12 +461,12 @@ class Figure
     /// consume pending requests without requiring friend access).
     FigureExportRequest export_req_;
     FigureAnimState     anim_;
-    /// Further save_png() / save_svg() / save_pdf() requests of a kind whose
+    /// Further save_png() / save_svg() / save_pdf() / save_html() requests of a kind whose
     /// slot in export_req_ was already taken, in call order.
     std::vector<FigureExportRequest> queued_exports_;
 
     /// @brief Move the next queued request into export_req_ once the file
-    /// requests there are done (all three paths empty).  Returns true if a
+    /// requests there are done (all their paths empty).  Returns true if a
     /// request was moved.
     bool promote_queued_export();
     /// @brief Drop the file requests in export_req_ (they have been written)

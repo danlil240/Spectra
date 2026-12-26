@@ -3658,7 +3658,7 @@ void draw_vector_scene(const Figure&        figure,
 
     // Figure suptitle, centred above the subplot grid (rect from the layout,
     // drawn like the renderer: Title tier at SUPTITLE_SCALE).
-    if (!figure.suptitle().empty() && figure.suptitle_rect().w > 0.0f)
+    if (!host.only && !figure.suptitle().empty() && figure.suptitle_rect().w > 0.0f)
     {
         const Rect& r = figure.suptitle_rect();
         emit_text(c.w,
@@ -3676,19 +3676,46 @@ void draw_vector_scene(const Figure&        figure,
     // each axes' viewport is used as-is.
     for (const auto& axes_ptr : figure.axes())
     {
-        if (!axes_ptr)
+        if (!axes_ptr || (host.only && host.only != axes_ptr.get()))
             continue;
         emit_axes_2d(c, *axes_ptr, figure.legend());
         emit_colorbar(c, *axes_ptr);
     }
     for (const auto& base : figure.all_axes())
     {
+        if (host.only && host.only != base.get())
+            continue;
         if (auto* a3 = dynamic_cast<const Axes3D*>(base.get()))
         {
             emit_axes_3d(c, *a3, figure);
             emit_colorbar(c, *a3);
         }
     }
+}
+
+std::vector<MarkerPart> vector_marker_parts(MarkerStyle style, float size, float edge_mix)
+{
+    return marker_parts(style, size, edge_mix);
+}
+
+std::vector<float> vector_dash_array(LineStyle style, float width)
+{
+    return dash_array(style, width);
+}
+
+std::vector<float> vector_dash_array(const DashPattern& pattern, float width)
+{
+    return dash_array(pattern, width);
+}
+
+Color vector_series_color(const Series& series, const SvgStyle& style)
+{
+    return theme_series_color(series, style);
+}
+
+float vector_scatter_edge(MarkerStyle marker, bool has_colormap, const SvgStyle& style)
+{
+    return scatter_marker(marker, has_colormap, style).edge_mix;
 }
 
 float svg_plot_label_width(const std::string& text, LabelFont font)

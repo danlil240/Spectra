@@ -3,7 +3,9 @@
     #include "ui/overlay/preview_plot.hpp"
 
     #include <algorithm>
+    #include <cfloat>
     #include <cmath>
+    #include <imgui_internal.h>
     #include <limits>
 
     #include "ui/overlay/overlay_scale.hpp"
@@ -150,6 +152,55 @@ void draw_preview_plot(ImVec2 size, std::span<const PreviewCurve> curves)
         line.end();
     }
     dl->PopClipRect();
+}
+
+void begin_dialog_body(const char* id)
+{
+    // This part has its height a frame after the window has measured it.  A new window is
+    // shown when that is known, in the middle; one that grows does not go off the screen.
+    ImGuiWindow* window  = ImGui::GetCurrentWindow();
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    int&         placing = *window->StateStorage.GetIntRef(ImHashStr("##placing"));
+    float&       height  = *window->StateStorage.GetFloatRef(ImHashStr("##height"));
+    if (window->Appearing)
+    {
+        placing = 3;
+        if (window->HiddenFramesCannotSkipItems > 0)
+            window->HiddenFramesCannotSkipItems = 3;
+    }
+    if (placing > 0)
+    {
+        --placing;
+        window->SetWindowPosVal   = ImVec2(display.x * 0.5f, display.y * 0.5f);
+        window->SetWindowPosPivot = ImVec2(0.5f, 0.5f);
+    }
+    else if (window->Size.y > height && window->Pos.y + window->Size.y > 0.98f * display.y)
+    {
+        window->SetWindowPosVal   = ImVec2(window->Pos.x, 0.98f * display.y);
+        window->SetWindowPosPivot = ImVec2(0.0f, 1.0f);
+    }
+    height = window->Size.y;
+
+    const float  s     = overlay_scale();
+    const auto&  style = ImGui::GetStyle();
+    const ImVec2 edge(6.0f * s, 4.0f * s);   // for the frame around a control that has the keys
+    const float  below =
+        2.0f * style.ItemSpacing.y + ImGui::GetFrameHeight() + style.WindowPadding.y;
+    const float most = 0.96f * display.y - ImGui::GetCursorPosY() - below - 2.0f * s;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f),
+                                        ImVec2(FLT_MAX, std::max(most, 60.0f * s)));
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() - edge.x);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, edge);
+    ImGui::BeginChild(id,
+                      ImVec2(ImGui::GetContentRegionAvail().x + edge.x, 0.0f),
+                      ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened
+                          | ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
+}
+
+void end_dialog_body()
+{
+    ImGui::EndChild();
 }
 
 }   // namespace spectra::ui

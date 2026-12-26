@@ -12,6 +12,7 @@
 
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
+    #include "ui/overlay/preview_plot.hpp"
     #include "ui/theme/theme.hpp"
 
 namespace
@@ -287,6 +288,51 @@ TEST_F(PopupKeysTest, EscClosesTheListOfADialogFirst)
     EXPECT_EQ(escapes, 0);
     press(ImGuiKey_Escape, content);
     EXPECT_EQ(escapes, 1);
+}
+
+// A dialog as high as what is in it is in the middle when it is first seen, and does not
+// push its buttons off a low screen.
+TEST_F(PopupKeysTest, TheButtonsOfAHighDialogStayInView)
+{
+    ImVec2     pos(0.0f, 0.0f), size(0.0f, 0.0f);
+    float      body = 0.0f, scroll = 0.0f, buttons = 0.0f;
+    const auto draw = [&](float content)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize(ImVec2(300, 0));
+        ImGui::Begin("dialog");
+        const bool seen = !ImGui::GetCurrentWindow()->Hidden;
+        spectra::ui::begin_dialog_body("##body");
+        ImGui::Dummy(ImVec2(10.0f, content));
+        scroll = ImGui::GetScrollMaxY();
+        spectra::ui::end_dialog_body();
+        body = ImGui::GetItemRectSize().y;
+        ImGui::Separator();
+        spectra::ui::widgets::dialog_buttons("Apply", true);
+        buttons = ImGui::GetItemRectMax().y;
+        pos     = ImGui::GetWindowPos();
+        size    = ImGui::GetWindowSize();
+        ImGui::End();
+        ImGui::Render();
+        return seen;
+    };
+    int frames = 1;
+    while (!draw(200.0f) && frames < 10)
+        ++frames;
+    EXPECT_LE(frames, 4);
+    EXPECT_NEAR(body, 208.0f, 1.0f);
+    EXPECT_EQ(scroll, 0.0f);
+    EXPECT_NEAR(pos.y + size.y * 0.5f, 300.0f, 1.0f);
+    EXPECT_LT(buttons, pos.y + size.y);
+    for (const float content : {400.0f, 2000.0f})
+    {
+        for (int i = 0; i < 5; ++i)
+            draw(content);
+        EXPECT_EQ(scroll > 0.0f, content > 1000.0f) << content;
+        EXPECT_GE(pos.y, 0.0f) << content;
+        EXPECT_LE(pos.y + size.y, 600.0f) << content;
+        EXPECT_LT(buttons, pos.y + size.y) << content;
+    }
 }
 
 // Every dialog ends the same way: Cancel, then the main button, at the right edge.

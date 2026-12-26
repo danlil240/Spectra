@@ -465,7 +465,7 @@ void FilterDialog::draw()
     if (std::exchange(focus_, false))
         ImGui::SetNextWindowFocus();
     // As high as what is in it.
-    ImGui::SetNextWindowSize(ImVec2(490.0f * s, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(510.0f * s, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(c.bg_elevated));
     ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_default));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * s, 14.0f * s));
@@ -487,6 +487,7 @@ void FilterDialog::draw()
         const Preview& preview =
             ready ? shown_preview(targets.targets[shown_], ImGui::GetTime()) : none;
 
+        ui::begin_dialog_body("##body");
         draw_parameters(preview);
         ImGui::Spacing();
         draw_targets(targets);
@@ -522,6 +523,7 @@ void FilterDialog::draw()
             if (ui::draw_transform_output_choice(mode) && host_.set_output)
                 host_.set_output(mode);
         }
+        ui::end_dialog_body();
         ImGui::Separator();
         const bool can_apply = ready && preview.problem.empty();
         const auto hit       = ui::widgets::dialog_buttons("Apply", can_apply);

@@ -463,6 +463,7 @@ void FitDialog::draw()
         Figure* const figure = host_.figure ? host_.figure() : nullptr;
         const auto    all    = figure ? targets(*figure) : std::vector<Target>{};
         const auto    chosen = target(all);
+        ui::begin_dialog_body("##body");
         if (!chosen)
             ImGui::TextUnformatted("This figure has no line or scatter to fit a curve to.");
         else
@@ -512,6 +513,7 @@ void FitDialog::draw()
             if (ImGui::IsItemHovered())
                 ui::widgets::tooltip("Each sample minus the curve");
         }
+        ui::end_dialog_body();
         ImGui::Separator();
         const bool can_add =
             result() && result()->ok() && !(settings_.model == FitModel::Formula && names_.empty());

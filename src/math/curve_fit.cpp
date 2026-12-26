@@ -443,7 +443,7 @@ void fit_polynomial(Job& job, int degree)
     if (d.t.size() < p)
     {
         job.result.problem =
-            std::format("{} samples are too few: this curve needs {}", d.t.size(), p);
+            std::format("Too few samples ({}): this curve needs {}", d.t.size(), p);
         return;
     }
     RowQr                               qr(p);
@@ -581,7 +581,7 @@ void fit_exponential(Job& job)
     Prepared& d = job.all;
     if (d.t.size() < 3)
     {
-        job.result.problem = std::format("{} samples are too few: this curve needs 3", d.t.size());
+        job.result.problem = std::format("Too few samples ({}): this curve needs 3", d.t.size());
         return;
     }
     for (double& y : d.y)
@@ -878,7 +878,7 @@ void fit_sine(Job& job)
     Prepared& d = job.all;
     if (d.t.size() < 4)
     {
-        job.result.problem = std::format("{} samples are too few: this curve needs 4", d.t.size());
+        job.result.problem = std::format("Too few samples ({}): this curve needs 4", d.t.size());
         return;
     }
     for (double& y : d.y)
@@ -1101,7 +1101,7 @@ void fit_formula(Job& job)
     if (d.t.size() < names.size())
     {
         job.result.problem =
-            std::format("{} samples are too few for {} parameters", d.t.size(), names.size());
+            std::format("Too few samples ({}) for {} parameters", d.t.size(), names.size());
         return;
     }
     shape->parameters = names.size();

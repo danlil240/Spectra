@@ -455,6 +455,8 @@ TEST(ExpressionOverTime, ExtremesHoldAndSince)
     same("hold($y)", {GAP, 2, -1, -1, 5, 1, 6});
     // True at 1, at 4 and again at 6; it counts on in between.
     same("since($y > 1)", {GAP, 0, 1, 2, 0, 1, 0});
+    // Counted from where it became true, not from the last time that it was.
+    same("since($y > 0)", {GAP, 0, 1, 2, 0, 1, 2});
     same("since($y > 100)", {GAP, GAP, GAP, GAP, GAP, GAP, GAP});
 }
 
@@ -487,6 +489,9 @@ TEST(ExpressionOverTime, BandstopIsTheFilterOfTheMenu)
         s.y.push_back(3.0 + std::sin(2.0 * std::numbers::pi * 50.0 * t)
                       + 0.2 * std::sin(2.0 * std::numbers::pi * 3.0 * t));
     }
+    // Where a few are missing the time between the others counts.
+    for (const std::size_t i : {1500u, 1501u, 1502u})
+        s.y[i] = GAP;
     spectra::data::FilterSettings f;
     f.kind       = spectra::data::FilterKind::BandStop;
     f.frequency  = 50.0;
@@ -504,8 +509,13 @@ TEST(ExpressionOverTime, BandstopIsTheFilterOfTheMenu)
     const auto out = run("bandstop($y, 50, 5)", s);
     for (std::size_t i = 0; i < s.t.size(); ++i)
     {
+        if (std::isnan(s.y[i]))
+        {
+            ASSERT_TRUE(std::isnan(out[i]) && std::isnan(menu[i])) << i;
+            continue;
+        }
         ASSERT_NEAR(out[i], menu[i], 1e-6) << i;
-        if (i > 1000)
+        if (i > 1000 && i < 1500)
         {
             ASSERT_NEAR(out[i], 3.0, 0.21) << i;   // the hum is gone
         }

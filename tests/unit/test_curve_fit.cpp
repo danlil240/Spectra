@@ -280,7 +280,7 @@ TEST(CurveFit, SaysWhenThereIsNoFit)
     EXPECT_EQ(problem({}, with(FitModel::Line)), "There are no samples here");
     EXPECT_EQ(problem({{1.0, 2.0}, {GAP, GAP}}, with(FitModel::Line)), "There are no samples here");
     EXPECT_EQ(problem({{1.0}, {1.0}}, with(FitModel::Line)),
-              "1 samples are too few: this curve needs 2");
+              "Too few samples (1): this curve needs 2");
     EXPECT_EQ(problem({{2.0, 2.0, 2.0}, {1.0, 2.0, 3.0}}, with(FitModel::Line)),
               "The samples have fewer than 2 different x");
     const auto line = samples([](double x) { return 2.0 * x; }, 0.0);
@@ -291,6 +291,13 @@ TEST(CurveFit, SaysWhenThereIsNoFit)
     // a and b do the same.
     EXPECT_FALSE(problem(line, with_formula("(a + b) * x")).empty());
     EXPECT_FALSE(problem(line, with_formula("log(a - 1000 - x)")).empty());
+    // Steps: the search ends where no small change helps, which is no minimum.
+    const auto wave = samples([](double x) { return std::sin(3.0 * x); }, 0.3);
+    for (const double start : {0.7, 1.0, 1.3})
+    {
+        EXPECT_FALSE(problem(wave, with_formula("a * floor(x * f) + c", {1.0, start, 1.0})).empty())
+            << start;
+    }
     FitData dates  = line;
     dates.x_offset = 1.8e9;
     dates.dates    = true;

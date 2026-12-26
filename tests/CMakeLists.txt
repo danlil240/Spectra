@@ -2724,7 +2724,7 @@ endif()
 if(TARGET spectra_px4)
     set(_px4_tests
         test_mavlink_codec test_mavlink_transport test_px4_bridge test_px4_csv_export
-        test_px4_derived test_px4_launch test_px4_log_fields test_px4_panel_helpers
+        test_px4_derived test_px4_events test_px4_launch test_px4_log_fields test_px4_panel_helpers
         test_px4_plot_kinds test_px4_presets test_px4_session test_px4_timeline)
     # The ULog panel on the committed fixture (tests/data/ulog), through ImGui.
     if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)

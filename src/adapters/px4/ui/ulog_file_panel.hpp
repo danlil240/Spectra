@@ -6,6 +6,7 @@
 // PX4_FIELD_DRAG_TYPE) or double-clicked (the field callback).  Used by
 // spectra-px4 and by the main app's log browser.
 
+#include "adapters/px4/logs/px4_events.hpp"
 #include "adapters/px4/logs/px4_log_fields.hpp"
 #include "adapters/px4/logs/px4_log_helpers.hpp"
 #include "adapters/px4/logs/px4_ulog.hpp"
@@ -226,7 +227,11 @@ class ULogFilePanel
     size_t    hidden_empty_topics_{0};   // counted by the last draw_topic_tree()
     TopicRows topic_rows_[2];            // primary, comparison log
 
-    // Messages tab: the filters, and the rows that pass them.
+    // Messages tab: what it lists, read once per log.
+    Px4Messages        messages_;
+    uint64_t           messages_of_{static_cast<uint64_t>(-1)};   // generation
+    const Px4Messages& messages();
+    // The filters, and the rows that pass them.
     LogSeverityFilter   log_severity_{LogSeverityFilter::All};
     char                log_text_buf_[96]{};
     std::vector<size_t> log_rows_;

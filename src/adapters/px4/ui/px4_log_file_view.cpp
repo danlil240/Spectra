@@ -327,6 +327,7 @@ bool Px4LogFileView::draw_layout(const std::string&        name,
     { return false; };
     {
         std::vector<SubplotGroup> probe = groups;
+        expand_changing_fields(probe, view_.fields(), other ? &other->view_.fields() : nullptr);
         resolve_preset_fields(
             probe,
             holds(view_.fields()),
@@ -409,7 +410,8 @@ void Px4LogFileView::start_layout(const std::string&        name,
     l.groups = px4_plan_layout(
         std::move(groups),
         Px4PlotSources{&view_.fields(), other ? &other->view_.fields() : nullptr, live_.plot},
-        l.out.missing);
+        l.out.missing,
+        &l.out.warnings);
     l.compare_id = other ? other->file_id_ : 0;
     if (const auto span = px4_log_time_span(view_.fields().reader()))
         l.span = {span->first_s, span->last_s};

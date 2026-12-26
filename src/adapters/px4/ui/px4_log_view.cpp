@@ -1091,6 +1091,8 @@ std::vector<SubplotGroup> capture_px4_layout(const Figure&         figure,
                     continue;
                 f.label      = sp->label();
                 f.right_axis = right;
+                if (const auto* line = dynamic_cast<const LineSeries*>(sp.get()))
+                    f.steps = line->draw_style() == DrawStyle::StepsPost;
                 group.fields.push_back(std::move(f));
             }
         };

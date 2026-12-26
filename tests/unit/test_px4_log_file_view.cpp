@@ -962,6 +962,53 @@ TEST_F(Px4LogFileViewLoading, TheLinesComeWhenTheyAreRead)
         EXPECT_FALSE(ax->explicit_xlim());
 }
 
+// Read at once or in the background: the status line has the same to say, and a saved layout
+// draws its states as steps again.
+TEST_F(Px4LogFileViewLoading, TheFailsafePresetWithoutFlagsSaysSo)
+{
+    const char* preset = "Failsafe / Arming";
+    for (const uint64_t background_bytes : {std::numeric_limits<uint64_t>::max(), uint64_t{0}})
+    {
+        panel_.set_background_bytes(background_bytes);
+        ASSERT_TRUE(view_->draw_layout(preset, spectra_groups(preset))) << panel_.status();
+        EXPECT_EQ(view_->loading_layouts(), background_bytes == 0);
+        finish(*view_);
+        EXPECT_NE(panel_.status().find("This log has no topic failsafe_flags"), std::string::npos)
+            << panel_.status();
+        const auto groups = view_->layout_of(*figures_.back());
+        ASSERT_EQ(groups.size(), 2u);
+        for (const auto& g : groups)
+        {
+            ASSERT_EQ(g.fields.size(), 1u);   // failsafe; on the right, arming_state
+            EXPECT_TRUE(g.fields[0].steps) << g.fields[0].label;
+        }
+    }
+}
+
+// Fields that change count as fields of the log, and without any the figure stays away.
+TEST_F(Px4LogFileViewLoading, APresetOfOnlyTheFieldsThatChange)
+{
+    const auto voltage = [](const char* topic)
+    {
+        spectra::px4::AutoPlotField f;
+        f.topic = topic;
+        f.field = "volt*";
+        f.label = "*";
+        spectra::px4::SubplotGroup g;
+        g.fields = {f};
+        return std::vector<spectra::px4::SubplotGroup>{g};
+    };
+    ASSERT_TRUE(view_->draw_layout("Changes", voltage("battery_status"))) << panel_.status();
+    finish(*view_);
+    ASSERT_EQ(figures_.back()->axes().size(), 1u);
+    EXPECT_EQ(field_count(*figures_.back()->axes()[0]), 1u);
+
+    const size_t figures = figures_.size();
+    EXPECT_FALSE(view_->draw_layout("Nothing", voltage("vehicle_status")));
+    EXPECT_EQ(figures_.size(), figures);
+    EXPECT_NE(panel_.status().find("has none of the fields"), std::string::npos) << panel_.status();
+}
+
 TEST_F(Px4LogFileViewLoading, AViewChangedMeanwhileIsKept)
 {
     panel_.set_background_bytes(0);

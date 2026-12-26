@@ -112,7 +112,7 @@ void Renderer::render_state_strips(Figure& figure)
                 const float x1 = band.box.x + band.box.w;
                 const float y0 = std::round(band.box.y);
                 const float y1 = std::round(band.box.y + band.box.h);
-                for (const auto [x, y] :
+                for (const auto& [x, y] :
                      {std::pair{x0, y0}, {x1, y0}, {x1, y1}, {x0, y0}, {x1, y1}, {x0, y1}})
                     annotation_tri_scratch_.insert(annotation_tri_scratch_.end(), {x, y, 1.0f});
                 draws.back().count += 6;

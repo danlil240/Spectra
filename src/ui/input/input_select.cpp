@@ -90,6 +90,38 @@ void InputHandler::handle_mouse_button_roi(int action, double x, double y)
     }
 }
 
+// ─── Marked events: a drag of an end moves it ───────────────────────────────
+
+bool InputHandler::on_event_edge(const Axes* axes, double x, double y) const
+{
+    if (event_edge_.active())
+        return true;
+    const bool free = tool_mode_ == ToolMode::Pan || tool_mode_ == ToolMode::Select
+                      || tool_mode_ == ToolMode::ROI;
+    if (!free || !axes || !figure_ || mode_ != InteractionMode::Idle || (mods_ & MOD_CONTROL) != 0)
+        return false;
+    return events::EdgeDrag::edge_at(*figure_, *axes, x, EVENT_EDGE_PX * std::max(1.0f, ui_scale_))
+           && !(data_interaction_ && data_interaction_->has_tip_at(x, y));
+}
+
+bool InputHandler::handle_mouse_button_event_edge(int action, double x, double y)
+{
+    if (action == ACTION_RELEASE && event_edge_.active())
+    {
+        event_edge_.release(undo_mgr_, *figure_);
+        mode_ = InteractionMode::Idle;
+        return true;
+    }
+    if (action != ACTION_PRESS || event_edge_.active() || !on_event_edge(active_axes_, x, y)
+        || !event_edge_.press(*figure_,
+                              *active_axes_,
+                              x,
+                              EVENT_EDGE_PX * std::max(1.0f, ui_scale_)))
+        return false;
+    mode_ = InteractionMode::Dragging;
+    return true;
+}
+
 // ─── Select rect drag on mouse move ─────────────────────────────────────────
 
 void InputHandler::handle_mouse_move_select(double x, double y)

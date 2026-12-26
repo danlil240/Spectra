@@ -594,9 +594,10 @@ enum class AxesProp : uint16_t
     LiveWindow = 37,
     LiveWindowEdge = 38,
     AxesVisible = 39,
+    MarkedRanges = 40,
 };
 
-inline constexpr std::array<PropInfo, 40> AXES_PROPS = {{
+inline constexpr std::array<PropInfo, 41> AXES_PROPS = {{
     {0, "title", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {1, "xlabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "ylabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
@@ -637,6 +638,7 @@ inline constexpr std::array<PropInfo, 40> AXES_PROPS = {{
     {37, "live_window", PROP_SAVE | PROP_UNDO, Affects::View},
     {38, "live_window_edge", PROP_SAVE | PROP_UNDO, Affects::View},
     {39, "axes_visible", PROP_SAVE | PROP_UNDO, Affects::Layout},
+    {40, "marked_ranges", PROP_SAVE | PROP_UNDO, Affects::Style},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -723,6 +725,8 @@ inline std::vector<AxesProp> diff(const spectra::doc::fb::AxesStateT& a, const s
         out.push_back(AxesProp::LiveWindowEdge);
     if (!detail::same_value(a.axes_visible, b.axes_visible))
         out.push_back(AxesProp::AxesVisible);
+    if (!detail::same_value(a.marked_ranges, b.marked_ranges))
+        out.push_back(AxesProp::MarkedRanges);
     return out;
 }
 
@@ -853,6 +857,9 @@ inline void copy_props(spectra::doc::fb::AxesStateT& dst, const spectra::doc::fb
             break;
         case AxesProp::AxesVisible:
             detail::copy_value(dst.axes_visible, src.axes_visible);
+            break;
+        case AxesProp::MarkedRanges:
+            detail::copy_value(dst.marked_ranges, src.marked_ranges);
             break;
         }
     }

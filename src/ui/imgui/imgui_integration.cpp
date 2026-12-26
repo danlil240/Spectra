@@ -1924,6 +1924,17 @@ void ImGuiIntegration::update_plot_cursor()
             return;
         }
     }
+    if (!panning
+        && input_handler_->on_event_edge(
+            over ? dynamic_cast<const Axes*>(input_handler_->hit_test_all_axes(mouse.x, mouse.y))
+                 : nullptr,
+            mouse.x,
+            mouse.y))
+    {
+        plot_cursor_ = PlotCursor::Default;
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        return;
+    }
     if (gutter != AxisGutter::None)
     {
         plot_cursor_ = PlotCursor::Default;

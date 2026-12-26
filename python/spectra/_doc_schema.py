@@ -122,6 +122,7 @@ OBJECTS = {
         ("live_window", 37, 78, "Float", None, None),
         ("live_window_edge", 38, 80, "Obj", None, 'Coordinate'),
         ("axes_visible", 39, 82, "Bool", None, None),
+        ("marked_ranges", 40, 84, "Vector", 'Obj', 'MarkedRange'),
     )),
     "BandData": (False, 1, 0, (
         ("x", 0, 4, "Vector", 'Float', None),
@@ -321,6 +322,14 @@ OBJECTS = {
         ("width", 0, 4, "Float", None, None),
         ("draw_style", 1, 6, "UByte", None, 'DrawStyle'),
         ("dense_mode", 2, 8, "UByte", None, 'DenseLineMode'),
+    )),
+    "MarkedRange": (False, 1, 0, (
+        ("start", 0, 4, "Double", None, None),
+        ("end", 1, 6, "Double", None, None),
+        ("name", 2, 8, "String", None, None),
+        ("note", 3, 10, "String", None, None),
+        ("color", 4, 12, "Obj", None, 'Color'),
+        ("id", 5, 14, "UInt", None, None),
     )),
     "MeshData": (False, 1, 0, (
         ("vertices", 0, 4, "Vector", 'Float', None),
@@ -716,6 +725,7 @@ PROPERTIES = {
         "live_window": ('number', 0.0, (0.0, 1e+30), 'Show the latest seconds of x data and follow new data; 0 = none.'),
         "live_window_edge": ('number or None', None, None, "The live window's pinned right edge. Absent = the latest sample."),
         "axes_visible": ('bool', True, None, 'The grid, border or box, ticks, labels and arrows; not the title or the data.'),
+        "marked_ranges": ('list of dict of start, end, name, note, color, id or None', [], None, 'Named ranges of x (events), drawn as bands behind the data.'),
     },
     "BandState": {
         "fill_opacity": ('number', 0.25, (0.0, 1.0), ''),

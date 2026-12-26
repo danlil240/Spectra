@@ -240,6 +240,8 @@ class Renderer
     void render_plot_geometry(Figure& figure);
     // 2D grid lines (screen-space), drawn before the series so data covers them.
     void render_grid_2d(Figure& figure);
+    // The bands of Axes::marked_ranges(), below the grid.  Their names: render_plot_text().
+    void render_marked_ranges(Figure& figure);
     // Text-annotation arrows of one 2D axes (screen-space, called by render_plot_geometry).
     void render_annotation_arrows(Axes& axes, uint32_t slot, float fw, float fh);
 
@@ -540,6 +542,9 @@ class Renderer
         // 2D text-annotation arrows (screen-space triangles, per-slot)
         BufferHandle annotation_buffer[FRAME_BUFFER_SLOTS];
         size_t       annotation_capacity[FRAME_BUFFER_SLOTS] = {};
+        // Bands of the marked ranges (as the arrows)
+        BufferHandle marked_buffer[FRAME_BUFFER_SLOTS];
+        size_t       marked_capacity[FRAME_BUFFER_SLOTS] = {};
         // Lines of a 3D axes (vec3 vertices).  Each slot keeps its own until what
         // they are made from changes.
         struct Lines3D

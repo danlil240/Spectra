@@ -49,6 +49,18 @@ void shift_series(Axes& ax, double delta)
     }
 }
 
+// The marked ranges stay where they are in the data.
+void move_marked_ranges(Axes& ax, double unit, double delta)
+{
+    std::vector<MarkedRange> ranges = ax.marked_ranges();
+    for (MarkedRange& r : ranges)
+    {
+        r.start = r.start * unit + delta;
+        r.end   = r.end * unit + delta;
+    }
+    ax.marked_ranges(std::move(ranges));
+}
+
 // x values of a line or scatter times `unit`.
 template <typename S>
 void scale_x(S& s, double unit)
@@ -146,8 +158,9 @@ void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on)
     const bool rebase = !on && std::isfinite(first) && first >= EPOCH_SECONDS_MIN;
 
     std::vector<double> deltas;
-    for (Axes* ax : changed)
+    for (size_t i = 0; i < changed.size(); ++i)
     {
+        Axes*  ax    = changed[i];
         double delta = 0.0;
         if (on)
         {
@@ -160,6 +173,7 @@ void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on)
             ax->xaxis_time_origin(first);
         }
         shift_series(*ax, delta);
+        move_marked_ranges(*ax, units[i], delta);
         ax->xaxis_datetime(on);
         if (on && ax->xlabel() == "Time (s)")
             ax->xlabel("Time");

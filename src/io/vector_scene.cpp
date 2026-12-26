@@ -64,6 +64,7 @@
 #include "draw/draw_list.hpp"
 #include "draw/image_labels.hpp"
 #include "draw/legend.hpp"
+#include "draw/marked_ranges.hpp"
 #include "draw/scatter_marker.hpp"
 #include "draw/series3d_module.hpp"
 #include "draw/series_module.hpp"
@@ -2371,6 +2372,57 @@ void emit_grid_2d(SceneContext& c, const Axes& axes, const DataToSvg& m, const A
     c.w.end_group();
 }
 
+// The bands of the marked ranges, below the grid and the data.
+void emit_marked_bands(SceneContext& c, const Axes& axes, const std::vector<MarkedBand>& bands)
+{
+    if (bands.empty())
+        return;
+    const Rect  vp     = axes.viewport();
+    const float bottom = vp.y + vp.h;
+    c.w.begin_group(named_group(4, "marked-ranges"));
+    for (const MarkedBand& band : bands)
+    {
+        const VectorPoint area[4] = {{band.x0, vp.y},
+                                     {band.x1, vp.y},
+                                     {band.x1, bottom},
+                                     {band.x0, bottom}};
+        if (band.x1 > band.x0)
+            c.w.polygon(6, area, fill_style(band.color, band.color.a * MarkedBand::FILL_OPACITY));
+        const VectorStyle edge =
+            stroke_style(band.color, 1.0f, band.color.a * MarkedBand::EDGE_OPACITY);
+        if (band.starts)
+            c.w.line(6, band.x0, vp.y, band.x0, bottom, edge);
+        if (band.ends && band.x1 > band.x0)
+            c.w.line(6, band.x1, vp.y, band.x1, bottom, edge);
+    }
+    c.w.end_group();
+}
+
+// Their names, above the data.
+void emit_marked_names(SceneContext& c, const std::vector<MarkedBand>& bands, float font_px)
+{
+    if (std::ranges::all_of(bands, [](const MarkedBand& b) { return b.name.text.empty(); }))
+        return;
+    c.w.begin_group(named_group(4, "marked-range-names"));
+    for (const MarkedBand& band : bands)
+    {
+        if (band.name.text.empty())
+            continue;
+        VectorText t;
+        t.indent     = 6;
+        t.text       = band.name.text;
+        t.x          = band.name.x;
+        t.y          = band.name.y + baseline_offset(VAlign::Top, font_px);
+        t.font_px    = font_px;
+        t.color      = c.style.text_primary;
+        t.halo       = true;
+        t.halo_color = c.style.background;
+        t.halo_width = 2.0f;
+        c.w.text(t);
+    }
+    c.w.end_group();
+}
+
 // Axes::text / Axes::annotate annotations, clipped to the plot area.
 void emit_annotations(SceneContext& c, const Axes& axes, const DataToSvg& m, int clip)
 {
@@ -2521,7 +2573,14 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     const DataToSvg m  = axes_data_map(axes);
 
     c.w.begin_group(named_group(2, "axes"));
-    const AxesTicks ticks = axes_ticks(axes);
+    const AxesTicks ticks    = axes_ticks(axes);
+    const float     names_px = axis_text_metrics(axes).tick_px;
+    const auto      bands    = marked_bands(
+        axes,
+        m,
+        st.marked_range,
+        {[names_px](const std::string& t) { return measure_text_width(t, names_px); }, names_px});
+    emit_marked_bands(c, axes, bands);
     emit_grid_2d(c, axes, m, ticks);
 
     // Series data, clipped to the plot area.
@@ -2540,6 +2599,7 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     c.w.end_group();
 
     // Text annotations (above the series, clipped to the plot area).
+    emit_marked_names(c, bands, names_px);
     emit_annotations(c, axes, m, clip);
     emit_shape_texts(c, axes, m, clip);
 
@@ -3645,6 +3705,7 @@ SvgStyle default_svg_style_for(const Figure& figure)
     s.legend_border  = {0.25f, 0.32f, 0.38f, 0.38f};
     s.warning        = hexc(0xD7A439);
     s.alarm          = hexc(0xFF8A8A);
+    s.marked_range   = hexc(0x9FD3E6);
     return s;
 }
 

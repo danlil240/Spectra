@@ -92,6 +92,19 @@ table Ticks
     labels: [string];
 }
 
+// A named stretch of the x axis (spectra::MarkedRange).
+table MarkedRange
+{
+    start: double;
+    end: double;
+    name: string;
+    note: string;
+    // Absent = the theme's accent colour
+    color: Color;
+    // The same in several axes of the figure: one event; 0 = none
+    id: uint;
+}
+
 enum ScaleType : ubyte (cpp_type: "spectra::ScaleType") { Linear, Log10, Log2, Sqrt }
 
 enum AutoscaleMode : ubyte (cpp_type: "spectra::AutoscaleMode") { Fit, Tight, Padded, Manual }
@@ -438,6 +451,8 @@ table AxesState (node: "spectra::Axes")
     live_window_edge: Coordinate (save, undo, affects: "view", map: "manual");
     /// The grid, border or box, ticks, labels and arrows; not the title or the data.
     axes_visible: bool = true (save, undo, affects: "layout", set: "show_axes");
+    /// Named ranges of x (events), drawn as bands behind the data.
+    marked_ranges: [MarkedRange] (save, undo, affects: "style", map: "manual");
 }
 
 // 3D axes (spectra::Axes3D).  The camera position follows from its orbit

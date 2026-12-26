@@ -316,6 +316,12 @@ class DataInteraction
     using RegionActionCallback =
         std::function<void(bool export_csv, const Axes* axes, double x_min, double x_max)>;
     void set_region_action_callback(RegionActionCallback cb);
+
+    // A data tip that a press here takes.
+    bool has_tip_at(double screen_x, double screen_y) const
+    {
+        return marker_at(screen_x, screen_y) >= 0;
+    }
     void set_region_zoom_callback(RegionSelect::ZoomCallback cb)
     {
         region_.set_zoom_callback(std::move(cb));

@@ -450,6 +450,7 @@ foreach(_ui_src
     src/ui/overlay/measure_math.cpp
     src/ui/overlay/time_cursors.cpp
     src/ui/overlay/limit_monitor.cpp
+    src/ui/overlay/marked_events.cpp
     src/ui/overlay/offview_hint.cpp
     src/adapters/data_source_registry.cpp
     src/adapters/data_source_topics.cpp

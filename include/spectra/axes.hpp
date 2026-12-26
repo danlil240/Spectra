@@ -11,6 +11,7 @@
 #include <spectra/annotation.hpp>
 #include <spectra/color.hpp>
 #include <spectra/fwd.hpp>
+#include <spectra/marked_range.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series_shapes.hpp>
 #include <string>
@@ -480,6 +481,13 @@ class Axes : public AxesBase
     /// @brief Remove all annotations (invalidates references returned by text()/annotate()).
     void clear_annotations() { annotations_.clear(); }
 
+    /// @brief Named ranges of x (events), drawn as bands behind the data. They do not take
+    /// part in auto_fit(). A twinx() twin shows those of its host.
+    const std::vector<MarkedRange>& marked_ranges() const { return marked_ranges_; }
+    /// @brief Replace them all. Ranges without a finite start and end are left out; an end
+    /// before its start is swapped with it.
+    void marked_ranges(std::vector<MarkedRange> ranges);
+
     // Axis configuration
     /// @brief Set fixed x-axis limits (disables x autoscale).
     void xlim(double min, double max);
@@ -867,6 +875,7 @@ class Axes : public AxesBase
     std::optional<AxisLimits> ylim_;
 
     std::vector<std::unique_ptr<TextAnnotation>> annotations_;
+    std::vector<MarkedRange>                     marked_ranges_;
 
     std::string               xlabel_;
     std::string               ylabel_;

@@ -344,6 +344,28 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
                 os << ",";
             os << "\n";
         }
+        os << "      ],\n";
+
+        // Marked ranges (last for the same reason)
+        os << "      \"marked_ranges\": [\n";
+        for (size_t ri = 0; ri < fig.marked_ranges.size(); ++ri)
+        {
+            const MarkedRange& r = fig.marked_ranges[ri].range;
+            os << "        {\n";
+            os << "          \"axes_index\": " << fig.marked_ranges[ri].axes_index << ",\n";
+            os << "          \"id\": " << r.id << ",\n";
+            os << std::format("          \"start\": {},\n", r.start);
+            os << std::format("          \"end\": {},\n", r.end);
+            if (r.color)
+                os << std::format("          \"color\": [{}, {}, {}, {}],\n",
+                                  r.color->r,
+                                  r.color->g,
+                                  r.color->b,
+                                  r.color->a);
+            os << R"(          "name": ")" << escape_json_text(r.name) << "\",\n";
+            os << R"(          "note": ")" << escape_json_text(r.note) << "\"\n";
+            os << (ri + 1 < fig.marked_ranges.size() ? "        },\n" : "        }\n");
+        }
         os << "      ]\n";
 
         os << "    }";
@@ -1029,6 +1051,25 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             fig.text_annotations.push_back(std::move(t));
         }
 
+        // Marked ranges (optional key)
+        fig.has_marked_ranges = json_find_key(fig_json, "marked_ranges") != std::string::npos;
+        for (const auto& r_json : parse_json_array(fig_json, "marked_ranges"))
+        {
+            WorkspaceData::MarkedRangeState r;
+            r.axes_index  = static_cast<size_t>(read_number_value(r_json, "axes_index", 0));
+            r.range.id    = static_cast<uint32_t>(read_number_value(r_json, "id", 0));
+            r.range.start = read_number_value(r_json, "start", 0);
+            r.range.end   = read_number_value(r_json, "end", 0);
+            r.range.name  = read_string_value(r_json, "name");
+            r.range.note  = read_string_value(r_json, "note");
+            if (const auto c = parse_json_number_array(r_json, "color"); c.size() == 4)
+                r.range.color = Color{static_cast<float>(c[0]),
+                                      static_cast<float>(c[1]),
+                                      static_cast<float>(c[2]),
+                                      static_cast<float>(c[3])};
+            fig.marked_ranges.push_back(std::move(r));
+        }
+
         data.figures.push_back(std::move(fig));
     }
 
@@ -1216,7 +1257,8 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
 
         WorkspaceData::FigureState fs;
         fs.has_text_annotations = true;   // captured from live axes (possibly none)
-        fs.title                = "";     // Figure has no title accessor yet
+        fs.has_marked_ranges    = true;
+        fs.title                = "";   // Figure has no title accessor yet
         fs.width                = fig->width();
         fs.height               = fig->height();
         fs.grid_rows            = fig->grid_rows();
@@ -1307,6 +1349,8 @@ WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                 as.y_datetime   = ax2d->yaxis_datetime();
                 as.bar_mode     = static_cast<int>(ax2d->bar_mode());
 
+                for (const MarkedRange& r : ax2d->marked_ranges())
+                    fs.marked_ranges.push_back({axes_idx, r});
                 for (const auto& ann : ax2d->annotations())
                 {
                     if (!ann)
@@ -1789,6 +1833,15 @@ bool Workspace::apply(const WorkspaceData& data, std::vector<Figure*>& figures)
                 ax2d->bar_mode(as.bar_mode >= 0 && as.bar_mode <= static_cast<int>(BarMode::Overlay)
                                    ? static_cast<BarMode>(as.bar_mode)
                                    : BarMode::Grouped);
+
+                if (fs.has_marked_ranges)
+                {
+                    std::vector<MarkedRange> ranges;
+                    for (const auto& r : fs.marked_ranges)
+                        if (r.axes_index == ai)
+                            ranges.push_back(r.range);
+                    ax2d->marked_ranges(std::move(ranges));
+                }
 
                 // Files without the key (older formats) keep the current ones.
                 if (fs.has_text_annotations)

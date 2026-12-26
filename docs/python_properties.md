@@ -92,6 +92,7 @@ ax.properties()    # {name: type}, for the object at hand
 | `live_window` | number | `0.0` | 0 to 1e+30. Show the latest seconds of x data and follow new data; 0 = none. |
 | `live_window_edge` | number or None | `None` | The live window's pinned right edge. Absent = the latest sample. |
 | `axes_visible` | bool | `True` | The grid, border or box, ticks, labels and arrows; not the title or the data. |
+| `marked_ranges` | list of dict of start, end, name, note, color, id or None | `[]` | Named ranges of x (events), drawn as bands behind the data. |
 
 ## 3D axes
 

@@ -419,6 +419,17 @@ ImageSeries& Axes::contourf(std::span<const float> z, size_t cols, size_t rows, 
 
 // --- Text annotations ---
 
+void Axes::marked_ranges(std::vector<MarkedRange> ranges)
+{
+    std::erase_if(ranges,
+                  [](const MarkedRange& r)
+                  { return !std::isfinite(r.start) || !std::isfinite(r.end); });
+    for (MarkedRange& r : ranges)
+        if (r.end < r.start)
+            std::swap(r.start, r.end);
+    marked_ranges_ = std::move(ranges);
+}
+
 TextAnnotation& Axes::text(double x, double y, std::string_view text)
 {
     annotations_.push_back(std::make_unique<TextAnnotation>(x, y, text));

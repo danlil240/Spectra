@@ -238,6 +238,9 @@ void hash_axes(Hasher& h, const AxesBase& ax)
         hash_ticks(h, a2->manual_yticks());
         h.values(a2->colorbar_visible(), a2->colorbar_label());
         h.values(a2->readout().x_name, a2->readout().y_name, a2->readout().slope);
+        h.value(a2->marked_ranges().size());
+        for (const MarkedRange& r : a2->marked_ranges())
+            h.values(r.start, r.end, r.name, r.note, r.color, r.id);
         h.value(a2->annotations().size());
         for (const auto& a : a2->annotations())
         {

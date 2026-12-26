@@ -549,11 +549,12 @@ TEST_F(InspectorImGui, SeriesIsRenamedInItsHeader)
     io.AddMouseButtonEvent(0, false);
     draw(insp, fig, 2);
     ASSERT_TRUE(io.WantTextInput);
-    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    const ImGuiKey ctrl = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+    io.AddKeyEvent(ctrl, true);
     io.AddKeyEvent(ImGuiKey_A, true);
     draw(insp, fig, 1);
     io.AddKeyEvent(ImGuiKey_A, false);
-    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    io.AddKeyEvent(ctrl, false);
     draw(insp, fig, 1);
     io.AddInputCharactersUTF8("speed");
     draw(insp, fig, 2);

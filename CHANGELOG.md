@@ -17,6 +17,11 @@ summarise the main changes rather than listing every commit.
   disappear when a layout is opened, and a text that ends with a backslash comes back as it was.
 - Settings: names of themes and palettes that contain quotes or backslashes are read as they were saved.
 
+### Removed
+
+- C++: `Animator` and `Keyframe` (`spectra/animator.hpp`), which did nothing. The easing functions stay in
+  that header; animate with `Figure::animate()`.
+
 ## [0.9.0] - 2026-12-26
 
 Panels leave the window and come back, a CSV file can be replaced by another one or compared with others,

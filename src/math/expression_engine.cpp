@@ -29,7 +29,7 @@ enum class NodeKind
     Number,       // literal double
     Variable,     // $topic.field, or a plain name
     Constant,     // named constant: pi, e, inf, nan
-    BinOp,        // + - * / % ^ and the comparisons
+    BinOp,        // + - * / % ^, the comparisons, && and ||
     UnaryMinus,   // -expr
     Function1,    // f(arg)
     Function2,    // f(arg, arg)
@@ -52,6 +52,8 @@ enum class BinOpKind
     Ge,
     Eq,
     Ne,
+    And,
+    Or,
 };
 enum class Func1Kind
 {
@@ -581,6 +583,11 @@ namespace
 
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 
+bool is_true(double v)
+{
+    return v != 0.0 && !std::isnan(v);
+}
+
 // A sample earlier than the previous one means time went backwards (a
 // restarted clock, a bag seek): the history no longer applies.  Nor does it
 // after a missing sample: there is no slope over a gap.
@@ -718,6 +725,10 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
                     return lv == rv ? 1.0 : 0.0;
                 case BinOpKind::Ne:
                     return lv != rv ? 1.0 : 0.0;
+                case BinOpKind::And:
+                    return is_true(lv) && is_true(rv) ? 1.0 : 0.0;
+                case BinOpKind::Or:
+                    return is_true(lv) || is_true(rv) ? 1.0 : 0.0;
             }
             break;
         }
@@ -726,8 +737,7 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
         {
             if (n.args.size() != 3)
                 return kNaN;
-            const double cond = eval_node(*n.args[0], ctx);
-            const bool   take = cond != 0.0 && !std::isnan(cond);
+            const bool take = is_true(eval_node(*n.args[0], ctx));
             return eval_node(*n.args[take ? 1 : 2], ctx);
         }
 
@@ -1095,7 +1105,7 @@ bool ExpressionEngine::is_valid_variable(const std::string& name)
 
 const char* ExpressionEngine::syntax_help()
 {
-    return "Operators:  + - * / % ^ (power)   < <= > >= == !=   cond ? a : b\n"
+    return "Operators:  + - * / % ^ (power)   < <= > >= == !=   && ||   cond ? a : b\n"
            "Constants:  pi  e  inf  nan\n"
            "Functions:  sqrt  cbrt  abs  sign  exp  log (=ln)  log2  log10\n"
            "            sin  cos  tan  asin  acos  atan  sinh  cosh  tanh  deg  rad\n"
@@ -1157,7 +1167,9 @@ std::span<const ExpressionEngine::FunctionRef> ExpressionEngine::function_refere
 // ---------------------------------------------------------------------------
 // Grammar (standard math precedence; unary minus binds looser than '^'):
 //   expr         → ternary
-//   ternary      → comparison ('?' ternary ':' ternary)?   (right-associative)
+//   ternary      → or ('?' ternary ':' ternary)?   (right-associative)
+//   or           → and ('||' and)*
+//   and          → comparison ('&&' comparison)*
 //   comparison   → additive (('<' | '<=' | '>' | '>=' | '==' | '!=') additive)*
 //   additive     → multiplicative (('+' | '-') multiplicative)*
 //   multiplicative → unary (('*' | '/' | '%') unary)*
@@ -1212,7 +1224,7 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_ternary(ParseState& ps)
     const DepthGuard guard(ps.depth);
     if (!ps.room_for_depth())
         return nullptr;
-    auto cond = parse_comparison(ps);
+    auto cond = parse_or(ps);
     if (!cond)
         return nullptr;
 
@@ -1242,6 +1254,58 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_ternary(ParseState& ps)
     node->args.push_back(std::move(if_true));
     node->args.push_back(std::move(if_false));
     return node;
+}
+
+ExpressionEngine::AstNodePtr ExpressionEngine::parse_or(ParseState& ps)
+{
+    auto lhs = parse_and(ps);
+    if (!lhs)
+        return nullptr;
+
+    ps.skip_whitespace();
+    for (size_t terms = 1; ps.peek() == '|' && ps.peek_at(1) == '|'; ++terms)
+    {
+        ps.advance();
+        ps.advance();
+        auto rhs = ps.room_for_terms(terms) ? parse_and(ps) : nullptr;
+        if (!rhs)
+            return nullptr;
+
+        auto node   = std::make_unique<AstNode>();
+        node->kind  = NodeKind::BinOp;
+        node->binop = BinOpKind::Or;
+        node->left  = std::move(lhs);
+        node->right = std::move(rhs);
+        lhs         = std::move(node);
+        ps.skip_whitespace();
+    }
+    return lhs;
+}
+
+ExpressionEngine::AstNodePtr ExpressionEngine::parse_and(ParseState& ps)
+{
+    auto lhs = parse_comparison(ps);
+    if (!lhs)
+        return nullptr;
+
+    ps.skip_whitespace();
+    for (size_t terms = 1; ps.peek() == '&' && ps.peek_at(1) == '&'; ++terms)
+    {
+        ps.advance();
+        ps.advance();
+        auto rhs = ps.room_for_terms(terms) ? parse_comparison(ps) : nullptr;
+        if (!rhs)
+            return nullptr;
+
+        auto node   = std::make_unique<AstNode>();
+        node->kind  = NodeKind::BinOp;
+        node->binop = BinOpKind::And;
+        node->left  = std::move(lhs);
+        node->right = std::move(rhs);
+        lhs         = std::move(node);
+        ps.skip_whitespace();
+    }
+    return lhs;
 }
 
 ExpressionEngine::AstNodePtr ExpressionEngine::parse_comparison(ParseState& ps)

@@ -15,6 +15,8 @@
 //                   CompileOptions::plain_names; see expression_points.hpp)
 //   Operators     : + - * / % ^ (right-associative power; -x^2 is -(x^2))
 //   Comparisons   : < <= > >= == !=   (1 or 0)
+//   And, or       : a > 1 && b < 2 || c == 0   (1 or 0; && binds tighter; a
+//                   side is true when non-zero and not NaN)
 //   Conditional   : cond ? a : b      (cond is true when non-zero and not NaN)
 //   Unary         : -expr  +expr
 //   Functions     : sqrt cbrt abs sign sin cos tan asin acos atan sinh cosh tanh
@@ -271,6 +273,8 @@ class ExpressionEngine
     // Recursive-descent parsing methods (each returns nullptr on error).
     AstNodePtr parse_expr(ParseState& ps);
     AstNodePtr parse_ternary(ParseState& ps);
+    AstNodePtr parse_or(ParseState& ps);
+    AstNodePtr parse_and(ParseState& ps);
     AstNodePtr parse_comparison(ParseState& ps);
     AstNodePtr parse_additive(ParseState& ps);
     AstNodePtr parse_multiplicative(ParseState& ps);

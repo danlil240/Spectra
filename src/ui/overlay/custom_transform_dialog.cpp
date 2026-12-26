@@ -1092,7 +1092,7 @@ void CustomTransformDialog::draw_reference()
     }
 
     ImGui::TextColored(opaque(colors.text_secondary), "Operators");
-    ImGui::TextWrapped("+ - * / %% (remainder) ^ (power)  < <= > >= == !=  cond ? a : b");
+    ImGui::TextWrapped("+ - * / %% (remainder) ^ (power)  < <= > >= == !=  && ||  cond ? a : b");
     if (widgets::checkbox_field("The formula computes x instead of y", apply_to_x_))
         validate_formula();
 }

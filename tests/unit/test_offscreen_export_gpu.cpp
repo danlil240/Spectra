@@ -8,8 +8,10 @@
 #include <spectra/app.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
@@ -26,6 +28,7 @@
 #include "env_guard.hpp"
 #include "render/backend.hpp"
 #include "stb_image.h"
+#include "table_file_makers.hpp"
 #include "ui/app/export_layout.hpp"
 #include "ui/app/launch_files.hpp"
 #include "ui/app/offscreen_export.hpp"
@@ -722,6 +725,54 @@ TEST_F(LayoutExport, AFileTakesThePlaceOfTheOneInTheLayout)
     EXPECT_EQ(read_all(dir_ / "alone.svg"), read_all(dir_ / "new.svg"));
 }
 
+// A workbook and an array file do as well as a CSV file with the same numbers.
+TEST_F(LayoutExport, OtherTablesTakeThePlaceToo)
+{
+    write("today.csv", "t,speed,height\n0,3,5\n1,2,6\n2,1,7\n");
+    ASSERT_EQ(run({"--export", "@csv.svg", "@today.csv"}), 0) << err_;
+
+    std::string sheet = "<row>";
+    for (const char* name : {"t", "speed", "height"})
+        sheet += std::string("<c t=\"inlineStr\"><is><t>") + name + "</t></is></c>";
+    sheet += "</row>";
+    for (const auto& row : {std::array{0, 3, 5}, std::array{1, 2, 6}, std::array{2, 1, 7}})
+    {
+        sheet += "<row>";
+        for (const int v : row)
+            sheet += "<c><v>" + std::to_string(v) + "</v></c>";
+        sheet += "</row>";
+    }
+    const auto save = [&](const std::string& name, const std::string& bytes)
+    { std::ofstream(dir_ / name, std::ios::binary) << bytes; };
+    save("today.xlsx", test::xlsx({{"Run 7", sheet}}));
+    ASSERT_EQ(run({"--export", "@xlsx.svg", "@today.xlsx"}), 0) << err_;
+    EXPECT_EQ(err_, "");
+    EXPECT_EQ(read_all(dir_ / "xlsx.svg"), read_all(dir_ / "csv.svg"));
+
+    const auto column = [](std::vector<double> v)
+    { return test::npy("'<f8'", "(3,)", test::bytes_of<double>(v)); };
+    save("today.npz",
+         test::zip({{"t.npy", column({0, 1, 2})},
+                    {"speed.npy", column({3, 2, 1})},
+                    {"height.npy", column({5, 6, 7})}}));
+    ASSERT_EQ(run({"--export", "@npz.svg", "@today.npz"}), 0) << err_;
+    EXPECT_EQ(read_all(dir_ / "npz.svg"), read_all(dir_ / "csv.svg"));
+}
+
+TEST_F(LayoutExport, StripsOfStatesComeBackWithTheirWords)
+{
+    write("run.csv", "t,mode\n0,idle\n1,idle\n2,climb\n3,climb\n");
+    Figure fig({.width = 400, .height = 300});
+    fig.subplot(1, 1, 1).states().label("mode").set_data_binding("csv://run.csv?x=t#mode");
+    WorkspaceData data = Workspace::capture({&fig}, 0, "night", true, 300.0f, false);
+    Workspace::make_layout(data);
+    ASSERT_TRUE(Workspace::save(path("dash.spectra"), data));
+    ASSERT_EQ(run({"--export", "@a.html", "--export", "@a.svg"}), 0) << err_;
+    EXPECT_EQ(err_, "");
+    EXPECT_NE(read_all(dir_ / "a.html").find("\"climb\""), std::string::npos);
+    EXPECT_NE(read_all(dir_ / "a.svg").find("climb"), std::string::npos);
+}
+
 TEST_F(LayoutExport, SizeResolutionAndTheme)
 {
     ASSERT_EQ(
@@ -770,7 +821,10 @@ TEST_F(LayoutExport, WhatIsMissingIsAnErrorAndTheOldFileStays)
     write("part.csv", "t,speed\n1,2\n");
     refused({"--export", "@old.svg", "@part.csv"},
             "part.csv cannot take the place of run.csv: no column 'height'");
-    refused({"--export", "@old.svg", "@dash.spectra"}, "only CSV");
+    refused({"--export", "@old.svg", "@dash.spectra"}, "only tables (CSV");
+    fs::create_directories(dir_ / "config");
+    write("config/photo.bin", "\x89PNG\r\n\x1a\n");
+    refused({"--export", "@old.svg", "@config/photo.bin"}, "only tables (CSV");
     refused({"--export", "@old.svg", "--theme", "nice"}, "no theme 'nice' (there are ");
     refused({"--export", "@old.svg", "--export", "@none/b.svg"}, "none does not exist");
     refused({"--export", "@old.svg", "--export", "@a.png", "--size", "90x90in"}, "smaller --size");

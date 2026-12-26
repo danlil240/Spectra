@@ -136,8 +136,8 @@ std::string unresolved_error(const std::vector<LayoutBindingSlot>& slots)
     return out;
 }
 
-// The curves of @p saved that have no slot: a layout brings back lines and
-// scatter plots only.
+// The curves of @p saved that have no slot: a layout brings back lines, scatter
+// plots and strips of states only.
 std::string curves_left_out(const WorkspaceData& saved, const LayoutOpenResult& opened)
 {
     std::string out;
@@ -192,7 +192,7 @@ void open_layout(const std::string& path, const std::vector<std::string>& files,
         instantiate_layout(data, out.registry, BindingResolver(nullptr, &csv));
     out.error = unresolved_error(opened.slots);
     if (const std::string names = curves_left_out(data, opened); !names.empty())
-        out.warning = "a layout brings back lines and scatter plots only, without " + names;
+        out.warning = "a layout brings back lines, scatter plots and states only, without " + names;
     for (const FigureId id : opened.figure_ids)
         out.figures.push_back(out.registry.get(id));
     restore_axis_links(out.links, data.axis_link_state, out.figures, false);
@@ -394,7 +394,9 @@ int export_layout(const LaunchArgs& args, std::ostream& out, std::ostream& err)
         if (!fs::exists(file, ec))
             return fail("file not found: " + file);
         if (classify_open_file(file) != OpenFileKind::Csv)
-            return fail(file + ": only CSV and TSV files can take the place of the layout's data");
+            return fail(file
+                        + ": only tables (CSV and other text, Excel, NumPy, MATLAB) can take the "
+                          "place of the layout's data");
     }
     for (const std::string& path : args.exports)
         if (const std::string why = target_error(path); !why.empty())

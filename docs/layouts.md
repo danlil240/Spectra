@@ -188,8 +188,8 @@ a GPU a software driver will do (`mesa-vulkan-drivers` on Ubuntu).
   `report.pdf` becomes `report-1.pdf`, `report-2.pdf` and so on.
 - `--size 3.5x2.5in` sets the size of the figure (in `px`, `in`, `cm` or `mm`), `--dpi 600` the resolution of a PNG
   (300 for a size in inches, cm or mm, else 96), and `--theme dark` the theme (light without it).
-- CSV files after the layout take the place of its own, as above. Without them the layout finds its
-  own files.
+- CSV, Excel, NumPy or MATLAB files after the layout take the place of its own, as above. Without them the layout
+  finds its own files.
 - A curve without data is an error here, not an empty plot: the command says on stderr what is missing, for example
   `no column 'alt' in today.csv`, returns 1 and leaves files from earlier runs as they are. It returns 0 when
   every file is written, and 2 for a mistake in the command line.

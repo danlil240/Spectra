@@ -6,6 +6,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include <algorithm>
@@ -398,6 +399,30 @@ SeriesDescription describe_series(const Series& s)
         return out;
     }
 
+    if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+    {
+        // How often and how long the series was in each state.
+        const size_t        count = states->state_names().size();
+        std::vector<double> bands(count);
+        std::vector<double> length(count);
+        for (const StateRun& run : states->runs())
+        {
+            bands[static_cast<size_t>(run.state)] += 1.0;
+            length[static_cast<size_t>(run.state)] += run.end - run.begin;
+        }
+        out.points = states->point_count();
+        for (size_t i = 0; i < out.points; ++i)
+            out.nonfinite += states->state_at(i) == StateSeries::NO_STATE ? 1 : 0;
+        for (size_t i = 0; i < std::min(count, StateSeries::MAX_PLOTTED_STATES); ++i)
+            if (bands[i] > 0.0)
+                out.sections.push_back({states->state_names()[i],
+                                        'x',
+                                        {0.0, length[i]},
+                                        {{"Bands", bands[i], Kind::Count},
+                                         {"Total length", length[i], Kind::Difference}}});
+        return out;
+    }
+
     const std::vector<SampleColumn> columns = sample_columns(s);
     const bool                      groups =
         std::count_if(columns.begin(), columns.end(), [](const auto& c) { return c.values; }) > 1;
@@ -593,6 +618,8 @@ void add_axes_rows(std::vector<StatisticsRow>&    rows,
                 add(at_x(s->x_offset() + box->positions()[i]), box_statistics(*box, i));
             continue;
         }
+        if (dynamic_cast<const StateSeries*>(s))
+            continue;   // names, no numbers
         const std::vector<SampleColumn> columns   = sample_columns(*s);
         const auto                      is_values = [](const SampleColumn& c) { return c.values; };
         const auto count  = std::count_if(columns.begin(), columns.end(), is_values);
@@ -686,6 +713,11 @@ AxesExtent compute_axes_extent(const Axes& ax)
             extend(std::array{static_cast<float>(image->y0()), static_cast<float>(image->y1())},
                    s->y_offset(),
                    out.y);
+        }
+        if (const auto* states = dynamic_cast<const StateSeries*>(s.get()))
+        {
+            extend(states->columns().x(), s->x_offset(), out.x);
+            out.points += states->point_count();
         }
         size_t points = 0;
         for (const SampleColumn& c : sample_columns(*s))

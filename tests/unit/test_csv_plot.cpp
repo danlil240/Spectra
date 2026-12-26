@@ -14,6 +14,7 @@
 #include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 
 #include "table_file_makers.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -349,17 +350,36 @@ TEST(CsvPickerModel, OneColumnFileUsesRowIndex)
     EXPECT_TRUE(m.can_plot());
 }
 
-TEST(CsvPickerModel, TextColumnsAreNeverSelected)
+TEST(CsvPickerModel, TextColumnsAreChosenAsStates)
 {
+    std::string text = "t,v,state,id,note\n";
+    for (int i = 0; i < 70; ++i)
+        text += std::format("{},{},{},id{},\n", i, i * 0.5, i < 30 ? "OK" : "WARN", i);
     CsvPickerModel m;
-    m.reset(parse("t,v,state\n0,1,OK\n1,2,WARN\n"));
-    EXPECT_EQ(m.selected(), (std::vector<int>{1}));
+    m.reset(parse(text));
+    EXPECT_EQ(m.selected(), (std::vector<int>{1})) << "not by itself";
     m.toggle(2);
-    m.click(2, false);
+    EXPECT_EQ(m.selected(), (std::vector<int>{1, 2}));
+    EXPECT_TRUE(m.can_plot());
+    // Too many different texts, or none: listed (drawn greyed), but not to be chosen.
+    m.toggle(3);
+    m.click(4, false);
     m.select_all_listed();
-    EXPECT_EQ(m.selected(), (std::vector<int>{1}));
-    // Still listed (drawn greyed), unlike the X column.
-    EXPECT_EQ(m.listed(), (std::vector<int>{1, 2}));
+    EXPECT_EQ(m.selected(), (std::vector<int>{1, 2}));
+    EXPECT_EQ(m.listed(), (std::vector<int>{1, 2, 3, 4}));
+
+    m.set_kind(PlotKind::Histogram);
+    EXPECT_EQ(m.blocked_reason(), "state is a text column: a histogram needs numbers");
+    m.set_kind(PlotKind::States);
+    EXPECT_EQ(m.blocked_reason(), "v: More than 64 different values, too many to plot as states");
+    m.toggle(1);
+    EXPECT_TRUE(m.can_plot()) << m.blocked_reason();
+
+    // Only times and words.
+    m.reset(parse("t,state,who\n0,OK,a\n1,WARN,b\n"));
+    EXPECT_EQ(m.x_col(), 0);
+    EXPECT_EQ(m.selected(), (std::vector<int>{1, 2}));
+    EXPECT_TRUE(m.can_plot()) << m.blocked_reason();
 }
 
 TEST(CsvPickerModel, FilterShiftRangeAndSummary)
@@ -1350,4 +1370,129 @@ TEST(CsvPickerModel, SuggestsALayoutForSeveralFiles)
     EXPECT_EQ(m.layout(true), CsvPlotLayout::NewFigure);
     m.toggle(2);
     EXPECT_EQ(m.layout(false), CsvPlotLayout::SameAxes);
+}
+
+// ─── Columns of words ────────────────────────────────────────────────────────
+
+namespace
+{
+
+std::vector<std::string> names_of(const Series& s)
+{
+    std::vector<std::string> out;
+    if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+        for (size_t i = 0; i < states->point_count(); ++i)
+            out.push_back(states->name_at(i));
+    return out;
+}
+
+}   // namespace
+
+TEST(CsvPlotStates, AColumnOfWordsBecomesAStrip)
+{
+    const auto data = parse("time,state,v\n"
+                            "2026-03-15T20:47:00Z,OK,1\n"
+                            "2026-03-15T20:47:01Z,WARN,2\n"
+                            "2026-03-15T20:47:02Z,,3\n"
+                            "2026-03-15T20:47:03Z,OK,4\n");
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(plot_csv_signal(ax, *data, "/d/run.csv", 0, 2), nullptr);
+    const AxisLimits y = ax.y_limits();
+    std::string      error;
+    Series* const    states = plot_csv_signal(ax, *data, "/d/run.csv", 0, 1, &error);
+    ASSERT_NE(states, nullptr) << error;
+    EXPECT_EQ(names_of(*states), (std::vector<std::string>{"OK", "WARN", "", "OK"}));
+    EXPECT_EQ(states->label(), "state");
+    EXPECT_TRUE(ax.xaxis_datetime());
+    const auto& strip = dynamic_cast<const StateSeries&>(*states);
+    EXPECT_DOUBLE_EQ(strip.x_offset() + strip.x_at(3) - strip.x_offset() - strip.x_at(0), 3.0);
+    EXPECT_LT(ax.y_limits().min, y.min) << "room for the strip";
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, y.max);
+    const auto binding = parse_data_binding(states->data_binding());
+    ASSERT_TRUE(binding.has_value());
+    EXPECT_EQ(binding->field, "state");
+
+    // Drawn as numbers it is refused, with a reason.
+    EXPECT_EQ(plot_csv_column(ax, *data, "/d/run.csv", 0, 1, &error), nullptr);
+    EXPECT_EQ(error, "state is a text column");
+}
+
+TEST(CsvPlotStates, ASelectionMixesCurvesAndStrips)
+{
+    CsvPlotRequest request;
+    request.data   = parse("t,v,state,mode\n0,1,OK,3\n1,2,WARN,4\n2,3,OK,4\n");
+    request.path   = "/d/run.csv";
+    request.x_col  = 0;
+    request.y_cols = {1, 2};
+    {
+        Figure fig;
+        EXPECT_EQ(plot_csv_selection(fig, nullptr, request), 2u);
+        ASSERT_EQ(fig.axes().size(), 1u);
+        EXPECT_EQ(fig.axes()[0]->ylabel(), "v") << "the only one with a y";
+        EXPECT_EQ(names_of(*fig.axes()[0]->series()[1]),
+                  (std::vector<std::string>{"OK", "WARN", "OK"}));
+    }
+    // Numbers as states.
+    request.y_cols = {3, 2};
+    request.kind   = PlotKind::States;
+    {
+        Figure fig;
+        EXPECT_EQ(plot_csv_selection(fig, nullptr, request), 2u);
+        EXPECT_EQ(names_of(*fig.axes()[0]->series()[0]), (std::vector<std::string>{"3", "4", "4"}));
+        EXPECT_FALSE(fig.axes()[0]->series()[0]->data_binding().empty());
+    }
+    // A histogram has no use for words.
+    request.kind = PlotKind::Histogram;
+    {
+        Figure fig;
+        EXPECT_EQ(plot_csv_selection(fig, nullptr, request), 1u);
+    }
+}
+
+TEST(PlotKindStates, ALineAndBack)
+{
+    Figure      fig;
+    Axes&       ax = fig.subplot(1, 1, 1);
+    LineSeries& line =
+        ax.line(std::vector<double>{1.8e9, 1.8e9 + 1, 1.8e9 + 2, 1.8e9 + 3},
+                std::vector<double>{2, 2, std::numeric_limits<double>::quiet_NaN(), 0.5});
+    line.label("mode").set_data_binding("csv://f.csv?x=t#mode");
+    EXPECT_EQ(plot_as_blocked_reason(line, PlotKind::States), "");
+    Series* const states = convert_series_now(ax, line, PlotKind::States);
+    ASSERT_NE(states, nullptr);
+    EXPECT_EQ(names_of(*states), (std::vector<std::string>{"2", "2", "", "0.5"}));
+    EXPECT_EQ(states->label(), "mode");
+    EXPECT_EQ(states->data_binding(), "csv://f.csv?x=t#mode");
+    const auto& strip = dynamic_cast<const StateSeries&>(*states);
+    EXPECT_EQ(strip.x_offset() + strip.x_at(3), 1.8e9 + 3);
+
+    Series* const back = convert_series_now(ax, *states, PlotKind::Line);
+    ASSERT_NE(back, nullptr);
+    const auto& again = dynamic_cast<const LineSeries&>(*back);
+    EXPECT_EQ(again.y_offset() + again.y_at(0), 2.0);
+    EXPECT_TRUE(std::isnan(again.y_at(2)));
+    EXPECT_EQ(again.y_offset() + again.y_at(3), 0.5);
+    EXPECT_EQ(again.draw_style(), DrawStyle::StepsPost);
+    EXPECT_EQ(ax.series().size(), 1u);
+
+    // Words have no numbers to go back to.
+    StateSeries& words = ax.states(std::vector<double>{0, 1}, std::vector<std::string>{"1", "RUN"});
+    EXPECT_EQ(plot_as_blocked_reason(words, PlotKind::Line), "The states are words, not numbers");
+    EXPECT_EQ(convert_series_now(ax, words, PlotKind::Line), nullptr);
+
+    // A signal with many values is no series of states.
+    std::vector<double> x;
+    std::vector<double> y;
+    for (int i = 0; i < 100; ++i)
+    {
+        x.push_back(i);
+        y.push_back(std::sin(i));
+    }
+    LineSeries& wave = ax.line(x, y);
+    EXPECT_EQ(plot_as_blocked_reason(wave, PlotKind::States),
+              "More than 64 different values, too many to plot as states");
+    // The answer follows the data.
+    wave.set_y(std::vector<double>(100, 1.0));
+    EXPECT_EQ(plot_as_blocked_reason(wave, PlotKind::States), "");
 }

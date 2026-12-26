@@ -22,13 +22,16 @@ struct GridSpacing
     Margins            outer;
     std::vector<float> col_gaps;   // cols - 1 entries: gap right of column c (pixels)
     std::vector<float> row_gaps;   // rows - 1 entries: gap below row r (pixels)
+    // Height of the plot areas of row r where it is not 0 (pixels); the other rows
+    // share what is left.
+    std::vector<float> row_heights = {};
 };
 
 // Plot areas of a rows x cols grid filling the content region (origin_x,
 // origin_y, width, height) minus spacing.outer, separated by spacing's gaps
-// (missing entries count as 0).  All plot areas share one width and one
-// height, which is at least min_subplot_height: the rows may grow past the
-// region, which then scrolls.  actual_content_height receives the total
+// (missing entries count as 0).  All plot areas share one width and, but for
+// spacing.row_heights, one height, which is at least min_subplot_height: the
+// rows may grow past the region, which then scrolls.  actual_content_height receives the total
 // height.  Row-major, row 0 at the top.
 std::vector<Rect> compute_grid_layout(float              width,
                                       float              height,

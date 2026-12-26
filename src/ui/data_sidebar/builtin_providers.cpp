@@ -162,7 +162,7 @@ void LogFileProvider::list_sources(std::vector<DataSource>& out)
                 DataField f;
                 f.group    = left_out[next].topic;
                 f.name     = left_out[next].path;
-                f.detail   = "not listed";
+                f.detail   = NOT_LISTED;
                 f.key      = fields.size() + next;
                 f.disabled = true;
                 f.reason   = left_out[next].reason;
@@ -186,8 +186,9 @@ void LogFileProvider::list_sources(std::vector<DataSource>& out)
             f.detail = std::to_string(lf.sample_count);
             if (!lf.unit.empty())
                 f.detail += " " + lf.unit;
-            f.unit = lf.unit;
-            f.key  = i;
+            f.unit  = lf.unit;
+            f.words = lf.text;
+            f.key   = i;
             src.fields.push_back(std::move(f));
         }
         add_left_out(nullptr);
@@ -228,9 +229,9 @@ PlotResult LogFileProvider::plot_field(uint64_t source_key, uint64_t field_key, 
         if (const auto& left_out = file->reader->left_out(); i < left_out.size())
             return {false, left_out[i].path + " is " + left_out[i].reason};
     }
-    LineSeries* s = panel_->plot_field(static_cast<uint32_t>(source_key),
-                                       static_cast<size_t>(field_key),
-                                       t.axes);
+    Series* s = panel_->plot_signal(static_cast<uint32_t>(source_key),
+                                    static_cast<size_t>(field_key),
+                                    t.axes);
     return {s != nullptr, panel_->status(), s};
 }
 
@@ -666,10 +667,16 @@ void CsvProvider::list_sources(std::vector<DataSource>& out)
         {
             DataField f;
             f.name = d.header(c);
-            if (!d.plottable(c))
+            if (d.has_states(c))
+            {
+                f.detail = count_text(d.column_words[c].size(), "state", "states");
+                f.words  = true;
+            }
+            else if (!d.plottable(c))
             {
                 f.detail   = "text";
                 f.disabled = true;
+                f.reason   = d.blocked_reason(c);
             }
             else if (static_cast<int>(c) == xc)
             {
@@ -710,13 +717,11 @@ PlotResult CsvProvider::plot_field(uint64_t source_key, uint64_t field_key, cons
 
     // Same helper as the Column Picker: offsets, datetime axis, labels.
     std::string error;
-    LineSeries* line =
-        plot_csv_column(*t.axes, d, it->path, it->x_col, static_cast<size_t>(field_key), &error);
-    if (!line)
+    Series*     made =
+        plot_csv_signal(*t.axes, d, it->path, it->x_col, static_cast<size_t>(field_key), &error);
+    if (!made)
         return {false, error};
-    return {true,
-            "Plotted " + name + " (" + count_text(line->point_count(), "row", "rows") + ")",
-            line};
+    return {true, "Plotted " + name + " (" + count_text(d.num_rows, "row", "rows") + ")", made};
 }
 
 std::string CsvProvider::field_binding(uint64_t source_key, uint64_t field_key) const

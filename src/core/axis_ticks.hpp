@@ -53,6 +53,9 @@ struct LinearTickOptions
     bool labels_side_by_side = false;
     /// Category axis (box, violin, bar): only integer steps (1, 2, 5, 10, ...).
     bool integer_steps = false;
+    /// Whole-number steps wherever the view has at least this many whole numbers
+    /// (0: no).
+    int whole_numbers = 0;
     /// Integer category positions (sorted, unique).  When they all fit, the
     /// ticks are placed exactly at these positions.
     std::vector<double> categories;

@@ -76,8 +76,9 @@ class McapLogReader final : public LogReader
    private:
     struct Stored
     {
-        size_t topic = 0;   // index into times_
-        Column column;
+        size_t                   topic = 0;   // index into times_
+        Column                   column;
+        std::vector<std::string> names;   // LogSeries::names
     };
 
     Options                          options_;

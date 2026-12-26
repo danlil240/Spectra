@@ -27,6 +27,7 @@ In namespace `spectra`; each returns a series with `.label()`, `.color()`, `.opa
 |---|---|
 | `plot(x, y, "r--o")`, `scatter(x, y)`, `step(x, y)`, `stairs(values)` | Lines and points |
 | `bar(x, heights)`, `bar({"a", "b"}, heights)`, `hist(values, bins)`, `boxplot()`, `violin()` | Statistics |
+| `gca().states(x, names)` with a `std::vector<std::string>` such as `{"OK", "FAULT", "OK"}` | A strip of coloured bands, one colour per name |
 | `band(x, low, high)`, `hline(y)`, `vline(x)`, `fplot(func, a, b)` | Bands, lines and functions |
 | `imshow(v, cols, rows)`, `heatmap(...)`, `contour(z, cols, rows)`, `contourf(...)`, `colorbar("label")` | Grids |
 | `rect`, `circle`, `ellipse`, `ring`, `polygon`, `arrow`, `shape_line`, `text_annotation` | Shapes and notes |

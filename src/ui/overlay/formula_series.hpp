@@ -23,7 +23,8 @@ struct FormulaCurve
 /// right Y axis of a plot come after its others.
 std::vector<FormulaCurve> formula_curves(const Figure& figure);
 
-/// The samples and the name of @p series.  Borrowed; Series::y_offset() is not in y.
+/// The samples and the name of @p series, and the names of its states.  The samples are
+/// borrowed; Series::y_offset() is not in y.
 ExpressionSeriesData formula_data(const Series& series);
 
 /// What to write for series @p k: its name when a formula reads it by that (not "x",

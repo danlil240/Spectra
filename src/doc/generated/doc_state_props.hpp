@@ -2326,6 +2326,36 @@ struct StateTraits<spectra::doc::fb::ShapesStateT>
     static constexpr std::string_view cpp_type = "spectra::ShapeSeries";
 };
 
+// ─── StatesState (spectra::StateSeries) ─────────────────────────────
+
+enum class StatesProp : uint16_t
+{
+};
+
+inline constexpr std::array<PropInfo, 0> STATES_PROPS = {{
+}};
+
+// Properties whose values differ between @p a and @p b, in ID order.
+inline std::vector<StatesProp> diff(const spectra::doc::fb::StatesStateT& , const spectra::doc::fb::StatesStateT& )
+{
+    std::vector<StatesProp> out;
+    return out;
+}
+
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::StatesStateT& , const spectra::doc::fb::StatesStateT& ,
+                       const std::vector<StatesProp>& )
+{
+}
+
+template <>
+struct StateTraits<spectra::doc::fb::StatesStateT>
+{
+    using Prop = StatesProp;
+    static constexpr const auto&      props    = STATES_PROPS;
+    static constexpr std::string_view cpp_type = "spectra::StateSeries";
+};
+
 // ─── StemState (spectra::StemSeries) ────────────────────────────────
 
 enum class StemProp : uint16_t
@@ -2640,7 +2670,8 @@ struct StateTraits<spectra::doc::fb::ViolinStateT>
     X(Scatter3DState, spectra::ScatterSeries3D) \
     X(SurfaceState, spectra::SurfaceSeries) \
     X(MeshState, spectra::MeshSeries) \
-    X(Shapes3DState, spectra::ShapeSeries3D)
+    X(Shapes3DState, spectra::ShapeSeries3D) \
+    X(StatesState, spectra::StateSeries)
 
 // Names of @p props, comma separated (for messages).
 template <class State>

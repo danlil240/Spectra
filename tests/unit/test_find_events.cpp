@@ -9,6 +9,7 @@
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <string>
 #include <thread>
 #include <vector>
@@ -256,6 +257,39 @@ TEST(FindEvents, AChunkedSeriesCanBeSearched)
     s.append_batch(x, y);
     EXPECT_EQ(text(find(p.figure, condition("a > 3"))), "1-2 (9)");
     EXPECT_EQ(text(find(p.figure, of(Kind::Rises, "a", 3.0))), "1-2 (9)");
+}
+
+TEST(FindEvents, AStateIsFoundByItsName)
+{
+    Plot p;
+    // OK, FAULT from 2 to 4, a gap at 5, OK, FAULT at the end.
+    p.axes.states()
+        .set_data(ramp(8),
+                  std::vector<double>{0, 0, 1, 1, 0, GAP, 0, 1},
+                  std::vector<std::string>{"OK", "FAULT"})
+        .label("state");
+    p.line("speed", {1, 2, 3, 9, 5, 6, 7, 8});
+
+    Found f = find(p.figure, condition("state == \"FAULT\""));
+    EXPECT_EQ(f.problem, "");
+    EXPECT_EQ(f.measured, "");   // a name has no highest value
+    ASSERT_EQ(f.hits.size(), 2u);
+    EXPECT_EQ(f.hits[0].start, 2.0);
+    EXPECT_EQ(f.hits[0].end, 4.0);
+    EXPECT_EQ(f.hits[1].start, 7.0);
+    EXPECT_TRUE(f.hits[1].active);
+
+    // With a curve: the peak is that of the curve.
+    f = find(p.figure, condition("state == \"FAULT\" && speed > 2"));
+    EXPECT_EQ(f.measured, "speed");
+    EXPECT_EQ(text(f), "2-4 (9) 7-7+ (8)");
+
+    EXPECT_EQ(find(p.figure, condition("state == \"BROKEN\"")).problem,
+              "state is never \"BROKEN\". It has OK, FAULT.");
+    EXPECT_NE(find(p.figure, condition("state > 1")).problem, "");
+    EXPECT_NE(find(p.figure, of(Kind::Rises, "state", 0.5)).problem, "");
+    // "y" is the only curve with values.
+    EXPECT_EQ(text(find(p.figure, condition("y > 8"))), "3-4 (9)");
 }
 
 TEST(FindEvents, NothingToSearchIsSaidInPlainWords)

@@ -6,6 +6,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "core/data_binding.hpp"
@@ -53,6 +54,10 @@ LegendSwatch legend_swatch(const Series& s)
     {
         out.kind   = SwatchKind::Stem;
         out.marker = stem->show_heads() ? MarkerStyle::FilledCircle : MarkerStyle::None;
+    }
+    else if (dynamic_cast<const StateSeries*>(&s))
+    {
+        out.kind = SwatchKind::States;
     }
     else
     {

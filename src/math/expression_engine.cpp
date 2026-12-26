@@ -39,6 +39,8 @@ enum class NodeKind
     Stateful,     // deriv / integ / lowpass / highpass: remember the last sample
     Memory,       // delay, mean, ...: look further back (expression_memory.hpp)
     Ternary,      // args: condition, value if true, value if false
+    StateName,    // "FAULT", only while parsing
+    StateTest,    // left == "FAULT" or left != "FAULT"
 };
 
 enum class BinOpKind
@@ -129,7 +131,10 @@ struct ExpressionEngine::AstNode
     // Variable: position in ExpressionEngine::variables() (set after parsing).
     int var_index{-1};
 
-    // BinOp
+    // StateTest: the name is `name`, and its position in state_tests().
+    int state_test{-1};
+
+    // BinOp, StateTest
     BinOpKind binop{BinOpKind::Add};
 
     // Function
@@ -388,6 +393,9 @@ CompileResult ExpressionEngine::compile(const std::string&    expression,
     expression_ = expression;
     root_.reset();
     variables_.clear();
+    read_as_number_.clear();
+    state_tests_.clear();
+    state_values_.clear();
     var_values_.clear();
 
     if (expression.empty())
@@ -403,6 +411,7 @@ CompileResult ExpressionEngine::compile(const std::string&    expression,
     ps.len         = expression.size();
     ps.pos         = 0;
     ps.plain_names = options.plain_names;
+    ps.state_names = options.state_names;
 
     AstNodePtr node = parse_expr(ps);
 
@@ -436,6 +445,7 @@ CompileResult ExpressionEngine::compile(const std::string&    expression,
             vars_dedup.push_back(v);
     }
     variables_ = std::move(vars_dedup);
+    read_as_number_.assign(variables_.size(), false);
     assign_variable_indices(*node);
     root_ = std::move(node);
 
@@ -447,6 +457,12 @@ CompileResult ExpressionEngine::compile(const std::string&    expression,
 // ---------------------------------------------------------------------------
 // Variable management
 // ---------------------------------------------------------------------------
+
+void ExpressionEngine::set_state_value(size_t test, double value)
+{
+    if (test < state_values_.size())
+        state_values_[test] = value;
+}
 
 void ExpressionEngine::set_variable(const std::string& key, double value)
 {
@@ -588,12 +604,26 @@ bool ExpressionEngine::node_is_stateful(const AstNode& n) const
     return false;
 }
 
-void ExpressionEngine::assign_variable_indices(AstNode& n) const
+void ExpressionEngine::assign_variable_indices(AstNode& n)
 {
+    const auto index_of = [this](const std::string& name)
+    {
+        const auto it = std::find(variables_.begin(), variables_.end(), name);
+        return it == variables_.end() ? -1 : static_cast<int>(it - variables_.begin());
+    };
+    if (n.kind == NodeKind::StateTest)
+    {
+        n.left->var_index = index_of(n.left->name);
+        n.state_test      = static_cast<int>(state_tests_.size());
+        state_tests_.push_back({n.left->name, n.name});
+        state_values_.push_back(std::numeric_limits<double>::quiet_NaN());
+        return;
+    }
     if (n.kind == NodeKind::Variable)
     {
-        const auto it = std::find(variables_.begin(), variables_.end(), n.name);
-        n.var_index   = it == variables_.end() ? -1 : static_cast<int>(it - variables_.begin());
+        n.var_index = index_of(n.name);
+        if (n.var_index >= 0)
+            read_as_number_[static_cast<size_t>(n.var_index)] = true;
         return;
     }
     if (n.left)
@@ -713,6 +743,18 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
                 return std::numeric_limits<double>::infinity();
             return kNaN;
         }
+
+        case NodeKind::StateTest:
+        {
+            const double state = eval_node(*n.left, ctx);
+            if (std::isnan(state) || n.state_test < 0)
+                return kNaN;
+            const bool same = state == state_values_[static_cast<size_t>(n.state_test)];
+            return same == (n.binop == BinOpKind::Eq) ? 1.0 : 0.0;
+        }
+
+        case NodeKind::StateName:
+            return kNaN;
 
         case NodeKind::UnaryMinus:
             return -eval_node(*n.left, ctx);
@@ -1113,6 +1155,12 @@ std::vector<std::string> ExpressionEngine::extract_variables(const std::string& 
             if (v.size() > 1)
                 out.push_back(v);
         }
+        else if (expression[i] == '"' || expression[i] == '\'')
+        {
+            // The name of a state.
+            const size_t close = expression.find(expression[i], i + 1);
+            i                  = close == std::string::npos ? len : close + 1;
+        }
         else
         {
             ++i;
@@ -1228,6 +1276,8 @@ std::span<const ExpressionEngine::FunctionRef> ExpressionEngine::function_refere
 //   or           → and ('||' and)*
 //   and          → comparison ('&&' comparison)*
 //   comparison   → additive (('<' | '<=' | '>' | '>=' | '==' | '!=') additive)*
+//                | variable ('==' | '!=') state     (CompileOptions::state_names only)
+//   state        → '"' any '"' | "'" any "'"        (on either side of the variable)
 //   additive     → multiplicative (('+' | '-') multiplicative)*
 //   multiplicative → unary (('*' | '/' | '%') unary)*
 //   unary        → ('-' | '+') unary | power
@@ -1365,9 +1415,37 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_and(ParseState& ps)
     return lhs;
 }
 
+ExpressionEngine::AstNodePtr ExpressionEngine::parse_state_name(ParseState& ps)
+{
+    const size_t start = ps.pos;
+    const char   quote = ps.peek();
+    ps.advance();
+    while (!ps.at_end() && ps.peek() != quote)
+        ps.advance();
+    if (ps.at_end() || !ps.state_names)
+    {
+        ps.error     = ps.state_names ? std::string("A closing ") + quote + " is missing"
+                                      : "Names in quotes are not supported here";
+        ps.error_col = static_cast<int>(start);
+        return nullptr;
+    }
+    auto node  = std::make_unique<AstNode>();
+    node->kind = NodeKind::StateName;
+    node->name.assign(ps.src + start + 1, ps.pos - start - 1);
+    ps.advance();
+    return node;
+}
+
 ExpressionEngine::AstNodePtr ExpressionEngine::parse_comparison(ParseState& ps)
 {
-    auto lhs = parse_additive(ps);
+    const auto parse_side = [&]
+    {
+        ps.skip_whitespace();
+        return ps.peek() == '"' || ps.peek() == '\'' ? parse_state_name(ps) : parse_additive(ps);
+    };
+    ps.skip_whitespace();
+    const size_t start = ps.pos;
+    auto         lhs   = parse_side();
     if (!lhs)
         return nullptr;
 
@@ -1405,15 +1483,41 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_comparison(ParseState& ps)
         if (found->second != '\0')
             ps.advance();
 
-        auto rhs = ps.room_for_terms(terms) ? parse_additive(ps) : nullptr;
+        auto rhs = ps.room_for_terms(terms) ? parse_side() : nullptr;
         if (!rhs)
             return nullptr;
+        if (lhs->kind == NodeKind::StateName)
+            std::swap(lhs, rhs);
+        if (rhs->kind == NodeKind::StateName)
+        {
+            const bool equality = found->op == BinOpKind::Eq || found->op == BinOpKind::Ne;
+            if (!equality || lhs->kind != NodeKind::Variable)
+            {
+                ps.error = equality ? "Only a series of states can be compared with \"" + rhs->name
+                                          + "\", as in state == \"" + rhs->name + "\""
+                                    : "States can only be compared with == and !=";
+                ps.error_col = static_cast<int>(start);
+                return nullptr;
+            }
+            rhs->kind  = NodeKind::StateTest;
+            rhs->binop = found->op;
+            rhs->left  = std::move(lhs);
+            lhs        = std::move(rhs);
+            continue;
+        }
         auto node   = std::make_unique<AstNode>();
         node->kind  = NodeKind::BinOp;
         node->binop = found->op;
         node->left  = std::move(lhs);
         node->right = std::move(rhs);
         lhs         = std::move(node);
+    }
+    if (lhs->kind == NodeKind::StateName)
+    {
+        ps.error =
+            "Compare \"" + lhs->name + "\" with a series, as in state == \"" + lhs->name + "\"";
+        ps.error_col = static_cast<int>(start);
+        return nullptr;
     }
     return lhs;
 }
@@ -1665,7 +1769,8 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_primary(ParseState& ps)
         return nullptr;
     }
 
-    ps.error     = std::string("Unexpected character '") + c + "'";
+    ps.error     = c == '"' || c == '\'' ? "A name in quotes can only stand next to == or !="
+                                         : std::string("Unexpected character '") + c + "'";
     ps.error_col = static_cast<int>(ps.pos);
     return nullptr;
 }

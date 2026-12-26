@@ -79,6 +79,8 @@ class SeriesColumns
     // Append of absolute values.  The first finite one may pick the series' offsets
     // (pick_stream_origins).
     void append_absolute(double x, double y, double& x_offset, double& y_offset);
+    // The same with a y that is stored as it is.
+    void append_absolute_x(double x, double y, double& x_offset);
     // Before floats replace the samples: they are not relative to an offset that
     // an append picked.  Offsets the program set stay.
     void drop_picked_x(double& x_offset) { drop_picked(x_, x_offset); }

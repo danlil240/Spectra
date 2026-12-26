@@ -16,6 +16,7 @@
 #include <spectra/event_bus.hpp>
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "colorbar_layout.hpp"
@@ -28,11 +29,13 @@
 #include "core/datetime_ticks.hpp"
 #include "core/series_columns.hpp"
 #include "core/series_content_key.hpp"
+#include "core/state_strips.hpp"
 #include "core/stored_samples.hpp"
 #include "data/block_bounds.hpp"
 #include "data/float_scan.hpp"
 #include "data/line_decimation.hpp"
 #include "core/text_metrics.hpp"
+#include "core/whole_values.hpp"
 
 namespace spectra
 {
@@ -360,6 +363,16 @@ StemSeries& Axes::stem(std::span<const float> x, std::span<const float> y)
     auto& ref = add_series<StemSeries>();
     ref.set_data(x, y);
     return ref;
+}
+
+StateSeries& Axes::states(std::span<const double> x, std::span<const std::string> states)
+{
+    return add_series<StateSeries>(x, states);
+}
+
+StateSeries& Axes::states()
+{
+    return add_series<StateSeries>();
 }
 
 ShapeSeries& Axes::shapes()
@@ -1035,6 +1048,8 @@ static std::optional<KeptExtent> kept_extent(const Series& s)
     if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
         return KeptExtent{scatter->columns().x_bounds(s.x_offset()),
                           scatter->columns().y_bounds(s.y_offset())};
+    if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+        return KeptExtent{states->columns().x_bounds(s.x_offset()), {}};
     if (const auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s))
     {
         const auto b = chunked->data_bounds();
@@ -1419,6 +1434,7 @@ bool detail::fitted_y_in(const Axes& axes, double x_min, double x_max, AxisLimit
                           axes.yscale(),
                           x,
                           y);
+    y = with_strip_room(axes, y);
     return true;
 }
 
@@ -1816,10 +1832,13 @@ const Axes::DataExtentCache& Axes::data_extent_cached() const
     AxisExtent sx;
     AxisExtent sy;
     const bool include_hidden = autoscale_includes_hidden(series_);
+    extent_cache_.states      = false;
     for (const auto& s : series_)
     {
         if (s && !s->excluded_from_autoscale() && (include_hidden || s->visible()))
             consume_sticky_extent(*s, sx, sy);
+        if (dynamic_cast<const StateSeries*>(s.get()))
+            extent_cache_.states = true;
     }
     extent_cache_.key   = std::move(key);
     extent_cache_.x[0]  = x.min;
@@ -1943,9 +1962,11 @@ AxisLimits Axes::auto_limits(bool x_axis) const
     double ey[3];
     double esx[3];
     double esy[3];
+    bool   strips = twin_ || twin_host_;   // or the other one of the two may have them
     {
         std::lock_guard lock(extent_mutex_);
         const auto&     c = data_extent_cached();
+        strips            = strips || c.states;
         std::copy(std::begin(c.x), std::end(c.x), ex);
         std::copy(std::begin(c.y), std::end(c.y), ey);
         std::copy(std::begin(c.sx), std::end(c.sx), esx);
@@ -1967,7 +1988,14 @@ AxisLimits Axes::auto_limits(bool x_axis) const
                           yscale_,
                           xl,
                           yl);
-    return x_axis ? xl : yl;
+    if (x_axis)
+        return xl;
+    if (!y_shared())
+        return strips ? with_strip_room(*this, yl) : yl;
+    AxisLimits widest = yl;
+    for (const Axes* m : share_y_->members)
+        widest.min = std::min(widest.min, with_strip_room(*m, yl).min);
+    return widest;
 }
 
 AxisLimits Axes::x_limits() const
@@ -2079,9 +2107,10 @@ AxisLimits Axes::y_limits_unclamped() const
             double y[3];
             if (windowed_y(window_min, window_max, y))
             {
-                return finalize_extent(to_extent(y),
-                                       autoscale_mode_ != AutoscaleMode::Tight,
-                                       yscale_);
+                return with_strip_room(*this,
+                                       finalize_extent(to_extent(y),
+                                                       autoscale_mode_ != AutoscaleMode::Tight,
+                                                       yscale_));
             }
         }
     }
@@ -2200,6 +2229,7 @@ void Axes::topic_auto_zoom_tick()
         return;
     }
 
+    new_y = with_strip_room(*this, new_y);
     xlim_ = new_x;
     if (!keep_y_fitted_)
         ylim_ = new_y;
@@ -2644,21 +2674,50 @@ static TickResult make_ticks(const std::vector<std::unique_ptr<Series>>& series,
                              double                                      axis_px,
                              ScaleType                                   scale,
                              bool                                        datetime,
-                             const TimeZone*                             zone)
+                             const TimeZone*                             zone,
+                             std::vector<std::uint64_t>&                 whole)
 {
     if (scale == ScaleType::Linear)
     {
         if (auto named = named_category_ticks(series, along_x, lim, axis_px))
             return std::move(*named);
     }
-    const auto opt = tick_options(series, along_x, axis_px);
+    auto opt = tick_options(series, along_x, axis_px);
     if (is_log_scale(scale))
         return generate_log_ticks(lim.min, lim.max, log_scale_base(scale), opt);
     if (is_sqrt_scale(scale))
         return generate_sqrt_ticks(lim.min, lim.max, opt);
     if (datetime)
         return generate_datetime_ticks(lim.min, lim.max, opt, zone);
+    // Values that are all whole numbers have no ticks between them.  Between the points
+    // of a line there are such values: 0, 1 and 2 alone are too few ticks for one.
+    const double px   = axis_px > 1.0 ? axis_px : DEFAULT_TICK_AXIS_PX;
+    const double step = std::abs(lim.max - lim.min) * opt.target_px / px;   // the preferred one
+    if (!along_x && !opt.integer_steps && step < 4.0)
+    {
+        const auto values = detail::whole_values(series, whole);
+        opt.whole_numbers = values == detail::WholeValues::None   ? 0
+                            : values == detail::WholeValues::Only ? 2
+                                                                  : 4;
+    }
     return generate_linear_ticks(lim.min, lim.max, opt);
+}
+
+// The names of the strips at the height of their rows, for a plot with nothing else.
+static TickResult state_ticks(const Axes& axes, AxisLimits lim)
+{
+    TickResult      ticks;
+    const Rect&     vp    = axes.viewport();
+    const ScaleType scale = axes.yscale();
+    const double    lo    = to_axis_space(scale, lim.min);
+    const double    hi    = to_axis_space(scale, lim.max);
+    for (const StateStrip& strip : state_strips(axes))
+    {
+        const double down = (strip.row.y + strip.row.h * 0.5 - vp.y) / vp.h;
+        ticks.positions.push_back(from_axis_space(scale, hi - down * (hi - lo)));
+        ticks.labels.push_back(strip.series->label());
+    }
+    return ticks;
 }
 
 TickResult Axes::ticks_of(bool x_axis) const
@@ -2667,6 +2726,8 @@ TickResult Axes::ticks_of(bool x_axis) const
     const bool       datetime = x_axis ? x_datetime_ : y_datetime_;
     if (const auto& manual = x_axis ? manual_xticks_ : manual_yticks_)
         return fixed_ticks(*manual, lim, datetime, date_zone_);
+    if (!x_axis && only_state_strips(*this))
+        return state_ticks(*this, lim);
     // The distances between ticks are for labels at text scale 1.
     const double    axis_px = (x_axis ? viewport_.w : viewport_.h) / text_scale_;
     const ScaleType scale   = x_axis ? xscale_ : yscale_;
@@ -2686,7 +2747,7 @@ TickResult Axes::ticks_of(bool x_axis) const
     c.datetime = datetime;
     c.zone     = date_zone_;
     c.style    = style;
-    c.ticks    = make_ticks(series_, x_axis, lim, axis_px, scale, datetime, date_zone_);
+    c.ticks    = make_ticks(series_, x_axis, lim, axis_px, scale, datetime, date_zone_, c.whole);
     c.valid    = true;
     return c.ticks;
 }

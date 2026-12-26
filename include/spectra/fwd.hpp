@@ -23,6 +23,7 @@ class Series;
 class LineSeries;
 class ScatterSeries;
 class BandSeries;
+class StateSeries;
 class LineSeries3D;
 class ScatterSeries3D;
 class SurfaceSeries;

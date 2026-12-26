@@ -10,6 +10,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <string>
 #include <vector>
 
@@ -1454,6 +1455,51 @@ TEST(SeriesTransformDialog, AFormulaOfOtherSeriesGivesOneResult)
     ASSERT_EQ(p.fig.axes()[2]->series().size(), 1u);
     EXPECT_EQ(p.fig.axes()[2]->series()[0]->label(), "error");
     EXPECT_TRUE(p.fig.axes()[2]->ylabel().empty()) << "the units are not known";
+}
+
+TEST(SeriesTransformDialog, AFormulaComparesASeriesOfStatesWithAName)
+{
+    TwoPlots     p;
+    StateSeries& mode =
+        p.top->states(std::vector<double>{0, 1, 3}, std::vector<std::string>{"OK", "FAULT", "OK"});
+    mode.label("mode");
+    UndoManager               undo;
+    ui::CustomTransformDialog dlg;
+    SeriesTransformMode       output = SeriesTransformMode::Copy;
+    dlg.set_undo_manager(&undo);
+    dlg.set_series_transform_hooks(hooks_for(p.fig));
+    dlg.set_output_binding([&]() { return output; }, [&](SeriesTransformMode m) { output = m; });
+    dlg.open(&p.fig);
+    EXPECT_EQ(dlg.current_targets().size(), 2u) << "only the lines are chosen";
+
+    // Alone it gives a line at its own times, which holds each value.
+    dlg.set_formula("mode == \"FAULT\"");
+    ASSERT_TRUE(dlg.formula_valid()) << dlg.validation_error();
+    ASSERT_TRUE(dlg.apply());
+    ASSERT_EQ(p.top->series().size(), 4u);
+    const auto* fault = dynamic_cast<const LineSeries*>(p.top->series()[3].get());
+    ASSERT_NE(fault, nullptr);
+    EXPECT_EQ(y_of(*fault), (std::vector<float>{0, 1, 0}));
+    EXPECT_EQ(fault->draw_style(), DrawStyle::StepsPost);
+    EXPECT_EQ(fault->label(), "mode == \"FAULT\"");
+    EXPECT_EQ(mode.name_at(1), "FAULT") << "never replaces a source";
+
+    // With a line, at the times of the line.
+    dlg.set_formula("mode == \"FAULT\" ? speed : 0");
+    ASSERT_TRUE(dlg.formula_valid()) << dlg.validation_error();
+    ASSERT_TRUE(dlg.apply());
+    ASSERT_EQ(p.top->series().size(), 5u);
+    EXPECT_EQ(y_of(*p.top->series()[4]), (std::vector<float>{0, 2, 4, 0}));
+
+    // The error lists the names it has.
+    dlg.set_formula("mode == \"FAILED\"");
+    EXPECT_FALSE(dlg.formula_valid());
+    EXPECT_EQ(dlg.validation_error(), "mode is never \"FAILED\". It has OK, FAULT");
+    dlg.set_formula("mode + 1");
+    EXPECT_FALSE(dlg.formula_valid());
+    EXPECT_FALSE(dlg.apply());
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(p.top->series().size(), 4u);
 }
 
 TEST(SeriesTransformDialog, AFormulaOfYRunsOnEachChosenSeries)

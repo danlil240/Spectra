@@ -494,7 +494,10 @@ TickResult generate_linear_ticks(double lo, double hi, const LinearTickOptions& 
     }
 
     const bool integer_only = opt.integer_steps && range >= 2.0;
-    const auto cands        = step_candidates(raw, integer_only);
+    const bool whole =
+        opt.whole_numbers > 0
+        && std::floor(hi) - std::ceil(lo) + 1.0 >= static_cast<double>(opt.whole_numbers);
+    const auto cands = step_candidates(raw, integer_only || whole);
 
     size_t idx = 0;
     if (integer_only)

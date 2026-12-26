@@ -163,7 +163,64 @@ ExpressionPoints::ExpressionPoints(ExpressionEngine&                 engine,
         if (slot.source == Source::Unknown)
             unknown_.push_back(name);
     }
+    bind_state_tests();
     engine.reset_state();
+}
+
+void ExpressionPoints::bind_state_tests()
+{
+    const std::vector<std::string>& names = engine_->variables();
+    // The states of the variable `v`; null when it is a number.
+    const auto states_of = [&](size_t v) -> const std::vector<std::string>*
+    {
+        const Slot& slot = slots_[v];
+        if (slot.source != Source::SeriesY || series_[slot.series].states.empty())
+            return nullptr;
+        return &series_[slot.series].states;
+    };
+    const auto say = [this](std::string error)
+    {
+        if (state_error_.empty())
+            state_error_ = std::move(error);
+    };
+    const std::vector<StateTest>& tests = engine_->state_tests();
+    for (size_t i = 0; i < tests.size(); ++i)
+    {
+        const auto v =
+            static_cast<size_t>(std::ranges::find(names, tests[i].variable) - names.begin());
+        engine_->set_state_value(i, kNaN);
+        if (v >= names.size() || slots_[v].source == Source::Unknown)
+            continue;   // unknown_names()
+        const auto* states = states_of(v);
+        if (!states)
+        {
+            say(tests[i].variable + " holds numbers, it cannot be compared with \"" + tests[i].state
+                + "\"");
+            continue;
+        }
+        const auto at = std::ranges::find(*states, tests[i].state);
+        if (at != states->end())
+        {
+            engine_->set_state_value(i, static_cast<double>(at - states->begin()));
+            continue;
+        }
+        constexpr size_t kMostNamed = 8;
+        std::string error = tests[i].variable + " is never \"" + tests[i].state + "\". It has ";
+        for (size_t k = 0; k < states->size() && k < kMostNamed; ++k)
+            error += (k > 0 ? ", " : "") + (*states)[k];
+        if (states->size() > kMostNamed)
+            error += " and " + std::to_string(states->size() - kMostNamed) + " more";
+        say(std::move(error));
+    }
+    for (size_t v = 0; v < names.size(); ++v)
+        if (const auto* states = states_of(v); states && engine_->read_as_number(v))
+            say(names[v] + " holds states: compare it with one, as in " + names[v] + " == \""
+                + states->front() + "\"");
+}
+
+std::string ExpressionPoints::errors() const
+{
+    return unknown_.empty() ? state_error_ : unknown_names_error();
 }
 
 std::vector<double> values_at_times(const ExpressionSeriesData& series,
@@ -376,6 +433,8 @@ double ExpressionPoints::at_time(size_t                  k,
     if (rel == x0 || j + 1 >= n)
         return values[j];
     const double x1 = s.x[j + 1];
+    if (!s.states.empty())
+        return x1 - rel <= resolution + sample_step(s, rel) ? values[j + 1] : values[j];
     if (hole_[k] > 0.0 && x1 - x0 > hole_[k])
     {
         const double slack = resolution + sample_step(s, rel);

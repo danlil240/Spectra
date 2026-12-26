@@ -16,6 +16,7 @@
 #include <spectra/series3d.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <utility>
 #include <vector>
@@ -453,6 +454,8 @@ void Renderer::destroy_axes_buffers(AxesGpuData& gpu)
             backend_.destroy_buffer(gpu.annotation_buffer[s]);
         if (gpu.marked_buffer[s])
             backend_.destroy_buffer(gpu.marked_buffer[s]);
+        if (gpu.state_buffer[s])
+            backend_.destroy_buffer(gpu.state_buffer[s]);
     }
 }
 
@@ -817,6 +820,7 @@ void Renderer::render_figure_content(Figure& figure, const SeriesLooks* looks)
     // 2D grid below every series (built-in and plugin): opaque data covers it.
     render_marked_ranges(figure);
     render_grid_2d(figure);
+    render_state_strips(figure);
 
     // Wire up deferred-deletion callback on every axes so that
     // clear_series() / remove_series() safely defer GPU cleanup.
@@ -1595,6 +1599,11 @@ void Renderer::render_axes(AxesBase&   axes,
         {
             if (!look_of(*series_ptr).visible)
                 continue;
+            if (dynamic_cast<StateSeries*>(series_ptr))   // render_state_strips()
+            {
+                series_ptr->clear_dirty();
+                continue;
+            }
 
             auto& gpu = series_gpu_data_[series_ptr];
 

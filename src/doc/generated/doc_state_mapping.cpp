@@ -544,6 +544,15 @@ void apply_generated(const spectra::doc::fb::Shapes3DStateT& s, spectra::ShapeSe
     obj.shininess(s.shininess);
 }
 
+// ─── StatesState (spectra::StateSeries) ─────────────────────────────
+
+spectra::doc::fb::StatesStateT capture(const spectra::StateSeries&)
+{
+    return {};
+}
+
+void apply(const spectra::doc::fb::StatesStateT&, spectra::StateSeries&) {}
+
 // ─── StemState (spectra::StemSeries) ────────────────────────────────
 
 spectra::doc::fb::StemStateT capture(const spectra::StemSeries& obj)

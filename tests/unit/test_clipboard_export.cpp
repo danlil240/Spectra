@@ -9,6 +9,7 @@
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <string>
 #include <vector>
 
@@ -428,3 +429,20 @@ TEST(FigureTable, AFailedExportLeavesTheOldFile)
     EXPECT_EQ(text, "the last export");
 }
 #endif
+
+TEST(ClipboardExport, StatesAreWrittenByName)
+{
+    StateSeries mode(std::vector<double>{0, 1, 2},
+                     std::vector<std::string>{"OK", "WARN, \"hot\"", ""});
+    mode.label("mode");
+    LineSeries speed(std::vector<float>{0, 1, 2}, std::vector<float>{5, 6, 7});
+    speed.label("speed");
+    EXPECT_EQ(series_to_delimited({&mode}, ','),
+              "mode_x,mode_y\n0,OK\n1,\"WARN, \"\"hot\"\"\"\n2,\n");
+    SeriesTableOptions options;
+    options.sep      = ',';
+    options.shared_x = true;
+    options.x_header = "t";
+    EXPECT_EQ(series_to_table({&speed, &mode}, options),
+              "t,speed,mode\n0,5,OK\n1,6,\"WARN, \"\"hot\"\"\"\n2,7,\n");
+}

@@ -16,6 +16,7 @@
     #include "crosshair_mapping.hpp"
     #include "overlay_text_fit.hpp"
     #include "core/bidi.hpp"
+    #include "core/state_strips.hpp"
     #include "ui/data/axis_link.hpp"
     #include "ui/input/input.hpp"
     #include "ui/theme/design_tokens.hpp"
@@ -167,8 +168,20 @@ bool CompareReadout::draw_for_axes(const Axes& axes,
     auto        measure = [&](std::string_view s)
     { return font->CalcTextSizeA(font_sz, FLT_MAX, 0.0f, s.data(), s.data() + s.size()).x; };
 
-    const size_t shown = std::min(rows.size(), MAX_ROWS);
-    const size_t more  = rows.size() - shown;
+    // The strips of states after the values.
+    struct StateRow
+    {
+        const StateSeries* series;
+        const StateRun*    run;
+    };
+    std::vector<StateRow> states;
+    for (const StateStrip& strip : state_strips(axes))
+        if (const StateRun* run = strip.series->run_at(data_x))
+            states.push_back({strip.series, run});
+
+    const size_t total = rows.size() + states.size();
+    const size_t shown = std::min(total, MAX_ROWS);
+    const size_t more  = total - shown;
 
     // Same digits as the crosshair's X label (what one pixel resolves).
     const std::string header =
@@ -189,18 +202,32 @@ bool CompareReadout::draw_for_axes(const Axes& axes,
 
     std::vector<std::string> names(shown);
     std::vector<std::string> values(shown);
+    std::vector<Color>       swatches(shown);
     float                    name_w  = 0.0f;
     float                    value_w = 0.0f;
     for (size_t i = 0; i < shown; ++i)
     {
-        const auto& r    = rows[i];
-        std::string name = series_display_name(*r.series, r.series_index);
-        if (r.right_axis)
-            name += " (R)";   // as the legend (legend_layout::RIGHT_AXIS_SUFFIX)
-        names[i]  = ui::overlay_fit::ellipsize(name, MAX_NAME_W, measure);
-        values[i] = ui::format_axis_value(r.right_axis && twin ? twin : &axes,
-                                          ui::ReadoutAxis::Y,
-                                          r.sample.y);
+        if (i < rows.size())
+        {
+            const auto& r    = rows[i];
+            std::string name = series_display_name(*r.series, r.series_index);
+            if (r.right_axis)
+                name += " (R)";   // as the legend (legend_layout::RIGHT_AXIS_SUFFIX)
+            names[i]  = ui::overlay_fit::ellipsize(name, MAX_NAME_W, measure);
+            values[i] = ui::format_axis_value(r.right_axis && twin ? twin : &axes,
+                                              ui::ReadoutAxis::Y,
+                                              r.sample.y);
+            swatches[i] = r.series->color();
+        }
+        else
+        {
+            const auto [series, run] = states[i - rows.size()];
+            const auto state         = static_cast<size_t>(run->state);
+            names[i]  = ui::overlay_fit::ellipsize(series->label(), MAX_NAME_W, measure);
+            values[i] = visual_order(
+                ui::overlay_fit::ellipsize(series->state_names()[state], MAX_NAME_W, measure));
+            swatches[i] = series->state_color(state);
+        }
         name_w  = std::max(name_w, measure(names[i]));
         value_w = std::max(value_w, measure(values[i]));
     }
@@ -262,11 +289,10 @@ bool CompareReadout::draw_for_axes(const Axes& axes,
 
     for (size_t i = 0; i < shown; ++i)
     {
-        const auto& r  = rows[i];
         const float sy = oy + (row_h - SWATCH) * 0.5f;
         fg->AddRectFilled(ImVec2(ox, sy),
                           ImVec2(ox + SWATCH, sy + SWATCH),
-                          to_u32(r.series->color(), opacity),
+                          to_u32(swatches[i], opacity),
                           2.0f);
         fg->AddText(font,
                     font_sz,

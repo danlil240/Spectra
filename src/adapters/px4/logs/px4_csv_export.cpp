@@ -72,7 +72,7 @@ std::string known_hint(const logs::LogReader& reader, const std::string& topic)
 {
     std::vector<std::string> paths;
     for (const auto& f : reader.fields())
-        if (f.topic == topic)
+        if (f.topic == topic && !f.text)
             paths.push_back(f.path);
     if (!paths.empty())
     {
@@ -154,7 +154,7 @@ const DerivedSignalDef* derived_column(const logs::LogReader& reader,
     if (!def)
         return nullptr;
     for (const auto& in : derived_inputs(*def, multi_id))
-        if (!reader.find_field(instance_key(in.topic, in.multi_id), in.path))
+        if (!reader.find_number_field(instance_key(in.topic, in.multi_id), in.path))
             return nullptr;
     return def;
 }
@@ -169,7 +169,7 @@ std::optional<size_t> px4_resolve_csv_column(const logs::LogReader& reader,
     std::string path;
     if (!split_spec(spec, topic, path, error))
         return std::nullopt;
-    if (const auto idx = reader.find_field(topic, path))
+    if (const auto idx = reader.find_number_field(topic, path))
         return idx;
     error = "no field '" + path + "' in topic '" + topic + "'" + known_hint(reader, topic);
     return std::nullopt;
@@ -224,7 +224,7 @@ bool px4_read_csv_column(const logs::LogReader& reader,
                                 std::vector<double>& ts,
                                 std::vector<double>& vs)
     {
-        const auto      idx = reader.find_field(instance_key(in_topic, multi_id), in_path);
+        const auto      idx = reader.find_number_field(instance_key(in_topic, multi_id), in_path);
         logs::LogSeries series;
         if (!idx || !reader.read(*idx, series))
             return false;

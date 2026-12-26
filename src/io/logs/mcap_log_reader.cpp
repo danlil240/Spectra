@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <numeric>
 #include <unordered_map>
+#include <utility>
 
 #ifdef SPECTRA_HAS_MCAP
     #include <cstdio>
@@ -13,6 +14,7 @@
     #include <deque>
     #include <fstream>
     #include <limits>
+    #include <memory>
     #include <stdexcept>
 
     #include "core/utf8_path.hpp"
@@ -21,6 +23,7 @@
     #include <mcap/mcap.hpp>
     #include <nlohmann/json.hpp>
 
+    #include "log_texts.hpp"
     #include "ros2msg_cdr.hpp"
 #endif
 
@@ -38,6 +41,7 @@ void sort_by_time(LogSeries& s)
                      order.end(),
                      [&](size_t a, size_t b) { return s.time[a] < s.time[b]; });
     LogSeries sorted;
+    sorted.names = std::move(s.names);
     sorted.time.reserve(order.size());
     sorted.values.reserve(order.size());
     for (size_t i : order)
@@ -104,6 +108,7 @@ bool McapLogReader::read(size_t field_index, LogSeries& out) const
         out.values[i] = column.value(i);
         sorted        = sorted && (i == 0 || out.time[i] >= out.time[i - 1]);
     }
+    out.names = columns_[field_index].names;
     if (!sorted)
         sort_by_time(out);
     return true;
@@ -182,6 +187,9 @@ struct FieldColumn
     std::string           path;
     std::string           type;
     McapLogReader::Column data;
+    // Set while all values are texts; `data` then has their indices.
+    std::unique_ptr<LogTexts>                   texts;
+    std::vector<std::pair<double, std::string>> value_names;
 };
 
 struct ChannelState
@@ -207,14 +215,18 @@ struct ChannelState
     size_t                                      decode_failures = 0;
     std::string                                 first_failure;
 
-    FieldColumn& column(std::string_view path, std::string_view type)
+    FieldColumn& column(std::string_view path, std::string_view type, bool text = false)
     {
         // Messages of a topic list their fields in the same order, as a rule.
         if (next >= columns.size() || columns[next].path != path)
         {
             const auto [it, added] = by_path.try_emplace(std::string(path), columns.size());
             if (added)
-                columns.push_back(FieldColumn{std::string(path), std::string(type), {}});
+            {
+                columns.push_back(FieldColumn{std::string(path), std::string(type), {}, {}, {}});
+                if (text)
+                    columns.back().texts = std::make_unique<LogTexts>();
+            }
             next = it->second;
         }
         return columns[next++];
@@ -227,9 +239,26 @@ struct ChannelState
     }
 
     // A value of the message that began last.
-    void append(std::string_view path, std::string_view type, double v)
+    FieldColumn& append(std::string_view path, std::string_view type, double v)
     {
-        column(path, type).data.append(static_cast<uint32_t>(times.size() - 1), v);
+        FieldColumn& c = column(path, type);
+        if (c.texts)
+            c = FieldColumn{std::string(path), std::string(type), {}, {}, {}};
+        c.data.append(static_cast<uint32_t>(times.size() - 1), v);
+        return c;
+    }
+
+    // A text among numbers ("n/a") is no value.
+    void append_text(std::string_view path, std::string_view text)
+    {
+        FieldColumn& c = column(path, "string", true);
+        if (!c.texts)
+            return;
+        const double index = c.texts->add(text);
+        if (c.texts->blocked().empty())
+            c.data.append(static_cast<uint32_t>(times.size() - 1), index);
+        else
+            c.data = {};
     }
 
     void skip_array(std::string_view path, size_t values)
@@ -264,6 +293,9 @@ bool flatten_json(const nlohmann::json& j,
         case nlohmann::json::value_t::boolean:
             state.append(path, "bool", j.get<bool>() ? 1.0 : 0.0);
             break;
+        case nlohmann::json::value_t::string:
+            state.append_text(path, j.get_ref<const std::string&>());
+            break;
         case nlohmann::json::value_t::object:
             for (auto it = j.begin(); it != j.end(); ++it)
             {
@@ -284,13 +316,15 @@ bool flatten_json(const nlohmann::json& j,
             }
             for (size_t i = 0; i < j.size(); ++i)
             {
+                if (j[i].is_string())
+                    continue;   // a list of names, no states
                 const size_t mark = path.size();
                 path += '[' + std::to_string(i) + ']';
                 ok = flatten_json(j[i], path, max_array, state, depth + 1) && ok;
                 path.resize(mark);
             }
             break;
-        default:   // string, null, binary, discarded
+        default:   // null, binary, discarded
             break;
     }
     return ok;
@@ -502,11 +536,18 @@ bool McapLogReader::open(const std::string& path)
         {
             decode_opts.on_skipped_array = [&s](std::string_view p, size_t n)
             { s.skip_array(p, n); };
+            decode_opts.on_text =
+                [&s](std::string_view p, std::string_view text, const ros2msg::FieldDef&)
+            { s.append_text(p, text); };
             ok = ros2msg::decode_cdr(
                 s.schema,
                 std::span<const std::byte>(bytes, size),
                 [&](std::string_view p, double v, const ros2msg::FieldDef& f)
-                { s.append(p, base_type_name(f), v); },
+                {
+                    FieldColumn& c = s.append(p, base_type_name(f), v);
+                    if (c.value_names.size() != f.value_names.size())
+                        c.value_names = f.value_names;
+                },
                 decode_opts,
                 &err);
         }
@@ -550,13 +591,21 @@ bool McapLogReader::open(const std::string& path)
         times_.push_back(std::move(s->times));
         for (auto& c : s->columns)
         {
+            if (c.texts && !c.texts->blocked().empty())
+                left_out_.push_back({s->topic, c.path, c.texts->blocked()});
+            if (c.texts && (!c.texts->blocked().empty() || c.texts->names().empty()))
+                continue;   // or it is always empty
             LogField f;
             f.topic        = s->topic;
             f.path         = c.path;
             f.type         = c.type;
             f.sample_count = c.data.size();
+            f.text         = c.texts != nullptr;
+            f.value_names  = std::move(c.value_names);
             fields_.push_back(std::move(f));
-            columns_.push_back({times_.size() - 1, std::move(c.data)});
+            columns_.push_back({times_.size() - 1,
+                                std::move(c.data),
+                                c.texts ? c.texts->names() : std::vector<std::string>()});
         }
     }
 

@@ -12,6 +12,7 @@
 #include "core/text_metrics.hpp"
 #include "core/time_zone.hpp"
 #include "core/legend_layout.hpp"
+#include "core/state_strips.hpp"
 
 namespace spectra
 {
@@ -546,6 +547,42 @@ void update_shared_tick_labels(Figure& fig)
     }
 }
 
+// Heights of the rows that hold nothing but strips of states, 0 for the others.  Empty
+// when every row does: they share the figure like any other plots.
+std::vector<float> strip_row_heights(const Figure& fig, int rows, int cols, float text_scale)
+{
+    std::vector<float> heights(static_cast<size_t>(rows), 0.0f);
+    bool               others = false;
+    bool               strips = false;
+    for (int r = 0; r < rows; ++r)
+    {
+        float highest = 0.0f;
+        bool  only    = true;
+        for (int c = 0; c < cols && only; ++c)
+        {
+            const size_t i  = static_cast<size_t>(r * cols + c);
+            const Axes*  ax = i < fig.axes().size() ? fig.axes()[i].get() : nullptr;
+            if (ax)
+            {
+                const float h = state_plot_height(*ax, text_scale);
+                only          = h > 0.0f;
+                highest       = std::max(highest, h);
+            }
+            else if (i < fig.all_axes().size() && fig.all_axes()[i])
+            {
+                only = false;
+            }
+        }
+        only                            = only && highest > 0.0f;
+        heights[static_cast<size_t>(r)] = only ? highest : 0.0f;
+        others                          = others || !only;
+        strips                          = strips || only;
+    }
+    if (!others || !strips)
+        return {};
+    return heights;
+}
+
 void set_text_scale(Figure& fig, float text_scale)
 {
     for (auto& a : fig.axes())
@@ -763,6 +800,8 @@ float layout_figure(Figure&                               fig,
     // Before the provisional viewports below: they mark axes as laid out.
     const std::vector<bool> keep_legend_inside = legends_kept_inside(fig, slots);
 
+    const std::vector<float> row_heights = strip_row_heights(fig, rows, cols, text_scale);
+
     // Manual spacing first: the final one when constrained layout is off, the
     // provisional viewports the labels are measured at otherwise.
     std::vector<AxesDecorations> decor(slots);
@@ -772,6 +811,7 @@ float layout_figure(Figure&                               fig,
     {
         GridSpacing prov = sp;
         prov.outer.top += band;
+        prov.row_heights  = row_heights;
         const auto rects0 = compute_grid_layout(content.w,
                                                 content.h,
                                                 rows,
@@ -797,6 +837,7 @@ float layout_figure(Figure&                               fig,
     }
     const float outer_top = sp.outer.top;
     sp.outer.top += band;
+    sp.row_heights = row_heights;
 
     float      content_h = 0.0f;
     const auto rects     = compute_grid_layout(content.w,

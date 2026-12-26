@@ -3,6 +3,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 
 #include "core/stored_samples.hpp"
 #include "math/expression_engine.hpp"
@@ -32,6 +33,12 @@ std::vector<FormulaCurve> formula_curves(const Figure& figure)
 
 ExpressionSeriesData formula_data(const Series& series)
 {
+    if (const auto* states = dynamic_cast<const StateSeries*>(&series))
+        return {states->columns().x(),
+                states->columns().y(),
+                series.x_offset(),
+                series.label(),
+                states->state_names()};
     return {detail::stored_x(series), detail::stored_y(series), series.x_offset(), series.label()};
 }
 

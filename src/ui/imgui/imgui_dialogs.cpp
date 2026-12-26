@@ -11,6 +11,7 @@
     #include <utility>
     #include <vector>
 
+    #include <spectra/series_states.hpp>
     #include "imgui_integration_internal.hpp"
     #include "core/bidi.hpp"
     #include "core/datetime_ticks.hpp"
@@ -805,7 +806,7 @@ void ImGuiIntegration::draw_csv_dialog()
                     {
                         const int         col       = listed[static_cast<size_t>(i)];
                         const size_t      c         = static_cast<size_t>(col);
-                        const bool        plottable = data->plottable(c);
+                        const bool        plottable = csv_picker_.can_select(col);
                         const bool        selected  = csv_picker_.is_selected(col);
                         const std::string name      = data->header(c);
                         ImGui::PushID(col);
@@ -818,28 +819,29 @@ void ImGuiIntegration::draw_csv_dialog()
                             csv_picker_.click(col, io.KeyShift);
                         ImGui::EndDisabled();
                         if (!plottable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                            ImGui::SetTooltip("Text column: most of its cells are not numbers");
+                            ImGui::SetTooltip("%s", data->blocked_reason(c).c_str());
 
                         // Checkbox, name, and a tag for datetime / text columns.
-                        const float  box = ui::widgets::check_box_size();
-                        const float  mid = pos.y + (ROW_H - spacing_y) * 0.5f;
-                        const ImVec2 b0(pos.x + 6.0f * ui_s, mid - box * 0.5f);
-                        const ImVec2 b1(b0.x + box, b0.y + box);
+                        const std::string tag = data->has_states(c)    ? "states"
+                                                : !plottable           ? "text"
+                                                : data->is_datetime(c) ? "date/time"
+                                                                       : "";
+                        const float       box = ui::widgets::check_box_size();
+                        const float       mid = pos.y + (ROW_H - spacing_y) * 0.5f;
+                        const ImVec2      b0(pos.x + 6.0f * ui_s, mid - box * 0.5f);
+                        const ImVec2      b1(b0.x + box, b0.y + box);
                         ui::widgets::draw_check_box(dl, b0, selected, plottable);
                         const ImU32 name_col =
                             ui::to_imu32(plottable ? colors.text_primary : colors.text_tertiary);
                         dl->AddText(ImVec2(b1.x + 8.0f * ui_s, mid - line_h * 0.5f),
                                     name_col,
                                     visual_order(name).c_str());
-                        const char* tag = !plottable             ? "text"
-                                          : data->is_datetime(c) ? "date/time"
-                                                                 : nullptr;
-                        if (tag)
+                        if (!tag.empty())
                         {
-                            const float tw = ImGui::CalcTextSize(tag).x;
+                            const float tw = ImGui::CalcTextSize(tag.c_str()).x;
                             dl->AddText(ImVec2(pos.x + w - tw - 8.0f, mid - line_h * 0.5f),
                                         ui::to_imu32(colors.text_tertiary),
-                                        tag);
+                                        tag.c_str());
                         }
                         ImGui::PopID();
                     }
@@ -1082,6 +1084,8 @@ void ImGuiIntegration::draw_csv_plot_as_combo(bool is_3d)
         hint = "Counts of each column's values";
     else if (current == PlotKind::Bar)
         hint = "One bar per row";
+    else if (current == PlotKind::States)
+        hint = "One coloured band per value";
     else
         hint = std::string(current == PlotKind::Scatter ? "Points" : "Lines") + " against "
                + (csv_picker_.x_source() == CsvXSource::Formula ? "the formula"
@@ -2478,7 +2482,9 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             ImGui::PushStyleColor(
                 ImGuiCol_Text,
                 ImVec4(colors.text_primary.r, colors.text_primary.g, colors.text_primary.b, 1.0f));
-            if (theme_mgr_ && ui::begin_row_menu("Color##series_ctx_color", item_h))
+            // (Each state has a color of its own.)
+            if (theme_mgr_ && !dynamic_cast<const StateSeries*>(target)
+                && ui::begin_row_menu("Color##series_ctx_color", item_h))
             {
                 const ui::DataPalette palette =
                     theme_mgr_->displayed_data_palette(figure.style().palette);

@@ -38,6 +38,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <string>
 #include <string_view>
@@ -68,6 +69,7 @@
 #include "draw/scatter_marker.hpp"
 #include "draw/series3d_module.hpp"
 #include "draw/series_module.hpp"
+#include "draw/state_bands.hpp"
 #include <limits>
 
 #include "data/line_decimation.hpp"
@@ -2096,22 +2098,60 @@ void emit_fitted_label(VectorWriter&      w,
         w.end_group();
 }
 
+// ─── Strips of states ───────────────────────────────────────────────────────
+
+void emit_state_strips(SceneContext& c, const Axes& axes, const DataToSvg& m)
+{
+    const float font_px = axis_text_metrics(axes).tick_px;
+    for (const StateStrip& strip : state_strips(axes))
+    {
+        const StateSeries& s     = *strip.series;
+        const auto         bands = state_bands(strip, m, false);
+        VectorGroup        g     = named_group(4, "states");
+        g.tooltip                = s.label();
+        c.w.begin_group(g);
+        for (const StateBand& band : bands)
+        {
+            const Color fill =
+                state_fill(s.state_color(static_cast<size_t>(band.state)), c.style.background);
+            VectorStyle box = fill_style(fill, series_alpha(s));
+            box.crisp_edges = true;   // no seams between two bands
+            c.w.rect(6, band.box.x, band.box.y, band.box.w, band.box.h, 0.0, box);
+            const std::string& name = s.state_names()[static_cast<size_t>(band.state)];
+            if (!state_name_fits(band, measure_text_width(name, font_px), font_px))
+                continue;
+            emit_text(c.w,
+                      name,
+                      band.box.x + band.box.w * 0.5f,
+                      band.box.y + band.box.h * 0.5f,
+                      font_px,
+                      state_ink(fill, c.style.text_primary),
+                      "middle",
+                      VAlign::Middle);
+        }
+        c.w.end_group();
+    }
+}
+
 // ─── Legend ─────────────────────────────────────────────────────────────────
 
 struct LegendEntry
 {
-    std::string  label;
-    LegendSwatch swatch;
-    Color        color;
-    float        alpha;
+    std::string        label;
+    LegendSwatch       swatch;
+    Color              color;
+    float              alpha;
+    std::vector<Color> bands;   // of SwatchKind::States
 };
 
 LegendEntry legend_entry_for(const AxesBase& axes, const Series& s, const SvgStyle& st)
 {
+    const auto* states = dynamic_cast<const StateSeries*>(&s);
     return {legend_text(axes, s),
             legend_swatch(s),
             legend_layout::swatch_colormap_color(s).value_or(theme_series_color(s, st)),
-            series_alpha(s)};
+            series_alpha(s),
+            states ? state_sample(*states, st.background) : std::vector<Color>{}};
 }
 
 // Longest UTF-8 prefix of `text` (cut on codepoint boundaries, trailing
@@ -2256,6 +2296,17 @@ void emit_legend(SceneContext& c, const AxesBase& axes, const LegendConfig& cfg)
                 VectorStyle s = fill_style(e.color, e.alpha);
                 s.cls         = "swatch-fill";
                 c.w.rect(6, cx - FILL * 0.5f, ey - FILL * 0.5f, FILL, FILL, FILL_RADIUS, s);
+                break;
+            }
+            case SwatchKind::States:
+            {
+                const float w    = STATES_WIDTH / static_cast<float>(e.bands.size());
+                float       left = cx - STATES_WIDTH * 0.5f;
+                for (const Color& band : e.bands)
+                {
+                    c.w.rect(6, left, ey - FILL * 0.5f, w, FILL, 0.0, fill_style(band, e.alpha));
+                    left += w;
+                }
                 break;
             }
         }
@@ -2582,6 +2633,7 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
         {[names_px](const std::string& t) { return measure_text_width(t, names_px); }, names_px});
     emit_marked_bands(c, axes, bands);
     emit_grid_2d(c, axes, m, ticks);
+    emit_state_strips(c, axes, m);
 
     // Series data, clipped to the plot area.
     const int   clip = clip_rect(c, vp);

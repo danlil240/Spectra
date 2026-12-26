@@ -445,6 +445,12 @@ class Axes : public AxesBase
     /// @brief Add a stem plot.
     StemSeries& stem(std::span<const float> x, std::span<const float> y);
 
+    /// @brief Add a strip of coloured bands, one for each time a state held: @p states
+    /// has the state from each x on, "" for none.  See <spectra/series_states.hpp>.
+    StateSeries& states(std::span<const double> x, std::span<const std::string> states);
+    /// @brief Add an empty state series, for StateSeries::append_state() or set_data().
+    StateSeries& states();
+
     /// Shape annotation series (rectangles, circles, arrows, polygons, etc.)
     ShapeSeries& shapes();
 
@@ -848,11 +854,12 @@ class Axes : public AxesBase
     struct DataExtentCache
     {
         std::vector<std::uint64_t> key;
-        double                     x[3]  = {0.0, 0.0, 0.0};   // min, max, min_pos
-        double                     y[3]  = {0.0, 0.0, 0.0};
-        double                     sx[3] = {0.0, 0.0, 0.0};   // sticky (grid, bar baseline) extent
-        double                     sy[3] = {0.0, 0.0, 0.0};
-        bool                       valid = false;
+        double                     x[3]   = {0.0, 0.0, 0.0};   // min, max, min_pos
+        double                     y[3]   = {0.0, 0.0, 0.0};
+        double                     sx[3]  = {0.0, 0.0, 0.0};   // sticky (grid, bar baseline) extent
+        double                     sy[3]  = {0.0, 0.0, 0.0};
+        bool                       valid  = false;
+        bool                       states = false;   // has a StateSeries
     };
     const DataExtentCache& data_extent_cached() const;   // caller holds extent_mutex_
     // Union of the cached data extents of every member of a share group, x
@@ -876,6 +883,7 @@ class Axes : public AxesBase
         int                        style    = 0;   // of the labels: tick_label_style()
         bool                       valid    = false;
         TickResult                 ticks;
+        std::vector<std::uint64_t> whole;   // samples known to be whole numbers
     };
     TickResult ticks_of(bool x_axis) const;
 

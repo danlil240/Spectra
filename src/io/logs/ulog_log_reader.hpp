@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <span>
 
+#include "log_texts.hpp"
+
 namespace spectra::logs
 {
 
@@ -43,7 +45,11 @@ class ULogLogReader final : public LogReader
         const ULogTimeSeries* series = nullptr;
         size_t                offset = 0;   // byte offset into ULogDataRow::payload
         ULogFieldType         type   = ULogFieldType::Float;
+        size_t                length = 0;   // of a text, in bytes
     };
+
+    // The texts of a char array, in the order of the rows.
+    static LogTexts read_texts(const Slot& slot, std::vector<double>* indices);
 
     void add_fields(const std::string&       topic,
                     const ULogTimeSeries&    series,

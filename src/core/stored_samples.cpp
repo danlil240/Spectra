@@ -48,6 +48,8 @@ StreamPosition StoredSamples::position(const Series& s)
         at = stream_position(*line);
     else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
         at = stream_position(*scatter);
+    else if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+        at = {states->columns_->edition(), states->columns_->x().first_index()};
     else if (const auto* line3d = dynamic_cast<const LineSeries3D*>(&s))
         at = of_3d(*line3d);
     else if (const auto* cloud = dynamic_cast<const ScatterSeries3D*>(&s))
@@ -56,6 +58,20 @@ StreamPosition StoredSamples::position(const Series& s)
         return position(*chunked);
     // The top bit keeps the two counters apart.
     return at.edition != 0 ? at : StreamPosition{s.change_generation() | (1ULL << 63), 0};
+}
+
+static void replace_columns(SeriesColumns&               columns,
+                            const StoredSamples::Values& x,
+                            const StoredSamples::Values& y)
+{
+    if (x.doubles.empty())
+        columns.set_x(x.floats);
+    else
+        columns.set_x(x.doubles);
+    if (y.doubles.empty())
+        columns.set_y(y.floats);
+    else
+        columns.set_y(y.doubles);
 }
 
 template <typename S>
@@ -73,14 +89,7 @@ void StoredSamples::set_columns(S& s, const Values& x, const Values& y)
         s.pending_->replace_stored(queue(x), queue(y));
         return;
     }
-    if (x.doubles.empty())
-        s.columns_->set_x(x.floats);
-    else
-        s.columns_->set_x(x.doubles);
-    if (y.doubles.empty())
-        s.columns_->set_y(y.floats);
-    else
-        s.columns_->set_y(y.doubles);
+    replace_columns(*s.columns_, x, y);
     s.dirty_ = true;
 }
 
@@ -123,6 +132,17 @@ void StoredSamples::set(ScatterSeries& s, const Values& x, const Values& y)
     set_columns(s, x, y);
 }
 
+void StoredSamples::set(StateSeries&                   s,
+                        const Values&                  x,
+                        const Values&                  y,
+                        std::vector<std::string>       names,
+                        std::span<const std::uint32_t> slots)
+{
+    replace_columns(*s.columns_, x, y);
+    s.set_names(std::move(names), slots);
+    s.dirty_ = true;
+}
+
 void StoredSamples::share_x(LineSeries& s, const LineSeries& from)
 {
     s.columns_->share_x(*from.columns_);
@@ -156,6 +176,11 @@ StoredSamples::Columns StoredSamples::columns(const LineSeries& s)
 }
 
 StoredSamples::Columns StoredSamples::columns(const ScatterSeries& s)
+{
+    return {s.columns_->x(), s.columns_->y()};
+}
+
+StoredSamples::Columns StoredSamples::columns(const StateSeries& s)
 {
     return {s.columns_->x(), s.columns_->y()};
 }

@@ -10,6 +10,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -1184,7 +1185,9 @@ TEST(DataSidebarModel, ActivatingAPlottedFieldRemovesItsSeries)
     const std::string path = temp_path("toggle.csv");
     {
         std::ofstream f(path);
-        f << "t,a,label\n0,1,x\n1,2,y\n2,3,z\n";
+        f << "t,a,label\n";
+        for (int i = 0; i < 100; ++i)
+            f << i << ',' << i + 1 << ",part" << i << '\n';
     }
     DataSidebarModel     model;
     BuiltinProviderHooks hooks;
@@ -1262,12 +1265,36 @@ TEST(DataSidebarModel, ActivatingAPlottedFieldRemovesItsSeries)
     EXPECT_EQ(removed.size(), 1u);
     EXPECT_EQ(ax.series().size(), 2u);
 
-    // Text columns are listed but cannot be plotted.
+    // A text column with many different texts is listed but cannot be plotted.
     if (label_row < model.rows().size())
     {
         EXPECT_FALSE(model.toggle_row(label_row).ok);
         EXPECT_TRUE(model.status_is_error());
     }
+    std::filesystem::remove(path);
+}
+
+TEST(DataSidebarModel, ATextColumnWithFewWordsIsPlottedAsStates)
+{
+    const std::string path = temp_path("words.csv");
+    std::ofstream(path) << "t,state,part\n0,OK,a\n1,FAULT,b\n2,FAULT,c\n3,OK,d\n";
+    DataSidebarModel model;
+    CsvProvider*     csv = install_builtin_providers(model, BuiltinProviderHooks{});
+    const uint64_t   id  = csv->open_file(path);
+    model.refresh();
+    const auto& state = model.sources(0).at(0).fields.at(1);
+    EXPECT_EQ(state.detail, "2 states");
+    EXPECT_FALSE(state.disabled);
+
+    Figure     fig;
+    PlotTarget t;
+    t.axes = &fig.subplot(1, 1, 1);
+    ASSERT_TRUE(model.plot_field(0, id, 1, t).ok) << model.status();
+    const auto* strip = dynamic_cast<const spectra::StateSeries*>(t.axes->series().at(0).get());
+    ASSERT_NE(strip, nullptr);
+    EXPECT_EQ(strip->name_at(2), "FAULT");
+    EXPECT_EQ(strip->label(), "state");
+    EXPECT_EQ(strip->data_binding(), csv->field_binding(id, 1));
     std::filesystem::remove(path);
 }
 

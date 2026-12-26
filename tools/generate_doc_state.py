@@ -76,7 +76,7 @@ PY_SERIES_TABLES = {
 # One that gets a method moves up, and its properties are then listed and tested.
 PY_NO_CLIENT = {
     "BoxPlotState", "ViolinState", "MeshState", "ChunkedLineState", "ShapesState",
-    "Shapes3DState", "CustomState",
+    "Shapes3DState", "CustomState", "StatesState",
 }
 # The Rust client's series types (SeriesKind) and their tables; the types it has
 # no method for, as above.
@@ -89,6 +89,7 @@ RUST_SERIES_TABLES = {
 }
 RUST_NO_CLIENT = {
     "MeshState", "ChunkedLineState", "ShapesState", "Shapes3DState", "CustomState",
+    "StatesState",
 }
 RUST_NO_PROPERTY = {("AxesState", "marked_ranges")}   # lists of tables have no Rust type
 # Schema enums that are an enum of rust/src/style.rs: its name and its variants in

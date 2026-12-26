@@ -17,6 +17,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <spectra/style.hpp>
 #include <string_view>
@@ -97,6 +98,8 @@ std::unique_ptr<Series> new_series_of_type(const std::string& type)
         return std::make_unique<BandSeries>();
     if (type == "stem")
         return std::make_unique<StemSeries>();
+    if (type == "states")
+        return std::make_unique<StateSeries>();
     if (type == "box")
         return std::make_unique<BoxPlotSeries>();
     if (type == "violin")
@@ -1051,6 +1054,8 @@ std::string FigureStore::series_kind(const Series& s)
         return "band";
     if (dynamic_cast<const StemSeries*>(&s))
         return "stem";
+    if (dynamic_cast<const StateSeries*>(&s))
+        return "states";
     if (dynamic_cast<const LineSeries3D*>(&s))
         return "line3d";
     if (dynamic_cast<const ScatterSeries3D*>(&s))

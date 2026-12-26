@@ -113,6 +113,7 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
          "plot.as_histogram",
          "plot.as_line",
          "plot.as_scatter",
+         "plot.as_states",
          "view.clear_data_tips",
          "view.compare_toggle_nearest",
          "view.compare_toggle_sort",

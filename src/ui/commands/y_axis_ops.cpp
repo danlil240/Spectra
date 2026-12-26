@@ -3,6 +3,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 
 #include <algorithm>
 #include <limits>
@@ -203,7 +204,8 @@ size_t relocate(State& st, Side to)
 bool can_move(const series_ops::Host& host, const series_ops::SeriesRef& ref)
 {
     AxesBase* owner = series_ops::resolve(host, ref.owner);
-    return owner && host_of(owner) && series_ops::axes_owns_series(*owner, ref.series);
+    return owner && host_of(owner) && series_ops::axes_owns_series(*owner, ref.series)
+           && !dynamic_cast<const StateSeries*>(ref.series);
 }
 
 size_t move_to_side(const series_ops::Host&                   host,

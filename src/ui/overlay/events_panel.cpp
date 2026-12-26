@@ -14,6 +14,7 @@
     #include <spectra/axes.hpp>
     #include <spectra/figure.hpp>
     #include <spectra/series.hpp>
+    #include <spectra/series_states.hpp>
 
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data/series_statistics.hpp"
@@ -330,6 +331,14 @@ void EventsPanel::draw_query(Figure& figure)
         const std::string& label = curves[k].series->label();
         return label.empty() ? names[k] : label;
     };
+    // The names of the states of a strip; nullptr for a curve with values.
+    const auto states_of = [&](std::size_t k) -> const std::vector<std::string>*
+    {
+        const auto* strip = dynamic_cast<const StateSeries*>(curves[k].series);
+        return strip && !strip->state_names().empty() ? &strip->state_names() : nullptr;
+    };
+    const auto compared = [&](std::size_t k)
+    { return states_of(k) ? names[k] + " == \"" + states_of(k)->front() + '"' : names[k]; };
 
     if (query_.kind == Kind::Condition)
     {
@@ -347,7 +356,8 @@ void EventsPanel::draw_query(Figure& figure)
                     std::string text = condition_.data();
                     caret_begin_     = std::min(caret_begin_, text.size());
                     caret_end_       = std::min(caret_end_, text.size());
-                    const auto caret = insert_into_formula(text, caret_begin_, caret_end_, name);
+                    const auto caret =
+                        insert_into_formula(text, caret_begin_, caret_end_, compared(k));
                     if (text.size() < condition_.size())
                     {
                         set_text(condition_, text);
@@ -375,7 +385,9 @@ void EventsPanel::draw_query(Figure& figure)
             self->caret_end_   = static_cast<std::size_t>(std::max(a, b));
             return 0;
         };
-        const std::string hint = (names.empty() ? std::string("speed") : names.front()) + " > 8";
+        const std::string hint = names.empty()  ? std::string("speed > 8")
+                                 : states_of(0) ? compared(0)
+                                                : names.front() + " > 8";
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (to_field_ || caret_set_)
             ImGui::SetKeyboardFocusHere();
@@ -397,9 +409,10 @@ void EventsPanel::draw_query(Figure& figure)
             caret_set_ = true;   // typing goes on where it was
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-            ImGui::SetTooltip("%s\n%s",
+            ImGui::SetTooltip("%s\n%s\n%s",
                               "Compare with < > <= >= == !=, combine with && and ||.",
-                              "Functions as in Custom Formula: abs(speed) > 3");
+                              "Functions as in Custom Formula: abs(speed) > 3",
+                              "States by their name: state == \"FAULT\"");
         query_.condition = condition_.data();
         return;
     }
@@ -409,11 +422,12 @@ void EventsPanel::draw_query(Figure& figure)
     for (std::size_t k = 0; k < curves.size() && chosen == curves.size(); ++k)
         if (names[k] == query_.curve)
             chosen = k;
-    if (chosen == curves.size() && !curves.empty())
-    {
-        chosen       = 0;
-        query_.curve = names.front();
-    }
+    for (std::size_t k = 0; k < curves.size() && chosen == curves.size(); ++k)
+        if (!states_of(k))   // the first one with values
+        {
+            chosen       = k;
+            query_.curve = names[k];
+        }
     const float value_w = 90.0f * scale;
     ImGui::SetNextItemWidth(
         std::max(80.0f * scale, ImGui::GetContentRegionAvail().x - value_w - spacing));
@@ -421,6 +435,8 @@ void EventsPanel::draw_query(Figure& figure)
     {
         for (std::size_t k = 0; k < curves.size(); ++k)
         {
+            if (states_of(k))
+                continue;
             ImGui::PushID(static_cast<int>(k));
             if (ImGui::Selectable(label_of(k).c_str(), k == chosen))
                 query_.curve = names[k];

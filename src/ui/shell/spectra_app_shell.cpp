@@ -1862,7 +1862,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     add_help_items(bar.menu("Help"), registry);
 }
 
-// Plot > Line / Scatter / Bar / Histogram (S2-38): act on the selected
+// Plot > Line / Scatter / Bar / Histogram / States (S2-38): act on the selected
 // series (or the only one of the current plot), like the Transforms menu;
 // greyed out with the reason while there is nothing to act on.
 void SpectraAppShell::add_plot_as_section(Menu& plot, spectra::ImGuiIntegration* imgui)
@@ -1872,6 +1872,7 @@ void SpectraAppShell::add_plot_as_section(Menu& plot, spectra::ImGuiIntegration*
         {spectra::PlotKind::Scatter, Icon::ScatterChart},
         {spectra::PlotKind::Bar, Icon::BarChart},
         {spectra::PlotKind::Histogram, Icon::BarChart},
+        {spectra::PlotKind::States, Icon::List},
     };
     MenuAction section;
     section.label           = "Plot Selected Series As";

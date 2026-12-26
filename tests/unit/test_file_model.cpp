@@ -705,6 +705,19 @@ TEST(DocumentSession, TheViewOfA2DPlotNextToA3DPlotIsKept)
     EXPECT_DOUBLE_EQ(reopened->axes()[1]->x_limits().min, 3.0);
 }
 
+// An axis that follows its data does so in the reopened file too: strips of states need
+// more of a small plot than of a large one.
+TEST(DocumentSession, TheViewKeepsAutomaticLimitsAutomatic)
+{
+    const auto saved = figure_with_line();
+    saved->axes()[0]->xlim(1.0, 2.0);
+    const auto reopened = figure_with_line();
+    reopened->axes()[0]->ylim(-100.0, 100.0);
+    ASSERT_TRUE(apply_view_state(capture_view_state({saved.get()}), {reopened.get()}));
+    EXPECT_DOUBLE_EQ(reopened->axes()[0]->x_limits().max, 2.0);
+    EXPECT_FALSE(reopened->axes()[0]->explicit_ylim().has_value());
+}
+
 // Pan / zoom is not an edit: no modified flag, no prompt.  The view of a
 // saved document is kept beside it and comes back when the file is reopened.
 TEST(DocumentSession, ViewChangeIsKeptWithoutModifyingTheDocument)

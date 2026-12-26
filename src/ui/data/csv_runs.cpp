@@ -54,8 +54,12 @@ std::string csv_run_problems(const CsvPlotRequest& request, const CsvPlotRun& ru
     std::string out;
     const auto  add = [&out](const std::string& text) { out += (out.empty() ? "" : "; ") + text; };
     for (const int c : request.y_cols)
-        if (const size_t y = static_cast<size_t>(c); !data.plottable(y))
-            add(data.header(y) + " is a text column");
+    {
+        const size_t y = static_cast<size_t>(c);
+        if (!same_kind_of_column(*request.data, data, y))
+            add(data.header(y)
+                + (request.data->has_states(y) ? " is not a text column" : " is a text column"));
+    }
     if (request.x_col >= 0 && !request.sort_by_x
         && !csv_column_increasing(data, static_cast<size_t>(request.x_col))
         && csv_column_increasing(*request.data, static_cast<size_t>(request.x_col)))

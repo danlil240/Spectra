@@ -25,6 +25,7 @@ enum class SwatchKind : uint8_t
     Marker,   // a single marker
     Fill,     // filled square (bars, histograms, bands, box / violin, shapes)
     Stem,     // vertical line with a head
+    States,   // a piece of a strip: state_sample()
 };
 
 // The colour is legend_layout::swatch_color(), adapted to the background.
@@ -54,14 +55,15 @@ std::string legend_text(const AxesBase& axes, const Series& s);
 // enough to show a line's dash pattern; the other kinds are centred in it.
 namespace legend_swatch_size
 {
-inline constexpr float WIDTH       = 22.0f;
-inline constexpr float GAP         = 6.0f;   // to the label
-inline constexpr float FILL        = 10.0f;
-inline constexpr float FILL_RADIUS = 2.0f;
-inline constexpr float STEM_BELOW  = 6.0f;   // from the row centre
-inline constexpr float STEM_ABOVE  = 3.0f;
-inline constexpr float STEM_WIDTH  = 1.5f;
-inline constexpr float STEM_HEAD   = 6.0f;   // marker size of a FilledCircle
+inline constexpr float WIDTH        = 22.0f;
+inline constexpr float GAP          = 6.0f;   // to the label
+inline constexpr float FILL         = 10.0f;
+inline constexpr float FILL_RADIUS  = 2.0f;
+inline constexpr float STEM_BELOW   = 6.0f;   // from the row centre
+inline constexpr float STEM_ABOVE   = 3.0f;
+inline constexpr float STEM_WIDTH   = 1.5f;
+inline constexpr float STEM_HEAD    = 6.0f;   // marker size of a FilledCircle
+inline constexpr float STATES_WIDTH = 18.0f;
 }   // namespace legend_swatch_size
 
 struct StaticLegend

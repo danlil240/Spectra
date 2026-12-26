@@ -94,6 +94,24 @@ In the Data panel, **Ctrl + click** and **Shift + click** select more fields, an
 
 One **Ctrl+Z** takes all of it back. **Esc** ends the selection.
 
+## States: columns of words
+
+A column of words (`OK`, `WARN`, `FAULT`) is plotted as a strip of coloured bands: a band lasts until the word changes,
+an empty cell is a gap, and the word stands in the band when it fits. Point at a band to read the word and how long it lasts.
+
+- **Plot it** like any other column, from the column picker or the Data panel. Next to curves the strip stands at the
+  bottom of the plot. For a low plot of its own under the curves, right-click the column in the Data panel >
+  **Plot in New Subplot**.
+- **Numbers that mean a state**, such as a mode, a flag or a counter with few values: right-click the curve >
+  **Plot as > States**, or pick the column in the Data panel > **Plot as > States**. In a ROS recording the bands have the
+  names that the message type gives to the numbers. **Plot as > Line** goes back.
+- The same word has the same colour in every strip.
+- **Logs:** texts in ULog and MCAP files are in the list too.
+- A column with more than 64 different words cannot be plotted as states.
+
+Statistics, transforms and tools that need numbers leave strips out. A [formula](#custom-formula) can use them:
+`state == "FAULT"`.
+
 ## Read values
 
 - **Data tip:** click a curve. **Left** and **Right** step the selected tip by one sample, **Ctrl+Left** and
@@ -375,6 +393,8 @@ interpolated.
   `deriv(y) - mean(deriv(y), 1)` and `delay(speed, 0.2) - target` work too. In formulas on live topics they give the same as
   on a recording, and the samples need not come at even times. They use the past only, so a mean is late by half its window:
   a [filter](#filters) is not.
+- **States:** `state == "FAULT"` is 1 while the strip `state` shows that word and 0 otherwise, `!=` is the opposite.
+  `state == "RUN" ? speed : nan` keeps the speed only while it runs.
 - **Functions and variables** lists everything a formula can use.
 - **Save Preset** adds a named formula to the Transforms menu.
 

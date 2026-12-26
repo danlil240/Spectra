@@ -9,6 +9,7 @@
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <system_error>
 #include <utility>
 
@@ -46,6 +47,8 @@ std::shared_ptr<const detail::StoredSamples::Columns> columns_of(const Series& s
         return share(*scatter);
     if (const auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s))
         return share(*chunked);
+    if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+        return share(*states);
     return nullptr;
 }
 
@@ -366,7 +369,7 @@ class Search
     void condition()
     {
         ExpressionEngine engine;
-        if (!engine.compile(query_.condition, {.plain_names = true}).ok)
+        if (!engine.compile(query_.condition, {.plain_names = true, .state_names = true}).ok)
             return;
         std::vector<ExpressionSeriesData> series = task_.series;
         std::vector<data::Column>         shifted;
@@ -591,7 +594,8 @@ Task prepare(const Figure& figure, const Query& query, const AxisLinkManager* li
     if (blank(text) || (!condition && query.kind != Kind::Gaps && !query.value))
         return task;
     found.asked = true;
-    if (const CompileResult r = engine.compile(text, {.plain_names = true}); !r.ok)
+    if (const CompileResult r = engine.compile(text, {.plain_names = true, .state_names = true});
+        !r.ok)
     {
         if (r.error_col >= 0 && static_cast<std::size_t>(r.error_col) < text.size()
             && text[static_cast<std::size_t>(r.error_col)] == '=')
@@ -603,13 +607,18 @@ Task prepare(const Figure& figure, const Query& query, const AxisLinkManager* li
     const ExpressionPoints points(engine, task.series);
     if (!points.unknown_names().empty())
         return problem("No curve of this figure is called " + points.unknown_names().front() + ".");
+    if (const std::string wrong = points.errors(); !wrong.empty())
+        return problem(wrong + ".");
     task.read = points.series_read();
+    // The peak of a hit is that of the first curve: a strip of states has none.
+    const auto is_curve = [&](std::size_t k) { return task.series[k].states.empty(); };
+    std::ranges::stable_partition(task.read, is_curve);
     if (points.reads_target_y())
     {
         // "y" is the curve of a figure that has just one.
         std::vector<std::size_t> usable;
         for (std::size_t k = 0; k < curves.size(); ++k)
-            if (columns_of(*curves[k].series))
+            if (is_curve(k) && columns_of(*curves[k].series))
                 usable.push_back(k);
         if (usable.size() != 1)
             return problem("This figure has more than one curve: write the name of one, not y.");
@@ -637,10 +646,9 @@ Task prepare(const Figure& figure, const Query& query, const AxisLinkManager* li
     }
     task.seconds_per_x = spectrum_seconds_per_unit(x_time_unit(&axes));
     found.x_axes       = axes.instance_id();
-    if (query.kind != Kind::Gaps)
+    if (const std::size_t k = task.read.front(); query.kind != Kind::Gaps && is_curve(k))
     {
-        const std::size_t k = task.read.front();
-        found.y_axes        = curves[k].axes->instance_id();
+        found.y_axes = curves[k].axes->instance_id();
         found.measured =
             task.series[k].label.empty() ? ui::formula_name(task.series, k) : task.series[k].label;
     }

@@ -23,6 +23,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/style.hpp>
 
 // ─── Convenience API ─────────────────────────────────────────────────────────

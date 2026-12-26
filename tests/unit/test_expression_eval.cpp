@@ -783,3 +783,124 @@ TEST(ExprEval, SeriesAreReadByName)
     EXPECT_NE(p2.unknown_names_error().find("or a series name such as rate"), std::string::npos)
         << p2.unknown_names_error();
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// States: state == "FAULT"
+// ═══════════════════════════════════════════════════════════════════════════
+
+namespace
+{
+
+// OK at 0 s, WARN at 10 s, nothing from 20 s, FAULT at 30 s, OK at 40 s; and numbers at
+// other times.
+struct StatesFixture
+{
+    std::vector<double> state_x = {0.0, 10.0, 20.0, 30.0, 40.0};
+    std::vector<float>  state_y = {0.0f, 1.0f, std::numeric_limits<float>::quiet_NaN(), 2.0f, 0.0f};
+    std::vector<float>  speed_x = {5.0f, 15.0f};
+    std::vector<float>  speed_y = {1.0f, 2.0f};
+
+    std::vector<ExpressionSeriesData> series() const
+    {
+        return {{SampleChunk({}, state_x), state_y, 0.0, "status", {"OK", "WARN", "FAULT"}},
+                {speed_x, speed_y, 0.0, "speed"}};
+    }
+};
+
+CompileResult compile_states(ExpressionEngine& engine, const std::string& formula)
+{
+    return engine.compile(formula, {.plain_names = true, .state_names = true});
+}
+
+// The formula at the given times.
+std::vector<double> eval_states(const std::string& formula, const std::vector<double>& times)
+{
+    const StatesFixture f;
+    ExpressionEngine    engine;
+    const auto          result = compile_states(engine, formula);
+    EXPECT_TRUE(result.ok) << formula << ": " << result.error;
+    ExpressionPoints points(engine, f.series());
+    EXPECT_EQ(points.errors(), "") << formula;
+    points.set_target(SampleChunk({}, times));
+    std::vector<double> out;
+    for (size_t i = 0; i < times.size(); ++i)
+        out.push_back(points.evaluate(times[i], 0.0, i, times.size()));
+    return out;
+}
+
+}   // namespace
+
+TEST(ExprStates, AStateHoldsUntilTheNextSample)
+{
+    const std::vector<double> times = {0.0, 9.9, 10.0, 15.0, 30.0, 39.0, 40.0};
+    const std::vector<double> warn  = {0, 0, 1, 1, 0, 0, 0};
+    const std::vector<double> calm  = {1, 1, 0, 0, 1, 1, 1};
+    EXPECT_EQ(eval_states("status == \"WARN\"", times), warn);
+    EXPECT_EQ(eval_states("'WARN'==status", times), warn) << "either side, either quote";
+    EXPECT_EQ(eval_states("status != \"WARN\"", times), calm);
+    EXPECT_EQ(eval_states("s0_y == \"WARN\"", times), warn);
+    EXPECT_EQ(eval_states("$status == \"WARN\"", times), warn);
+    EXPECT_EQ(eval_states("(status == \"WARN\") + (status == \"FAULT\")", times),
+              (std::vector<double>{0, 0, 1, 1, 1, 1, 0}));
+    EXPECT_EQ(eval_states("status == \"WARN\" ? 5 : 7", times),
+              (std::vector<double>{7, 7, 5, 5, 7, 7, 7}));
+}
+
+TEST(ExprStates, AGapHasNoAnswer)
+{
+    for (const char* formula : {"status == \"WARN\"", "status != \"WARN\""})
+        for (const double v : eval_states(formula, {-1.0, 20.0, 25.0, 29.0, 41.0}))
+            EXPECT_TRUE(std::isnan(v)) << formula;
+}
+
+TEST(ExprStates, TheErrorsSayWhatToWrite)
+{
+    const StatesFixture f;
+    const auto          errors = [&](const std::string& formula)
+    {
+        ExpressionEngine engine;
+        const auto       result = compile_states(engine, formula);
+        return result.ok ? ExpressionPoints(engine, f.series()).errors() : result.error;
+    };
+    EXPECT_EQ(errors("status == \"FAULTY\""), "status is never \"FAULTY\". It has OK, WARN, FAULT");
+    EXPECT_EQ(errors("speed == \"OK\""), "speed holds numbers, it cannot be compared with \"OK\"");
+    EXPECT_EQ(errors("status * 2"),
+              "status holds states: compare it with one, as in status == \"OK\"");
+    EXPECT_EQ(errors("(status == \"OK\") * status"),
+              "status holds states: compare it with one, as in status == \"OK\"");
+    EXPECT_NE(errors("sttus == \"OK\"").find("Unknown name 'sttus'"), std::string::npos);
+    EXPECT_EQ(errors("status > \"OK\""), "States can only be compared with == and !=");
+    EXPECT_NE(errors("2 == \"OK\"").find("Only a series of states"), std::string::npos);
+    EXPECT_NE(errors("\"OK\" == \"OK\"").find("Only a series of states"), std::string::npos);
+    EXPECT_NE(errors("\"OK\"").find("as in state == \"OK\""), std::string::npos);
+    EXPECT_NE(errors("1 + \"OK\"").find("next to == or !="), std::string::npos);
+    EXPECT_NE(errors("status == \"OK").find("is missing"), std::string::npos);
+    // Its times and its length are numbers.
+    EXPECT_EQ(errors("s0_x + s0_n"), "");
+
+    // Where nobody says which numbers the names are.
+    ExpressionEngine engine;
+    EXPECT_EQ(compile_plain(engine, "status == \"OK\"").error,
+              "Names in quotes are not supported here");
+}
+
+TEST(ExprStates, TheEngineTakesTheNumbersOfTheNames)
+{
+    ExpressionEngine engine;
+    ASSERT_TRUE(compile_states(engine, "$a.mode == \"$b\" ? $a.x : 0").ok);
+    ASSERT_EQ(engine.state_tests().size(), 1u);
+    EXPECT_EQ(engine.state_tests()[0].variable, "$a.mode");
+    EXPECT_EQ(engine.state_tests()[0].state, "$b");
+    ASSERT_EQ(engine.variables(), (std::vector<std::string>{"$a.mode", "$a.x"}));
+    EXPECT_FALSE(engine.read_as_number(0));
+    EXPECT_TRUE(engine.read_as_number(1));
+    EXPECT_EQ(ExpressionEngine::extract_variables(engine.expression()),
+              (std::vector<std::string>{"$a.mode", "$a.x"}));
+    EXPECT_EQ(engine.evaluate({{"$a.mode", 3.0}, {"$a.x", 5.0}}), 0.0);
+    engine.set_state_value(0, 3.0);
+    EXPECT_EQ(engine.evaluate({{"$a.mode", 3.0}, {"$a.x", 5.0}}), 5.0);
+
+    // Compiled again without one.
+    ASSERT_TRUE(compile_states(engine, "x == 1").ok);
+    EXPECT_TRUE(engine.state_tests().empty());
+}

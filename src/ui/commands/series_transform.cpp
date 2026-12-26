@@ -13,6 +13,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 
 #include "core/data_origin.hpp"
 #include "core/stored_samples.hpp"
@@ -39,6 +40,32 @@ bool is_xy_series(const Series* s)
 }
 
 using detail::SampleCopy;
+
+// The samples of a source.  Those of a strip of states only say when: a formula reads it
+// by its name.
+data::SampleView x_of(const Series& s)
+{
+    if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+        return states->columns().x();
+    return detail::stored_x(s);
+}
+data::SampleView y_of(const Series& s)
+{
+    if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+        return states->columns().y();
+    return detail::stored_y(s);
+}
+
+// What the result starts from: the source, or for a strip of states a line that holds
+// each value until the next one, as a state does.
+SeriesSnapshot result_of(const Series& source)
+{
+    if (!dynamic_cast<const StateSeries*>(&source))
+        return SeriesClipboard::snapshot(source);
+    LineSeries line;
+    line.draw_style(DrawStyle::StepsPost);
+    return SeriesClipboard::snapshot(line);
+}
 
 void set_series_data(Series&           s,
                      const SampleCopy& x,
@@ -774,16 +801,14 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         std::string           step;
     };
     const auto reads_doubles = [](const SeriesTransformTarget& t)
-    {
-        return t.series
-               && (detail::stored_x(*t.series).has_doubles()
-                   || detail::stored_y(*t.series).has_doubles());
-    };
+    { return t.series && (x_of(*t.series).has_doubles() || y_of(*t.series).has_doubles()); };
     std::vector<Pending> pending;
     pending.reserve(targets.size());
     for (const auto& t : targets)
     {
-        if (!t.axes || !t.series || !is_xy_series(t.series))
+        if (!t.axes || !t.series)
+            continue;
+        if (!is_xy_series(t.series) && !(named && dynamic_cast<const StateSeries*>(t.series)))
             continue;
         const auto idx = index_of(*t.axes, t.series);
         if (!idx)
@@ -792,8 +817,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         if (add_y_in_range(*t.series, on.old_x, on.sources))
             on.had_source = true;
 
-        const auto   xs    = detail::stored_x(*t.series);
-        const auto   ys    = detail::stored_y(*t.series);
+        const auto   xs    = x_of(*t.series);
+        const auto   ys    = y_of(*t.series);
         const double y_off = t.series->y_offset();
 
         Pending p;
@@ -911,7 +936,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                            for (auto& p : pending)
                            {
                                const Series&  src  = *p.target.series;
-                               SeriesSnapshot snap = SeriesClipboard::snapshot(src);
+                               SeriesSnapshot snap = result_of(src);
                                set_samples(snap, std::move(p.x), std::move(p.y));
                                snap.label   = result_name(p);
                                snap.visible = true;
@@ -1020,7 +1045,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 CopyRecord c;
                 c.axes   = p.target.axes;
                 c.source = named ? nullptr : &src;   // null: added last
-                c.snap   = SeriesClipboard::snapshot(src);
+                c.snap   = result_of(src);
                 set_samples(c.snap, std::move(p.x), std::move(p.y));
                 c.snap.label   = name;
                 c.snap.visible = true;

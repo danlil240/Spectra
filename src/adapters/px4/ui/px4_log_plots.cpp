@@ -302,8 +302,11 @@ void cut_to_range(const SubplotGroup&  group,
 // Fields of `groups` the sources hold, settled to the topic and instance to read.
 void resolve_groups(std::vector<SubplotGroup>& groups,
                     const Px4PlotSources&      src,
-                    std::vector<std::string>&  missing)
+                    std::vector<std::string>&  missing,
+                    std::vector<std::string>*  notes)
 {
+    if (src.log)
+        expand_changing_fields(groups, *src.log, src.comparison, notes);
     const auto holds = [](const Px4LogFields* log) -> HasFieldFn
     {
         return [log](const std::string& topic, uint8_t multi_id, const std::string& path)
@@ -393,6 +396,7 @@ AutoPlotField px4_field_key(const AutoPlotField& f)
     out.scale      = f.scale;
     out.live       = f.live;
     out.right_axis = f.right_axis;
+    out.steps      = f.steps;
     return out;
 }
 
@@ -544,6 +548,8 @@ void draw_px4_group(Axes& ax, const SubplotGroup& group, Px4GroupData&& data, Px
         line.set_x(std::span<const double>(d.x));
         line.set_y(std::span<const double>(d.y));
         line.label(f.label);
+        if (time && f.steps)
+            line.draw_style(DrawStyle::StepsPost);
         if (f.log_id == 0)
             own.emplace_back(&f, &line);
         else
@@ -584,9 +590,10 @@ void draw_px4_group(Axes& ax, const SubplotGroup& group, Px4GroupData&& data, Px
 
 std::vector<SubplotGroup> px4_plan_layout(std::vector<SubplotGroup> groups,
                                           const Px4PlotSources&     sources,
-                                          std::vector<std::string>& missing)
+                                          std::vector<std::string>& missing,
+                                          std::vector<std::string>* notes)
 {
-    resolve_groups(groups, sources, missing);
+    resolve_groups(groups, sources, missing, notes);
     if (sources.comparison)
         add_comparison_fields(groups, *sources.comparison);
     return groups;
@@ -627,7 +634,7 @@ Px4PresetPlot plot_px4_group(Axes& ax, SubplotGroup group, const Px4PlotSources&
     Px4PresetPlot             out;
     std::vector<SubplotGroup> one;
     one.push_back(std::move(group));
-    resolve_groups(one, sources, out.missing);
+    resolve_groups(one, sources, out.missing, &out.warnings);
     if (one.empty())
         return out;
     const SubplotGroup& g    = one.front();
@@ -656,7 +663,7 @@ Px4PresetPlot plot_px4_layout(Figure&                   figure,
                               const Px4PlotSources&     sources)
 {
     Px4PresetPlot out;
-    groups = px4_plan_layout(std::move(groups), sources, out.missing);
+    groups = px4_plan_layout(std::move(groups), sources, out.missing, &out.warnings);
 
     Px4PlotSources reading = sources;
     Px4LogFields   log;

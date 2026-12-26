@@ -168,6 +168,40 @@ Px4PresetPlot draw(spectra::Figure& fig, const char* name, const Px4LogFields& l
     return plot_px4_preset(fig, parse_preset(*find_builtin_preset(name)).groups, log);
 }
 
+// failsafe_flags with the columns `names`: every one of `changing` rises to 1 at its own
+// time, the others stay 0.
+std::string write_flags_log(const std::string&              path,
+                            const std::vector<std::string>& names,
+                            const std::set<std::string>&    changing)
+{
+    LogBuilder  b;
+    std::string format = "failsafe_flags:uint64_t timestamp";
+    for (const std::string& n : names)
+        format += ";float " + n;
+    b.format(format);
+    b.format("vehicle_status:uint64_t timestamp;float failsafe;float arming_state");
+    b.subscribe(0, 1, "failsafe_flags");
+    b.subscribe(0, 2, "vehicle_status");
+    for (uint64_t t = 1; t <= 20; ++t)
+    {
+        std::vector<float> row;
+        for (size_t i = 0; i < names.size(); ++i)
+            row.push_back(changing.contains(names[i]) && t > i + 1 ? 1.0f : 0.0f);
+        b.data(1, t * 1000000, row.data(), row.size());
+        const float status[2] = {0.0f, 2.0f};
+        b.data(2, t * 1000000, status, 2);
+    }
+    return b.write_to(path);
+}
+
+std::vector<std::string> series_labels(const spectra::Axes& ax)
+{
+    std::vector<std::string> out;
+    for (const auto& s : ax.series())
+        out.push_back(s->label());
+    return out;
+}
+
 }   // namespace
 
 // ---------------------------------------------------------------------------
@@ -177,7 +211,7 @@ Px4PresetPlot draw(spectra::Figure& fig, const char* name, const Px4LogFields& l
 TEST(Px4PresetsTest, EveryBuiltinPresetParsesAndHasSignals)
 {
     const auto presets = builtin_presets();
-    ASSERT_GE(presets.size(), 7u);
+    ASSERT_GE(presets.size(), 8u);
 
     std::set<std::string> names;
     for (const auto& p : presets)
@@ -208,7 +242,8 @@ TEST(Px4PresetsTest, EveryBuiltinPresetParsesAndHasSignals)
                                "Position Tracking",
                                "Vibration",
                                "Power",
-                               "GPS / EKF Health"})
+                               "GPS / EKF Health",
+                               "Failsafe / Arming"})
         EXPECT_NE(find_builtin_preset(wanted), nullptr) << wanted;
     EXPECT_EQ(find_builtin_preset("No Such Preset"), nullptr);
     EXPECT_STREQ(default_preset_name(), "Flight Overview");
@@ -889,4 +924,117 @@ TEST(Px4PresetsTest, ALongNameIsCutBetweenCharacters)
     const std::string cut = sanitize_preset_name(name);
     EXPECT_EQ(cut.size(), 63u);
     EXPECT_EQ(cut, name.substr(0, 63));
+}
+
+// ---------------------------------------------------------------------------
+// Fields that change in the log
+// ---------------------------------------------------------------------------
+
+TEST(Px4PresetsTest, FailsafePresetPlotsTheFlagsThatChange)
+{
+    TempDir                        dir("failsafe");
+    const std::vector<std::string> names{"mode_req_mission",
+                                         "battery_warning",
+                                         "gcs_connection_lost",
+                                         "wind_limit_exceeded",
+                                         "home_position_invalid",
+                                         "fd_motor_failure",
+                                         "geofence_breached",
+                                         "mission_failure"};
+    spectra::logs::ULogLogReader   reader;
+    ASSERT_TRUE(reader.open(write_flags_log(dir.path("flight.ulg"),
+                                            names,
+                                            {"mode_req_mission",
+                                             "battery_warning",
+                                             "gcs_connection_lost",
+                                             "home_position_invalid",
+                                             "fd_motor_failure",
+                                             "geofence_breached",
+                                             "mission_failure"})));
+    spectra::Figure     fig({.width = 800, .height = 800});
+    const Px4PresetPlot out = draw(fig, "Failsafe / Arming", Px4LogFields(reader));
+    EXPECT_TRUE(out.warnings.empty());
+
+    ASSERT_EQ(fig.axes().size(), 4u);
+    // Alone: an armed vehicle, at 2 of a right axis, would cover a failsafe, at 1.
+    EXPECT_EQ(series_labels(*fig.axes()[0]), (std::vector<std::string>{"failsafe"}));
+    EXPECT_EQ(fig.axes()[0]->twin(), nullptr);
+    ASSERT_NE(fig.axes()[1]->twin(), nullptr);
+    EXPECT_EQ(series_labels(*fig.axes()[1]->twin()), (std::vector<std::string>{"arming state"}));
+    // Four to a plot, in the order of the log; neither the constant one nor a mask of modes.
+    const spectra::Axes& flags = *fig.axes()[2];
+    EXPECT_EQ(flags.title(), "Failsafe flags (1 = problem)");
+    EXPECT_EQ(series_labels(flags),
+              (std::vector<std::string>{"GCS connection lost",
+                                        "home position invalid",
+                                        "motor failure",
+                                        "geofence breached"}));
+    EXPECT_EQ(fig.axes()[3]->title(), "Failsafe flags (1 = problem) (2)");
+    EXPECT_EQ(series_labels(*fig.axes()[3]), (std::vector<std::string>{"mission failure"}));
+    // The battery warning has more values than two: an axis of its own.
+    ASSERT_NE(flags.twin(), nullptr);
+    EXPECT_EQ(series_labels(*flags.twin()), (std::vector<std::string>{"battery warning"}));
+    EXPECT_EQ(fig.axes()[3]->twin(), nullptr);
+
+    // A flag holds until the next sample; a slope between two would be a value never logged.
+    for (const spectra::Axes* ax :
+         std::vector<const spectra::Axes*>{&flags, flags.twin(), fig.axes()[0].get()})
+        for (const auto& s : ax->series())
+        {
+            const auto* line = dynamic_cast<const spectra::LineSeries*>(s.get());
+            ASSERT_NE(line, nullptr);
+            EXPECT_EQ(line->draw_style(), spectra::DrawStyle::StepsPost) << s->label();
+        }
+}
+
+TEST(Px4PresetsTest, FailsafePresetSaysWhenNoFlagChanges)
+{
+    TempDir                      dir("failsafe_quiet");
+    spectra::logs::ULogLogReader reader;
+    ASSERT_TRUE(reader.open(write_flags_log(dir.path("quiet.ulg"), {"gcs_connection_lost"}, {})));
+    spectra::Figure     fig({.width = 800, .height = 800});
+    const Px4PresetPlot out = draw(fig, "Failsafe / Arming", Px4LogFields(reader));
+    EXPECT_EQ(fig.axes().size(), 2u);   // failsafe and arming
+    EXPECT_EQ(out.warnings,
+              std::vector<std::string>{"No field of failsafe_flags changes in this log"});
+
+    spectra::logs::ULogLogReader other;   // a log without the topic
+    LogBuilder                   b;
+    b.format("vehicle_status:uint64_t timestamp;float failsafe");
+    b.subscribe(0, 2, "vehicle_status");
+    const float failsafe = 0.0f;
+    b.data(2, 1000000, &failsafe, 1);
+    ASSERT_TRUE(other.open(b.write_to(dir.path("older.ulg"))));
+    spectra::Figure     fig2({.width = 800, .height = 800});
+    const Px4PresetPlot out2 = draw(fig2, "Failsafe / Arming", Px4LogFields(other));
+    EXPECT_EQ(fig2.axes().size(), 1u);
+    EXPECT_EQ(out2.warnings, std::vector<std::string>{"This log has no topic failsafe_flags"});
+    for (const std::string& m : out2.missing)
+        EXPECT_EQ(m.find('*'), std::string::npos) << m;
+}
+
+// With a second log, what changes in either is of interest.
+TEST(Px4PresetsTest, ChangingFieldsLookAtBothLogs)
+{
+    TempDir                        dir("failsafe_two");
+    const std::vector<std::string> names{"gcs_connection_lost", "wind_limit_exceeded", "other"};
+    spectra::logs::ULogLogReader   a, b;
+    ASSERT_TRUE(a.open(write_flags_log(dir.path("a.ulg"), names, {"gcs_connection_lost"})));
+    ASSERT_TRUE(b.open(write_flags_log(dir.path("b.ulg"), names, {"wind_limit_exceeded"})));
+    const Px4LogFields fa(a), fb(b);
+
+    std::vector<SubplotGroup> groups =
+        parse_preset(*find_builtin_preset("Failsafe / Arming")).groups;
+    groups.erase(groups.begin(), groups.end() - 1);   // the flags are left
+    std::vector<SubplotGroup> one = groups;
+    expand_changing_fields(one, fa);
+    ASSERT_EQ(one.size(), 1u);
+    ASSERT_EQ(one[0].fields.size(), 1u);
+    EXPECT_EQ(one[0].fields[0].field, "gcs_connection_lost");
+    EXPECT_FALSE(one[0].fields[0].auto_instance);
+
+    expand_changing_fields(groups, fa, &fb);
+    ASSERT_EQ(groups.size(), 1u);
+    ASSERT_EQ(groups[0].fields.size(), 2u);
+    EXPECT_EQ(groups[0].fields[1].label, "wind limit exceeded");
 }

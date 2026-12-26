@@ -1,0 +1,59 @@
+{
+ "version": 1,
+ "name": "Failsafe / Arming",
+ "description": "Arming, failsafe and the preflight checks, and those of the failsafe flags that change in this log.",
+ "groups": [
+  {
+   "title": "Failsafe",
+   "ylabel": "0 = off, 1 = on",
+   "fields": [
+    {
+     "topic": "vehicle_status",
+     "field": "failsafe",
+     "label": "failsafe",
+     "steps": true
+    }
+   ]
+  },
+  {
+   "title": "Arming",
+   "ylabel": "0 = no, 1 = yes",
+   "ylabel_right": "2 = armed",
+   "fields": [
+    {
+     "topic": "vehicle_status",
+     "field": "pre_flight_checks_pass",
+     "label": "checks passed",
+     "steps": true
+    },
+    {
+     "topic": "vehicle_status",
+     "field": "arming_state",
+     "label": "arming state",
+     "right_axis": true,
+     "steps": true
+    }
+   ]
+  },
+  {
+   "title": "Failsafe flags (1 = problem)",
+   "ylabel": "0 = no, 1 = yes",
+   "ylabel_right": "2 = critical",
+   "fields": [
+    {
+     "topic": "failsafe_flags",
+     "field": "battery_warning*",
+     "label": "battery warning",
+     "right_axis": true,
+     "steps": true
+    },
+    {
+     "topic": "failsafe_flags",
+     "field": "*",
+     "label": "*",
+     "steps": true
+    }
+   ]
+  }
+ ]
+}

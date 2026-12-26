@@ -12,12 +12,16 @@
 //       {"topic": "sensor_gps", "field": "satellites_used", "right_axis": true}]}]}
 //
 // A preset is a list of subplot groups; each field names {topic, field,
-// multi_id, label?, scale?, right_axis?} and may give "any_of" alternatives for
+// multi_id, label?, scale?, right_axis?, steps?} and may give "any_of" alternatives for
 // topics renamed between PX4 versions; an alternative may give its own "scale"
 // (a field that changed units when it was renamed) and "label" (a source that
 // means something else: a motor's command, or whatever drives output 1).
 // A preset resolves against the primary log only.
+//
+// A field that ends in "*" stands for the fields of its topic that begin so and
+// change in the log ("check_fail_*", or "*" for all): see expand_changing_fields().
 
+#include "adapters/px4/logs/px4_log_fields.hpp"
 #include "adapters/px4/logs/px4_plot_groups.hpp"
 
 #include <cstddef>
@@ -38,7 +42,7 @@ struct BuiltinPreset
 };
 
 // Flight Overview (the auto-plot), Attitude Tracking, Rate Tracking, Position
-// Tracking, Vibration, Power, GPS / EKF Health.
+// Tracking, Vibration, Power, GPS / EKF Health, Failsafe / Arming.
 std::span<const BuiltinPreset> builtin_presets();
 const BuiltinPreset*           find_builtin_preset(std::string_view name);
 // Name of the preset Auto Plot uses when a log is opened.
@@ -51,6 +55,19 @@ std::vector<std::string> list_preset_files(const std::string& dir);
 // `name` as a file name: letters, digits, blanks and "-_." are kept, the rest
 // becomes "_"; at most 64 bytes.  Empty when nothing is left.
 std::string sanitize_preset_name(const std::string& name);
+
+// Replaces every field of `groups` that ends in "*" by the fields it stands for: those of the
+// topic (the first of its alternatives that is there) that begin like it and take more than one
+// value in `log`, or in `comparison` when there is one.  A "*" in its label becomes the rest of
+// the name in words.  A field that a group names itself, or got from another "*", is not
+// repeated.  A group with more than kPx4FlagsPerPlot of them goes on in further groups, "Title
+// (2)".  When nothing changes, or the log has no such topic, the field is gone, and for a whole
+// topic ("*") `notes` says why.
+inline constexpr size_t kPx4FlagsPerPlot = 4;
+void                    expand_changing_fields(std::vector<SubplotGroup>& groups,
+                                               const Px4LogFields&        log,
+                                               const Px4LogFields*        comparison = nullptr,
+                                               std::vector<std::string>*  notes      = nullptr);
 
 // Does the log hold this field?  `path` is a field path ("roll", "q[2]").
 using HasFieldFn =

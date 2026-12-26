@@ -89,6 +89,7 @@ TEST(Px4SessionTest, JsonRoundTripKeepsKeysLabelsScaleAndLiveFlag)
     a.multi_id  = 1;
     a.label     = "q[2] (inst 1)";
     a.scale     = -1.0f;
+    a.steps     = true;
     g.fields.push_back(a);
     AutoPlotField l;
     l.topic = "ATTITUDE";
@@ -111,6 +112,8 @@ TEST(Px4SessionTest, JsonRoundTripKeepsKeysLabelsScaleAndLiveFlag)
     EXPECT_EQ(back.groups[0].ylabel, "deg");
     EXPECT_EQ(back.groups[0].fields[0].multi_id, 1);
     EXPECT_TRUE(back.groups[0].fields[1].live);
+    EXPECT_TRUE(back.groups[0].fields[0].steps);
+    EXPECT_FALSE(back.groups[0].fields[1].steps);
     // Samples are never stored.
     EXPECT_TRUE(back.groups[0].fields[0].times.empty());
     EXPECT_EQ(s.to_json_text().find("\"times\""), std::string::npos);

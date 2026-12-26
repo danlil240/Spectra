@@ -131,7 +131,7 @@ embed_binary_file(
 # Built-in plot presets of PX4 logs (src/adapters/px4/logs/presets/*.json).  Editing
 # one re-runs the configure step, which embeds it again.
 foreach(_preset flight_overview attitude_tracking rate_tracking position_tracking
-                vibration power gps_ekf_health)
+                vibration power gps_ekf_health failsafe_arming)
     set(_preset_json ${CMAKE_CURRENT_SOURCE_DIR}/src/adapters/px4/logs/presets/${_preset}.json)
     string(REPLACE "_" ";" _words ${_preset})
     set(_var "Px4Preset")

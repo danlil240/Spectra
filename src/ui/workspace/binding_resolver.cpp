@@ -483,9 +483,10 @@ struct CsvSeries
     Series* series;
 };
 
-std::vector<CsvSeries> series_of_csv(std::span<Figure* const> figures, const std::string& path)
+// Those with a binding that @p wanted(binding, series) takes.
+template <typename Wanted>
+std::vector<CsvSeries> bound_series(std::span<Figure* const> figures, const Wanted& wanted)
 {
-    const std::string      source = fs::path(path).generic_string();
     std::vector<CsvSeries> found;
     for (Figure* figure : figures)
         for (Axes* axes : axes_with_twins(*figure))
@@ -493,13 +494,36 @@ std::vector<CsvSeries> series_of_csv(std::span<Figure* const> figures, const std
             {
                 auto binding = series ? parse_data_binding(series->data_binding())
                                       : std::optional<DataBinding>{};
-                if (binding && binding->scheme == BindingScheme::Csv)   // written by hand: C:\runs
-                    binding->source = fs::path(binding->source).generic_string();
-                if (binding && reads_file(*binding, source))
+                if (binding && wanted(*binding, *series))
                     found.push_back({figure, axes, series.get()});
             }
     return found;
 }
+
+std::vector<CsvSeries> series_of_csv(std::span<Figure* const> figures, const std::string& path)
+{
+    const std::string source = fs::path(path).generic_string();
+    return bound_series(figures,
+                        [&](DataBinding& binding, const Series&)
+                        {
+                            if (binding.scheme == BindingScheme::Csv)   // by hand: C:\runs
+                                binding.source = fs::path(binding.source).generic_string();
+                            return reads_file(binding, source);
+                        });
+}
+
+bool among(const std::vector<std::uint64_t>& ids, const Series& series)
+{
+    return std::ranges::find(ids, series.instance_id()) != ids.end();
+}
+
+CsvReload replace_found(UndoManager*                   undo,
+                        std::span<Figure* const>       figures,
+                        const std::vector<CsvSeries>&  found,
+                        const std::string&             from,
+                        const std::string&             to,
+                        std::shared_ptr<const CsvData> data,
+                        const CsvData*                 was);
 
 }   // namespace
 
@@ -651,12 +675,19 @@ CsvReload replace_data(UndoManager*                             undo,
 
 }   // namespace
 
-CsvReload reload_csv(UndoManager*                   undo,
-                     std::span<Figure* const>       figures,
-                     const std::string&             path,
-                     std::shared_ptr<const CsvData> data)
+CsvReload reload_csv(UndoManager*                      undo,
+                     std::span<Figure* const>          figures,
+                     const std::string&                path,
+                     std::shared_ptr<const CsvData>    data,
+                     const std::vector<std::uint64_t>* only)
 {
-    return replace_csv(undo, figures, path, path, std::move(data));
+    const auto found =
+        only
+            ? bound_series(figures,
+                           [&](const DataBinding& binding, const Series& series)
+                           { return binding.scheme == BindingScheme::Csv && among(*only, series); })
+            : series_of_csv(figures, path);
+    return replace_found(undo, figures, found, path, path, std::move(data), nullptr);
 }
 
 CsvReload replace_csv(UndoManager*                      undo,
@@ -669,9 +700,21 @@ CsvReload replace_csv(UndoManager*                      undo,
 {
     auto found = series_of_csv(figures, from);
     if (only)
-        std::erase_if(found,
-                      [&](const CsvSeries& s)
-                      { return std::ranges::find(*only, s.series->instance_id()) == only->end(); });
+        std::erase_if(found, [&](const CsvSeries& s) { return !among(*only, *s.series); });
+    return replace_found(undo, figures, found, from, to, std::move(data), was);
+}
+
+namespace
+{
+
+CsvReload replace_found(UndoManager*                   undo,
+                        std::span<Figure* const>       figures,
+                        const std::vector<CsvSeries>&  found,
+                        const std::string&             from,
+                        const std::string&             to,
+                        std::shared_ptr<const CsvData> data,
+                        const CsvData*                 was)
+{
     if (found.empty() || !data || !data->error.empty())
         return {};
     OneCsvFile            file(to, std::move(data));
@@ -693,6 +736,8 @@ CsvReload replace_csv(UndoManager*                      undo,
     result.other_tables = file.other_tables();
     return result;
 }
+
+}   // namespace
 
 std::string first_names(const std::vector<std::string>& names)
 {

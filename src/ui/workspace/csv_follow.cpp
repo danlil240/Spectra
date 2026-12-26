@@ -649,7 +649,7 @@ void CsvFollow::take_whole(const std::string&        path,
     CsvFollowEvent event{.kind = CsvFollowEvent::Kind::Reloaded, .path = path, .data = tail.all};
     for (const auto& [undo, in] : figures)
     {
-        const CsvReload read = replace_csv(undo, in, path, path, tail.all, nullptr, &ids);
+        const CsvReload read = reload_csv(undo, in, path, tail.all, &ids);
         event.curves += read.series;
         event.kept += read.kept;
         if (event.text.empty())

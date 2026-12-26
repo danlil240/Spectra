@@ -277,10 +277,13 @@ std::string first_names(const std::vector<std::string>& names);
 // Gives those series the samples of @p data, the file read again, as one undo
 // step.  They keep their style, and an axes the user zoomed keeps its view while
 // that shows some of the data.
-CsvReload reload_csv(UndoManager*                   undo,
-                     std::span<Figure* const>       figures,
-                     const std::string&             path,
-                     std::shared_ptr<const CsvData> data);
+// @p only: the series with these IDs instead, whatever their bindings call the file
+// ("../day2/run.csv" in a layout).
+CsvReload reload_csv(UndoManager*                      undo,
+                     std::span<Figure* const>          figures,
+                     const std::string&                path,
+                     std::shared_ptr<const CsvData>    data,
+                     const std::vector<std::uint64_t>* only = nullptr);
 
 // The same with another file: the series of @p from get the columns of the same
 // names of @p data, the contents of the file @p to.  Their bindings name @p to

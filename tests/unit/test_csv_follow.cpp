@@ -1116,6 +1116,28 @@ TEST(CsvFollow, AFileThatStartsOverIsOneUndoStep)
     EXPECT_EQ(samples(v), (Samples{{0, 5}, {1, 6}, {2, 7}}));
 }
 
+// A layout can name its file with a folder, from where the layout is.
+TEST(CsvFollow, AFileNamedWithAFolderStartsOver)
+{
+    LogFile file;
+    file.write("t,v\n0,10\n1,20\n");
+    const std::filesystem::path path(file.path());
+    const std::string           in = path.parent_path().filename().string();
+    Plots                       app;
+    app.folder             = path.parent_path().parent_path().generic_string() + "/";
+    const std::string name = in + "/" + path.filename().string();
+    LineSeries&       v    = app.axes().line();
+    app.load(v, app.axes(), "csv://" + file.path() + "?x=t#v", file.path());
+    v.set_data_binding("csv://" + name + "?x=t#v");
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.write("t,v\n0,5\n");
+    ASSERT_TRUE(app.wait_for(What::Reloaded));
+    EXPECT_EQ(std::ranges::find(app.events, What::Reloaded, &CsvFollowEvent::kind)->curves, 1u);
+    EXPECT_EQ(samples(v), (Samples{{0, 5}}));
+    EXPECT_EQ(v.data_binding(), "csv://" + name + "?x=t#v");
+}
+
 // A simulation that is run again writes the same rows again.
 TEST(CsvFollow, ARunThatStartsAgainWithTheSameValuesIsShownFromItsStart)
 {

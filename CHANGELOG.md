@@ -11,6 +11,11 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Changed
+
+- With two ULogs compared, the lines of the second log are dashed and have the colours of the lines they are
+  compared with.
+
 ### Fixed
 
 - Replacing the data of a long line (`set_x`, `set_y`, `set_data`) with `float32` values is as fast as in
@@ -19,6 +24,8 @@ summarise the main changes rather than listing every commit.
   memory of the old ones, and the renderer prepares a line for panning only when it is drawn again.
 - Clicking a plotted field in the Data sidebar removes its curve only from the figure on screen, not from a
   hidden one, and Ctrl+Z brings it back.
+- Adding a ULog field keeps the zoom, and one of the compared log no longer makes the linked plots jump to
+  the time range of both logs.
 
 ## [0.9.0] - 2026-12-26
 

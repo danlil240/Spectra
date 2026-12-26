@@ -1200,6 +1200,177 @@ TEST_F(Px4LogFileViewTest, ALogWithoutArmingCannotBeAligned)
     std::filesystem::remove(other_path, ec);
 }
 
+// ─── The view when a field is added ──────────────────────────────────────
+
+// A field added to a plot the user zoomed leaves the zoom alone.
+TEST_F(Px4LogFileViewTest, AFieldKeepsTheViewOfAZoomedPlot)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+    ax.xlim(1.5, 2.5);
+    ax.ylim(11.7, 11.85);
+    ASSERT_NE(view_->plot_field("battery_status", "current_a", 0, &ax), nullptr);
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 1.5);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 2.5);
+    EXPECT_DOUBLE_EQ(ax.y_limits().min, 11.7);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 11.85);
+}
+
+// Only the time was zoomed: the new field is still brought into view in Y.
+TEST_F(Px4LogFileViewTest, AFieldFitsYWhenOnlyTheTimeWasZoomed)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+    ax.xlim(1.5, 2.5);
+    ASSERT_NE(view_->plot_field("battery_status", "current_a", 0, &ax), nullptr);   // 5 A
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 1.5);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 2.5);
+    EXPECT_LE(ax.y_limits().min, 5.0);
+}
+
+// A log of another time next to the first one.
+class Px4LogFileViewCompared : public Px4LogFileViewLoading
+{
+   protected:
+    void SetUp() override
+    {
+        Px4LogFileViewLoading::SetUp();
+        panel_.set_background_bytes(std::numeric_limits<uint64_t>::max());
+        const std::string name = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+        other_path_            = write_flight_ulog(name + "_b", 100);
+        ASSERT_TRUE(panel_.open_file(other_path_)) << panel_.status();
+        other_id_ = panel_.files().back().id;
+        // The list of open files may have moved the views.
+        view_  = find_px4_file_view(panel_, id_);
+        other_ = find_px4_file_view(panel_, other_id_);
+        ASSERT_NE(view_, nullptr);
+        ASSERT_NE(other_, nullptr);
+    }
+    void TearDown() override
+    {
+        std::error_code ec;
+        std::filesystem::remove(other_path_, ec);
+        Px4LogFileViewLoading::TearDown();
+    }
+    std::string     other_path_;
+    uint32_t        other_id_ = 0;
+    Px4LogFileView* other_    = nullptr;
+};
+
+// The first log is at 1 to 4 s, the second at 101 to 104 s.
+TEST_F(Px4LogFileViewCompared, AFieldOfTheOtherLogKeepsTheTimeOfTheLinkedPlots)
+{
+    Figure fig;
+    Axes&  top    = fig.subplot(3, 1, 1);
+    Axes&  bottom = fig.subplot(3, 1, 2);
+    bottom.sharex(top);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &top), nullptr);
+    ASSERT_NE(view_->plot_field("battery_status", "current_a", 0, &bottom), nullptr);
+    const auto before = top.x_limits();
+    ASSERT_LT(before.max, 10.0);
+
+    ASSERT_NE(other_->plot_field("battery_status", "voltage_v", 0, &top), nullptr);
+    EXPECT_DOUBLE_EQ(top.x_limits().min, before.min);
+    EXPECT_DOUBLE_EQ(top.x_limits().max, before.max);
+    EXPECT_DOUBLE_EQ(bottom.x_limits().max, before.max);
+
+    // Also in an empty plot linked to them.
+    Axes& empty = fig.subplot(3, 1, 3);
+    empty.sharex(top);
+    ASSERT_NE(other_->plot_field("battery_status", "voltage_v", 0, &empty), nullptr);
+    EXPECT_DOUBLE_EQ(top.x_limits().min, before.min);
+    EXPECT_DOUBLE_EQ(top.x_limits().max, before.max);
+}
+
+TEST_F(Px4LogFileViewCompared, ComparingKeepsTheTimeOnScreen)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+    ASSERT_NE(view_->plot_field("battery_status", "current_a", 0, &ax), nullptr);
+    const auto before = ax.x_limits();
+
+    ASSERT_TRUE(view_->set_comparison(other_id_, &fig));
+    EXPECT_EQ(fields_of(ax).size(), 4u);
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, before.min);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, before.max);
+
+    // Without the other log the plot fits its data by itself again.
+    ASSERT_TRUE(view_->set_comparison(0, &fig));
+    EXPECT_FALSE(ax.explicit_xlim());
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, before.max);
+}
+
+// A preset of two logs shows the time of the first, read at once or in the background.
+TEST_F(Px4LogFileViewCompared, APresetShowsTheTimeOfTheFirstLog)
+{
+    ASSERT_TRUE(view_->set_comparison(other_id_, nullptr));
+    for (const bool background : {false, true})
+    {
+        SCOPED_TRACE(background);
+        figures_.clear();
+        panel_.set_background_bytes(background ? 0 : std::numeric_limits<uint64_t>::max());
+        ASSERT_TRUE(view_->apply_preset("Power")) << panel_.status();
+        finish(*view_);
+        ASSERT_FALSE(figures_.empty());
+        size_t compared = 0;
+        for (auto& ax : figures_.back()->axes_mut())
+        {
+            for (LineSeries* s : fields_of(*ax))
+                compared += s->label().rfind("B: ", 0) == 0 ? 1 : 0;
+            EXPECT_LE(ax->x_limits().min, 1.0);
+            EXPECT_GE(ax->x_limits().max, 4.0);
+            EXPECT_LT(ax->x_limits().max, 10.0);
+        }
+        EXPECT_GT(compared, 0u);
+    }
+}
+
+// The lines of the second log are dashed and have the colour of the line they belong to.
+TEST_F(Px4LogFileViewCompared, TheOtherLogIsDashedInTheColourOfItsPair)
+{
+    const auto pairs_of = [](Figure& fig)
+    {
+        size_t pairs = 0;
+        for (auto& ax : fig.axes_mut())
+            for (LineSeries* b : fields_of(*ax))
+            {
+                if (b->label().rfind("B: ", 0) != 0)
+                {
+                    EXPECT_EQ(b->line_style(), spectra::LineStyle::Solid) << b->label();
+                    continue;
+                }
+                EXPECT_EQ(b->line_style(), spectra::LineStyle::Dashed) << b->label();
+                for (LineSeries* a : fields_of(*ax))
+                    if ("B: " + a->label() == b->label())
+                    {
+                        EXPECT_EQ(a->auto_color_index(), b->auto_color_index()) << b->label();
+                        ++pairs;
+                    }
+            }
+        return pairs;
+    };
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+    ASSERT_NE(view_->plot_field("battery_status", "current_a", 0, &ax), nullptr);
+    ASSERT_NE(other_->plot_field("battery_status", "current_a", 0, &ax), nullptr);
+    EXPECT_EQ(pairs_of(fig), 1u);
+
+    Figure whole;
+    Axes&  both = whole.subplot(1, 1, 1);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &both), nullptr);
+    ASSERT_NE(view_->plot_field("battery_status", "current_a", 0, &both), nullptr);
+    ASSERT_TRUE(view_->set_comparison(other_id_, &whole));
+    EXPECT_EQ(pairs_of(whole), 2u);
+
+    ASSERT_TRUE(view_->apply_preset("Power")) << panel_.status();
+    ASSERT_FALSE(figures_.empty());
+    EXPECT_GT(pairs_of(*figures_.back()), 0u);
+}
+
 // ─── Layouts and derived plots ───────────────────────────────────────────
 
 TEST_F(Px4LogFileViewTest, AFigureIsSavedAsAPresetAndDrawnAgain)

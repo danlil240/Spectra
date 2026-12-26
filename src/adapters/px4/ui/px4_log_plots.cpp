@@ -210,6 +210,24 @@ LineSeries* plot_px4_field(Axes&               ax,
     return &line;
 }
 
+bool same_limits(const AxisLimits& view, const AxisLimits& fit)
+{
+    const double tolerance =
+        1e-9 * std::max({std::abs(fit.max - fit.min), std::abs(fit.min), 1e-300});
+    return std::abs(view.min - fit.min) <= tolerance && std::abs(view.max - fit.max) <= tolerance;
+}
+
+void draw_as_second_log(LineSeries& line, const Series* pair)
+{
+    line.line_style(LineStyle::Dashed);
+    if (!pair)
+        return;
+    if (pair->has_auto_color())
+        line.set_auto_color_index(pair->auto_color_index());
+    else
+        line.color(pair->color());
+}
+
 std::pair<int, int> px4_auto_plot_grid(int n)
 {
     if (n <= 3)
@@ -517,6 +535,7 @@ Px4GroupData read_px4_group(const SubplotGroup&          group,
 
 void draw_px4_group(Axes& ax, const SubplotGroup& group, Px4GroupData&& data, Px4PresetPlot& out)
 {
+    std::vector<std::pair<const AutoPlotField*, const Series*>> own;   // of the first log
     for (const Px4GroupData::Line& d : data.lines)
     {
         const AutoPlotField& f    = group.fields[d.field];
@@ -525,6 +544,17 @@ void draw_px4_group(Axes& ax, const SubplotGroup& group, Px4GroupData&& data, Px
         line.set_x(std::span<const double>(d.x));
         line.set_y(std::span<const double>(d.y));
         line.label(f.label);
+        if (f.log_id == 0)
+            own.emplace_back(&f, &line);
+        else
+        {
+            const auto pair = std::find_if(
+                own.begin(),
+                own.end(),
+                [&](const auto& o)
+                { return o.first->topic == f.topic && o.first->key().path() == f.key().path(); });
+            draw_as_second_log(line, pair == own.end() ? nullptr : pair->second);
+        }
         if (time)
             out.fields.push_back({&line, f.topic, f.key().path(), f.multi_id, f.log_id, f.scale});
     }

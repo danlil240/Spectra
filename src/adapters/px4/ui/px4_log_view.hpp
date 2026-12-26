@@ -70,9 +70,13 @@ class Px4LogView
         double      scale{1.0};
         // False: another log's flight modes are on the axes already.
         bool decorate{true};
+        // The time on screen stays: that of the other log on these axes, or linked to them.
+        bool keep_time{false};
+        // Not `decorate`: the line of the other log that shows the same field, or null.
+        const Series* pair{nullptr};
     };
-    // Adds one field (or derived signal) to `ax`, decorates `ax`, and fits it.
-    // Null with `error` set when the field cannot be read.
+    // Adds one field (or derived signal) to `ax`, decorates `ax`, and fits it: an axis the
+    // user has zoomed keeps its range.  Null with `error` set when the field cannot be read.
     LineSeries* plot_field(Axes&              ax,
                            const std::string& topic,
                            const std::string& path,
@@ -107,6 +111,10 @@ class Px4LogView
                                            Px4GroupData        data,
                                            Px4LogView*         comparison);
     std::shared_ptr<Px4LogLease> lease() const { return lease_; }
+
+    // The plots of `figure` with lines of `comparison` show the time of this log, which
+    // may be far from that of the other one.
+    void show_own_time(Figure& figure, const Px4LogView& comparison);
 
     // One group of a preset into `ax`, an empty subplot.
     Px4PresetPlot plot_group(Axes& ax, SubplotGroup group);

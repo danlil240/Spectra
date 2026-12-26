@@ -106,6 +106,13 @@ LineSeries* plot_px4_field(Axes&               ax,
                            const std::string&  label = {},
                            double              scale = 1.0);
 
+// Whether a view is the automatic one, `fit` (Axes::fitted_limits()).
+bool same_limits(const AxisLimits& view, const AxisLimits& fit);
+
+// The look of a line of the second log: dashed, in the colour of `pair`, the line of the
+// first log that shows the same field (may be null).
+void draw_as_second_log(LineSeries& line, const Series* pair);
+
 // Rows and columns for `n` subplots: one column up to three, then two.
 std::pair<int, int> px4_auto_plot_grid(int n);
 // Below this width of the canvas (unscaled pixels) the legends beside two columns of plots

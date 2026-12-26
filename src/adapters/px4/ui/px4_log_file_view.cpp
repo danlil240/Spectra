@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <initializer_list>
 #include <iterator>
 #include <fstream>
 #include <limits>
@@ -113,12 +114,29 @@ LineSeries* Px4LogFileView::plot_field(const std::string& topic,
         return nullptr;
     }
     // One set of flight modes per plot: that of the log it shows already.
-    bool other = false;
-    for (const auto& f : browser_.files())
-        if (const Px4LogFileView* v = find_px4_file_view(browser_, f.id);
-            v && v != this && v->view_.decorates(*ax))
-            other = true;
+    bool                   other = false;
     Px4LogView::FieldStyle style;
+    const auto             linked = ax->shared_x_axes();
+    for (const auto& f : browser_.files())
+    {
+        const Px4LogFileView* v = find_px4_file_view(browser_, f.id);
+        if (!v || v == this)
+            continue;
+        // The plots linked to it show the time of that log too.
+        if (std::any_of(linked.begin(),
+                        linked.end(),
+                        [v](const Axes* a) { return v->view_.decorates(*a); }))
+            style.keep_time = true;
+        if (!v->view_.decorates(*ax))
+            continue;
+        other = style.keep_time = true;
+        for (const Axes* holder : std::initializer_list<const Axes*>{ax, ax->twin()})
+            if (holder)
+                for (const auto& s : holder->series())
+                    if (const auto* shown = v->view_.plotted_field(s.get());
+                        shown && shown->topic == topic && shown->path == path)
+                        style.pair = s.get();
+    }
     style.decorate = !other;
     if (other)
         style.label = kComparisonPrefix + px4_default_field_label(topic, path, multi_id);
@@ -497,6 +515,8 @@ void Px4LogFileView::finish_layout(LoadingLayout& l, Figure& figure)
             && std::abs(xl->max + view_.time_offset() - l.span.max) < tolerance)
             ax->clear_xlim();
     }
+    if (const Px4LogFileView* other = comparison())
+        view_.show_own_time(figure, other->view_);
     if (const auto it = drawn_.find(l.name); it != drawn_.end() && it->second.figure == &figure)
         it->second.layout =
             layout_text(capture_px4_layout(figure,
@@ -739,6 +759,17 @@ bool Px4LogFileView::set_comparison(uint32_t file_id, Figure* figure)
                 remove_series_from(*holder, gone);
             }
         }
+    // Back to fitting by itself, when it shows no more than its own log.
+    if (figure && file_id == 0)
+        for (Axes* ax : view_.time_axes(*figure))
+            if (ax->explicit_xlim())
+            {
+                AxisLimits x;
+                AxisLimits y;
+                ax->fitted_limits(x, y);
+                if (same_limits(ax->x_limits(), x))
+                    ax->clear_xlim();
+            }
     compare_id_           = file_id;
     Px4LogFileView* other = comparison();
     if (figure)
@@ -759,12 +790,12 @@ bool Px4LogFileView::set_comparison(uint32_t file_id, Figure* figure)
                 struct Wanted
                 {
                     Px4LogView::PlottedField field;
-                    std::string              label;
+                    const Series*            line;
                 };
                 std::vector<Wanted> wanted;
                 for (const auto& s : holder->series())
                     if (const auto* f = view_.plotted_field(s.get()))
-                        wanted.push_back({*f, kComparisonPrefix + s->label()});
+                        wanted.push_back({*f, s.get()});
                 for (const Wanted& w : wanted)
                 {
                     const uint8_t id = other->view_.fields().best_instance(w.field.topic);
@@ -775,7 +806,11 @@ bool Px4LogFileView::set_comparison(uint32_t file_id, Figure* figure)
                                                 w.field.path,
                                                 id,
                                                 error,
-                                                {w.label, w.field.scale, /*decorate=*/false});
+                                                {.label     = kComparisonPrefix + w.line->label(),
+                                                 .scale     = w.field.scale,
+                                                 .decorate  = false,
+                                                 .keep_time = true,
+                                                 .pair      = w.line});
                 }
             }
     browser_.set_status("Comparing " + name_ + " with " + other->name_, false);

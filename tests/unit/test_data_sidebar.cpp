@@ -746,6 +746,11 @@ TEST(DataSidebarProviders, EachTableOfAFileHasItsEntry)
     // The file has only one table now.
     EXPECT_NE(csv->add_file("/d/book.xlsx", table("", 1)), 0u);
     EXPECT_EQ(csv->files().size(), 2u);
+    // One that was only looked at goes, and does not come back.
+    csv->remove_file(other);
+    ASSERT_EQ(csv->files().size(), 1u);
+    EXPECT_EQ(csv->files()[0].id, first);
+    EXPECT_FALSE(csv->reopen_source(other));
 }
 
 TEST(DataSidebarProviders, CsvColumnsPlotAgainstChosenXColumn)

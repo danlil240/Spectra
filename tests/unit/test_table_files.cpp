@@ -3,10 +3,12 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "io/file_type.hpp"
@@ -141,6 +143,68 @@ TEST(Inflate, TheFirstBytesAndACancel)
     r                   = zlib_inflate(bytes(z), room(), [](size_t) { return false; });
     // One block: a cancel comes between blocks, or at the end of a full one.
     EXPECT_TRUE(r.end == End::Stopped || r.end == End::Complete);
+
+    std::string many;
+    for (int i = 0; i < 40; ++i)
+        many += std::string(1, i == 39 ? '\x01' : '\0') + "\xFF\xFF" + std::string(2, '\0')
+                + std::string(65535, 'x');
+    EXPECT_EQ(inflate(bytes(many), room()).end, End::Complete);
+    r = inflate(bytes(many), room(), [](size_t) { return false; });
+    EXPECT_EQ(r.end, End::Stopped);
+    EXPECT_LT(r.written, 2u * 1024 * 1024);
+}
+
+// Blocks that no program writes.
+TEST(Inflate, ABlockThatMakesNoSenseIsDamaged)
+{
+    using End = InflateResult::End;
+    std::string out(16, '\0');
+    const auto  end_of = [&](const std::string& in)
+    {
+        const auto room = std::span(reinterpret_cast<uint8_t*>(out.data()), out.size());
+        return inflate(bytes(in), room).end;
+    };
+    EXPECT_EQ(end_of(std::string("\x01\x02\x00\xFD\xFF", 5) + "de"), End::Complete);
+    EXPECT_EQ(end_of(std::string("\x01\x02\x00\xFE\xFF", 5) + "de"), End::Damaged)
+        << "a length that does not match its check";
+    EXPECT_EQ(end_of(std::string("\x03\x02\x00", 3)), End::Damaged)
+        << "a copy of what is before the first byte";
+    // It ends in a copy that is longer than the room.
+    const std::string z = packed(std::string(259, 'a'));
+    EXPECT_EQ(end_of(z.substr(2)), End::Full);
+
+    // An empty block with codes of its own, one bit each: two, or one more than there are.
+    const auto empty_block = [](unsigned literals)
+    {
+        std::string in;
+        int         at  = 0;
+        const auto  put = [&](unsigned value, int bits)
+        {
+            for (int i = 0; i < bits; ++i, ++at)
+            {
+                if (at % 8 == 0)
+                    in += '\0';
+                in.back() = static_cast<char>(in.back() | ((value >> i & 1u) << (at % 8)));
+            }
+        };
+        put(1, 1);                // the last block
+        put(2, 2);                // with its own codes
+        put(literals - 257, 5);   // the symbols and
+        put(0, 5);                // one distance
+        put(14, 4);
+        for (int i = 0; i < 18; ++i)
+            put(i == 2 || i == 17 ? 1 : 0, 3);   // 0: a length of 1, 1: many zeros
+        put(0, 1);                               // symbol 0
+        put(1 | 127 << 1, 8);
+        put(1 | 106 << 1, 8);
+        for (unsigned i = 256; i < literals; ++i)
+            put(0, 1);
+        put(0, 1);   // the distance
+        put(1, 1);   // symbol 256: the end
+        return in;
+    };
+    EXPECT_EQ(end_of(empty_block(257)), End::Complete);
+    EXPECT_EQ(end_of(empty_block(258)), End::Damaged);
 }
 
 // Every cut and every changed byte ends with an answer, and nothing is written
@@ -381,6 +445,19 @@ TEST(Npy, RecordsHaveTheNamesOfTheirFields)
     EXPECT_EQ(nested.columns[2], (Values{5}));
 }
 
+TEST(Npy, ManyFieldsHaveALongHeader)
+{
+    std::string type;
+    for (int i = 0; i < 400; ++i)
+        type += "('field_" + std::to_string(i) + "', '|u1'), ";
+    const std::string array = npy("[" + type + "]", "(2,)", std::string(800, '\2'));
+    for (const CsvData& d : {read("a.npy", array), read("a.npz", zip({{"r.npy", array, true}}))})
+    {
+        ASSERT_EQ(d.num_cols, 400u) << d.error;
+        EXPECT_EQ(d.columns[399], (Values{2, 2}));
+    }
+}
+
 TEST(Npy, ComplexNumbersAreTwoColumns)
 {
     const CsvData d = read("c.npy", npy("'<c16'", "(2,)", bytes_of<double>({1, 2, 3, 4})));
@@ -531,6 +608,20 @@ TEST(Npz, DamagedArchivesHaveAMessage)
         with_message += read_as(file, changed).error.empty() ? 0 : 1;
     }
     EXPECT_GT(with_message, whole.size() / 2) << "changed numbers are found by the checksum";
+}
+
+TEST(Npz, WhatIsNotReadIsNamed)
+{
+    const std::string two  = npy("'<f8'", "(2,)", bytes_of<double>({1, 2}));
+    std::string       lock = zip({{"a.npy", two}});
+    lock[lock.find("PK\x01\x02") + 8] |= 1;
+    EXPECT_EQ(read("a.npz", lock).error, "It is protected with a password");
+
+    const CsvData wide = read(
+        "a.npz",
+        zip({{"t.npy", two}, {"m.npy", npy("'|u1'", "(2, 20000)", std::string(40000, '\1'))}}));
+    EXPECT_EQ(wide.headers, (Names{"t"})) << wide.error;
+    EXPECT_EQ(wide.left_out, "m (20000 columns are too many)");
 }
 
 // A few KB that say they hold 3 GB.
@@ -902,10 +993,35 @@ TEST(Mat, DamagedFilesHaveAMessage)
             changed[i]          = c;
             read_as(file, changed);
         }
+    // Three numbers where there should be four: the next are those of another array.
+    const std::string three = m.array("", {4, 1}, 9, bytes_of<double>({1, 2, 3}));
+    const std::string four  = m.array("", {4, 1}, 9, bytes_of<double>({4, 5, 6, 7}));
+    EXPECT_NE(read("a.mat", m.file(m.structure("s", {"a", "b"}, {three, four}))).error, "");
+    EXPECT_EQ(read("a.mat", m.file(m.structure("s", {"a", "b"}, {four, four}))).error, "");
     // 4 GB in a few bytes.
     std::string bomb = m.array("a", {30000, 1}, 9, std::string(240000, '\0'));
     bomb.replace(4, 4, little(4000000000u, 4));
     const std::string dims = bytes_of<int32_t>({30000, 1});
     bomb.replace(bomb.find(dims), 8, bytes_of<int32_t>({499999990, 1}));
-    EXPECT_NE(read("a.mat", m.file(m.compressed(bomb))).error, "");
+    bomb.replace(bomb.find(little(240000, 4)), 4, little(3999999920u, 4));
+    EXPECT_NE(read("a.mat", m.file(m.compressed(bomb))).error.find("too large"), std::string::npos);
+}
+
+// ─── All of them ─────────────────────────────────────────────────────────────
+
+TEST(TableFile, ACancelStopsEveryReader)
+{
+    const std::string       two = npy("'<f8'", "(2,)", bytes_of<double>({1, 2}));
+    const MatMaker          m;
+    const std::atomic<bool> cancel = true;
+    for (const auto& [name, content] :
+         {std::pair<std::string, std::string>{"a.npy", two},
+          {"a.npz", zip({{"a.npy", two}})},
+          {"a.xlsx", xlsx({{"S", row(1, cell("A1", "1"))}})},
+          {"a.mat", m.file(m.array("a", {2, 1}, 9, bytes_of<double>({1, 2})))}})
+    {
+        const TableFile file(name, content);
+        EXPECT_EQ(parse_csv(file.path()).error, "") << name;
+        EXPECT_EQ(parse_csv(file.path(), nullptr, &cancel).error, "Cancelled") << name;
+    }
 }

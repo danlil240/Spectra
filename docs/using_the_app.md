@@ -222,6 +222,20 @@ interpolated.
 - **Curves by name:** click a curve to put its name in, for example `speed - target`. A formula that names curves and does not use
   `y` gives one result, at the timestamps of all of them. A curve whose name cannot stand in a formula is called `s0_y`,
   `s1_y` and so on.
+- **Functions over time** look back from each sample, with the time in seconds:
+
+  | Function | Gives |
+  |---|---|
+  | `mean(y, 2)`, `median(y, 2)`, `rmin(y, 2)`, `rmax(y, 2)`, `rstd(y, 2)` | The mean, median, lowest, highest value and standard deviation of the last 2 seconds |
+  | `delay(y, 0.5)` | The value 0.5 seconds before |
+  | `cummax(y)`, `cummin(y)` | The highest and lowest value so far |
+  | `hold(y)` | The last value, also where `y` has a gap |
+  | `since(y > 0)` | The seconds since the condition last became true; a gap before the first time |
+  | `highpass(y, 5)`, `bandstop(y, 50, 5)` | What is faster than 5 Hz; everything but 50 Hz and 5 Hz around it |
+
+  `deriv(y) - mean(deriv(y), 1)` and `delay(speed, 0.2) - target` work too. In formulas on live topics they give the same as
+  on a recording, and the samples need not come at even times. They use the past only, so a mean is late by half its window:
+  a [filter](#filters) is not.
 - **Functions and variables** lists everything a formula can use.
 - **Save Preset** adds a named formula to the Transforms menu.
 

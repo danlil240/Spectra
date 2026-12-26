@@ -5,8 +5,8 @@
 // The main app's formulas (custom transforms, function overlays) are evaluated
 // once per data point and read these names (compile them with
 // CompileOptions::plain_names):
-//   x, t    the point's x value (t is a synonym).  deriv, integ and lowpass
-//           take it as their time, in seconds after set_seconds_per_x().
+//   x, t    the point's x value (t is a synonym).  deriv, mean and the others
+//           that look back take it as their time, in seconds after set_seconds_per_x().
 //   y       the point's y value
 //   i, n    the point's index and the number of points
 //   s<k>_x, s<k>_y   x and y of series k of `series` at the point's time
@@ -37,8 +37,8 @@
 //   }
 //
 // The binding keeps a pointer to the engine and spans of the series: both must
-// outlive it.  Make a new binding before the next run of points, so deriv / integ / lowpass start
-// over.
+// outlive it.  Make a new binding before the next run of points, so that functions
+// that look back (deriv, mean ...) start over.
 
 #include <cstddef>
 #include <cstdint>

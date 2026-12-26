@@ -1364,7 +1364,7 @@ void CustomTransformDialog::validate_formula()
         return;
     }
 
-    reads_seconds_ = engine.is_stateful();
+    reads_seconds_ = engine.uses_time();
 
     // A name the formula cannot be given (a typo, a column name) would be NaN
     // at every point: refuse it and say which names exist.

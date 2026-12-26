@@ -661,10 +661,12 @@ TEST(ExprEval, FunctionReferenceListsEveryFunction)
         return false;
     };
     static const char* const ALL[] = {
-        "sqrt",  "cbrt",  "abs",   "sign", "sin",   "cos",   "tan",    "asin",  "acos", "atan",
-        "atan2", "sinh",  "cosh",  "tanh", "log",   "ln",    "log2",   "log10", "exp",  "floor",
-        "ceil",  "round", "deg",   "rad",  "pow",   "mod",   "fmod",   "min",   "max",  "clamp",
-        "norm",  "roll",  "pitch", "yaw",  "deriv", "integ", "lowpass"};
+        "sqrt",    "cbrt",     "abs",      "sign",  "sin",  "cos",    "tan",  "asin",  "acos",
+        "atan",    "atan2",    "sinh",     "cosh",  "tanh", "log",    "ln",   "log2",  "log10",
+        "exp",     "floor",    "ceil",     "round", "deg",  "rad",    "pow",  "mod",   "fmod",
+        "min",     "max",      "clamp",    "norm",  "roll", "pitch",  "yaw",  "deriv", "integ",
+        "lowpass", "highpass", "bandstop", "delay", "mean", "median", "rmin", "rmax",  "rstd",
+        "cummax",  "cummin",   "hold",     "since"};
     for (const char* fn : ALL)
         EXPECT_TRUE(listed(fn)) << fn << " is missing from the function reference";
 

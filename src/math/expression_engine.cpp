@@ -5,6 +5,8 @@
 
 #include "math/expression_engine.hpp"
 
+#include "math/expression_memory.hpp"
+
 #include <algorithm>
 #include <cassert>
 #include <cctype>
@@ -34,7 +36,8 @@ enum class NodeKind
     Function1,    // f(arg)
     Function2,    // f(arg, arg)
     FunctionN,    // f(arg, ...) — norm, clamp and the quaternion angles
-    Stateful,     // deriv / integ / lowpass: remember earlier samples
+    Stateful,     // deriv / integ / lowpass / highpass: remember the last sample
+    Memory,       // delay, mean, ...: look further back (expression_memory.hpp)
     Ternary,      // args: condition, value if true, value if false
 };
 
@@ -96,9 +99,10 @@ enum class FuncNKind
 };
 enum class StatefulKind
 {
-    Deriv,     // deriv(x)             per second, from the sample times
-    Integ,     // integ(x)             trapezoid rule, starts at 0
-    Lowpass,   // lowpass(x, cutoff)   first order, cutoff in Hz
+    Deriv,      // deriv(x)             per second, from the sample times
+    Integ,      // integ(x)             trapezoid rule, starts at 0
+    Lowpass,    // lowpass(x, cutoff)   first order, cutoff in Hz
+    Highpass,   // highpass(x, cutoff)  what lowpass takes out
 };
 
 // What a stateful node remembers about the previous sample.
@@ -141,6 +145,10 @@ struct ExpressionEngine::AstNode
 
     // Stateful: history.  Evaluation is const, the history is not.
     mutable NodeState state;
+
+    // Memory: the function with its constant arguments; args has the first one.
+    MemoryKind                        memory_kind{MemoryKind::Delay};
+    std::unique_ptr<ExpressionMemory> memory;
 };
 
 // Values one evaluation reads.
@@ -533,9 +541,27 @@ bool ExpressionEngine::is_stateful() const
     return root_ && node_is_stateful(*root_);
 }
 
+bool ExpressionEngine::uses_time() const
+{
+    return root_ && node_uses_time(*root_);
+}
+
+bool ExpressionEngine::node_uses_time(const AstNode& n) const
+{
+    const bool any_time = n.memory_kind == MemoryKind::CumMax || n.memory_kind == MemoryKind::CumMin
+                          || n.memory_kind == MemoryKind::Hold;
+    return n.kind == NodeKind::Stateful || (n.kind == NodeKind::Memory && !any_time)
+           || (n.left && node_uses_time(*n.left)) || (n.right && node_uses_time(*n.right))
+           || std::any_of(n.args.begin(),
+                          n.args.end(),
+                          [this](const AstNodePtr& a) { return node_uses_time(*a); });
+}
+
 void ExpressionEngine::reset_node_state(const AstNode& n) const
 {
     n.state = NodeState{};
+    if (n.memory)
+        n.memory->reset();
     if (n.left)
         reset_node_state(*n.left);
     if (n.right)
@@ -546,7 +572,7 @@ void ExpressionEngine::reset_node_state(const AstNode& n) const
 
 bool ExpressionEngine::node_is_stateful(const AstNode& n) const
 {
-    if (n.kind == NodeKind::Stateful)
+    if (n.kind == NodeKind::Stateful || n.kind == NodeKind::Memory)
         return true;
     if (n.left && node_is_stateful(*n.left))
         return true;
@@ -876,8 +902,24 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
                     const double cutoff = eval_node(*n.args[1], ctx);
                     return stateful_lowpass(n.state, ctx.t, x, cutoff);
                 }
+                case StatefulKind::Highpass:
+                {
+                    if (n.args.size() < 2)
+                        return kNaN;
+                    const double cutoff = eval_node(*n.args[1], ctx);
+                    return x - stateful_lowpass(n.state, ctx.t, x, cutoff);
+                }
             }
             break;
+        }
+
+        case NodeKind::Memory:
+        {
+            const double x = eval_node(*n.args[0], ctx);
+            // A condition is true when it is not zero and not NaN.
+            if (n.memory_kind == MemoryKind::Since)
+                return n.memory->next(ctx.t, x != 0.0 && !std::isnan(x) ? 1.0 : 0.0);
+            return n.memory->next(ctx.t, x);
         }
     }
     return kNaN;
@@ -1103,6 +1145,9 @@ const char* ExpressionEngine::syntax_help()
            "            atan2(y,x)  clamp(x,lo,hi)  norm(a,b,...)\n"
            "            roll(qx,qy,qz,qw)  pitch(...)  yaw(...)  [radians]\n"
            "            deriv(x)  integ(x)  lowpass(x, cutoff_hz)  [use the sample time]\n"
+           "            highpass(x, cutoff_hz)  bandstop(x, hz, width_hz)\n"
+           "            mean(x, s)  median(x, s)  rmin(x, s)  rmax(x, s)  rstd(x, s)\n"
+           "            delay(x, s)  since(cond)  hold(x)  cummax(x)  cummin(x)\n"
            "Grouping:   ( expr )";
 }
 
@@ -1114,6 +1159,18 @@ std::span<const ExpressionEngine::FunctionRef> ExpressionEngine::function_refere
          "integ(y)",
          "running integral over time (trapezoid), starts at 0; a straight line over gaps"},
         {"Signal", "lowpass(y, 5)", "first-order low-pass, cutoff in Hz"},
+        {"Signal", "highpass(y, 5)", "what lowpass takes out"},
+        {"Signal", "bandstop(y, 50, 5)", "takes out 50 Hz, in a band 5 Hz wide"},
+        {"Over time", "mean(y, 2)", "mean of the last 2 seconds"},
+        {"Over time", "median(y, 2)", ""},
+        {"Over time", "rmin(y, 2)", "lowest value of the last 2 seconds; rmax the highest"},
+        {"Over time", "rmax(y, 2)", ""},
+        {"Over time", "rstd(y, 2)", "standard deviation (n - 1) of the last 2 seconds"},
+        {"Over time", "delay(y, 0.5)", "y as it was 0.5 seconds before"},
+        {"Over time", "cummax(y)", "highest value so far; cummin the lowest"},
+        {"Over time", "cummin(y)", ""},
+        {"Over time", "hold(y)", "the last value goes on over gaps"},
+        {"Over time", "since(y > 0)", "seconds since the condition became true"},
         {"Trigonometric", "sin(x)", "sine (radians); also cos, tan"},
         {"Trigonometric", "cos(x)", ""},
         {"Trigonometric", "tan(x)", ""},
@@ -1410,10 +1467,12 @@ namespace
 {
 // Every function name compile() knows.
 constexpr const char* kFunctionNames[] = {
-    "sqrt",  "cbrt", "abs",   "sign",  "sin",   "cos",   "tan",     "asin", "acos",  "atan",
-    "sinh",  "cosh", "tanh",  "log",   "ln",    "log2",  "log10",   "exp",  "floor", "ceil",
-    "round", "deg",  "rad",   "atan2", "pow",   "mod",   "fmod",    "min",  "max",   "clamp",
-    "norm",  "roll", "pitch", "yaw",   "deriv", "integ", "lowpass",
+    "sqrt",    "cbrt",     "abs",      "sign",  "sin",  "cos",    "tan",  "asin",  "acos",
+    "atan",    "sinh",     "cosh",     "tanh",  "log",  "ln",     "log2", "log10", "exp",
+    "floor",   "ceil",     "round",    "deg",   "rad",  "atan2",  "pow",  "mod",   "fmod",
+    "min",     "max",      "clamp",    "norm",  "roll", "pitch",  "yaw",  "deriv", "integ",
+    "lowpass", "highpass", "bandstop", "delay", "mean", "median", "rmin", "rmax",  "rstd",
+    "cummax",  "cummin",   "hold",     "since",
 };
 
 size_t edit_distance(std::string_view a, std::string_view b)
@@ -1745,14 +1804,67 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_function_call(ParseState&  
         node->args     = std::move(args);
         return node;
     }
-    if (name == "lowpass")
+    if (name == "lowpass" || name == "highpass")
     {
         if (args.size() != 2)
             return arity_error("two arguments (x, cutoff_hz)");
         auto node      = std::make_unique<AstNode>();
         node->kind     = NodeKind::Stateful;
-        node->stateful = StatefulKind::Lowpass;
+        node->stateful = name == "lowpass" ? StatefulKind::Lowpass : StatefulKind::Highpass;
         node->args     = std::move(args);
+        return node;
+    }
+
+    // Functions that look further back.  A window is worth its memory only when
+    // it is one length: the arguments after the first are numbers.
+    struct MemoryName
+    {
+        const char* name;
+        MemoryKind  kind;
+        size_t      numbers;
+    };
+    static constexpr MemoryName kMemory[] = {
+        {"delay", MemoryKind::Delay, 1},
+        {"mean", MemoryKind::Mean, 1},
+        {"rstd", MemoryKind::Deviation, 1},
+        {"rmin", MemoryKind::Min, 1},
+        {"rmax", MemoryKind::Max, 1},
+        {"median", MemoryKind::Median, 1},
+        {"cummax", MemoryKind::CumMax, 0},
+        {"cummin", MemoryKind::CumMin, 0},
+        {"hold", MemoryKind::Hold, 0},
+        {"since", MemoryKind::Since, 0},
+        {"bandstop", MemoryKind::BandStop, 2},
+    };
+    for (const MemoryName& f : kMemory)
+    {
+        if (name != f.name)
+            continue;
+        if (args.size() != f.numbers + 1)
+            return arity_error(f.numbers == 0   ? "one argument"
+                               : f.numbers == 1 ? "two arguments (x, seconds)"
+                                                : "three arguments (x, hz, width_hz)");
+        double numbers[2] = {0.0, 0.0};
+        for (size_t k = 0; k < f.numbers; ++k)
+        {
+            std::vector<std::string> variables;
+            collect_variables(*args[k + 1], variables);
+            const bool fixed = variables.empty() && !node_is_stateful(*args[k + 1]);
+            numbers[k]       = fixed ? eval_node(*args[k + 1], EvalContext{}) : 0.0;
+            if (std::isfinite(numbers[k]) && numbers[k] > 0.0)
+                continue;
+            ps.error     = f.numbers == 1
+                               ? name + " needs a number of seconds above 0, such as " + name + "(y, 2)"
+                               : name + " needs numbers above 0, such as " + name + "(y, 50, 5)";
+            ps.error_col = call_col;
+            return nullptr;
+        }
+        args.resize(1);
+        auto node         = std::make_unique<AstNode>();
+        node->kind        = NodeKind::Memory;
+        node->memory_kind = f.kind;
+        node->memory      = ExpressionMemory::make(f.kind, numbers[0], numbers[1]);
+        node->args        = std::move(args);
         return node;
     }
 

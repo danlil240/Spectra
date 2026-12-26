@@ -105,6 +105,8 @@ summarise the main changes rather than listing every commit.
   instead of 60, so its callback is called more often: use the time it gets, not the number of calls.
   `fps()` and `on_update(fps, callback)` set another rate. Recordings without a rate stay at 60 fps, and so
   do animations of programs that show their figures through a `spectra-backend` (Python, Rust, `SPECTRA_SOCKET`).
+- The AppImage for all distributions with glibc 2.35 or newer is now `Spectra-<version>-x86_64.AppImage`, without
+  `_ubuntu22.04` in its name. The builds for Ubuntu 24.04 and 26.04 keep their suffix.
 
 ### Fixed
 

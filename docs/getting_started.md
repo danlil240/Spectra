@@ -66,6 +66,8 @@ Do not preinstall `libvulkan-dev`, `libglfw3-dev`, or other `-dev` packages for 
 
 AppImage is the lowest-friction Linux artifact for end users. It bundles most user-space libraries, but still requires a working Vulkan-capable driver/runtime on the host system.
 
+Take `Spectra-<version>-x86_64.AppImage`: it runs on distributions with glibc 2.35 or newer (Ubuntu 22.04 and later). The files that name an Ubuntu version need that version or newer.
+
 ### Python wheel
 
 ```bash

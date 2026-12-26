@@ -8,6 +8,9 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
+#include <spectra/series_states.hpp>
+#include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -33,6 +36,14 @@ struct StoredSamples
     static void set(LineSeries& s, const Values& x, const Values& y);
     static void set(ScatterSeries& s, const Values& x, const Values& y);
 
+    // The same for states: y holds an index into `names` for each sample, NaN for none.
+    // `slots` are the palette slots the names have where they come from.
+    static void set(StateSeries&                   s,
+                    const Values&                  x,
+                    const Values&                  y,
+                    std::vector<std::string>       names,
+                    std::span<const std::uint32_t> slots);
+
     // Give `s` the x samples and x offset of `from`.  They take memory once until
     // one of the two series changes them.
     static void share_x(LineSeries& s, const LineSeries& from);
@@ -52,6 +63,7 @@ struct StoredSamples
     static Columns columns(const LineSeries& s);
     static Columns columns(const ScatterSeries& s);
     static Columns columns(const ChunkedLineSeries& s);
+    static Columns columns(const StateSeries& s);
 
     // The values of an image or contour, the points of a 3D series (x, y, z) and
     // the data of a mesh as they are now: see SharedValues.

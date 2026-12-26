@@ -2843,6 +2843,23 @@ TEST(DocStateShapes, ResetsToDefaults)
     check_reset(s);
 }
 
+TEST(DocStateStates, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::StatesStateT>();
+}
+
+TEST(DocStateStates, AllProperties)
+{
+    spectra::doc::fb::StatesStateT s;
+    check_state(s);
+}
+
+TEST(DocStateStates, ResetsToDefaults)
+{
+    spectra::doc::fb::StatesStateT s;
+    check_reset(s);
+}
+
 TEST(DocStateStem, DefaultsMatchANewObject)
 {
     check_defaults<spectra::doc::fb::StemStateT>();

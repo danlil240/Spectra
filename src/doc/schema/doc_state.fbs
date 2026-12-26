@@ -799,6 +799,11 @@ table Shapes3DState (node: "spectra::ShapeSeries3D")
     shininess: float = 0 (save, undo, affects: "style");
 }
 
+/// Bands of colour over the x axis, one for each time a state held.
+table StatesState (node: "spectra::StateSeries")
+{
+}
+
 // ─── The tree ────────────────────────────────────────────────────────────────
 // Not nodes: these hold the nodes and their places.  Each axes and series has
 // an ID, unique among the figure's axes and series together and kept across
@@ -810,7 +815,7 @@ union SeriesKind
 {
     LineState, ScatterState, ChunkedLineState, ImageState, ContourState, BandState,
     BoxPlotState, ViolinState, HistogramState, BarState, StemState, ShapesState, CustomState,
-    Line3DState, Scatter3DState, SurfaceState, MeshState, Shapes3DState
+    Line3DState, Scatter3DState, SurfaceState, MeshState, Shapes3DState, StatesState
 }
 
 table AxesEntry
@@ -924,12 +929,24 @@ table SurfaceData
 // vertices: {x, y, z, nx, ny, nz} per vertex; indices: triangles.
 table MeshData { vertices: [float]; indices: [uint]; vertices64: [double]; }
 
+// states: for each x an index into names, -1 = none.  slots: the palette slot each
+// name had, for the same colours again; a reader that has given one of them to
+// another name takes a free one.
+table StatesData
+{
+    x: [float];
+    x64: [double];                       // instead of x, as in LineData
+    states: [int];
+    names: [string];
+    slots: [uint];
+}
+
 // Shape series have no samples: their shapes are a property.
 union SeriesSamples
 {
     LineData, ScatterData, ChunkedLineData, ImageData, ContourData, BandData, BoxPlotData,
     ViolinData, HistogramData, BarData, StemData, CustomData, Line3DData, Scatter3DData,
-    SurfaceData, MeshData
+    SurfaceData, MeshData, StatesData
 }
 
 table SeriesData

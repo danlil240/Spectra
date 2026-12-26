@@ -19,7 +19,9 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
+#include <string>
 #include <vector>
 
 namespace spectra::test
@@ -94,6 +96,14 @@ inline void build_fixture_figure(Figure& fig)
     c.surface(g, g, z).colormap(ColormapType::Viridis).wireframe(true);
     c.mesh(tri, idx).double_sided(false);
     c.shapes3d().sphere(0.0f, 0.0f, 0.0f, 1.0f);
+}
+
+// The series types that files of version 7 cannot have, in the free cell.
+inline void add_later_types(Figure& fig)
+{
+    const std::vector<double>      x      = {0.0, 1.5, 2.0, 4.0};
+    const std::vector<std::string> states = {"OK", "FAULT", "", "OK"};
+    fig.subplot(2, 2, 3).states(x, states).label("state").x_offset(1.0e9);
 }
 
 // Sample cases the fixture lacks, in the free cell and on the 3D axes.

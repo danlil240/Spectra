@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <limits>
 #include <utility>
@@ -10,6 +11,7 @@
 
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series_states.hpp>
 
 namespace spectra::ui
 {
@@ -549,7 +551,8 @@ void resolve_auto_series_colors_impl(Figure&               figure,
         for (size_t i = 0; i < series.size(); ++i)
         {
             const auto& s = series[i];
-            if (s && s->color_letter() == '\0' && s->has_auto_color())
+            if (s && s->color_letter() == '\0' && s->has_auto_color()
+                && !dynamic_cast<const StateSeries*>(s.get()))
                 order.emplace_back(s->auto_color_index(), i);
         }
         std::sort(order.begin(), order.end());
@@ -562,6 +565,69 @@ void resolve_auto_series_colors_impl(Figure&               figure,
         }
         if (!order.empty())
             ++n_distinct;
+    };
+
+    // The colour of palette slot `slot`; `sampled`: of a sequential palette's own.
+    const auto slot_color = [&](size_t slot, bool sampled)
+    {
+        spectra::Color c;
+        size_t         n_colors = 0;
+        if (!palette.colors.empty())
+        {
+            n_colors       = palette.colors.size();
+            const auto& pc = palette.colors[slot % n_colors];
+            c              = spectra::Color{pc.r, pc.g, pc.b, pc.a};
+        }
+        else
+        {
+            n_colors = spectra::palette::default_cycle_size;
+            c        = spectra::palette::default_cycle[slot % n_colors];
+        }
+        // Past the end of a categorical palette, later passes use shades
+        // of its colours: series 11 is not drawn like series 1.  Black /
+        // white ink slots stay ink.
+        const size_t pass = sampled ? 0 : slot / std::max<size_t>(1, n_colors);
+        const bool   grey = c.r == c.g && c.g == c.b;
+        const bool   ink  = grey && (light_background ? c.r == 1.0f : c.r == 0.0f);
+        if (pass > 0 && !ink)
+        {
+            c = palette_pass_shade(c, pass, light_background);
+            if (canvas)
+            {
+                const Color v = ensure_contrast(Color(c.r, c.g, c.b, 1.0f),
+                                                Color(canvas->r, canvas->g, canvas->b, 1.0f),
+                                                AUTO_SERIES_MIN_CONTRAST);
+                c             = spectra::Color{v.r, v.g, v.b, c.a};
+            }
+        }
+        return c;
+    };
+
+    // States have a slot of their own, whatever plot they are in.  On a sequential palette
+    // the first ones are far apart: 1/2, 1/4, 3/4, 1/8, ... of the ramp.
+    const auto resolve_states = [&](StateSeries& states)
+    {
+        const bool                  sampled = palette.sequential && palette.colors.size() > 1;
+        std::vector<spectra::Color> colors;
+        for (const std::uint32_t own : states.state_slots())
+        {
+            size_t slot = own;
+            if (sampled)
+            {
+                double at    = 0.0;
+                double digit = 0.5;
+                for (size_t r = slot + 1; r > 0; r /= 2, digit *= 0.5)
+                    at += r % 2 != 0 ? digit : 0.0;
+                const double u =
+                    SEQUENTIAL_RAMP_LO + (SEQUENTIAL_RAMP_HI - SEQUENTIAL_RAMP_LO) * at;
+                slot = static_cast<size_t>(
+                    std::round(u * static_cast<double>(palette.colors.size() - 1)));
+            }
+            colors.push_back(slot_color(slot, sampled));
+        }
+        if (!colors.empty())
+            states.resolve_auto_color(colors.front());
+        states.resolve_state_colors(colors);
     };
 
     auto resolve_axes = [&](AxesBase& axes)
@@ -579,41 +645,17 @@ void resolve_auto_series_colors_impl(Figure&               figure,
                     spectra::format_colors::shade(s->color_letter(), light_background));
                 continue;
             }
+            if (auto* states = dynamic_cast<StateSeries*>(s.get()))
+            {
+                resolve_states(*states);
+                continue;
+            }
             if (!s || !s->has_auto_color())
                 continue;
-            auto           slot = static_cast<size_t>(s->auto_color_index());
-            spectra::Color c;
-            size_t         n_colors = 0;
-            if (!palette.colors.empty())
-            {
-                if (sampled)
-                    slot = sequential_palette_slot(rank_of[pos], n_distinct, palette.colors.size());
-                n_colors       = palette.colors.size();
-                const auto& pc = palette.colors[slot % n_colors];
-                c              = spectra::Color{pc.r, pc.g, pc.b, pc.a};
-            }
-            else
-            {
-                n_colors = spectra::palette::default_cycle_size;
-                c        = spectra::palette::default_cycle[slot % n_colors];
-            }
-            // Past the end of a categorical palette, later passes use shades
-            // of its colours: series 11 is not drawn like series 1.  Black /
-            // white ink slots stay ink.
-            const size_t pass = sampled ? 0 : slot / std::max<size_t>(1, n_colors);
-            const bool   grey = c.r == c.g && c.g == c.b;
-            const bool   ink  = grey && (light_background ? c.r == 1.0f : c.r == 0.0f);
-            if (pass > 0 && !ink)
-            {
-                c = palette_pass_shade(c, pass, light_background);
-                if (canvas)
-                {
-                    const Color v = ensure_contrast(Color(c.r, c.g, c.b, 1.0f),
-                                                    Color(canvas->r, canvas->g, canvas->b, 1.0f),
-                                                    AUTO_SERIES_MIN_CONTRAST);
-                    c             = spectra::Color{v.r, v.g, v.b, c.a};
-                }
-            }
+            auto slot = static_cast<size_t>(s->auto_color_index());
+            if (sampled)
+                slot = sequential_palette_slot(rank_of[pos], n_distinct, palette.colors.size());
+            const spectra::Color c = slot_color(slot, sampled);
             s->resolve_auto_color(c);
         }
     };

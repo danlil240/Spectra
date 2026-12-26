@@ -6,6 +6,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <vector>
 
 namespace spectra::detail
@@ -26,9 +27,12 @@ inline int next_color_slot(const AxesBase& axes)
     int           count = 0;
     const auto    add   = [&](const std::vector<std::unique_ptr<Series>>& series)
     {
-        count += static_cast<int>(series.size());
         for (const auto& s : series)
         {
+            // Strips take the colours of their states.
+            if (dynamic_cast<const StateSeries*>(s.get()))
+                continue;
+            ++count;
             if (!s || s->auto_color_index() < 0)
                 continue;
             by_any.insert(s->auto_color_index() % N);

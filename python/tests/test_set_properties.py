@@ -23,7 +23,7 @@ from tests.property_samples import same, sample  # noqa: E402
 
 # Tables of series no Python method makes.
 NO_CLIENT = {"BoxPlotState", "ViolinState", "MeshState", "ChunkedLineState", "ShapesState",
-             "Shapes3DState", "CustomState"}
+             "Shapes3DState", "CustomState", "StatesState"}
 
 
 def _node(session, table):

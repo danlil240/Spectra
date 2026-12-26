@@ -439,7 +439,7 @@ void Renderer::draw_series_image(const ImageSeries& image,
     cmd().draw(6);
 }
 
-Color Renderer::drawn_color(Series& series, float& opacity) const
+Color Renderer::drawn_color(const Series& series, float& opacity) const
 {
     const SeriesLook look = look_of(series);
     opacity               = look.opacity;

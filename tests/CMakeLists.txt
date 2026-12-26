@@ -389,6 +389,7 @@ set(SPECTRA_UNIT_TESTS
     test_plugin_manifest
     test_column
     test_series_columns
+    test_state_series
     test_double_samples
     test_mapped_file
     test_line_breaks

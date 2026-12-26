@@ -218,15 +218,6 @@ std::vector<double> computed_x(const CsvData&     data,
     return CsvFormula(in_order, formula).values();
 }
 
-// Of a line or scatter series.
-void set_samples(Series& series, std::span<const double> x, std::span<const double> y)
-{
-    if (auto* line = dynamic_cast<LineSeries*>(&series))
-        line->set_x(x).set_y(y);
-    else if (auto* scatter = dynamic_cast<ScatterSeries*>(&series))
-        scatter->set_x(x).set_y(y);
-}
-
 std::vector<double> absolute(const data::SampleView& stored, double offset)
 {
     std::vector<double> out(stored.size());
@@ -236,6 +227,64 @@ std::vector<double> absolute(const data::SampleView& stored, double offset)
 }
 
 }   // namespace
+
+void set_samples(Series& series, std::span<const double> x, std::span<const double> y)
+{
+    if (auto* line = dynamic_cast<LineSeries*>(&series))
+        line->set_x(x).set_y(y);
+    else if (auto* scatter = dynamic_cast<ScatterSeries*>(&series))
+        scatter->set_x(x).set_y(y);
+}
+
+std::string csv_binding_samples(const CsvData&       data,
+                                const DataBinding&   binding,
+                                const Axes*          axes,
+                                std::vector<double>& x,
+                                std::vector<double>& y)
+{
+    const std::string name(csv_file_name(binding.source));
+    const int         y_col = find_column(data, binding.field);
+    if (y_col < 0)
+        return "no column '" + binding.field + "' in " + name;
+    int x_col = -1;
+    if (!binding.x_field.empty())
+    {
+        x_col = find_column(data, binding.x_field);
+        if (x_col < 0)
+            return "no column '" + binding.x_field + "' in " + name;
+    }
+
+    y = data.columns[static_cast<size_t>(y_col)];
+    // Dates that read both ways: as they were read when it was saved.
+    const auto order = binding.x_dates == "dmy"   ? CsvDateOrder::DayFirst
+                       : binding.x_dates == "mdy" ? CsvDateOrder::MonthFirst
+                                                  : CsvDateOrder::None;
+    if (!binding.x_formula.empty())
+    {
+        std::string error;
+        x = computed_x(data, binding.x_formula, order, error);
+        if (!error.empty())
+            return "X in " + name + ": " + error;
+        if (axes)
+            to_axis_time(*axes, x);
+    }
+    else if (x_col >= 0)
+    {
+        const auto xc = static_cast<size_t>(x_col);
+        const bool other =
+            data.ambiguous_date(xc) && order != CsvDateOrder::None && order != data.date_order(xc);
+        x = other ? csv_with_date_order(data, xc, order).columns[xc] : data.columns[xc];
+        if (axes)
+            to_axis_time(*axes, x);
+    }
+    else
+    {
+        x.resize(y.size());
+        for (size_t i = 0; i < x.size(); ++i)
+            x[i] = static_cast<double>(data.rows_before + i);
+    }
+    return {};
+}
 
 BindingResult BindingResolver::resolve(const std::string&                   uri,
                                        Series&                              series,
@@ -292,46 +341,11 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
             if (!data.error.empty())
                 return unresolved(name + ": " + data.error, path);
 
-            const int y_col = find_column(data, binding->field);
-            if (y_col < 0)
-                return unresolved("no column '" + binding->field + "' in " + name, path);
-            int x_col = -1;
-            if (!binding->x_field.empty())
-            {
-                x_col = find_column(data, binding->x_field);
-                if (x_col < 0)
-                    return unresolved("no column '" + binding->x_field + "' in " + name, path);
-            }
-
-            std::vector<double> y = data.columns[static_cast<size_t>(y_col)];
             std::vector<double> x;
-            // Dates that read both ways: as they were read when it was saved.
-            const auto order = binding->x_dates == "dmy"   ? CsvDateOrder::DayFirst
-                               : binding->x_dates == "mdy" ? CsvDateOrder::MonthFirst
-                                                           : CsvDateOrder::None;
-            if (!binding->x_formula.empty())
-            {
-                x = computed_x(data, binding->x_formula, order, error);
-                if (!error.empty())
-                    return unresolved("X in " + name + ": " + error, path);
-                if (axes)
-                    to_axis_time(*axes, x);
-            }
-            else if (x_col >= 0)
-            {
-                const auto xc    = static_cast<size_t>(x_col);
-                const bool other = data.ambiguous_date(xc) && order != CsvDateOrder::None
-                                   && order != data.date_order(xc);
-                x = other ? csv_with_date_order(data, xc, order).columns[xc] : data.columns[xc];
-                if (axes)
-                    to_axis_time(*axes, x);
-            }
-            else
-            {
-                x.resize(y.size());
-                for (size_t i = 0; i < x.size(); ++i)
-                    x[i] = static_cast<double>(i);
-            }
+            std::vector<double> y;
+            error = csv_binding_samples(data, *binding, axes, x, y);
+            if (!error.empty())
+                return unresolved(error, path);
 
             const std::size_t rows = y.size();
             apply_transform_steps(steps, x, y);

@@ -16,6 +16,7 @@
 #include "ui/overlay/data_interaction.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/app/csv_follow_host.hpp"
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/imgui/imgui_integration.hpp"
@@ -123,6 +124,18 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
     for (const std::string& name : style::available())
         registry.set_unavailable("style." + name, needs_figure);
 
+    set({"data.follow_files"},
+        [ui, figure]()
+        {
+            const Figure* fig = figure();
+            if (!fig)
+                return Reason("No figure is open");
+            if (!ui->csv_follow)
+                return Reason("Files cannot be followed in this window");
+            return ui->csv_follow->files_of(*fig).empty()
+                       ? Reason("No curve of the figure is from a CSV file")
+                       : Reason();
+        });
     set({"file.data_bindings"},
         [ui]()
         {

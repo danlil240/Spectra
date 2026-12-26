@@ -2763,6 +2763,8 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
     // Loaded files stay browsable in the Data sidebar (same data, not a copy).
     if (data_sidebar_ && data_sidebar_->csv_provider())
         data_sidebar_->csv_provider()->add_file(csv_file_path_, std::move(data));
+    if (csv_read_cb_)
+        csv_read_cb_(csv_file_path_);
 }
 
 std::string ImGuiIntegration::csv_match_problem() const

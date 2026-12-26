@@ -41,6 +41,8 @@ enum class RowMenuItem
     ExpandOrCollapse,
     Open,      // the provider's open_label(), e.g. "Open CSV..."
     Details,   // the provider's details_label()
+    Follow,    // show what is added to the file: a check mark
+    Reload,    // read the file again
     Replace,   // another file in place of this one
     Separator,
     Close,
@@ -50,6 +52,8 @@ struct RowMenuState
     bool              source_row       = false;   // a Source row (Start/Stop/Close apply)
     DataSource::State state            = DataSource::State::Static;
     bool              can_close        = false;
+    bool              can_follow       = false;
+    bool              can_reload       = false;
     bool              can_replace      = false;
     bool              can_expand       = false;   // a container row while not searching
     bool              provider_actions = false;   // a Provider or Source row
@@ -138,6 +142,8 @@ class DataSidebar
         StartSource,
         StopSource,
         CloseSource,
+        FollowSource,   // or no longer
+        ReloadSource,
         ReplaceSource,
         OpenProvider,
         DetailsProvider,

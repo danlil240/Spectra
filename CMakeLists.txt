@@ -420,6 +420,7 @@ foreach(_ui_src
     src/ui/data/csv_loader.cpp
     src/ui/data/csv_plot.cpp
     src/ui/data/csv_runs.cpp
+    src/ui/data/csv_watch.cpp
     src/ui/data/csv_x_formula.cpp
     src/ui/data/csv_picker_model.cpp
     src/ui/data/series_statistics.cpp
@@ -434,6 +435,7 @@ foreach(_ui_src
     src/ui/ui_interaction_log.cpp
     src/ui/workspace/figure_serializer.cpp
     src/ui/workspace/binding_resolver.cpp
+    src/ui/workspace/csv_follow.cpp
     src/ui/commands/transform_steps.cpp
     src/ui/commands/series_clipboard.cpp
     src/ui/commands/series_ops.cpp
@@ -954,6 +956,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/workspace/native_plugin_loader.cpp
         src/ui/workspace/builtin_native_plugins.cpp
         src/ui/app/window_host.cpp
+        src/ui/app/csv_follow_host.cpp
         src/ui/figures/tab_drag_controller.cpp
         src/ui/app/register_commands.cpp
         src/ui/app/commands/command_descriptor.cpp

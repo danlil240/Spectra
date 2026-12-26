@@ -36,11 +36,11 @@ bool valid_column(const CsvData& data, int column)
            && static_cast<size_t>(column) < data.columns.size();
 }
 
-std::vector<double> row_index(size_t n)
+std::vector<double> row_index(const CsvData& data, size_t n)
 {
     std::vector<double> index(n);
     for (size_t i = 0; i < n; ++i)
-        index[i] = static_cast<double>(i);
+        index[i] = static_cast<double>(data.rows_before + i);
     return index;
 }
 
@@ -383,7 +383,7 @@ LineSeries* plot_csv_column(Axes&              ax,
     const size_t               x_idx     = use_index ? 0 : static_cast<size_t>(x_col);
     std::vector<double>        index;
     if (use_index)
-        index = row_index(y.size());
+        index = row_index(data, y.size());
     std::span<const double> x = use_index ? index : data.columns[x_idx];
     const size_t            n = std::min(x.size(), y.size());
     std::vector<double>     on_axis;
@@ -602,8 +602,8 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
             fig.axes_mut().clear();
         Axes3D&                   ax    = fig.subplot3d(1, 1, 1);
         size_t                    added = 0;
-        const std::vector<double> x =
-            has_x ? data.columns[static_cast<size_t>(request.x_col)] : row_index(data.num_rows);
+        const std::vector<double> x     = has_x ? data.columns[static_cast<size_t>(request.x_col)]
+                                                : row_index(data, data.num_rows);
         for (int c : y_cols)
         {
             const size_t yc = static_cast<size_t>(c);

@@ -25,6 +25,7 @@
     #endif
 
     #include "core/data_binding.hpp"
+    #include "ui/app/csv_follow_host.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/series_ops.hpp"
@@ -675,6 +676,24 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             { imgui->open_path(path); };
             hooks.replace_csv_file = [imgui = ui->imgui_ui.get()](const std::string& path)
             { imgui->ask_csv_replacement(path); };
+            hooks.reload_csv_file = [imgui = ui->imgui_ui.get()](const std::string& path)
+            { imgui->reload_csv_file(path); };
+            hooks.follow_csv_file = {
+                .available   = [ui = ui.get()] { return ui->csv_follow != nullptr; },
+                .is_followed = [ui = ui.get()](const std::string& path)
+                { return ui->csv_follow && ui->csv_follow->follows(path); },
+                .follow =
+                    [ui = ui.get()](const std::string& path, bool follow)
+                {
+                    if (ui->csv_follow)
+                        ui->csv_follow->choose(path, follow);
+                }};
+            ui->imgui_ui->set_csv_read_callback(
+                [ui = ui.get()](const std::string& path)
+                {
+                    if (ui->csv_follow)
+                        ui->csv_follow->read_again(path);
+                });
             ui->data_sidebar.set_csv_provider(
                 ui::data_sidebar::install_builtin_providers(ui->data_sidebar.model(), hooks));
             // Every window (inproc, detached, multiproc agent) plots into its

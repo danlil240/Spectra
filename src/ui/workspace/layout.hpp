@@ -88,7 +88,8 @@ bool refill_slot(LayoutBindingSlot&     slot,
 // layout searches for it (Workspace::layout_search_dirs()).  Where that would
 // find another file of the same name, or the layout uses two of that name, the
 // binding gets the path from the layout's folder.  @p files: path of the file
-// behind the source of each binding.  Call after Workspace::set_layout_data_dirs().
+// behind the source of each binding.  WorkspaceData::followed_files follow their
+// bindings.  Call after Workspace::set_layout_data_dirs().
 void keep_csv_files(WorkspaceData&                            data,
                     const std::string&                        layout_path,
                     const std::map<std::string, std::string>& files);

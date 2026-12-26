@@ -190,6 +190,10 @@ std::vector<CsvMatch> match_csv_files(const std::vector<std::string>& bindings,
 
 void use_csv_matches(WorkspaceData& data, const std::vector<CsvMatch>& matches)
 {
+    for (std::string& followed : data.followed_files)
+        if (const auto match = std::ranges::find(matches, followed, &CsvMatch::source);
+            match != matches.end())
+            followed = fs::path(match->file).generic_string();
     for (auto& figure : data.figures)
     {
         // As the bindings are now: a file may take the name of another source.

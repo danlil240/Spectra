@@ -155,6 +155,13 @@ class DataProvider
     // Asks for another file that takes the place of a source in every plot.
     virtual bool supports_replace() const { return false; }
     virtual void replace_source(uint64_t /*source_key*/) {}
+    // Reads a file again, for its curves too.
+    virtual bool supports_reload(uint64_t /*source_key*/) const { return false; }
+    virtual void reload_source(uint64_t /*source_key*/) {}
+    // Shows what is added to a file as it is written.
+    virtual bool supports_follow(uint64_t /*source_key*/) const { return false; }
+    virtual bool is_followed(uint64_t /*source_key*/) const { return false; }
+    virtual void follow_source(uint64_t /*source_key*/, bool /*on*/) {}
 
     // Optional "open more" action shown on the provider row and in its empty
     // state (e.g. "Open Log..."), and the floating window with more detail.

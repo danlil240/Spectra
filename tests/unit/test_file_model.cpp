@@ -36,9 +36,11 @@
     #include "render/backend.hpp"
     #include "render/renderer.hpp"
     #include "ui/app/commands/command_groups.hpp"
+    #include "ui/app/csv_follow_host.hpp"
     #include "ui/data/axis_link_state.hpp"
     #include "ui/app/session_runtime.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/docking/dock_arrange.hpp"
     #include "ui/app/window_runtime.hpp"
     #include "ui/app/window_ui_context.hpp"
@@ -47,9 +49,11 @@
     #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/data/clipboard_export.hpp"
+    #include "ui/data/csv_plot.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/imgui/axes_context_menu_model.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/native_dialog_policy.hpp"
     #include "ui/overlay/csv_export_dialog.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/toast_queue.hpp"
@@ -2526,6 +2530,106 @@ TEST_F(FileModelFixture, AReopenedWorkspaceListsItsDataFiles)
     ASSERT_EQ(sources.size(), 1u);
     EXPECT_EQ(sources[0].name, "imu.csv");
     EXPECT_EQ(sources[0].state, ui::data_sidebar::DataSource::State::NotLoaded);
+    ui_ctx_.reset();
+    fs::remove_all(dir);
+}
+
+// The files that are followed are saved with the figures: which ones, in the file and in
+// an exported layout.
+TEST_F(FileModelFixture, FollowedFilesAreSavedWithTheirFigures)
+{
+    const fs::path dir = fresh_dir("followed");
+    std::ofstream(dir / "log.csv") << "t,ax\n0,1\n1,2\n";
+    std::ofstream(dir / "still.csv") << "t,ax\n0,1\n1,2\n";
+    const std::string saved  = (dir / "run.spectra").string();
+    const std::string log    = (dir / "log.csv").string();
+    const auto        follow = [this]
+    {
+        return std::make_unique<CsvFollowHost>(
+            registry_,
+            [this]
+            {
+                return ui_ctx_ ? std::vector<WindowUIContext*>{ui_ctx_.get()}
+                               : std::vector<WindowUIContext*>{};
+            },
+            std::function<void()>{});
+    };
+    const auto plot = [&](Figure& fig, const std::string& path)
+    { ASSERT_NE(plot_csv_column(*fig.axes()[0], parse_csv(path), path, 0, 1), nullptr); };
+    {
+        const FigureId id   = registry_.register_figure(figure_with_line());
+        auto&          ui   = build(id, true);
+        active_figure_      = registry_.get(id);
+        const auto* command = ui.cmd_registry.find("data.follow_files");
+        ASSERT_NE(command, nullptr);
+        EXPECT_EQ(command->unavailable_reason(), "Files cannot be followed in this window");
+        const auto host = follow();
+        EXPECT_EQ(command->unavailable_reason(), "No curve of the figure is from a CSV file");
+        plot(*active_figure_, log);
+        plot(*active_figure_, (dir / "still.csv").string());
+        host->update();
+        EXPECT_EQ(command->unavailable_reason(), "");
+        EXPECT_FALSE(command->checked());
+        ui.document.adopt_opened({});
+        ASSERT_FALSE(ui.document.is_modified());
+        ASSERT_TRUE(ui.cmd_registry.execute("data.follow_files"));
+        EXPECT_FALSE(ui.document.is_modified()) << "there is no file to save it in";
+        EXPECT_TRUE(command->checked());
+        EXPECT_TRUE(host->follows(log));
+        host->choose((dir / "still.csv").string(), false);
+        EXPECT_FALSE(command->checked()) << "not all of them";
+
+        // The windows are drawn again for new rows, and only for them.
+        const auto idle = [&]
+        {
+            for (int i = 0; i < 60; ++i)
+            {
+                host->update();
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return !host->update();
+        };
+        EXPECT_TRUE(idle());
+        std::ofstream(log, std::ios::app) << "2,3\n";
+        const auto end   = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        bool       drawn = false;
+        while (!drawn && std::chrono::steady_clock::now() < end)
+        {
+            drawn = host->update();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        EXPECT_TRUE(drawn);
+        const auto& curve = *active_figure_->axes()[0]->series()[1];
+        EXPECT_EQ(dynamic_cast<const LineSeries&>(curve).point_count(), 3u);
+
+        // It is a change of the file that the window has, and not of an unsaved one.
+        ui.document.adopt_opened(saved);
+        frame(ui);
+        EXPECT_FALSE(ui.document.is_modified());
+        host->choose((dir / "still.csv").string(), true);
+        EXPECT_TRUE(ui.document.is_modified());
+        host->choose((dir / "still.csv").string(), false);
+        ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
+
+        const bool native = native_dialogs_enabled();
+        set_native_dialogs_enabled(false);
+        auto& dialogs = FileDialogService::instance();
+        ASSERT_TRUE(ui.cmd_registry.execute("file.save_layout"));
+        dialogs.set_prompt_text((dir / "layout.spectra").string());
+        EXPECT_TRUE(dialogs.submit_prompt());
+        set_native_dialogs_enabled(native);
+        WorkspaceData layout;
+        EXPECT_TRUE(Workspace::load((dir / "layout.spectra").string(), layout));
+        EXPECT_EQ(layout.followed_files, std::vector<std::string>{"log.csv"});
+        ui_ctx_.reset();
+    }
+    auto&      ui   = build(INVALID_FIGURE_ID, true);
+    const auto host = follow();
+    ASSERT_TRUE(ui.open_file_fn(saved));
+    host->update();
+    EXPECT_TRUE(host->follows(log));
+    EXPECT_FALSE(host->follows((dir / "still.csv").string()));
+    EXPECT_FALSE(ui.document.is_modified());
     ui_ctx_.reset();
     fs::remove_all(dir);
 }

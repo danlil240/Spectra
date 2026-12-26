@@ -209,6 +209,17 @@ class BindingResolver
     LogBindingFn          logs_;
 };
 
+// Of a line or scatter series; others have none to set.
+void set_samples(Series& series, std::span<const double> x, std::span<const double> y);
+
+// The samples that the csv:// binding @p binding names in @p data, x on the time
+// base of @p axes (if given).  Its steps are not applied.  "", or why there are none.
+std::string csv_binding_samples(const CsvData&       data,
+                                const DataBinding&   binding,
+                                const Axes*          axes,
+                                std::vector<double>& x,
+                                std::vector<double>& y);
+
 // Applies saved transform steps (DataTransform types; disabled steps and
 // unknown / custom types are skipped) to (x, y).  The step parameter is the
 // Scale factor, Offset value, Clamp bound (clamps to [-|param|, |param|]) or

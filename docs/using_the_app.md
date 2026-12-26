@@ -148,11 +148,26 @@ Press **I** and drag a box. It shows the statistics of the samples in the box, w
 
 Editing changes the curve in Spectra, not the file it came from.
 
-### When a CSV file changed
+### When a CSV file grows or changed
 
-The Data panel marks a CSV file that is newer than its curves. Open the file again: the column picker then has a
-**Reload the 3 curves** button, which gives the curves the data that the file has now. Styles, transforms and x formulas
-stay. If you zoomed in and the new data has nothing in that view, the plot moves to where the data is.
+Spectra looks at the files of the open plots once a second, and says so when one has new rows or was written again.
+Nothing in the plot changes by itself.
+
+- **Follow** shows new rows within about a second, for as long as it is on. It is in that message, in the menu of the file
+  in the Data panel (right-click it), and in the command palette as *Follow CSV Files*. A plot that shows all of its data goes
+  on showing all of it, and one that shows its newest samples moves along with them. If you look at an older part, the
+  view stays there. **End** goes back to the newest samples, as with [live topics](getting_started.md). A curve whose x also
+  goes back gets its new rows, but the view does not move along.
+- **Reload** gives the curves the data that the file has now. It is in the message about a file that was written again,
+  and in the menu of the file. Styles, transforms and x formulas stay. If you zoomed in and the new data has nothing in that
+  view, the plot moves to where the data is. One undo step takes it back.
+
+A followed file that starts over, such as a log that is rotated, is reloaded by itself, also as one undo step. New rows are
+not undo steps. Only complete lines are read. A followed file keeps at most its newest 5 million rows and 100 million
+values, or as many as it had at first when these are more.
+
+Saving the figure or exporting a [layout](layouts.md) keeps which files are followed. Histograms, bars, 3D plots and curves that
+were computed from several others do not grow with the file; **Reload** is for those that have a file.
 
 To load a *different* file into the same plots, right-click the file in the Data panel and choose
 **Replace File...** ([more about it](layouts.md)).

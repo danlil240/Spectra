@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -71,11 +73,14 @@ struct CsvData
     std::vector<uint8_t> column_is_text;
     // Raw cell text of the first rows, [row][column], for previews.
     std::vector<std::vector<std::string>> preview;
-    size_t                                num_rows  = 0;
-    size_t                                num_cols  = 0;
-    char                                  delimiter = ',';
-    CsvOptions                            options;           // the data was read with these
-    size_t                                header_line = 0;   // of the names, 0 without them
+    size_t                                num_rows = 0;
+    size_t                                num_cols = 0;
+    // Rows of the file above the first one here: old ones that were let go, or
+    // the ones that were there before these (CsvTail::more()).
+    size_t     rows_before = 0;
+    char       delimiter   = ',';
+    CsvOptions options;           // the data was read with these
+    size_t     header_line = 0;   // of the names, 0 without them
     // The first lines of the file that are not empty, with their numbers, to
     // choose the header from.
     std::vector<std::pair<size_t, std::string>> first_lines;
@@ -123,6 +128,46 @@ CsvData parse_csv_text(std::string_view         text,
                        std::atomic<float>*      progress = nullptr,
                        const std::atomic<bool>* cancel   = nullptr,
                        const CsvOptions&        options  = {});
+
+// Reads a file that grows: start() what is there, more() the rows that came
+// since.  Together they are what parse_csv_text() reads in the whole file.
+class CsvTail
+{
+   public:
+    explicit CsvTail(const CsvOptions& options = {});
+    ~CsvTail();
+    CsvTail(CsvTail&&) noexcept;
+    CsvTail& operator=(CsvTail&&) noexcept;
+
+    // Reads `text`, the file from its first byte on.  A last row that is not
+    // complete yet is left out, unless the file `ended` there.
+    CsvData start(std::string_view         text,
+                  bool                     ended    = false,
+                  std::atomic<float>*      progress = nullptr,
+                  const std::atomic<bool>* cancel   = nullptr);
+    // Reads `text`, which goes on where the last one was read to (taken()).  Gives
+    // the new rows alone; what CsvData says about the columns, and how many cells
+    // could not be read, is of the whole file.  Nothing when the rows before them
+    // have to be read another way now (dates that turn out to start with the month,
+    // names where there were none): then start() again with the whole file.
+    std::optional<CsvData> more(std::string_view text, bool ended = false);
+
+    // Bytes of the text given last that were read.
+    size_t taken() const;
+    // Rows read since start().
+    size_t rows() const;
+    // Bytes of the file above its first row of data; 0 while that is not sure yet.
+    size_t data_start() const;
+
+   private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+// Puts the rows that CsvTail::more() gave below those of `data`.
+void csv_add_rows(CsvData& data, const CsvData& more);
+// Lets go of the first `count` rows.
+void csv_drop_rows(CsvData& data, size_t count);
 
 // The first rows of a CSV file (whole ones), enough for its columns.
 std::string read_csv_head(const std::string& path);

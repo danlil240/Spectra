@@ -337,6 +337,7 @@ set(SPECTRA_UNIT_TESTS
     test_overlay_text_fit
     test_font_fallback
     test_eigen_support
+    test_csv_follow
     test_csv_loader
     test_csv_plot
     test_csv_x_formula

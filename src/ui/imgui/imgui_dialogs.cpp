@@ -23,6 +23,7 @@
     #include "../data_sidebar/builtin_providers.hpp"
     #include "../data_sidebar/data_sidebar.hpp"
     #include "axes_context_menu_model.hpp"
+    #include "ui/app/stdin_spool.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/y_axis_ops.hpp"
@@ -508,8 +509,10 @@ void ImGuiIntegration::draw_csv_dialog()
 
             // ── File line ──────────────────────────────────────────────
             {
-                std::string info = csv_file_path_ + "  ·  " + std::to_string(data->num_cols)
-                                   + " columns, " + std::to_string(data->num_rows) + " rows";
+                std::string info =
+                    (is_stdin_file(csv_file_path_) ? "Standard input" : csv_file_path_) + "  ·  "
+                    + std::to_string(data->num_cols) + " columns, " + std::to_string(data->num_rows)
+                    + " rows";
                 // Lines above the table were skipped: say where it begins.
                 const bool names_below = !data->first_lines.empty()
                                          && data->header_line > data->first_lines.front().first;
@@ -1108,16 +1111,24 @@ size_t ImGuiIntegration::reload_csv_curves()
             csv_sorted_by(*csv_picker_.plot_data(), static_cast<size_t>(csv_picker_.plot_x_col())));
     const CsvReload done =
         reload_csv(undo_manager_, inspector_.live_figures()(), csv_file_path_, std::move(data));
+    csv_reloaded(csv_file_path_, done);
+    return done.series;
+}
+
+void ImGuiIntegration::csv_reloaded(const std::string& path, const CsvReload& done)
+{
     if (auto* csv = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr)
     {
         for (const auto& table : done.other_tables)
-            if (csv->file_id(csv_file_path_, &table->options.table) != 0)
-                csv->add_file(csv_file_path_, table);
-        csv->curves_reloaded(csv_file_path_);
+            if (csv->file_id(path, &table->options.table) != 0)
+                csv->add_file(path, table);
+        csv->curves_reloaded(path);
     }
+    if (csv_read_cb_)
+        csv_read_cb_(path);
     if (toasts_)
     {
-        const std::string name = std::filesystem::path(csv_file_path_).filename().string();
+        const std::string name = std::filesystem::path(path).filename().string();
         if (done.series > 0)
             toasts_->success("Reloaded " + name,
                              std::to_string(done.series)
@@ -1126,7 +1137,6 @@ size_t ImGuiIntegration::reload_csv_curves()
         if (!done.failed.empty())
             toasts_->warning("Not every curve of " + name + " could be reloaded", done.failed);
     }
-    return done.series;
 }
 
 void ImGuiIntegration::ask_csv_replacement(const std::string& path)
@@ -1171,6 +1181,18 @@ void ImGuiIntegration::finish_csv_replacement(std::shared_ptr<const CsvData> dat
     }
     const auto figures =
         inspector_.live_figures() ? inspector_.live_figures()() : std::vector<Figure*>{};
+    if (std::filesystem::path(from).lexically_normal() == std::filesystem::path(to))
+    {
+        const CsvReload done =
+            replace_csv(undo_manager_, figures, to, to, data, was.get(), &curves);
+        auto*       csv    = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr;
+        const auto* listed = csv ? csv->file_at(to) : nullptr;
+        const auto  path   = listed ? listed->path : to;
+        if (listed)
+            csv->add_file(path, std::move(data));
+        csv_reloaded(path, done);
+        return;
+    }
     if (undo_manager_)
         undo_manager_->begin_group("Replace " + from_name + " with " + to_name);
     const CsvReload done = replace_csv(undo_manager_, figures, from, to, data, was.get(), &curves);
@@ -1198,7 +1220,7 @@ void ImGuiIntegration::finish_csv_replacement(std::shared_ptr<const CsvData> dat
             toasts_->error(to_name + " does not fit the curves of " + from_name, done.failed);
         return;
     }
-    if (settings_store_)
+    if (settings_store_ && !is_stdin_file(to))
         settings_store_->add_recent_file(to);
     if (!toasts_)
         return;

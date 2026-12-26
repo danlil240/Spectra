@@ -539,6 +539,86 @@ void CsvProvider::replace_data(const std::string& path, std::shared_ptr<const Cs
         it->data = with_computed_x(*it->data, data);
 }
 
+// `rows` of the file of `old`, with its dates read and its x computed as they were for it.
+static CsvData read_like(const CsvData& old, CsvData rows)
+{
+    for (size_t c = 0; c < rows.num_cols; ++c)
+        if (rows.ambiguous_date(c) && old.date_order(c) != CsvDateOrder::None)
+            rows = csv_with_date_order(std::move(rows), c, old.date_order(c));
+    if (old.x_formula.empty())
+        return rows;
+    return csv_with_x_formula(
+        csv_with_formula_dates(std::move(rows), old.x_formula, old.date_order(old.num_cols - 1)),
+        old.x_formula,
+        old.headers.back());
+}
+
+void CsvProvider::take_rows(const std::string&             path,
+                            std::shared_ptr<const CsvData> data,
+                            const CsvData*                 rows,
+                            const CsvFileStamp&            stamp)
+{
+    for (auto& f : files_)
+    {
+        if (!same_file(f.path, path) || !data || !(f.data->options == data->options))
+            continue;
+        f.bytes     = stamp.bytes;
+        f.written   = stamp.written;
+        f.size_text = byte_text(stamp.bytes);
+        f.outdated  = false;
+
+        const CsvData& had   = *f.data;
+        bool           alike = had.x_formula.empty();
+        for (size_t c = 0; c < data->num_cols; ++c)
+            alike = alike
+                    && (!data->ambiguous_date(c) || had.date_order(c) == CsvDateOrder::None
+                        || had.date_order(c) == data->date_order(c));
+        const std::string x =
+            f.x_col < 0 ? std::string() : had.header(static_cast<size_t>(f.x_col));
+        if (alike)
+        {
+            f.own.reset();
+            f.data = data;
+        }
+        else if (rows && f.own && f.own == f.data)
+        {
+            csv_add_rows(*f.own, read_like(had, *rows));
+            if (data->rows_before > f.own->rows_before)
+                csv_drop_rows(*f.own, data->rows_before - f.own->rows_before);
+            continue;
+        }
+        else
+        {
+            f.own  = std::make_shared<CsvData>(read_like(had, *data));
+            f.data = f.own;
+        }
+        // Another file has its columns elsewhere.
+        const CsvData& now = *f.data;
+        if (f.x_col >= 0
+            && (static_cast<size_t>(f.x_col) >= now.num_cols
+                || now.header(static_cast<size_t>(f.x_col)) != x))
+        {
+            f.x_col = x_column(now);
+            for (size_t c = 0; c < now.num_cols; ++c)
+                if (now.header(c) == x && now.plottable(c))
+                    f.x_col = static_cast<int>(c);
+        }
+    }
+}
+
+const CsvProvider::File* CsvProvider::file_at(const std::string& path) const
+{
+    const auto it =
+        std::ranges::find_if(files_, [&](const File& f) { return same_file(f.path, path); });
+    return it == files_.end() ? nullptr : &*it;
+}
+
+const CsvProvider::File* CsvProvider::loaded(uint64_t source_key) const
+{
+    const auto it = std::ranges::find(files_, source_key, &File::id);
+    return it == files_.end() ? nullptr : &*it;
+}
+
 uint64_t CsvProvider::add_file_like(uint64_t                       like,
                                     const std::string&             path,
                                     std::shared_ptr<const CsvData> data)
@@ -635,6 +715,36 @@ void CsvProvider::replace_source(uint64_t source_key)
         replace_file_(path);
 }
 
+bool CsvProvider::supports_reload(uint64_t source_key) const
+{
+    return reload_file_ && loaded(source_key) && !is_followed(source_key);
+}
+
+void CsvProvider::reload_source(uint64_t source_key)
+{
+    if (const File* file = loaded(source_key); file && reload_file_)
+        reload_file_(std::string(file->path));
+}
+
+bool CsvProvider::supports_follow(uint64_t source_key) const
+{
+    const File* file = loaded(source_key);
+    return file && file->data->source == CsvSource::Text && following_.available
+           && following_.available();
+}
+
+bool CsvProvider::is_followed(uint64_t source_key) const
+{
+    const File* file = loaded(source_key);
+    return file && following_.is_followed && following_.is_followed(file->path);
+}
+
+void CsvProvider::follow_source(uint64_t source_key, bool on)
+{
+    if (const File* file = loaded(source_key); file && following_.follow)
+        following_.follow(std::string(file->path), on);
+}
+
 bool CsvProvider::forget(const std::string& path)
 {
     const size_t before = unloaded_.paths().size();
@@ -660,8 +770,14 @@ void CsvProvider::list_sources(std::vector<DataSource>& out)
         src.tooltip = file.path + "\n" + src.detail;
         if (!file.size_text.empty())
             src.tooltip += ", " + file.size_text;
-        if (changed_on_disk(file))
-            src.warning = "The file has changed since it was read: open it again to reload it";
+        if (is_followed(file.id))
+        {
+            src.detail += ", following";
+            src.tooltip += ", following";
+        }
+        else if (changed_on_disk(file))
+            src.warning =
+                "The file has changed since it was read: Reload in its menu reads it again";
         const int xc = file.x_col;
         for (size_t c = 0; c < d.num_cols; ++c)
         {
@@ -797,7 +913,9 @@ CsvProvider* install_builtin_providers(DataSidebarModel& model, const BuiltinPro
     auto* csv = static_cast<CsvProvider*>(
         model.add_provider(std::make_unique<CsvProvider>(hooks.open_csv_dialog,
                                                          hooks.open_file,
-                                                         hooks.replace_csv_file)));
+                                                         hooks.replace_csv_file,
+                                                         hooks.reload_csv_file,
+                                                         hooks.follow_csv_file)));
     if (hooks.topics_panel)
         model.add_provider(std::make_unique<TopicProvider>(hooks.topics_panel));
     return csv;

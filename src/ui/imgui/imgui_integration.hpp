@@ -96,6 +96,7 @@ namespace spectra
 {
 
 struct AxesMenuItem;
+struct CsvReload;
 class DocumentSession;
 class LayoutSession;
 class AxisLinkManager;
@@ -823,6 +824,13 @@ class ImGuiIntegration
     // columns to every curve that is of the file `from` now, as one undo step:
     // replace_csv().
     void replace_csv_file(const std::string& from, const std::string& to);
+    // Reads the file at `path` again, for the curves that are of it now.
+    void reload_csv_file(const std::string& path) { replace_csv_file(path, path); }
+    // Called when a CSV file was read, for the first time or again.
+    void set_csv_read_callback(std::function<void(const std::string& path)> cb)
+    {
+        csv_read_cb_ = std::move(cb);
+    }
     // Called inside that undo step once curves show the file `to`.
     using CsvReplacedCallback = std::function<void(const std::string& from, const std::string& to)>;
     void set_csv_replaced_callback(CsvReplacedCallback cb) { csv_replaced_cb_ = std::move(cb); }
@@ -1641,6 +1649,8 @@ class ImGuiIntegration
     // CSV plot callback (set by App)
     CsvPlotCallback     csv_plot_cb_;
     CsvReplacedCallback csv_replaced_cb_;
+
+    std::function<void(const std::string&)> csv_read_cb_;
     // replace_csv_file(), read one after another.  What `from` was at the call: the one
     // before may give its name to other curves.
     struct CsvReplacement
@@ -1838,6 +1848,8 @@ class ImGuiIntegration
     void plot_csv_request(const CsvPlotRequest& request);
     void leave_csv_picker();   // Cancel
     void finish_csv_replacement(std::shared_ptr<const CsvData> data);
+    // The curves of the file at `path` were given what is in it now.
+    void csv_reloaded(const std::string& path, const CsvReload& done);
     void draw_csv_import_options(const CsvData& data);
     void draw_csv_tables(const CsvData& data);
     // The rows below "X axis" when x is made from several columns.  True while

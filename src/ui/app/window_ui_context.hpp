@@ -58,6 +58,8 @@
 namespace spectra
 {
 
+class CsvFollowHost;
+
 class PluginManager;
 class OpsUndo;
 
@@ -238,6 +240,12 @@ struct WindowUIContext
     // True for a CSV file that an open figure shows: an export must not
     // replace it.
     std::function<bool(const std::string& path)> is_plotted_file;
+    // Full path of the CSV file that data bindings call @p source; "" when it is
+    // not found.
+    std::function<std::string(const std::string& source)> locate_csv_file;
+    // Files that grow, of the whole app (App owns it).  Null when it has none: in a
+    // window of its own process.
+    CsvFollowHost* csv_follow = nullptr;
     // An export was written to @p path: its folder is where the next export
     // from this window starts, and (settings.json) the next session's fallback.
     void remember_export_dir(const std::string& path)

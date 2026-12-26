@@ -20,6 +20,7 @@
 #include "ui/data/axis_link.hpp"
 #include "ui/overlay/axes3d_axis_pick.hpp"
 #include "ui/overlay/data_interaction.hpp"
+#include "ui/overlay/live_status.hpp"
 #include "ui/overlay/toast_queue.hpp"
 #include "ui/overlay/view_cube.hpp"
 
@@ -62,6 +63,24 @@ void zoom_ranges_3d(Axes3D& ax, const Zoom& zoom)
     ax.xlim(to[0].min, to[0].max);
     ax.ylim(to[1].min, to[1].max);
     ax.zlim(to[2].min, to[2].max);
+}
+
+// How much of its x a live plot shows when `wanted` is asked for: a tenth of a second to
+// a day, and up to all of a file, whose x may count something else.
+float live_window(const Axes& axes, double wanted)
+{
+    double least = 0.1;
+    double most  = 86400.0;
+    if (!ui::live_x_is_time(axes) || axes.presented_buffer_seconds() > most)
+    {
+        AxisLimits x;
+        AxisLimits y;
+        axes.fitted_limits(x, y);
+        const double all = std::max<double>(x.max - x.min, axes.presented_buffer_seconds());
+        least            = std::min(least, 1e-4 * all);
+        most             = std::max(most, all);
+    }
+    return static_cast<float>(std::clamp(wanted, least, most));
 }
 
 }   // anonymous namespace
@@ -904,9 +923,9 @@ void InputHandler::handle_mouse_move_rclick_zoom(double x, double y)
             if (active_axes_->is_presented_buffer_following()
                 && (rclick_zoom_axis_ == ZoomAxis::X || rclick_zoom_axis_ == ZoomAxis::XY))
             {
-                const double seconds = active_axes_->presented_buffer_seconds() * factor_x;
                 active_axes_->presented_buffer(
-                    static_cast<float>(std::clamp(seconds, 0.1, 86400.0)));
+                    live_window(*active_axes_,
+                                active_axes_->presented_buffer_seconds() * factor_x));
             }
             else if (rclick_zoom_axis_ == ZoomAxis::X || rclick_zoom_axis_ == ZoomAxis::XY)
             {
@@ -1218,7 +1237,7 @@ void InputHandler::handle_scroll_2d(double   x_offset,
     {
         const float now  = active_axes_->presented_buffer_seconds();
         const float from = same && glide.seconds_end > 0.0f ? glide.seconds_end : now;
-        const float to   = std::clamp(from * factor, 0.1f, 86400.0f);
+        const float to   = live_window(*active_axes_, from * factor);
         if (smooth || same)
         {
             glide_.axes        = active_axes_.get();

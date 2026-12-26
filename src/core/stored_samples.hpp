@@ -52,6 +52,11 @@ struct StoredSamples
     static void append(LineSeries& s, const Values& x, const Values& y);
     static void append(ScatterSeries& s, const Values& x, const Values& y);
     static void append(ChunkedLineSeries& s, const Values& x, const Values& y);
+    // Append states: absolute x, and for each an index into `names`, NaN for none.
+    static void append(StateSeries&                    s,
+                       std::span<const double>         x,
+                       std::span<const double>         states,
+                       const std::vector<std::string>& names);
 
     // Replace point `index`; false if there is none.
     static bool set_point(LineSeries& s, std::size_t index, double x, double y);

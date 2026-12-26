@@ -220,6 +220,9 @@ struct WorkspaceData
     // their paths from the layout's folder (absolute ones on another drive).
     // Optional key "data_logs".
     std::vector<std::string> data_logs;
+    // The CSV files that are followed while they grow: absolute, in layouts as the
+    // bindings call them.  Optional key.
+    std::vector<std::string> followed_files;
 
     // Undo history metadata (not the actual actions — just count for UI display)
     size_t undo_count = 0;

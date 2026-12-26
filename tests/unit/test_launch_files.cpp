@@ -52,6 +52,23 @@ TEST(LaunchArgs, PositionalFilesKeepOrder)
     EXPECT_TRUE(a.warnings.empty());
 }
 
+// `tail -f log.csv | spectra -`
+TEST(LaunchArgs, ADashIsStandardInput)
+{
+    const LaunchArgs a = parse({"-", "data.csv", "--layout", "dash.spectra", "-"});
+    EXPECT_EQ(a.error, "");
+    EXPECT_EQ(a.files, (std::vector<std::string>{"-", "data.csv", "-"}));
+    EXPECT_EQ(a.layout, "dash.spectra");
+
+    // No file has to be there, and it is read once.
+    const auto routed = route_launch_files({"-", "-"}, native_file_types({}));
+    EXPECT_EQ(routed.open, std::vector<std::string>{"-"});
+    EXPECT_TRUE(routed.warnings.empty());
+    // A file of that name.
+    EXPECT_EQ(route_launch_files({"./-"}, native_file_types({})).warnings.size(), 1u);
+    EXPECT_NE(launch_usage().find("| spectra -"), std::string::npos);
+}
+
 TEST(LaunchArgs, LayoutOptionBothForms)
 {
     EXPECT_EQ(parse({"--layout", "a.spectra"}).layout, "a.spectra");

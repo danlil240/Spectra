@@ -244,11 +244,13 @@ void keep_csv_files(WorkspaceData&                            data,
             if (const auto it = by_name.emplace(name, path).first; it->second != path)
                 shared.insert(name);
         });
+    std::vector<std::string> followed;
     for_each_file(
         [&](auto& ss, DataBinding& binding, const fs::path& path)
         {
             const std::string name  = path.filename().string();
             const std::string found = csv.locate(name);
+            const bool is_followed  = std::ranges::count(data.followed_files, binding.source) > 0;
             binding.source          = name;
             if (shared.contains(name) || (!found.empty() && !fs::equivalent(found, path, ec)))
             {
@@ -258,7 +260,10 @@ void keep_csv_files(WorkspaceData&                            data,
                 binding.source     = (rel.empty() ? path : rel).generic_string();
             }
             ss.binding = format_data_binding(binding);
+            if (is_followed && std::ranges::count(followed, binding.source) == 0)
+                followed.push_back(binding.source);
         });
+    data.followed_files = std::move(followed);
 }
 
 std::string remap_dock_figures(const std::string&                                      dock_state,

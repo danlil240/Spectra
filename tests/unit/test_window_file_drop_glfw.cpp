@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -512,6 +513,105 @@ TEST_F(GlfwFileDropTest, AReplacedFileTakesOverPlotTabAndDataPanel)
     EXPECT_DOUBLE_EQ(last("alt"), 50.0);
     EXPECT_EQ(files(), std::vector<std::string>{two.string()});
     EXPECT_EQ(ui->undo_mgr.undo_description(), step_before);
+    app.shutdown_runtime();
+}
+
+// A plotted file that grows and is written again, first watched and then followed.
+TEST_F(GlfwFileDropTest, AFileThatChangesIsSaidOrFollowed)
+{
+    const fs::path log = write("log.csv", "t,speed\n0,1\n1,2\n");
+
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    app.figure({.width = 640, .height = 480});
+    app.init_runtime();
+    auto* wm = app.window_manager();
+    auto* ui = app.ui_context();
+    if (!wm || wm->windows().empty() || !ui || !ui->imgui_ui)
+        GTEST_SKIP() << "No window";
+    auto* win = static_cast<GLFWwindow*>(wm->windows()[0]->glfw_window);
+    step(app, 2);
+    ASSERT_TRUE(glfw_drop(win, {log.string()}));
+    step(app, 2);
+    ASSERT_TRUE(ui->imgui_ui->plot_csv_selection());
+
+    const auto until = [&](const std::function<bool()>& done)
+    {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!done() && std::chrono::steady_clock::now() < end)
+        {
+            step(app, 1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return done();
+    };
+    const auto toast = [&](const std::string& title) -> const ui::Toast*
+    {
+        for (const auto& t : ui->toasts.toasts())
+            if (t.title == title)
+                return &t;
+        return nullptr;
+    };
+    const auto speed = [&]() -> const LineSeries&
+    {
+        for (const auto* l : all_lines(app))
+            if (l->label() == "speed")
+                return *l;
+        ADD_FAILURE() << "no curve";
+        return *all_lines(app).at(0);
+    };
+    const auto last = [&] { return speed().y_offset() + speed().y_at(speed().point_count() - 1); };
+    const auto rows = [&] { return ui->data_sidebar.csv_provider()->files().at(0).data->num_rows; };
+    // The first look at it.
+    until([&, end = std::chrono::steady_clock::now() + std::chrono::milliseconds(300)]
+          { return std::chrono::steady_clock::now() > end; });
+
+    // It grows: said, and nothing moves.
+    std::ofstream(log, std::ios::app) << "2,3\n";
+    ASSERT_TRUE(until([&] { return toast("log.csv has new rows"); }));
+    capture(app, "file_has_new_rows");
+    EXPECT_EQ(speed().point_count(), 2u);
+    EXPECT_FALSE(
+        app.figure_registry().get(ui->fig_mgr->active_index())->axes()[0]->has_presented_buffer());
+    const size_t steps = ui->undo_mgr.undo_count();
+    ASSERT_TRUE(ui->toasts.activate(toast("log.csv has new rows")->id));
+    ASSERT_TRUE(until([&] { return speed().point_count() == 3; }));
+    EXPECT_FALSE(toast("log.csv has new rows"));
+
+    // From now on the rows come by themselves, and are no steps to undo.
+    std::ofstream(log, std::ios::app) << "3,4\n4,";
+    ASSERT_TRUE(until([&] { return speed().point_count() == 4; }));
+    std::ofstream(log, std::ios::app) << "5\n";
+    ASSERT_TRUE(until([&] { return speed().point_count() == 5; }));
+    EXPECT_DOUBLE_EQ(last(), 5.0);
+    EXPECT_EQ(rows(), 5u);
+    EXPECT_EQ(ui->undo_mgr.undo_count(), steps);
+    capture(app, "file_followed");
+
+    // Not followed any more, and written again: the curve waits for "Reload".
+    ASSERT_TRUE(ui->cmd_registry.execute("data.follow_files"));
+    write("log.csv", "t,speed\n0,70\n1,80\n");
+    ASSERT_TRUE(until([&] { return toast("log.csv changed"); }));
+    capture(app, "file_changed");
+    EXPECT_DOUBLE_EQ(last(), 5.0);
+    ASSERT_TRUE(ui->toasts.activate(toast("log.csv changed")->id));
+    ASSERT_TRUE(until([&] { return last() == 80.0; }));
+    EXPECT_EQ(speed().point_count(), 2u);
+    EXPECT_EQ(rows(), 2u);
+    EXPECT_EQ(ui->undo_mgr.undo_description(), "Reload log.csv");
+    EXPECT_EQ(ui->undo_mgr.undo_count(), steps + 1);
+    ASSERT_TRUE(ui->undo_mgr.undo());
+    step(app, 2);
+    EXPECT_DOUBLE_EQ(last(), 5.0);
+
+    // Reloaded from the menu of the Data panel: nothing is left to offer.
+    write("log.csv", "t,speed\n0,90\n");
+    ASSERT_TRUE(until([&] { return toast("log.csv changed"); }));
+    ui->imgui_ui->reload_csv_file(log.string());
+    ASSERT_TRUE(until([&] { return last() == 90.0; }));
+    step(app, 2);
+    EXPECT_FALSE(toast("log.csv changed"));
     app.shutdown_runtime();
 }
 

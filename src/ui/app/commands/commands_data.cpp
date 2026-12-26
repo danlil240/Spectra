@@ -21,6 +21,7 @@
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
 
+    #include "ui/app/csv_follow_host.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "io/write_file.hpp"
@@ -31,6 +32,7 @@
     #include "ui/theme/icons.hpp"
 #endif
 
+#include <algorithm>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -59,6 +61,14 @@ std::string clock_now()
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
     return buf;
+}
+
+bool follows_all(const WindowUIContext& ui, const std::vector<std::string>& files)
+{
+    return !files.empty()
+           && std::ranges::all_of(files,
+                                  [&](const std::string& path)
+                                  { return ui.csv_follow->follows(path); });
 }
 
 }   // namespace
@@ -101,6 +111,37 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                                                     imgui_ui ? imgui_ui->toast_queue() : nullptr,
                                                     [](const char* text)
                                                     { ImGui::SetClipboardText(text); });
+                    }});
+
+    // The CSV files of the figure's curves, as "Follow" in the Data panel.
+    cmds.push_back({"data.follow_files",
+                    "Follow CSV Files",
+                    "",
+                    "Data",
+                    0,
+                    [&ui = ctx.ui_ctx, &active_figure]()
+                    {
+                        if (!active_figure || !ui.csv_follow)
+                            return;
+                        const auto files = ui.csv_follow->files_of(*active_figure);
+                        const bool all   = follows_all(ui, files);
+                        for (const std::string& path : files)
+                            ui.csv_follow->choose(path, !all);
+                        if (files.empty())
+                            return;
+                        const std::string name =
+                            files.size() == 1 ? std::filesystem::path(files[0]).filename().string()
+                                              : std::to_string(files.size()) + " files";
+                        if (all)
+                            ui.toasts.info("Following " + name + " ended");
+                        else
+                            ui.toasts.success("Following " + name,
+                                              "New rows show as they are written");
+                    },
+                    [&ui = ctx.ui_ctx, &active_figure]()
+                    {
+                        return active_figure && ui.csv_follow
+                               && follows_all(ui, ui.csv_follow->files_of(*active_figure));
                     }});
 
     // A table of n, min, max, mean, median, std, RMS and percentiles per

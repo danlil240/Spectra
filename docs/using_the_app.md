@@ -303,11 +303,27 @@ writes it: `# time,a,b`. The text can be UTF-8, UTF-16 with a byte order mark (*
 Windows PowerShell) or Windows-1252. If something was read wrong, choose it under **Import options...** in the column
 picker.
 
-### When a CSV file changed
+### When a CSV file grows or changed
 
-The Data panel marks a CSV file that is newer than its curves. Open the file again: the column picker then has a
-**Reload the 3 curves** button, which gives the curves the data that the file has now. Styles, transforms and x formulas
-stay. If you zoomed in and the new data has nothing in that view, the plot moves to where the data is.
+Spectra looks at the files of the open plots once a second, and says so when one has new rows or was written again.
+Nothing in the plot changes by itself.
+
+- **Follow** shows new rows within about a second, for as long as it is on. It is in that message, in the menu of the file
+  in the Data panel (right-click it), and in the command palette as *Follow CSV Files*. A plot that shows all of its data goes
+  on showing all of it, and one that shows its newest samples moves along with them. If you look at an older part, the
+  view stays there. **End** goes back to the newest samples, as with [live topics](getting_started.md). A curve whose x also
+  goes back gets its new rows, but the view does not move along.
+- **Reload** gives the curves the data that the file has now. It is in the message about a file that was written again,
+  and in the menu of the file. Styles, transforms and x formulas stay. If you zoomed in and the new data has nothing in that
+  view, the plot moves to where the data is. One undo step takes it back.
+
+A followed file that starts over, such as a log that is rotated, is reloaded by itself, also as one undo step. New rows are
+not undo steps. Only complete lines are read. A followed file keeps at most its newest 5 million rows and 100 million
+values, or as many as it had at first when these are more.
+
+Saving the figure or exporting a [layout](layouts.md) keeps which files are followed. Histograms, bars, 3D plots and curves that
+were computed from several others do not grow with the file; **Reload** is for those that have a file.
+Strips of states do. Excel, NumPy and MATLAB files cannot be followed, only reloaded, as their new rows are not at the end.
 
 To load a *different* file into the same plots, right-click the file in the Data panel and choose
 **Replace File...** ([more about it](layouts.md)).
@@ -464,9 +480,15 @@ samples per pixel by default (1 in windows on a computer without a GPU).
 spectra data.csv flight.ulg                       # open files
 spectra run1.csv run2.csv                         # compare files with the same columns
 spectra --layout dashboard.spectra today.csv      # a saved layout with new data
+tail -f -n +1 log.csv | spectra -                 # plot what a program writes, while it does
 spectra --addon PX4 flight.ulg                    # the same as spectra-px4 flight.ulg
 spectra --addon "ROS 2" --topics /cmd_vel:linear.x   # the same as spectra-ros --topics ...
 ```
+
+`-` stands for standard input: `my_program | spectra -` and `spectra - < data.csv` work too. The first line should have the
+names of the columns, so give `tail` the option `-n +1`: without it, it leaves out the start of the file. The column
+picker opens as soon as there is a row, and the plot goes on until the input ends. The data stays then; save the figure
+to keep it. With `--layout`, the layout's curves show the input.
 
 `--addon NAME` takes the rest of the line: everything after the name goes to the add-on. `spectra --help` lists all
 options. The add-ons have their own pages: [PX4](https://danlil240.github.io/Spectra/px4-adapter.html) and

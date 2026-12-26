@@ -6,6 +6,7 @@
 #include <spectra/series_stats.hpp>
 #include <tuple>
 #include <type_traits>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -158,6 +159,28 @@ void StoredSamples::append(LineSeries& s, const Values& x, const Values& y)
 void StoredSamples::append(ScatterSeries& s, const Values& x, const Values& y)
 {
     append_columns(s, x, y);
+}
+
+void StoredSamples::append(StateSeries&                    s,
+                           std::span<const double>         x,
+                           std::span<const double>         states,
+                           const std::vector<std::string>& names)
+{
+    static constexpr double UNSEEN = -1.0;
+    std::vector<double>     index(names.size(), UNSEEN);   // of the names, in `s`
+    for (std::size_t i = 0; i < std::min(x.size(), states.size()); ++i)
+    {
+        double state = std::numeric_limits<double>::quiet_NaN();
+        if (states[i] >= 0.0 && states[i] < static_cast<double>(names.size()))
+        {
+            const auto n = static_cast<std::size_t>(states[i]);
+            if (index[n] == UNSEEN)
+                index[n] = s.index_of(names[n]);
+            state = index[n];
+        }
+        s.columns_->append_absolute_x(x[i], state, s.x_offset_);
+    }
+    s.dirty_ = true;
 }
 
 bool StoredSamples::set_point(LineSeries& s, std::size_t index, double x, double y)

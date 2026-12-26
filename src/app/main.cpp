@@ -15,6 +15,7 @@
 #include "ipc/transport.hpp"
 #include "platform/win32_process.hpp"
 #include "ui/app/launch_files.hpp"
+#include "ui/app/stdin_spool.hpp"
 #include "ui/native_dialog_policy.hpp"
 #include "ui/workspace/host_build_id.hpp"
 #include "ui/workspace/native_plugin_manifest.hpp"
@@ -289,6 +290,13 @@ int main(int argc, char* argv[])
     for (const std::string& w : routing.warnings)
         std::cerr << "spectra: warning: " << w << "\n";
     std::vector<std::string> open_files = std::move(routing.open);
+    if (std::ranges::count(open_files, spectra::STDIN_ARGUMENT) > 0
+        && !spectra::StdinSpool::is_piped())
+    {
+        std::cerr << "spectra: nothing is piped into spectra -, e.g. tail -f log.csv | "
+                     "spectra -\n";
+        return 2;
+    }
 
     // If a publisher (or another tool) has already spawned a daemon, attach
     // to it transparently so its topics are immediately visible.

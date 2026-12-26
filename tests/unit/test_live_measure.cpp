@@ -626,6 +626,21 @@ TEST(LiveStatus, FollowingThenPausedBehind)
     EXPECT_DOUBLE_EQ(p.ax.x_limits().max, 32.0);
 }
 
+// The x of a file may count rows or milliseconds: only of dates are seconds known.
+TEST(LiveStatus, AFileIsNotSaidToBeSecondsBehind)
+{
+    Plot  p;
+    auto& line = p.ax.line();
+    line.set_data_binding("csv://log.csv#v");
+    for (int i = 0; i <= 20; ++i)
+        line.append(static_cast<float>(i), 0.0f);
+    p.ax.presented_buffer(5.0f);
+    p.ax.xlim(2.0, 7.0);
+    EXPECT_EQ(ui::live_pill_label(ui::live_status(p.ax)), "Paused");
+    p.ax.xaxis_datetime(true);
+    EXPECT_EQ(ui::live_pill_label(ui::live_status(p.ax)), "Paused \xC2\xB7 13 s behind");
+}
+
 TEST(LiveStatus, PinnedRightEdgeIsTheHead)
 {
     Plot  p;

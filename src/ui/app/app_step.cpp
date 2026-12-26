@@ -87,6 +87,9 @@
 #include "ui/automation/mcp_server.hpp"
 #include "ui/native_dialog_policy.hpp"
 
+#include "ui/app/csv_follow_host.hpp"
+#include "ui/app/stdin_spool.hpp"
+
 #include "../../app/inproc_topic_server.hpp"
 #include "daemon/bridges/udp_json_bridge.hpp"
 
@@ -342,6 +345,8 @@ struct App::AppRuntime
 
     std::unique_ptr<AutomationServer> auto_server;
     std::unique_ptr<McpServer>        mcp_server;
+
+    std::unique_ptr<CsvFollowHost> csv_follow;
 
     std::unique_ptr<InprocTopicServer> topic_server;
     // Optional UDP JSON/CSV bridge publishing into topic_server
@@ -1230,19 +1235,69 @@ void App::init_runtime()
             rt.window_memory->restore_panels(*first);
     }
     #endif
+    // CSV files that grow, or are written again.
+    if (!config_.headless)
+    {
+        std::function<void()> wake;
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (rt.window_mgr)
+            wake = rt.window_mgr->waker();
+    #endif
+        rt.csv_follow = std::make_unique<CsvFollowHost>(
+            registry_,
+            [this, &rt]
+            {
+                std::vector<WindowUIContext*> out;
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+                if (rt.window_mgr)
+                    for (const auto* window : rt.window_mgr->windows())
+                        if (window && window->ui_ctx && window->ui_ctx->fig_mgr)
+                            out.push_back(window->ui_ctx.get());
+    #endif
+                if (WindowUIContext* ui = ui_context(); out.empty() && ui && ui->fig_mgr)
+                    out.push_back(ui);
+                return out;
+            },
+            wake);
+    }
 
     // `spectra --layout file.spectra`: opened on the first frame, once the
     // topic server is up so topic bindings can subscribe.  The CSV files given with
     // it (`--layout file.spectra today.csv`) are its data.
-    std::vector<std::string> open_files = config_.open_files;
+    std::vector<std::string>                     open_files = config_.open_files;
+    std::shared_ptr<StdinSpool>                  input;   // `tail -f log.csv | spectra -`
+    std::function<void(const std::string& path)> open_input = [this](const std::string& path)
+    {
+        if (WindowUIContext* ui = ui_context(); ui && ui->imgui_ui)
+            ui->imgui_ui->open_path(path);
+    };
+    if (std::erase(open_files, "-") > 0 && rt.csv_follow && rt.ui_ctx_ptr)
+    {
+        std::string error;
+        input = StdinSpool::start(error);
+        if (!input)
+            rt.ui_ctx_ptr->toasts.error("Standard input cannot be read", error);
+    }
     if (!config_.open_layout.empty() && rt.ui_ctx_ptr)
     {
         const auto csv = std::ranges::stable_partition(
             open_files,
             [](const std::string& f) { return classify_open_file(f) != OpenFileKind::Csv; });
-        rt.ui_ctx_ptr->layout_session.request_open(config_.open_layout, {csv.begin(), csv.end()});
+        std::vector<std::string> data(csv.begin(), csv.end());
         open_files.erase(csv.begin(), csv.end());
+        if (input)
+            open_input = [this, data](const std::string& path)
+            {
+                std::vector<std::string> files = data;
+                files.push_back(path);
+                if (WindowUIContext* ui = ui_context())
+                    ui->layout_session.request_open(config_.open_layout, files);
+            };
+        else
+            rt.ui_ctx_ptr->layout_session.request_open(config_.open_layout, std::move(data));
     }
+    if (input)
+        rt.csv_follow->read_input(std::move(input), std::move(open_input));
 
     if (!config_.headless && rt.ui_ctx_ptr && rt.ui_ctx_ptr->imgui_ui)
     {
@@ -1489,12 +1544,17 @@ void App::write_pending_exports_offscreen()
     }
 }
 
-// Deliver topic samples queued by the topic server's worker thread.  Must run on
+// Deliver topic samples queued by the topic server's worker thread, and the new
+// rows of CSV files that are followed.  Must run on
 // the main thread before the session commits pending series data, so that the
 // samples show up in this frame.
 void App::deliver_topic_samples()
 {
     auto& rt = *runtime_;
+#ifdef SPECTRA_USE_IMGUI
+    if (rt.csv_follow && rt.csv_follow->update())
+        rt.session.redraw_tracker().mark_dirty("CSV rows");
+#endif
     if (!rt.topic_server)
         return;
     // Plugin data sources publish as topics "<source>/<series label>";
@@ -1820,6 +1880,9 @@ void App::shutdown_runtime()
         rt.udp_bridge->stop();
         rt.udp_bridge.reset();
     }
+#ifdef SPECTRA_USE_IMGUI
+    rt.csv_follow.reset();
+#endif
     if (rt.topic_server)
     {
         rt.topic_server->stop();

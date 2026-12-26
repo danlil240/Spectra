@@ -114,6 +114,10 @@ itself: the curves are drawn from the log that is open, so one dashboard serves
 every flight. Event lines, flight modes and other reference lines are not
 stored; those of a flight log are drawn from the open log.
 
+The CSV files that were followed while they grow are in `followed_files`, as the
+bindings call them, and are followed again when the layout is opened. Spectra
+0.9.0 and older ignore it.
+
 Bindings are recorded when a series is created: dropping a topic on a plot or
 pressing **Plot** in the Topics panel records `topic://<name>`, plotting
 columns from **Load CSV** records `csv://<file>?x=<x column>#<y column>` (with

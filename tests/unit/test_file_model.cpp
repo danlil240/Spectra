@@ -36,9 +36,12 @@
     #include "render/backend.hpp"
     #include "render/renderer.hpp"
     #include "ui/app/commands/command_groups.hpp"
+    #include "ui/app/csv_follow_host.hpp"
     #include "ui/data/axis_link_state.hpp"
     #include "ui/app/session_runtime.hpp"
+    #include "ui/app/stdin_spool.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/docking/dock_arrange.hpp"
     #include "ui/app/window_runtime.hpp"
     #include "ui/app/window_ui_context.hpp"
@@ -47,9 +50,11 @@
     #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/data/clipboard_export.hpp"
+    #include "ui/data/csv_plot.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/imgui/axes_context_menu_model.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/native_dialog_policy.hpp"
     #include "ui/overlay/csv_export_dialog.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/toast_queue.hpp"
@@ -2541,6 +2546,203 @@ TEST_F(FileModelFixture, AReopenedWorkspaceListsItsDataFiles)
     EXPECT_EQ(sources[0].state, ui::data_sidebar::DataSource::State::NotLoaded);
     ui_ctx_.reset();
     fs::remove_all(dir);
+}
+
+// The files that are followed are saved with the figures: which ones, in the file and in
+// an exported layout.
+TEST_F(FileModelFixture, FollowedFilesAreSavedWithTheirFigures)
+{
+    const fs::path dir = fresh_dir("followed");
+    std::ofstream(dir / "log.csv") << "t,ax\n0,1\n1,2\n";
+    std::ofstream(dir / "still.csv") << "t,ax\n0,1\n1,2\n";
+    const std::string saved  = (dir / "run.spectra").string();
+    const std::string log    = (dir / "log.csv").string();
+    const auto        follow = [this]
+    {
+        return std::make_unique<CsvFollowHost>(
+            registry_,
+            [this]
+            {
+                return ui_ctx_ ? std::vector<WindowUIContext*>{ui_ctx_.get()}
+                               : std::vector<WindowUIContext*>{};
+            },
+            std::function<void()>{});
+    };
+    const auto plot = [&](Figure& fig, const std::string& path)
+    { ASSERT_NE(plot_csv_column(*fig.axes()[0], parse_csv(path), path, 0, 1), nullptr); };
+    {
+        const FigureId id   = registry_.register_figure(figure_with_line());
+        auto&          ui   = build(id, true);
+        active_figure_      = registry_.get(id);
+        const auto* command = ui.cmd_registry.find("data.follow_files");
+        ASSERT_NE(command, nullptr);
+        EXPECT_EQ(command->unavailable_reason(), "Files cannot be followed in this window");
+        const auto host = follow();
+        EXPECT_EQ(command->unavailable_reason(), "No curve of the figure is from a CSV file");
+        plot(*active_figure_, log);
+        plot(*active_figure_, (dir / "still.csv").string());
+        host->update();
+        EXPECT_EQ(command->unavailable_reason(), "");
+        EXPECT_FALSE(command->checked());
+        ui.document.adopt_opened({});
+        ASSERT_FALSE(ui.document.is_modified());
+        ASSERT_TRUE(ui.cmd_registry.execute("data.follow_files"));
+        EXPECT_FALSE(ui.document.is_modified()) << "there is no file to save it in";
+        EXPECT_TRUE(command->checked());
+        EXPECT_TRUE(host->follows(log));
+        host->choose((dir / "still.csv").string(), false);
+        EXPECT_FALSE(command->checked()) << "not all of them";
+
+        // The windows are drawn again for new rows, and only for them.
+        const auto idle = [&]
+        {
+            for (int i = 0; i < 60; ++i)
+            {
+                host->update();
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return !host->update();
+        };
+        EXPECT_TRUE(idle());
+        std::ofstream(log, std::ios::app) << "2,3\n";
+        const auto end   = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        bool       drawn = false;
+        while (!drawn && std::chrono::steady_clock::now() < end)
+        {
+            drawn = host->update();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        EXPECT_TRUE(drawn);
+        const auto& curve = *active_figure_->axes()[0]->series()[1];
+        EXPECT_EQ(dynamic_cast<const LineSeries&>(curve).point_count(), 3u);
+
+        // It is a change of the file that the window has, and not of an unsaved one.
+        ui.document.adopt_opened(saved);
+        frame(ui);
+        EXPECT_FALSE(ui.document.is_modified());
+        host->choose((dir / "still.csv").string(), true);
+        EXPECT_TRUE(ui.document.is_modified());
+        host->choose((dir / "still.csv").string(), false);
+        ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
+
+        const bool native = native_dialogs_enabled();
+        set_native_dialogs_enabled(false);
+        auto& dialogs = FileDialogService::instance();
+        ASSERT_TRUE(ui.cmd_registry.execute("file.save_layout"));
+        dialogs.set_prompt_text((dir / "layout.spectra").string());
+        EXPECT_TRUE(dialogs.submit_prompt());
+        set_native_dialogs_enabled(native);
+        WorkspaceData layout;
+        EXPECT_TRUE(Workspace::load((dir / "layout.spectra").string(), layout));
+        EXPECT_EQ(layout.followed_files, std::vector<std::string>{"log.csv"});
+        ui_ctx_.reset();
+    }
+    auto&      ui   = build(INVALID_FIGURE_ID, true);
+    const auto host = follow();
+    ASSERT_TRUE(ui.open_file_fn(saved));
+    host->update();
+    EXPECT_TRUE(host->follows(log));
+    EXPECT_FALSE(host->follows((dir / "still.csv").string()));
+    EXPECT_FALSE(ui.document.is_modified());
+    ui_ctx_.reset();
+    fs::remove_all(dir);
+}
+
+// `my_program | spectra -`: opened once there is a row, and its end is said.
+TEST_F(FileModelFixture, StandardInputOpensWithItsFirstRows)
+{
+    auto&         ui = build(INVALID_FIGURE_ID, true);
+    CsvFollowHost host(registry_, [&ui] { return std::vector<WindowUIContext*>{&ui}; }, {});
+    EXPECT_EQ(ui.csv_follow, &host) << "for a file that is opened at the start";
+    const auto until = [&](const std::function<bool()>& done)
+    {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!done() && std::chrono::steady_clock::now() < end)
+        {
+            host.update();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return done();
+    };
+    const auto told = [&](const std::string& title, const std::string& detail)
+    {
+        return std::ranges::any_of(ui.toasts.toasts(),
+                                   [&](const ui::Toast& t)
+                                   { return t.title == title && t.detail == detail; });
+    };
+    // Hands out one text per read, then the end, once `go` allows it.
+    struct Input
+    {
+        std::vector<std::string>  texts;
+        std::counting_semaphore<> go{0};
+        size_t                    next = 0;
+    };
+    const auto start = [](const std::shared_ptr<Input>& input)
+    {
+        std::string error;
+        auto        spool = StdinSpool::start(
+            [input](char* buffer, std::size_t size) -> std::size_t
+            {
+                input->go.acquire();
+                if (input->next == input->texts.size())
+                    return 0;
+                return input->texts[input->next++].copy(buffer, size);
+            },
+            error);
+        EXPECT_NE(spool, nullptr) << error;
+        return spool;
+    };
+
+    std::vector<std::string> opened;
+    const auto               open  = [&](const std::string& path) { opened.push_back(path); };
+    const auto               input = std::make_shared<Input>();
+    input->texts                   = {"t,v\n", "0,1\n1,2\n"};
+    const auto spool               = start(input);
+    host.read_input(spool, open);
+    input->go.release();
+    until([end = std::chrono::steady_clock::now() + std::chrono::milliseconds(50)]
+          { return std::chrono::steady_clock::now() > end; });
+    EXPECT_TRUE(opened.empty()) << "only the names of the columns are there";
+    input->go.release();
+    ASSERT_TRUE(until([&] { return !opened.empty(); }));
+    EXPECT_EQ(opened, std::vector<std::string>{spool->path()});
+    EXPECT_TRUE(host.follows(spool->path()));
+    EXPECT_EQ(ui.data_sidebar.files(), opened) << "to open it again";
+    // The column picker read it before the last row came.
+    ui.data_sidebar.csv_provider()->add_file(spool->path(), parse_csv_text("t,v\n0,1\n"));
+    host.update();
+    EXPECT_EQ(ui.data_sidebar.csv_provider()->file_at(spool->path())->data->num_rows, 2u);
+    input->go.release();
+    EXPECT_TRUE(until([&] { return told("The input has ended", "It had 2 rows"); }));
+
+    // It is gone with the program: no file remembers it.
+    const std::string file = (fresh_dir("input") / "input.spectra").string();
+    const FigureId    id   = registry_.register_figure(figure_with_line());
+    ui.fig_mgr->add_figure(id, FigureState(id, registry_.get(id)));
+    ASSERT_NE(plot_csv_column(*registry_.get(id)->axes()[0],
+                              parse_csv(spool->path()),
+                              spool->path(),
+                              0,
+                              1),
+              nullptr);
+    ui.document.adopt_opened(file);
+    ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
+    std::string               bytes;
+    WorkspaceDocumentContents contents;
+    ASSERT_TRUE(WorkspaceDocument::read_file(file, bytes));
+    ASSERT_TRUE(WorkspaceDocument::decode(bytes, contents));
+    EXPECT_EQ(contents.workspace_json.find("source_files"), std::string::npos);
+    EXPECT_EQ(contents.workspace_json.find("followed_files"), std::string::npos);
+
+    // Nothing came.
+    opened.clear();
+    const auto empty = std::make_shared<Input>();
+    empty->go.release();
+    host.read_input(start(empty), open);
+    EXPECT_TRUE(
+        until([&] { return told("There was no data on standard input", "File is empty"); }));
+    EXPECT_TRUE(opened.empty());
+    fs::remove_all(fs::path(file).parent_path());
 }
 
 // The panes of a split view come back with their own figures, whatever ids the

@@ -6,6 +6,7 @@
 
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -17,14 +18,25 @@ namespace spectra::ui
 
 struct LiveAxesStatus
 {
-    bool   live           = false;   // the axes has a presented buffer
-    bool   following      = false;   // the view tracks new data
-    double behind_seconds = 0.0;     // paused: newest sample minus the view's right edge (>= 0)
-    double silent_seconds = 0.0;     // following: since when no sample has come, 0 while they do
+    bool live      = false;   // the axes has a presented buffer
+    bool following = false;   // the view tracks new data
+    // Paused: newest sample minus the view's right edge (>= 0).  0 when x is not time.
+    double behind_seconds = 0.0;
+    double silent_seconds = 0.0;   // following: since when no sample has come, 0 while they do
 
     // Following a source that sends.
     bool ok() const { return following && silent_seconds == 0.0; }
 };
+
+// False when x may count something else than seconds: a column of a file, unless it is
+// a date.
+inline bool live_x_is_time(const Axes& axes)
+{
+    return axes.xaxis_datetime()
+           || std::ranges::none_of(axes.series(),
+                                   [](const auto& s)
+                                   { return s && s->data_binding().starts_with("csv://"); });
+}
 
 // A source slower than this shows its samples late, not none.
 constexpr double kSilentSeconds = 1.0;
@@ -42,7 +54,7 @@ inline LiveAxesStatus live_status(const Axes& axes)
         st.silent_seconds   = silent >= kSilentSeconds ? silent : 0.0;
         return st;
     }
-    if (auto head = axes.presented_buffer_head())
+    if (auto head = axes.presented_buffer_head(); head && live_x_is_time(axes))
     {
         const double behind = *head - axes.x_limits().max;
         if (std::isfinite(behind))

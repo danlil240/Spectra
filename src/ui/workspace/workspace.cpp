@@ -136,6 +136,7 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
     {
         write_dirs("source_files", data.source_files);
     }
+    write_dirs("followed_files", data.followed_files);
     os << R"(  "theme_name": ")" << escape_json(data.theme_name) << "\",\n";
     os << "  \"active_figure_index\": " << data.active_figure_index << ",\n";
 
@@ -845,6 +846,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
     {
         data.source_files = parse_json_string_array(json, "source_files");
     }
+    data.followed_files = parse_json_string_array(json, "followed_files");
 
     data.theme_name = read_string_value(json, "theme_name");
     if (data.theme_name.empty())

@@ -251,6 +251,17 @@ Pick by where the data comes from:
    It listens on 127.0.0.1 only unless an address is given. It has no authentication, so tell
    the user before binding `0.0.0.0`.
 
+5. **A program that prints CSV, or a log file that grows** (newer than 0.9.0): the first line has
+   the column names, and the user picks the columns in the window that opens.
+
+   ```bash
+   my_program | spectra -
+   tail -f -n +1 log.csv | spectra -
+   ```
+
+   A plotted `.csv` is followed while it grows with **Follow** in the file's menu in the Data
+   panel, or the command `data.follow_files`.
+
 More on topics, layouts, workspaces, plugins and environment variables:
 [references/data-and-live.md](references/data-and-live.md).
 

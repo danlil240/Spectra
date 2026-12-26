@@ -137,6 +137,12 @@ LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
     std::vector<std::filesystem::path> seen;
     for (const std::string& f : files)
     {
+        if (f == STDIN_ARGUMENT)
+        {
+            if (std::ranges::find(out.open, f) == out.open.end())
+                out.open.push_back(f);
+            continue;
+        }
         std::error_code ec;
         // The same file named twice ("spectra a.csv a.csv", or ./a.csv and
         // a.csv) opens once: a second Column Picker would plot every column
@@ -197,7 +203,7 @@ LaunchArgs parse_launch_args(int argc, const char* const* argv)
         const char* arg = argv[i];
         if (!arg || arg[0] == '\0')
             continue;
-        if (only_files || arg[0] != '-')
+        if (only_files || arg[0] != '-' || arg == STDIN_ARGUMENT)
         {
             out.files.emplace_back(arg);
             continue;
@@ -298,6 +304,8 @@ std::string launch_usage()
            "ULog (.ulg) and MCAP (.mcap) logs open in the Data panel,\n"
            "and .spectra layouts open like File > Open Layout.  Native plugins add\n"
            "file types and folders (see SPECTRA_PLUGIN_PATH).\n"
+           "The file - is standard input: CSV that is plotted while it is written,\n"
+           "e.g. tail -f -n +1 log.csv | spectra -\n"
            "\n"
            "Options:\n"
            "  --layout FILE    Open a layout file (saved with File > Export >\n"

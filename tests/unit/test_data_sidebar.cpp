@@ -1482,6 +1482,17 @@ TEST(DataSidebar, CloseIsTheLastSourceMenuItemAfterASeparator)
     // There is nothing to show of a file that is not read yet.
     with_table.state = DataSource::State::NotLoaded;
     EXPECT_FALSE(std::ranges::count(row_menu_items(with_table), RowMenuItem::Table));
+    RowMenuState changing = replaceable;
+    changing.can_follow   = true;
+    changing.can_reload   = true;
+    EXPECT_EQ(row_menu_items(changing),
+              (std::vector<RowMenuItem>{RowMenuItem::ExpandOrCollapse,
+                                        RowMenuItem::Open,
+                                        RowMenuItem::Follow,
+                                        RowMenuItem::Reload,
+                                        RowMenuItem::Replace,
+                                        RowMenuItem::Separator,
+                                        RowMenuItem::Close}));
 
     RowMenuState live = csv_file;
     live.state        = DataSource::State::Running;
@@ -2079,6 +2090,145 @@ TEST(DataSidebar, AReplacedFileIsListedInPlaceOfTheOldOne)
     EXPECT_EQ(csv->files().size(), 2u);
     std::filesystem::remove(one);
     std::filesystem::remove(two);
+}
+
+// "Follow" and "Reload" of a file in its menu.
+TEST(DataSidebar, ACsvFileCanBeFollowedOrReadAgain)
+{
+    const std::string path = temp_path("follow_menu.csv");
+    std::ofstream(path) << "t,a\n0,1\n";
+    bool                     available = false;
+    bool                     followed  = false;
+    std::vector<std::string> reloaded;
+    BuiltinProviderHooks     hooks;
+    hooks.reload_csv_file = [&](const std::string& p) { reloaded.push_back(p); };
+    hooks.follow_csv_file = {.available   = [&] { return available; },
+                             .is_followed = [&](const std::string&) { return followed; },
+                             .follow      = [&](const std::string&, bool on) { followed = on; }};
+    DataSidebar    sidebar;
+    CsvProvider*   csv = install_builtin_providers(sidebar.model(), hooks);
+    const uint64_t id  = csv->open_file(path);
+    ASSERT_NE(id, 0u);
+    const auto listed = [&]
+    {
+        std::vector<DataSource> sources;
+        csv->list_sources(sources);
+        return sources.at(0);
+    };
+    EXPECT_FALSE(csv->supports_follow(id)) << "not in every window";
+    available = true;
+    EXPECT_TRUE(csv->supports_follow(id));
+    EXPECT_TRUE(csv->supports_reload(id));
+    csv->reload_source(id);
+    EXPECT_EQ(reloaded, std::vector<std::string>{path});
+
+    std::ofstream(path, std::ios::app) << "1,2\n";
+    EXPECT_NE(listed().warning, "");
+    csv->follow_source(id, true);
+    EXPECT_TRUE(followed);
+    EXPECT_FALSE(csv->supports_reload(id)) << "it is always read again";
+    EXPECT_EQ(listed().detail, "1 row, following");
+    EXPECT_TRUE(listed().tooltip.ends_with(", following"));
+    EXPECT_EQ(listed().warning, "");
+    csv->follow_source(id, false);
+    EXPECT_FALSE(followed);
+
+    // Rows can only be added to text; other files can be read again.
+    spectra::CsvData sheet = spectra::parse_csv_text("t,a\n0,1\n");
+    sheet.source           = spectra::CsvSource::Sheet;
+    const uint64_t book    = csv->add_file(temp_path("follow_menu.xlsx"), std::move(sheet));
+    ASSERT_NE(book, 0u);
+    EXPECT_FALSE(csv->supports_follow(book));
+    EXPECT_TRUE(csv->supports_reload(book));
+    csv->remove_file(book);
+
+    // One that is listed without having been read.
+    sidebar.set_csv_provider(csv);
+    sidebar.add_unloaded_files({temp_path("follow_unread.csv")});
+    std::vector<DataSource> sources;
+    csv->list_sources(sources);
+    ASSERT_EQ(sources.size(), 2u);
+    EXPECT_FALSE(csv->supports_follow(sources[1].key));
+    EXPECT_FALSE(csv->supports_reload(sources[1].key));
+    std::filesystem::remove(path);
+}
+
+// The rows of a followed file, for what is plotted from the panel from now on.
+TEST(DataSidebar, AFollowedFileHasItsNewRows)
+{
+    const std::string path  = temp_path("follow_rows.csv");
+    const auto        parse = [&](const std::string& text)
+    {
+        std::ofstream(path) << text;
+        return std::make_shared<spectra::CsvData>(spectra::parse_csv(path));
+    };
+    CsvProvider    csv;
+    const uint64_t id   = csv.add_file(path, parse("t,a,b\n0,1,5\n"));
+    const auto     file = [&]() -> const CsvProvider::File& { return csv.files().at(0); };
+    ASSERT_TRUE(csv.set_x_column(id, 2));
+    const auto all = parse("t,a,b\n0,1,5\n1,2,6\n");
+    csv.take_rows(path, all, nullptr, {});
+    EXPECT_EQ(file().data, all);
+    EXPECT_EQ(file().id, id);
+    EXPECT_EQ(file().x_col, 2);
+    EXPECT_FALSE(file().outdated);
+
+    // Written again, with its columns elsewhere.
+    csv.take_rows(path, parse("b,a\n5,1\n"), nullptr, {});
+    EXPECT_EQ(file().x_col, 0);
+
+    // Of another file, and read another way.
+    csv.take_rows(temp_path("follow_other.csv"), all, nullptr, {});
+    EXPECT_EQ(file().data->num_rows, 1u);
+    EXPECT_EQ(file().data->headers, (std::vector<std::string>{"b", "a"}));
+    std::filesystem::remove(path);
+}
+
+// With an x formula of its own, or dates that the user read the other way, the file has
+// a table of its own.
+TEST(DataSidebar, AFollowedFileKeepsItsXFormulaAndDateOrder)
+{
+    const std::string path  = temp_path("follow_formula.csv");
+    const auto        parse = [&](const std::string& text)
+    {
+        std::ofstream(path) << text;
+        return std::make_shared<spectra::CsvData>(spectra::parse_csv(path));
+    };
+    const std::string head = "ms,day,a\n";
+    const std::string one  = "0,01/02/2026,1\n1000,02/02/2026,2\n";
+    const std::string two  = "2000,03/02/2026,3\n3000,04/02/2026,4\n";
+    const auto        read = [](spectra::CsvData data)
+    {
+        const auto other = data.date_order(1) == spectra::CsvDateOrder::DayFirst
+                               ? spectra::CsvDateOrder::MonthFirst
+                               : spectra::CsvDateOrder::DayFirst;
+        return std::make_shared<spectra::CsvData>(
+            spectra::csv_with_x_formula(spectra::csv_with_date_order(std::move(data), 1, other),
+                                        "ms / 1000",
+                                        "time (s)"));
+    };
+    const auto  first = parse(head + one);
+    CsvProvider csv;
+    csv.add_file(path, read(*first));
+    const auto both = parse(head + one + two);
+    const auto want = read(*both);
+    const auto now  = [&]() -> const spectra::CsvData& { return *csv.files().at(0).data; };
+    csv.take_rows(path, first, nullptr, {});
+    ASSERT_EQ(now().columns, read(*first)->columns);
+    const auto more = parse(head + two);
+    csv.take_rows(path, both, more.get(), {});
+    EXPECT_EQ(now().headers, want->headers);
+    EXPECT_EQ(now().columns, want->columns);
+    EXPECT_EQ(now().num_rows, 4u);
+    EXPECT_EQ(now().date_order(1), want->date_order(1));
+    // The oldest rows are let go.
+    auto cut = std::make_shared<spectra::CsvData>(*both);
+    spectra::csv_drop_rows(*cut, 3);
+    csv.take_rows(path, cut, parse(head).get(), {});
+    EXPECT_EQ(now().num_rows, 1u);
+    EXPECT_EQ(now().rows_before, 3u);
+    EXPECT_EQ(now().columns.back(), std::vector<double>{3.0});
+    std::filesystem::remove(path);
 }
 
 // The files of an opened workspace or layout are listed without being read.

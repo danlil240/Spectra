@@ -124,14 +124,16 @@ std::string why_no_table(const std::string& path)
     // A number here and there does not make a table: one column has them all the way
     // down, as the time does.  A single row says nothing about that, so most of it has
     // to be numbers.
-    const CsvData head         = parse_csv_head(path);
-    const auto    nearly_whole = [&](const std::vector<double>& column)
+    const CsvData head    = parse_csv_head(path);
+    size_t        numbers = 0;   // columns
+    for (size_t c = 0; c < head.columns.size(); ++c)
     {
-        const auto gaps = std::ranges::count_if(column, [](double v) { return std::isnan(v); });
-        return static_cast<size_t>(gaps) * 10 <= column.size();
-    };
-    const auto numbers = static_cast<size_t>(std::ranges::count_if(head.columns, nearly_whole));
-    const bool table   = head.num_rows > 1 ? numbers > 0 : numbers * 2 > head.num_cols;
+        const auto gaps =
+            std::ranges::count_if(head.columns[c], [](double v) { return std::isnan(v); });
+        if (head.plottable(c) && static_cast<size_t>(gaps) * 10 <= head.columns[c].size())
+            ++numbers;
+    }
+    const bool table = head.num_rows > 1 ? numbers > 0 : numbers * 2 > head.num_cols;
     return head.error.empty() && table ? "" : "It is text without a table of numbers.";
 }
 

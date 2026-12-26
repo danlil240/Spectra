@@ -49,6 +49,10 @@ std::vector<RowMenuItem> row_menu_items(const RowMenuState& s)
         items.push_back(RowMenuItem::Details);
     if (s.source_row && s.can_show_table && s.state != DataSource::State::NotLoaded)
         items.push_back(RowMenuItem::Table);
+    if (s.source_row && s.can_follow)
+        items.push_back(RowMenuItem::Follow);
+    if (s.source_row && s.can_reload)
+        items.push_back(RowMenuItem::Reload);
     if (s.source_row && s.can_replace)
         items.push_back(RowMenuItem::Replace);
     if (s.source_row && s.can_close)
@@ -767,6 +771,8 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             ms.source_row     = r.kind == RowKind::Source && src;
             ms.state          = src ? src->state : DataSource::State::Static;
             ms.can_close      = prov && prov->supports_close();
+            ms.can_follow     = ms.source_row && prov && prov->supports_follow(src->key);
+            ms.can_reload     = ms.source_row && prov && prov->supports_reload(src->key);
             ms.can_replace    = prov && prov->supports_replace();
             ms.can_show_table = prov && prov == csv_ && open_table_;
             ms.can_expand     = is_container(r.kind) && !model_.filtering()
@@ -808,6 +814,16 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                     case RowMenuItem::Table:
                         if (ImGui::MenuItem("Show as Table"))
                             pick(Pending::ShowTable);
+                        break;
+                    case RowMenuItem::Follow:
+                        if (ImGui::MenuItem("Follow", nullptr, prov->is_followed(src->key)))
+                            pick(Pending::FollowSource);
+                        ImGui::SetItemTooltip("Show new rows as they are written to the file.\n"
+                                              "At most the newest 5 million are kept.");
+                        break;
+                    case RowMenuItem::Reload:
+                        if (ImGui::MenuItem("Reload"))
+                            pick(Pending::ReloadSource);
                         break;
                     case RowMenuItem::Replace:
                         if (ImGui::MenuItem("Replace File..."))
@@ -1126,6 +1142,13 @@ void DataSidebar::run_pending_actions()
             break;
         case Pending::CloseSource:
             close_source_row(pending_row_);
+            break;
+        case Pending::FollowSource:
+            prov->follow_source(src_key, !prov->is_followed(src_key));
+            last_refresh_time_ = -1.0;
+            break;
+        case Pending::ReloadSource:
+            prov->reload_source(src_key);
             break;
         case Pending::ReplaceSource:
             prov->replace_source(src_key);

@@ -20,6 +20,7 @@
 
 #include "ipc/message.hpp"
 #include "ui/data/csv_loader.hpp"
+#include "ui/data/csv_watch.hpp"
 #include "ui/data_sidebar/data_provider.hpp"
 
 namespace spectra
@@ -143,6 +144,14 @@ class TopicProvider final : public DataProvider
 
 // ─── Table files ────────────────────────────────────────────────────────────
 
+// Following the files, when the app can (see CsvFollowHost).
+struct CsvFollowing
+{
+    std::function<bool()>                                     available{};
+    std::function<bool(const std::string& path)>              is_followed{};
+    std::function<void(const std::string& path, bool follow)> follow{};
+};
+
 class CsvProvider final : public DataProvider
 {
    public:
@@ -159,15 +168,22 @@ class CsvProvider final : public DataProvider
         std::filesystem::file_time_type written{};
         // Curves may still show what an earlier version of the file had.
         bool outdated = false;
+        // `data` when it was read another way than the rows that come in: they are
+        // put below it as they are read here.
+        std::shared_ptr<CsvData> own{};
     };
 
     // `open_dialog` shows the host's CSV file dialog (may be empty).
-    // `replace_file` asks for the file that takes the place of one (may be empty).
+    // `replace_file` asks for the file that takes the place of one, `reload_file` reads
+    // one again for its curves too (may be empty).
     explicit CsvProvider(std::function<void()> open_dialog  = {},
                          OpenFileFn            open_file    = {},
-                         OpenFileFn            replace_file = {})
+                         OpenFileFn            replace_file = {},
+                         OpenFileFn            reload_file  = {},
+                         CsvFollowing          following    = {})
         : open_dialog_(std::move(open_dialog)), unloaded_(std::move(open_file)),
-          replace_file_(std::move(replace_file))
+          replace_file_(std::move(replace_file)), reload_file_(std::move(reload_file)),
+          following_(std::move(following))
     {
     }
 
@@ -185,6 +201,11 @@ class CsvProvider final : public DataProvider
     bool        set_source_running(uint64_t source_key, bool run) override;
     bool        supports_replace() const override { return static_cast<bool>(replace_file_); }
     void        replace_source(uint64_t source_key) override;
+    bool        supports_reload(uint64_t source_key) const override;
+    void        reload_source(uint64_t source_key) override;
+    bool        supports_follow(uint64_t source_key) const override;
+    bool        is_followed(uint64_t source_key) const override;
+    void        follow_source(uint64_t source_key, bool on) override;
     // Take a file that is not read yet off the list.
     bool forget(const std::string& path);
     // Bring back a file close_source() closed, with its id and x column
@@ -222,6 +243,15 @@ class CsvProvider final : public DataProvider
     // The same file read another way (csv_with_date_order()): its entry stays.
     void replace_data(const std::string& path, std::shared_ptr<const CsvData> data);
 
+    // The rows of the file at `path` as it is being written: all in `data`, of which
+    // `rows` are new (null: all of them).  `stamp`: the version that they are of.
+    void take_rows(const std::string&             path,
+                   std::shared_ptr<const CsvData> data,
+                   const CsvData*                 rows,
+                   const CsvFileStamp&            stamp);
+
+    // The loaded file at `path`, null when it is not loaded.
+    const File* file_at(const std::string& path) const;
     // Id of the loaded file at `path`, 0 when it is not loaded.  Each table of a file
     // with several (CsvOptions::table) has its own; without `table` the first is meant.
     uint64_t file_id(const std::string& path, const std::string* table = nullptr) const;
@@ -242,6 +272,7 @@ class CsvProvider final : public DataProvider
     static bool changed_on_disk(const File& file);
     // The entry of the same table of the file.
     std::vector<File>::iterator find_table(const std::string& path, const CsvData& data);
+    const File*                 loaded(uint64_t source_key) const;
 
     std::vector<File>     files_;
     std::vector<File>     closed_;   // kept for reopen_source()
@@ -249,6 +280,8 @@ class CsvProvider final : public DataProvider
     std::function<void()> open_dialog_;
     UnloadedFiles         unloaded_;
     OpenFileFn            replace_file_;
+    OpenFileFn            reload_file_;
+    CsvFollowing          following_;
 };
 
 // Hooks the host supplies to install_builtin_providers().
@@ -260,6 +293,8 @@ struct BuiltinProviderHooks
     std::function<void()>  open_csv_dialog;
     OpenFileFn             open_file;
     OpenFileFn             replace_csv_file;   // asks for another file in place of this one
+    OpenFileFn             reload_csv_file;    // reads it again, for its curves too
+    CsvFollowing           follow_csv_file;
 };
 
 // Register the providers above (CSV always; logs / topics when their panel is

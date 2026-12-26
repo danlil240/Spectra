@@ -1045,6 +1045,8 @@ struct OpenedLayout
             const auto        b     = parse_data_binding(series.binding);
             const std::string found = session.csv_provider().locate(b->source);
             files[b->source]        = found;
+            if (std::ranges::count(followed, fs::path(found)) > 0)
+                data.followed_files.push_back(b->source);
             dirs.push_back(fs::path(found).parent_path().string());
         }
         Workspace::set_layout_data_dirs(data, dirs, layout);
@@ -1057,9 +1059,10 @@ struct OpenedLayout
     LineSeries& line(size_t i) { return dynamic_cast<LineSeries&>(series(i)); }
     std::string file(size_t i) { return fs::path(session.slots().at(i).result.file).string(); }
 
-    FigureRegistry registry;
-    LayoutSession  session;
-    Figure*        figure = nullptr;
+    FigureRegistry        registry;
+    LayoutSession         session;
+    Figure*               figure = nullptr;
+    std::vector<fs::path> followed{};
 };
 
 // The binding @p uri with its file name replaced by the path @p file.
@@ -1185,6 +1188,13 @@ TEST(LayoutSession, TwoCsvFilesOfOneNameStayTwo)
         const std::string text((std::istreambuf_iterator<char>(in)), {});
         EXPECT_EQ(text.find(root.filename().string()), std::string::npos) << text;
     }
+
+    // The ones that are followed are called what their curves call them.
+    plotted.followed = {root / "a/run2/imu.csv", root / "a/run2/gps.csv"};
+    plotted.export_to((root / "a/run1/live.spectra").string());
+    WorkspaceData live;
+    ASSERT_TRUE(Workspace::load((root / "a/run1/live.spectra").string(), live));
+    EXPECT_EQ(live.followed_files, (std::vector<std::string>{"../run2/imu.csv", "gps.csv"}));
 
     // On another PC, and there without the first run.
     fs::rename(root / "a", root / "b");
@@ -2475,7 +2485,9 @@ TEST(CsvMatch, TheLayoutNamesTheNewFiles)
     add("alt (run1)", "csv://run1.csv?x=t#alt");
     add("alt (base)", "csv://base.csv?x=t#alt");
     add("Height", "csv://run1.csv?x=t#alt");
+    data.followed_files = {"base.csv", "run1.csv"};
     use_csv_matches(data, {{"run1.csv", "/data/run2.csv"}});
+    EXPECT_EQ(data.followed_files, (std::vector<std::string>{"base.csv", "/data/run2.csv"}));
     EXPECT_EQ(figure.custom_tab_title, "run2");
     EXPECT_EQ(figure.series[0].name, "alt (run2)");
     EXPECT_EQ(figure.series[0].binding, "csv:///data/run2.csv?x=t#alt");

@@ -34,7 +34,9 @@
     #include "ui/overlay/toast_queue.hpp"
     #include "io/logs/log_reader_registry.hpp"
 
+    #include "ui/app/csv_follow_host.hpp"
     #include "ui/app/launch_files.hpp"
+    #include "ui/app/stdin_spool.hpp"
     #include "ui/app/window_png_export.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -126,6 +128,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     return recent;
         return found;
     };
+    ui_ctx.locate_csv_file = locate_csv;
     ui_ctx.is_plotted_file = [&registry, locate_csv](const std::string& path)
     {
         bool plotted = false;
@@ -636,9 +639,12 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     // ─── File > Save / Save As: the whole window, data included ──────────
     auto capture_document = [&, capture_workspace]() -> std::optional<WorkspaceDocument::Writer>
     {
-        WorkspaceData data      = capture_workspace();
-        data.data_palette_name  = tm.current_data_palette_name();
-        data.source_files       = ui_ctx.data_sidebar.files();
+        WorkspaceData data     = capture_workspace();
+        data.data_palette_name = tm.current_data_palette_name();
+        data.source_files      = ui_ctx.data_sidebar.files();
+        std::erase_if(data.source_files, is_stdin_file);
+        if (ui_ctx.csv_follow)
+            data.followed_files = ui_ctx.csv_follow->followed_files(ui_ctx);
         const auto& ids         = fig_mgr.figure_ids();
         auto        position_of = [&ids](FigureId id) -> std::optional<FigureId>
         {
@@ -798,6 +804,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     {
                         dirs.push_back(std::filesystem::path(found).parent_path().string());
                         files[binding->source] = found;
+                        if (ui_ctx.csv_follow && ui_ctx.csv_follow->follows(found)
+                            && !is_stdin_file(found))
+                            data.followed_files.push_back(binding->source);
                     }
                 }
             Workspace::set_layout_data_dirs(data, dirs, path);
@@ -1009,6 +1018,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 && std::ranges::find(files, slot.result.file) == files.end())
                 files.push_back(slot.result.file);
         ui_ctx.data_sidebar.add_unloaded_files(files);
+        if (ui_ctx.csv_follow)
+            ui_ctx.csv_follow->files().follow_later(data.followed_files);
         layout_session.adopt(std::move(result));
         layout_session.recent().push(path);
         return "";
@@ -1103,6 +1114,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         for (std::string& file : data.source_files)
             file = Workspace::find_source_file(file, path);
         ui_ctx.data_sidebar.add_unloaded_files(data.source_files);
+        if (ui_ctx.csv_follow)
+            ui_ctx.csv_follow->files().follow_later(data.followed_files);
         const size_t   last   = saved_ids.size() - 1;
         const FigureId active = saved_ids[std::min<size_t>(data.active_figure_index, last)];
         fig_mgr.queue_switch(active != INVALID_FIGURE_ID ? active : new_ids.front());

@@ -7,9 +7,12 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <limits>
+#include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -1243,4 +1246,324 @@ TEST(CsvLoaderWords, AFileReadInPiecesHasOneListOfWords)
     // No piece has too many, all together have.
     EXPECT_FALSE(d.has_states(2));
     EXPECT_TRUE(d.holds_words(2));
+}
+
+// ─── A file that grows ───────────────────────────────────────────────────────
+
+namespace
+{
+
+void expect_same_table(const spectra::CsvData& got, const spectra::CsvData& want)
+{
+    EXPECT_EQ(got.error, want.error);
+    EXPECT_EQ(got.headers, want.headers);
+    EXPECT_EQ(got.delimiter, want.delimiter);
+    ASSERT_EQ(got.num_rows, want.num_rows);
+    ASSERT_EQ(got.num_cols, want.num_cols);
+    EXPECT_EQ(got.column_is_datetime, want.column_is_datetime);
+    EXPECT_EQ(got.column_date_order, want.column_date_order);
+    EXPECT_EQ(got.column_date_ambiguous, want.column_date_ambiguous);
+    EXPECT_EQ(got.column_is_text, want.column_is_text);
+    EXPECT_EQ(got.column_has_zone, want.column_has_zone);
+    EXPECT_EQ(got.column_words, want.column_words);
+    EXPECT_EQ(got.column_many_words, want.column_many_words);
+    EXPECT_EQ(got.unreadable_cells, want.unreadable_cells);
+    EXPECT_EQ(got.first_unreadable_line, want.first_unreadable_line);
+    EXPECT_EQ(got.long_rows, want.long_rows);
+    EXPECT_EQ(got.first_long_line, want.first_long_line);
+    for (size_t c = 0; c < want.num_cols; ++c)
+    {
+        ASSERT_EQ(got.columns[c].size(), want.num_rows);
+        for (size_t r = 0; r < want.num_rows; ++r)
+        {
+            const double a = got.columns[c][r];
+            const double b = want.columns[c][r];
+            ASSERT_TRUE(a == b || (std::isnan(a) && std::isnan(b)))
+                << "column " << c << ", row " << r << ": " << a << " instead of " << b;
+        }
+    }
+}
+
+// A file that is written in pieces, read after each of them.
+struct GrowingFile
+{
+    spectra::CsvTail tail{};
+    spectra::CsvData data{};
+    std::string      text{};
+    size_t           read       = 0;
+    int              read_again = 0;   // the whole of it, after the first time
+
+    void write(std::string_view more, bool ended = false)
+    {
+        text += more;
+        if (data.num_rows > 0)
+        {
+            if (const auto rows = tail.more(std::string_view(text).substr(read), ended))
+            {
+                EXPECT_EQ(rows->rows_before, data.num_rows);
+                csv_add_rows(data, *rows);
+                read += tail.taken();
+                return;
+            }
+            ++read_again;
+        }
+        data = tail.start(text, ended);
+        read = tail.taken();
+    }
+};
+
+// Writes `text` in pieces that end anywhere.
+GrowingFile write_in_pieces(const std::string& text, unsigned seed, size_t largest)
+{
+    std::mt19937 random(seed);
+    GrowingFile  file;
+    for (size_t at = 0; at < text.size();)
+    {
+        const size_t n = std::min(text.size() - at, 1 + random() % largest);
+        at += n;
+        file.write(std::string_view(text).substr(at - n, n), at == text.size());
+    }
+    return file;
+}
+
+std::string many_rows(int rows, const std::function<std::string(int)>& row)
+{
+    std::string out;
+    for (int i = 0; i < rows; ++i)
+        out += row(i);
+    return out;
+}
+
+}   // namespace
+
+TEST(CsvTail, RowsThatComeLaterReadAsInTheWholeFile)
+{
+    const auto two = [](int n) { return std::format("{:02}", n); };
+    // After each: how often the whole file has to be read again, at most.
+    const std::vector<std::pair<std::string, int>> files = {
+        {"t,a,b\n"
+             + many_rows(700, [](int i) { return std::format("{},{},{}\n", i * 0.1, i, -i); }),
+         0},
+        // Windows line ends, a separator at the end, empty cells, comments.
+        {"t;a;b;\r\n"
+             + many_rows(600,
+                         [](int i)
+                         {
+                             return (i % 50 == 7 ? std::string("# note\r\n\r\n") : std::string())
+                                    + std::format("{};{},5;{};\r\n", i, i, i % 3 ? "NA" : "");
+                         }),
+         0},
+        // Quoted fields with separators, quotes and line ends in them.
+        {"t,note,v\n"
+             + many_rows(500,
+                         [](int i)
+                         { return std::format("{},\"a, \"\"b\"\"\n{}\",{}\n", i, i, i * 2); }),
+         0},
+        // Text turns up in a column of numbers, and the other way round.
+        {"t,v,late\n"
+             + many_rows(900,
+                         [](int i)
+                         {
+                             return std::format("{},{},{}\n",
+                                                i,
+                                                i < 300 ? std::to_string(i) : "broken",
+                                                i < 500 ? "" : std::to_string(i));
+                         }),
+         0},
+        // Times that pass midnight, twice.
+        {"clock,v\n"
+             + many_rows(700,
+                         [&](int i)
+                         {
+                             const int m = (22 * 60 + i * 5) % 1440;
+                             return two(m / 60) + ":" + two(m % 60) + "," + std::to_string(i)
+                                    + "\n";
+                         }),
+         0},
+        // ... and go back later: then none of them is of the next day.
+        {"clock,v\n"
+             + many_rows(700,
+                         [&](int i)
+                         {
+                             const int m = i == 600 ? 0 : (22 * 60 + i) % 1440;
+                             return two(m / 60) + ":" + two(m % 60) + "," + std::to_string(i)
+                                    + "\n";
+                         }),
+         1},
+        // Numbers first, then times, which pass midnight before they are the most.
+        {"x,v\n"
+             + many_rows(900,
+                         [&](int i)
+                         {
+                             const int m = (22 * 60 + i - 250) % 1440;
+                             return (i < 250 ? std::to_string(i) : two(m / 60) + ":" + two(m % 60))
+                                    + "," + std::to_string(i) + "\n";
+                         }),
+         1},
+        // Dates that read both ways until the 13th.
+        {"date,v\n"
+             + many_rows(700,
+                         [&](int i) {
+                             return two(1 + i / 30) + "/02/2024 " + two(i % 30 / 2) + ":00,"
+                                    + std::to_string(i) + "\n";
+                         }),
+         1},
+        // Digits that look like dates, then a number.
+        {"id,v\n"
+             + many_rows(600,
+                         [&](int i)
+                         {
+                             return (i < 400 ? "202403100930" + two(i % 60) : std::to_string(i))
+                                    + "," + std::to_string(i) + "\n";
+                         }),
+         1},
+        // States, a new one now and then, also from numbers; gaps; ids without end.
+        {"t,state,code,id\n"
+             + many_rows(900,
+                         [](int i)
+                         {
+                             return std::format(
+                                 "{},{},{},n{}\n",
+                                 i,
+                                 i % 90 == 5 ? std::string("NaN") : "s" + std::to_string(i / 40),
+                                 i % 5 == 3 ? std::to_string(i % 7) : "E1",
+                                 i / 8);
+                         }),
+         1},
+        // Words that turn into numbers, mostly.
+        {"t,v\n"
+             + many_rows(900,
+                         [](int i) {
+                             return std::format("{},{}\n", i, i < 300 ? "wait" : std::to_string(i));
+                         }),
+         1},
+        // Excel's marker, no names, rows with too many cells.
+        {"\xEF\xBB\xBF"
+             + many_rows(500,
+                         [](int i) {
+                             return std::format("{}\t{}{}\n", i, i, i % 100 == 99 ? "\t9\t9" : "");
+                         }),
+         0},
+        // Windows-1252 text.
+        {"t,Temp \xB0"
+         "C,site\n"
+             + many_rows(500, [](int i) { return std::format("{},{},K\xF6ln\n", i, i * 0.5); }),
+         0},
+        // Lines above the table, no line end after the last row.
+        {"Model X\nSerial 5\n\nt,v\n"
+             + many_rows(400, [](int i) { return std::format("{},{}\n", i, i); }) + "400,40",
+         1},
+    };
+    for (size_t f = 0; f < files.size(); ++f)
+    {
+        const spectra::CsvData want = spectra::parse_csv_text(files[f].first);
+        ASSERT_EQ(want.error, "") << "file " << f;
+        for (const size_t largest : {7u, 400u, 5000u, 100000u})
+        {
+            SCOPED_TRACE("file " + std::to_string(f) + " in pieces of up to "
+                         + std::to_string(largest));
+            const GrowingFile file =
+                write_in_pieces(files[f].first, static_cast<unsigned>(f + largest), largest);
+            expect_same_table(file.data, want);
+            EXPECT_EQ(file.read, file.text.size());
+            // A piece that has all rows but no names yet may start it over.
+            if (largest >= 400)
+            {
+                EXPECT_LE(file.read_again, files[f].second + 1);
+            }
+        }
+    }
+}
+
+TEST(CsvTail, RowsWaitUntilTheyAreComplete)
+{
+    GrowingFile file;
+    file.write("time,val");
+    EXPECT_NE(file.data.error, "") << "the names are not complete";
+    EXPECT_EQ(file.read, 0u);
+    file.write("ue\r");
+    file.write("\n1,10\r\n2,2");
+    ASSERT_EQ(file.data.error, "");
+    EXPECT_EQ(file.data.headers, (std::vector<std::string>{"time", "value"}));
+    EXPECT_EQ(file.data.columns[1], std::vector<double>{10}) << "2 is the start of 25";
+    file.write("5\r");
+    EXPECT_EQ(file.data.num_rows, 1u);
+    file.write("\n");
+    EXPECT_EQ(file.data.columns[1], (std::vector<double>{10, 25}));
+    // At the end of the input nothing comes after the last row.
+    file.write("3,30", true);
+    EXPECT_EQ(file.data.columns[1], (std::vector<double>{10, 25, 30}));
+}
+
+// Where a file ends that is just being written, the names of its columns too.
+TEST(CsvTail, TheFirstRowsAreReadUpToTheLastCompleteOne)
+{
+    const std::vector<std::vector<std::string>> files = {
+        {"\"time,\ns\",note,v\n", "0,\"a\nb\",1\n", "1,\"c;\n;d\n\",2\n", "2,e,3\n"},
+        // The start of the last row has as many cells as the title.
+        {"\"run 1,\"\n", "65,88\n", "\"x\n\",62\n"},
+    };
+    for (const auto& lines : files)
+    {
+        std::string text;
+        for (const std::string& line : lines)
+            text += line;
+        for (size_t n = 1; n <= text.size(); ++n)
+        {
+            SCOPED_TRACE(text.substr(0, n));
+            std::string complete;
+            for (const std::string& line : lines)
+            {
+                if (complete.size() + line.size() > n)
+                    break;
+                complete += line;
+            }
+            spectra::CsvTail       tail{};
+            const spectra::CsvData got  = tail.start(text.substr(0, n), false);
+            const spectra::CsvData want = spectra::parse_csv_text(complete);
+            ASSERT_EQ(got.error.empty(), want.error.empty()) << got.error << want.error;
+            if (want.error.empty())
+            {
+                expect_same_table(got, want);
+                EXPECT_EQ(tail.taken(), complete.size());
+            }
+        }
+    }
+}
+
+TEST(CsvTail, AQuotedFieldThatGoesOnIsNoRowYet)
+{
+    std::string text = "t,note\n" + many_rows(300, [](int i) { return std::format("{},x\n", i); });
+    GrowingFile file;
+    file.write(text);
+    ASSERT_EQ(file.data.num_rows, 300u);
+    file.write("300,\"first line\n");
+    file.write("301,not a row\n");
+    EXPECT_EQ(file.data.num_rows, 300u);
+    file.write("last line\"\n301,y\n");
+    EXPECT_EQ(file.data.num_rows, 302u);
+    EXPECT_EQ(file.data.columns[0].back(), 301.0);
+    EXPECT_EQ(file.read_again, 0);
+}
+
+// Half a character may be missing at its end, and its bytes are counted otherwise.
+TEST(CsvTail, Utf16IsNotFollowed)
+{
+    using namespace std::string_view_literals;
+    spectra::CsvTail tail{};
+    EXPECT_NE(tail.start("\xFF\xFEt\0\n\0"sv, true).error.find("UTF-16"), std::string::npos);
+    EXPECT_NE(tail.start("\xFE\xFF\0t\0\n"sv, true).error.find("UTF-16"), std::string::npos);
+    EXPECT_EQ(tail.taken(), 0u);
+}
+
+TEST(CsvTail, OldRowsCanGo)
+{
+    spectra::CsvData data = spectra::parse_csv_text("t,v\n0,5\n1,6\n2,7\n");
+    csv_drop_rows(data, 2);
+    EXPECT_EQ(data.num_rows, 1u);
+    EXPECT_EQ(data.rows_before, 2u);
+    EXPECT_EQ(data.columns[1], std::vector<double>{7});
+    csv_drop_rows(data, 5);
+    EXPECT_EQ(data.num_rows, 0u);
+    EXPECT_EQ(data.rows_before, 3u);
 }

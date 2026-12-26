@@ -73,7 +73,7 @@ inline void wire_interactive_animation_if_needed(EasyState& s)
             s.on_update_cb(f.delta_time(), f.elapsed_seconds());
     };
     for (auto* fig : s.all_figures)
-        fig->animate().fps(60).on_frame(on_frame_cb).play();
+        fig->animate().on_frame(on_frame_cb).play();
 }
 
 }   // namespace spectra::detail

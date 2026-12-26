@@ -78,6 +78,41 @@ TEST(FpsBadgeState, SustainedRenderingShowsFps)
     EXPECT_FALSE(badge.needs_settle_frame(t));
 }
 
+// Two frames right after each other, then a long gap: still 120 frames in a
+// second.  The badge read 999 fps on a 120 Hz display.
+TEST(FpsBadgeState, UnevenFramesShowTheFramesPerSecond)
+{
+    FpsBadgeState            badge;
+    FpsBadgeState::TimePoint t{};
+    for (int i = 0; i < 240; ++i)
+    {
+        badge.on_frame(t);
+        t += std::chrono::microseconds(i % 2 == 0 ? 500 : 16167);
+        if (badge.is_live())
+        {
+            ASSERT_NEAR(badge.fps(), 120.0, 4.0) << "frame " << i;
+        }
+    }
+    EXPECT_TRUE(badge.is_live());
+}
+
+// The first frame after a pause can follow the one before it at once.
+TEST(FpsBadgeState, OneQuickFrameDoesNotChangeTheRate)
+{
+    FpsBadgeState badge;
+    auto          t = feed(badge, FpsBadgeState::TimePoint{}, k60Hz, 2s);
+    badge.on_frame(t + 100us);
+    EXPECT_NEAR(badge.fps(), 60.0, 3.0);
+}
+
+TEST(FpsBadgeState, FollowsANewRateWithinASecond)
+{
+    FpsBadgeState badge;
+    auto          t = feed(badge, FpsBadgeState::TimePoint{}, k60Hz, 2s);
+    feed(badge, t + 8333us, 8333us, 1s);
+    EXPECT_NEAR(badge.fps(), 120.0, 2.0);
+}
+
 TEST(FpsBadgeState, LowRateAnimationCountsAsContinuous)
 {
     FpsBadgeState badge;

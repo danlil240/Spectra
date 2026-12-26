@@ -395,10 +395,10 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             timeline_editor.set_playhead(t);
         }
 
-        // An animated figure advances only on animation ticks (vsync gate);
-        // any other timeline advances with wall time.
-        const float tl_dt =
-            figure_animated ? (allow_animation_tick ? animation_dt : 0.0f) : frame_dt;
+        // An animated figure advances only on animation ticks (vsync gate), also
+        // one that another process animates: its window is not drawn in between.
+        // Any other timeline advances with wall time.
+        const float tl_dt = has_animation ? (allow_animation_tick ? animation_dt : 0.0f) : frame_dt;
 
         // Open-ended animation (no duration set, no looping): grow the
         // timeline ahead of the playhead instead of stopping at its end.

@@ -132,9 +132,12 @@ class SessionRuntime
     void request_exit() { running_ = false; }
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-    // Win32: render synchronously while the OS size/move modal loop blocks tick().
+    // Win32: a tick() for the time in which the user holds a window's title bar or
+    // edge and Windows runs its own event loop inside tick()'s.  It draws the windows
+    // that changed or whose animation is due, without waiting for the display.
     // The caller delivers what it feeds the figures with (topics, IPC) first.
     void pump_interactive_frame(FrameScheduler& scheduler,
+                                CommandQueue&   cmd_queue,
                                 WindowManager*  window_mgr,
                                 FrameState&     frame_state);
 #endif
@@ -191,6 +194,8 @@ class SessionRuntime
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     int                                   interactive_pump_depth_ = 0;
+    bool                                  in_size_move_           = false;
+    FrameProfiler                         size_move_profiler_{600};   // the other one is in a frame
     std::chrono::steady_clock::time_point last_interactive_pump_{};
 #endif
 };

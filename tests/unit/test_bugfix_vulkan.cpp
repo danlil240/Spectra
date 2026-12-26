@@ -65,6 +65,19 @@ TEST(AttachmentExtent, IsKeptWhileItFitsWithoutWaste)
     EXPECT_EQ(size({5000, 600}, {0, 0}, 5100), Size(5100, 768));   // never above the limit
 }
 
+// Every window of the app presents in the same way: mixed, NVIDIA's driver stalls.
+TEST(VulkanSwapchain, AWindowThatNeverWaitsTakesMailbox)
+{
+    using Modes = std::vector<VkPresentModeKHR>;
+    const Modes all{VK_PRESENT_MODE_IMMEDIATE_KHR,
+                    VK_PRESENT_MODE_FIFO_KHR,
+                    VK_PRESENT_MODE_MAILBOX_KHR};
+    EXPECT_EQ(spectra::vk::choose_present_mode(all, true), VK_PRESENT_MODE_MAILBOX_KHR);
+    // Not every driver has it.  IMMEDIATE would tear.
+    const Modes few{VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_FIFO_KHR};
+    EXPECT_EQ(spectra::vk::choose_present_mode(few, true), VK_PRESENT_MODE_FIFO_KHR);
+}
+
 // ─── Line width (bug #104) ───────────────────────────────────────────────────
 
 TEST(BugfixVulkanLineWidth, ClampsToOneWithoutWideLines)

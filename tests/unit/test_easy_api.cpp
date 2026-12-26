@@ -417,6 +417,10 @@ TEST_F(EasyAPITest, OnUpdateWithFps)
     spectra::on_update(30.0f, [](float, float) {});
     EXPECT_TRUE(spectra::gcf()->has_animation());
     EXPECT_FLOAT_EQ(spectra::gcf()->anim_fps(), 30.0f);
+
+    // Without a rate: as often as the display shows a frame.
+    spectra::on_update([](float, float) {});
+    EXPECT_FLOAT_EQ(spectra::gcf()->anim_fps(), spectra::AnimationBuilder::DISPLAY_RATE);
 }
 
 // ─── Mixed 2D/3D Workflow ───────────────────────────────────────────────────

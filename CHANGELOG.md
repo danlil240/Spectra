@@ -49,6 +49,10 @@ summarise the main changes rather than listing every commit.
 - Legends beside a plot show longer names where there is room, and in narrow plots shorten the names instead
   of moving onto the curves.
 - `Spectrum` in the Rust client has the new fields `amplitude` and `detrend`.
+- An animation that sets no rate runs as fast as the display its window is on, for example at 120 fps
+  instead of 60, so its callback is called more often: use the time it gets, not the number of calls.
+  `fps()` and `on_update(fps, callback)` set another rate. Recordings without a rate stay at 60 fps, and so
+  do animations of programs that show their figures through a `spectra-backend` (Python, Rust, `SPECTRA_SOCKET`).
 
 ### Fixed
 
@@ -66,6 +70,19 @@ summarise the main changes rather than listing every commit.
 - Topic Echo gets every message of a bag that is played while the panel is behind another tab.
 - Alt+Left returns to the 3D view before **Original View** or **Fit All Axes**.
 - The Log Browser says when a log is not there, with its full path.
+- The frame rate at the top of the window counts the frames of the last half second. It showed up to
+  999 fps on a display of 120 Hz, because it averaged the times between frames, and two of them often come
+  right after each other.
+- A playing animation is drawn at its own rate, and a window whose animated tab was dragged out rests. Both
+  were drawn as often as the display allows.
+- Animations in two windows no longer slow each other down when the display is late with an image for one of
+  them. On Linux both fell from 120 to 96 fps for seconds at a time.
+- Windows: animations keep their rate, up to that of the display, while a window is moved or held by its
+  title bar. Every message of the drag drew all windows, and Windows held the app up until the display had
+  shown the frames that waited for it. This needs a graphics driver with the MAILBOX present mode.
+- Windows: with a panel in its own window, animations run at full rate instead of about two thirds of it, and
+  the hangs of up to 5 s that came with it on NVIDIA are gone.
+- Windows: docking or closing a panel that had its own window could crash the app.
 
 ### Removed
 

@@ -6,6 +6,7 @@
 #include <spectra/app.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/frame.hpp>
 #include <spectra/series.hpp>
 
 #include <algorithm>
@@ -18,6 +19,7 @@
 #include <filesystem>
 #include <iterator>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include "render/renderer.hpp"
@@ -34,11 +36,21 @@
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
     #include <GLFW/glfw3.h>
+    #ifdef _WIN32
+        #ifndef NOMINMAX
+            #define NOMINMAX
+        #endif
+        #define GLFW_EXPOSE_NATIVE_WIN32
+        #include <GLFW/glfw3native.h>
+    #endif
 #endif
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
     #include <imgui_internal.h>
+    #ifdef _WIN32
+        #include <backends/imgui_impl_vulkan.h>
+    #endif
 #endif
 
 using namespace spectra;
@@ -112,13 +124,73 @@ class FrameLoop : public ::testing::Test
     // Until nothing is left to draw.
     void settle()
     {
-        for (int i = 0; i < 200; ++i)
+        // Not a number of steps: with several windows one can take less than 1 ms,
+        // and a new window fades in for some tenths of a second.
+        const auto start = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < std::chrono::seconds(5))
         {
             app_->step();
             if (app_->session()->redraw_tracker().is_idle())
                 return;
         }
         ADD_FAILURE() << "the window never comes to rest";
+    }
+
+    Figure& figure() { return *app_->figure_registry().get(window().active_figure_id); }
+
+    WindowContext* open_second_window()
+    {
+        auto second = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+        second->subplot(1, 1, 1);
+        return app_->window_manager()->create_window_with_ui(
+            640,
+            480,
+            "second",
+            app_->figure_registry().register_figure(std::move(second)));
+    }
+
+    // Gives the Topics panel a window of its own.
+    ImGuiViewport* take_topics_out()
+    {
+        if (!window().ui_ctx->cmd_registry.execute("panel.toggle_topics"))
+            return nullptr;
+        settle();
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(window().imgui_context));
+        ImGuiWindow* topics = ImGui::FindWindowByName("Topics");
+        if (!topics)
+            return nullptr;
+        ImGui::DockContextQueueUndockWindow(ImGui::GetCurrentContext(), topics);
+        app_->session()->redraw_tracker().mark_dirty("test");
+        settle();
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(window().imgui_context));
+        for (ImGuiViewport* v : ImGui::GetPlatformIO().Viewports)
+            if (v != ImGui::GetMainViewport() && v->RendererUserData)
+                return v;
+        return nullptr;
+    }
+
+    static int frames_of(const WindowContext& w)
+    {
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(w.imgui_context));
+        return ImGui::GetFrameCount();
+    }
+
+    // Counts its frames from here on.
+    std::shared_ptr<int> animate(float fps)
+    {
+        auto ticks              = std::make_shared<int>(0);
+        figure().anim_.fps      = fps;
+        figure().anim_.on_frame = [ticks, this](Frame&)
+        {
+            ++*ticks;
+            line_->set_y(std::vector<float>{0.0f, 0.1f * static_cast<float>(*ticks), 0.0f});
+        };
+        window().ui_ctx->timeline_editor.play();
+        app_->session()->redraw_tracker().mark_dirty("test");
+        for (int i = 0; i < 10; ++i)
+            app_->step();
+        *ticks = 0;
+        return ticks;
     }
 
     std::unique_ptr<App> app_;
@@ -188,6 +260,243 @@ TEST_F(FrameLoop, AFrameDuringAWindowDragShowsNewData)
     app_->window_manager()->request_interactive_frame();
     EXPECT_EQ(line_->x_data().size(), 4u);
 }
+
+// An animation of 20 fps drew its window at every refresh of the display.
+TEST_F(FrameLoop, AnAnimationIsDrawnAtItsOwnRate)
+{
+    WindowContext* second = open_second_window();
+    ASSERT_NE(second, nullptr);
+    settle();
+    const auto ticks  = animate(20.0f);
+    const int  before = frames_of(window());
+    const int  other  = frames_of(*second);
+    const auto start  = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < std::chrono::seconds(1))
+        app_->step();
+    EXPECT_NEAR(*ticks, 20, 4);
+    EXPECT_LE(frames_of(window()) - before, *ticks + 3);
+    EXPECT_LE(frames_of(*second) - other, 3);
+}
+
+// An animation that names no rate ran at 60 fps on a display of 120 Hz.
+TEST_F(FrameLoop, AnAnimationWithoutARateFollowsTheDisplay)
+{
+    WindowContext* second = open_second_window();
+    ASSERT_NE(second, nullptr);
+    settle();
+    Figure& other = *app_->figure_registry().get(second->active_figure_id);
+    other.axes_mut()[0]->line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    other.animate().on_frame([](Frame&) {}).play();
+    second->ui_ctx->timeline_editor.play();
+    const auto  ticks  = animate(AnimationBuilder::DISPLAY_RATE);
+    const float hz     = app_->window_manager()->refresh_rate(window());
+    const int   before = frames_of(window());
+    const int   beside = frames_of(*second);
+    const auto  start  = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < std::chrono::seconds(1))
+        app_->step();
+    EXPECT_GE(hz, 24.0f);
+    EXPECT_NEAR(*ticks, hz, hz * 0.15f);
+    EXPECT_NEAR(frames_of(window()) - before, hz, hz * 0.15f);
+    EXPECT_NEAR(frames_of(*second) - beside, hz, hz * 0.15f);
+}
+
+// The display is late with an image for one window: the animation in the other lost
+// a frame each time, and both ran at 96 instead of 120 fps.
+TEST_F(FrameLoop, AWindowThatWaitsForItsDisplayDoesNotHoldUpTheOther)
+{
+    WindowContext* second = open_second_window();
+    ASSERT_NE(second, nullptr);
+    settle();
+    Figure& other = *app_->figure_registry().get(second->active_figure_id);
+    other.axes_mut()[0]->line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    other.animate().fps(50.0f).on_frame([](Frame&) {}).play();
+    second->ui_ctx->timeline_editor.play();
+    const auto ticks = animate(50.0f);
+
+    // As if all images of the second window were still with the display.
+    auto& vk = static_cast<VulkanBackend&>(*app_->backend());
+    vkDeviceWaitIdle(vk.device());
+    if (second->image_acquired)
+        app_->step();
+    vkDeviceWaitIdle(vk.device());
+    ASSERT_FALSE(second->image_acquired);
+    const VkFence held = second->in_flight_fences[second->current_flight_frame];
+    ASSERT_EQ(vkResetFences(vk.device(), 1, &held), VK_SUCCESS);
+
+    *ticks             = 0;
+    const int  before  = frames_of(window());
+    const int  waiting = frames_of(*second);
+    const auto start   = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < std::chrono::seconds(1))
+        app_->step();
+    const int drawn = frames_of(window()) - before;
+    EXPECT_EQ(frames_of(*second), waiting) << "drawn without an image";
+
+    ASSERT_EQ(vkQueueSubmit(vk.graphics_queue(), 0, nullptr, held), VK_SUCCESS);
+    EXPECT_NEAR(*ticks, 50, 8);
+    EXPECT_NEAR(drawn, 50, 8);
+
+    // And is drawn again once it has one.
+    const auto again = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - again < std::chrono::milliseconds(300))
+        app_->step();
+    EXPECT_GT(frames_of(*second), waiting + 5);
+}
+
+// Something changes all the time (a drag in the plot, a slider): the windows are
+// drawn as often as the display shows a frame, also where presenting does not wait.
+TEST_F(FrameLoop, WindowsAreNotDrawnMoreOftenThanTheDisplayShowsThem)
+{
+    WindowContext* second = open_second_window();
+    ASSERT_NE(second, nullptr);
+    settle();
+    if (window().swapchain.present_mode != VK_PRESENT_MODE_MAILBOX_KHR)
+        GTEST_SKIP() << "Presenting waits for the display (a virtual one shows any number)";
+    const float hz = app_->window_manager()->refresh_rate(window());
+    for (const bool window_is_held : {false, true})
+    {
+        const int  before = frames_of(window());
+        const int  beside = frames_of(*second);
+        const auto start  = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < std::chrono::seconds(1))
+        {
+            app_->session()->redraw_tracker().mark_dirty("test");
+            if (window_is_held)
+                app_->window_manager()->request_interactive_frame();
+            else
+                app_->step();
+        }
+        const int most = static_cast<int>(hz * 1.1f) + 2;
+        EXPECT_LE(frames_of(window()) - before, most) << "held " << window_is_held;
+        EXPECT_LE(frames_of(*second) - beside, most) << "held " << window_is_held;
+        EXPECT_GE(frames_of(window()) - before, hz * 0.85f) << "held " << window_is_held;
+        EXPECT_GE(frames_of(*second) - beside, hz * 0.85f) << "held " << window_is_held;
+    }
+}
+
+// The program changes a figure that is at rest while another one is animated.
+TEST_F(FrameLoop, WhatAProgramChangesBesideAnAnimationIsDrawn)
+{
+    WindowContext* second = open_second_window();
+    ASSERT_NE(second, nullptr);
+    settle();
+    const auto ticks = animate(60.0f);
+    Axes&      other = *app_->figure_registry().get(second->active_figure_id)->axes_mut()[0];
+    for (int i = 0; i < 8; ++i)
+    {
+        // At another point of the animation's frame each time.
+        const int first = *ticks;
+        while (*ticks < first + 5)
+            app_->step();
+        for (int more = 0; more < i % 4; ++more)
+            app_->step();
+        const int before = frames_of(*second);
+        other.xlim(0.0, 2.0 + i);
+        const auto start = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(60))
+            app_->step();
+        EXPECT_GT(frames_of(*second), before) << "change " << i;
+    }
+}
+
+// The tab with the animation was dragged out of the window, whose timeline goes on.
+TEST_F(FrameLoop, ATimelineThatShowsNothingLetsTheWindowRest)
+{
+    TimelineEditor& timeline = window().ui_ctx->timeline_editor;
+    timeline.play();
+    app_->session()->redraw_tracker().mark_dirty("test");
+    settle();
+    EXPECT_TRUE(timeline.is_playing());
+
+    // Its playhead moves where it can be seen.
+    window().ui_ctx->imgui_ui->set_timeline_visible(true);
+    app_->session()->redraw_tracker().mark_dirty("test");
+    const float playhead = timeline.playhead();
+    for (int i = 0; i < 30; ++i)
+        app_->step();
+    EXPECT_FALSE(app_->session()->redraw_tracker().is_idle());
+    EXPECT_GT(timeline.playhead(), playhead);
+}
+
+// Every message of a window drag drew all windows, each after a wait for its
+// display, and the animation in one of them stuttered.
+TEST_F(FrameLoop, AWindowDragDrawsOnlyWhatChanges)
+{
+    WindowContext* second = open_second_window();
+    ASSERT_NE(second, nullptr);
+    settle();
+    const auto ticks = animate(20.0f);
+    const int  first = frames_of(window());
+    const int  other = frames_of(*second);
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < std::chrono::seconds(1))
+    {
+        app_->window_manager()->request_interactive_frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_NEAR(*ticks, 20, 4);
+    EXPECT_LE(frames_of(window()) - first, *ticks + 3);
+    EXPECT_LE(frames_of(*second) - other, 3);
+}
+
+    #ifdef _WIN32
+// Windows sends no messages while the user holds the title bar and does not move.
+TEST_F(FrameLoop, AnAnimationGoesOnWhileAWindowIsHeld)
+{
+    settle();
+    const HWND  hwnd  = glfwGetWin32Window(static_cast<GLFWwindow*>(window().glfw_window));
+    const auto  ticks = animate(AnimationBuilder::DISPLAY_RATE);
+    const float hz    = app_->window_manager()->refresh_rate(window());
+    SendMessageW(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < std::chrono::seconds(1))
+    {
+        MSG msg;
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT);
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
+            DispatchMessageW(&msg);
+    }
+    SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
+    EXPECT_GE(*ticks, hz * 0.85f);
+}
+
+// NVIDIA's driver held the whole app for up to 5 s when a panel's window did not
+// present like the Spectra window.
+TEST_F(FrameLoop, APanelWindowPresentsLikeTheSpectraWindow)
+{
+    ImGuiViewport* panel = take_topics_out();
+    ASSERT_NE(panel, nullptr);
+    EXPECT_EQ(ImGui_ImplVulkanH_GetWindowDataFromViewport(panel)->PresentMode,
+              window().swapchain.present_mode);
+}
+
+// The window of a panel that was docked again lives for a few frames more than
+// Dear ImGui's viewport, which its window procedure reads for every message.
+TEST_F(FrameLoop, AClosedPanelWindowForgetsItsViewport)
+{
+    ImGuiViewport* panel = take_topics_out();
+    ASSERT_NE(panel, nullptr);
+    const HWND hwnd = static_cast<HWND>(panel->PlatformHandleRaw);
+    ASSERT_EQ(GetPropA(hwnd, "IMGUI_VIEWPORT"), panel);
+
+    ASSERT_TRUE(window().ui_ctx->cmd_registry.execute("panel.toggle_topics"));
+    app_->session()->redraw_tracker().mark_dirty("test");
+    int left_over = 0;
+    for (int i = 0; i < 200 && IsWindow(hwnd); ++i)
+    {
+        app_->step();
+        ImGui::SetCurrentContext(static_cast<ImGuiContext*>(window().imgui_context));
+        const auto& open = ImGui::GetPlatformIO().Viewports;
+        if (!IsWindow(hwnd) || std::find(open.begin(), open.end(), panel) != open.end())
+            continue;
+        ++left_over;
+        EXPECT_NE(GetPropA(hwnd, "IMGUI_VIEWPORT"), panel) << "a deleted viewport";
+    }
+    EXPECT_FALSE(IsWindow(hwnd));
+    EXPECT_GE(left_over, 1);
+}
+    #endif
 
 // Live data of a tab behind another one kept the window drawing at the full
 // frame rate.

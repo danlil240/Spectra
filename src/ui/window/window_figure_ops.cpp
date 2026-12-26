@@ -524,12 +524,12 @@ void WindowManager::warmup_preview_window(uint32_t width, uint32_t height)
         return;
     }
 
-    auto wctx                    = std::make_unique<WindowContext>();
-    wctx->id                     = next_window_id_++;
-    wctx->native_window          = glfw_win;
-    wctx->glfw_window            = glfw_win;
-    wctx->is_preview             = true;
-    wctx->never_wait_for_display = wayland_drag_ != nullptr;
+    auto wctx           = std::make_unique<WindowContext>();
+    wctx->id            = next_window_id_++;
+    wctx->native_window = glfw_win;
+    wctx->glfw_window   = glfw_win;
+    wctx->is_preview    = true;
+    wctx->never_wait_for_display |= wayland_drag_ != nullptr;
 
     if (!backend_->init_window_context(*wctx, width, height))
     {
@@ -696,13 +696,13 @@ WindowContext* WindowManager::create_preview_window_impl(uint32_t           widt
         return nullptr;
     }
 
-    auto wctx                    = std::make_unique<WindowContext>();
-    wctx->id                     = next_window_id_++;
-    wctx->native_window          = glfw_win;
-    wctx->glfw_window            = glfw_win;
-    wctx->is_preview             = true;
-    wctx->never_wait_for_display = wayland_drag_ != nullptr;
-    wctx->title                  = figure_title;
+    auto wctx           = std::make_unique<WindowContext>();
+    wctx->id            = next_window_id_++;
+    wctx->native_window = glfw_win;
+    wctx->glfw_window   = glfw_win;
+    wctx->is_preview    = true;
+    wctx->never_wait_for_display |= wayland_drag_ != nullptr;
+    wctx->title = figure_title;
 
     // Initialize Vulkan resources
     if (!backend_->init_window_context(*wctx, width, height))

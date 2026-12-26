@@ -110,14 +110,24 @@ struct WindowContext
     bool surface_lost =
         false;   // acquire/present returned SURFACE_LOST — surface itself must be recreated
     // A frame may be for a window that has just gone from the screen, which on
-    // Wayland would wait for ever.  Counts from the next swapchain on.
+    // Wayland would wait for ever.  Windows holds up a window that moves until the
+    // display has shown the frames that wait for it: 120 fps became 77.  Then the
+    // session keeps to the display's rate.  Counts from the next swapchain on.
+#ifdef _WIN32
+    bool never_wait_for_display = true;
+#else
     bool never_wait_for_display = false;
+#endif
     // Created hidden; WindowManager::show_new_window() shows it.
     bool awaiting_first_frame = false;
     bool positioned           = false;   // at a place we chose, not the window system
     // Minimised at the last look (SessionRuntime::tick): updated, not drawn.
     bool minimized    = false;
     bool should_close = false;
+
+    // Of the display it is on, and when that was asked (WindowManager::refresh_rate).
+    float                                 refresh_rate = 0.0f;
+    std::chrono::steady_clock::time_point refresh_rate_at;
 
     // Window state
     bool     is_focused = false;

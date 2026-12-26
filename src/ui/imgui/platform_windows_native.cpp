@@ -184,5 +184,17 @@ void hide(void* window)
     SDL_HideWindow(sdl_window(window));
     #endif
 }
+
+void set_viewport(void* window, void* viewport)
+{
+    #if defined(_WIN32) && defined(SPECTRA_USE_GLFW)
+    // imgui_impl_glfw.cpp takes it back only with a GLFW older than 3.4.
+    if (const HWND hwnd = handle_of(window))
+        SetPropA(hwnd, "IMGUI_VIEWPORT", viewport);
+    #else
+    (void)window;
+    (void)viewport;
+    #endif
+}
 }   // namespace spectra::ui::native
 #endif   // SPECTRA_USE_IMGUI

@@ -6,10 +6,15 @@
     #include <climits>
     #include <imgui.h>
     #include <imgui_internal.h>
+    #include <memory>
+    #include <string_view>
     #include <utility>
     #include <vector>
 
     #include "ui/imgui/platform_windows_native.hpp"
+    #ifdef _WIN32
+        #include <imgui_impl_vulkan.h>
+    #endif
 
 namespace spectra::ui
 {
@@ -20,14 +25,12 @@ constexpr int KEEP_FRAMES = 3;
 // How long the focus may take from one of our windows to another.
 constexpr int FOCUS_FRAMES = 5;
 
+// The window of a panel that is closed or docked, to be destroyed some frames
+// later.  Dear ImGui deletes its viewport before that; this one takes its place.
 struct Retired
 {
-    void*              renderer = nullptr;
-    void*              platform = nullptr;
-    void*              handle   = nullptr;
-    void*              raw      = nullptr;
-    ImGuiViewportFlags flags    = 0;
-    int                frame    = 0;
+    std::unique_ptr<ImGuiViewport> viewport = std::make_unique<ImGuiViewport>();
+    int                            frame    = 0;
 };
 
 struct State
@@ -69,6 +72,25 @@ void create_window(ImGuiViewport* viewport)
         s->events.created(viewport->PlatformHandle);
 }
 
+    #ifdef _WIN32
+// A panel's window has to present like the Spectra window: with MAILBOX beside
+// FIFO, NVIDIA's driver held up all windows, now and then for 5 s.  Both take
+// MAILBOX where there is one.  Otherwise Dear ImGui would take IMMEDIATE.
+void create_renderer_window(ImGuiViewport* viewport)
+{
+    State* s = state();
+    s->stock.Renderer_CreateWindow(viewport);
+    if (!viewport->RendererUserData)
+        return;
+    ImGui_ImplVulkanH_Window* window = ImGui_ImplVulkanH_GetWindowDataFromViewport(viewport);
+    if (window->PresentMode == VK_PRESENT_MODE_MAILBOX_KHR
+        || window->PresentMode == VK_PRESENT_MODE_FIFO_KHR)
+        return;
+    window->PresentMode = VK_PRESENT_MODE_FIFO_KHR;
+    s->stock.Renderer_SetWindowSize(viewport, viewport->Size);   // makes the swapchain again
+}
+    #endif
+
 void show_window(ImGuiViewport* viewport)
 {
     State* s = state();
@@ -79,15 +101,10 @@ void show_window(ImGuiViewport* viewport)
 
 void destroy(State& s, const Retired& r)
 {
-    ImGuiViewport viewport;
-    viewport.RendererUserData  = r.renderer;
-    viewport.PlatformUserData  = r.platform;
-    viewport.PlatformHandle    = r.handle;
-    viewport.PlatformHandleRaw = r.raw;
-    viewport.Flags             = r.flags;
-    if (r.renderer)
+    ImGuiViewport& viewport = *r.viewport;
+    if (viewport.RendererUserData)
         s.stock.Renderer_DestroyWindow(&viewport);
-    if (r.platform)
+    if (viewport.PlatformUserData)
         s.stock.Platform_DestroyWindow(&viewport);
     viewport.RendererUserData = viewport.PlatformUserData = viewport.PlatformHandle = nullptr;
 }
@@ -111,8 +128,8 @@ void destroy_renderer_window(ImGuiViewport* viewport)
     State* s = state();
     // The main viewport has no window of the renderer.
     if (viewport->RendererUserData)
-        s->retired.push_back({.renderer = viewport->RendererUserData});
-    viewport->RendererUserData = nullptr;
+        s->retired.emplace_back().viewport->RendererUserData =
+            std::exchange(viewport->RendererUserData, nullptr);
 }
 
 void destroy_platform_window(ImGuiViewport* viewport)
@@ -124,15 +141,15 @@ void destroy_platform_window(ImGuiViewport* viewport)
         return;
     }
     std::erase(s->undrawn, viewport->PlatformHandle);
-    if (s->retired.empty() || s->retired.back().handle)
-        s->retired.push_back({});
-    Retired& r                 = s->retired.back();
-    r.platform                 = viewport->PlatformUserData;
-    r.handle                   = viewport->PlatformHandle;
-    r.raw                      = viewport->PlatformHandleRaw;
-    r.flags                    = viewport->Flags;
-    r.frame                    = ImGui::GetFrameCount();
-    viewport->PlatformUserData = viewport->PlatformHandle = viewport->PlatformHandleRaw = nullptr;
+    if (s->retired.empty() || s->retired.back().viewport->PlatformHandle)
+        s->retired.emplace_back();
+    Retired& r                    = s->retired.back();
+    r.frame                       = ImGui::GetFrameCount();
+    r.viewport->Flags             = viewport->Flags;
+    r.viewport->PlatformUserData  = std::exchange(viewport->PlatformUserData, nullptr);
+    r.viewport->PlatformHandle    = std::exchange(viewport->PlatformHandle, nullptr);
+    r.viewport->PlatformHandleRaw = std::exchange(viewport->PlatformHandleRaw, nullptr);
+    native::set_viewport(r.viewport->PlatformHandle, r.viewport.get());
     if (!s->keep_retired)
         destroy_retired(*s, INT_MAX);
 }
@@ -254,6 +271,11 @@ void init_platform_windows()
     platform.Platform_ShowWindow    = show_window;
     platform.Platform_DestroyWindow = destroy_platform_window;
     platform.Renderer_DestroyWindow = destroy_renderer_window;
+    #ifdef _WIN32
+    if (std::string_view(io.BackendRendererName ? io.BackendRendererName : "")
+        == "imgui_impl_vulkan")
+        platform.Renderer_CreateWindow = create_renderer_window;
+    #endif
 
     io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
     // A floating panel always has its own OS window: it looks the same over the
@@ -281,6 +303,7 @@ void shutdown_platform_windows()
     platform.Platform_ShowWindow           = s->stock.Platform_ShowWindow;
     platform.Platform_DestroyWindow        = s->stock.Platform_DestroyWindow;
     platform.Renderer_DestroyWindow        = s->stock.Renderer_DestroyWindow;
+    platform.Renderer_CreateWindow         = s->stock.Renderer_CreateWindow;
     ImGui::GetIO().BackendLanguageUserData = nullptr;
     delete s;
 }

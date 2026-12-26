@@ -156,3 +156,14 @@ TEST(WindowPlacement, TearOffCardHasTheShapeOfTheWindow)
     // Unknown size.
     EXPECT_EQ(tear_off_card_size(0, 0), std::make_pair(320, 200));
 }
+
+TEST(WindowPlacement, ADisplayOfAFractionalRateIsNotRoundedDown)
+{
+    EXPECT_EQ(whole_refresh_rate(119), 120.0f);   // 119.88 Hz
+    EXPECT_EQ(whole_refresh_rate(59), 60.0f);
+    EXPECT_EQ(whole_refresh_rate(143), 144.0f);
+    EXPECT_EQ(whole_refresh_rate(174), 175.0f);
+    EXPECT_EQ(whole_refresh_rate(60), 60.0f);
+    EXPECT_EQ(whole_refresh_rate(144), 144.0f);
+    EXPECT_EQ(whole_refresh_rate(170), 170.0f);
+}

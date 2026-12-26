@@ -220,7 +220,13 @@ class ImGuiIntegration
 
     // True while inspector/nav layout, section fold, theme, or mode transitions run.
     // Used by the event-driven render loop to avoid sleeping through UI animations.
-    bool has_active_chrome_animations() const;
+    // @p with_timeline: also while the timeline plays, whatever it shows.
+    bool has_active_chrome_animations(bool with_timeline = true) const;
+
+    // Whether the timeline has something to show in every frame.  One that plays
+    // for an animated figure moves with the frames of the animation, and nothing
+    // is seen of a closed one over other figures.
+    bool timeline_needs_frames(bool figure_is_animated) const;
 
     bool wants_capture_mouse() const;
     // Same decision from this frame's hover only, once the frame's UI is

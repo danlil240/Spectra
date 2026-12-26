@@ -445,6 +445,7 @@ SwapchainContext create_swapchain(VkDevice              device,
     SwapchainContext ctx;
     ctx.image_format = format.format;
     ctx.extent       = extent;
+    ctx.present_mode = mode;
     ctx.msaa_samples = msaa_samples;
     bool use_msaa    = (msaa_samples != VK_SAMPLE_COUNT_1_BIT);
     bool kept        = false;

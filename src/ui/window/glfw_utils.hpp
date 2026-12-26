@@ -240,10 +240,9 @@ inline void set_window_icon(GLFWwindow* window)
     SPECTRA_LOG_WARN("glfw", "Could not load window icon (spectra_icon.png)");
 }
 
-// Work area of the monitor showing most of @p win (its outer frame), or of
-// the primary monitor when it overlaps none.  Clamping against the window's
-// own monitor keeps a window the OS placed on a secondary display there.
-inline bool work_area_for_window(GLFWwindow* win, ScreenWorkArea& out)
+// The monitor showing most of @p win (its outer frame), or the primary one when
+// it overlaps none.  Null without monitors.
+inline GLFWmonitor* monitor_of_window(GLFWwindow* win)
 {
     int           count    = 0;
     GLFWmonitor** monitors = glfwGetMonitors(&count);
@@ -258,15 +257,19 @@ inline bool work_area_for_window(GLFWwindow* win, ScreenWorkArea& out)
         glfwGetWindowFrameSize(win, &fl, &ft, &fr, &fb);
         const int i = work_area_with_most_overlap(x - fl, y - ft, w + fl + fr, h + ft + fb, areas);
         if (i >= 0)
-        {
-            out = areas[static_cast<size_t>(i)];
-            return true;
-        }
+            return monitors[i];
     }
-    GLFWmonitor* primary = glfwGetPrimaryMonitor();
-    if (!primary)
+    return glfwGetPrimaryMonitor();
+}
+
+// Work area of that monitor.  Clamping against the window's own monitor keeps a
+// window the OS placed on a secondary display there.
+inline bool work_area_for_window(GLFWwindow* win, ScreenWorkArea& out)
+{
+    GLFWmonitor* monitor = monitor_of_window(win);
+    if (!monitor)
         return false;
-    glfwGetMonitorWorkarea(primary, &out.x, &out.y, &out.w, &out.h);
+    glfwGetMonitorWorkarea(monitor, &out.x, &out.y, &out.w, &out.h);
     return out.w > 0 && out.h > 0;
 }
 

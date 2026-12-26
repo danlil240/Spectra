@@ -108,15 +108,18 @@ struct FigureStyle
 ///
 /// Obtain one from Figure::animate():
 /// @code
-/// fig.animate().fps(60).on_frame([&](spectra::Frame& f) { /* update data */ }).play();
+/// fig.animate().on_frame([&](spectra::Frame& f) { /* update data */ }).play();
 /// @endcode
 class AnimationBuilder
 {
    public:
+    /// @brief The rate of the display the window is on (60 fps in a recording).
+    static constexpr float DISPLAY_RATE = 0.0f;
+
     /// @brief Create a builder bound to @p fig.
     explicit AnimationBuilder(Figure& fig);
 
-    /// @brief Target frame rate in frames per second (default 60).
+    /// @brief Target frame rate in frames per second (default @ref DISPLAY_RATE).
     AnimationBuilder& fps(float target_fps);
     /// @brief Animation length in seconds; 0 is endless.  At its end a window
     /// stays open and shows the last frame; a headless app ends.
@@ -135,7 +138,7 @@ class AnimationBuilder
 
    private:
     Figure&                     figure_;
-    float                       target_fps_ = 60.0f;
+    float                       target_fps_ = DISPLAY_RATE;
     float                       duration_   = 0.0f;   ///< 0 = indefinite
     bool                        loop_       = false;
     std::function<void(Frame&)> on_frame_;
@@ -191,7 +194,7 @@ struct ExportOptions
 /// @brief Animation state set by AnimationBuilder, driven by WindowRuntime.
 struct FigureAnimState
 {
-    float                       fps            = 60.0f;
+    float                       fps            = AnimationBuilder::DISPLAY_RATE;
     float                       duration       = 0.0f;
     bool                        loop           = false;
     bool                        live_streaming = false;

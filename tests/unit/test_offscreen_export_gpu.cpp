@@ -451,6 +451,28 @@ TEST_F(OffscreenExportGpu, ARecordingThatCannotStartIsReportedAfterTheRun)
         EXPECT_TRUE(fs::remove(dir_ / "beside.png"));
     }
 }
+
+// A window follows its display then; a file has none.
+TEST_F(OffscreenExportGpu, ARecordingWithoutARateHas60FramesPerSecond)
+{
+    AppConfig cfg;
+    cfg.headless = true;
+    App app(cfg);
+    if (!app.ok())
+        GTEST_SKIP() << "no Vulkan device";
+    auto& fig = app.figure({.width = 200, .height = 200});
+    fig.subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    int frames = 0;
+    fig.animate()
+        .duration(0.5f)
+        .on_frame([&](Frame&) { ++frames; })
+        .record((dir_ / "video.mp4").string());
+    app.run();
+    if (app.recording_failed())
+        GTEST_SKIP() << "no ffmpeg";
+    EXPECT_NEAR(frames, 30, 1);
+    EXPECT_GT(fs::file_size(dir_ / "video.mp4"), 0u);
+}
 #endif
 
 // A picture with more pixels shows the same figure: lines were thinner in it, and

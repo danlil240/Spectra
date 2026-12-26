@@ -674,7 +674,14 @@ float ImGuiIntegration::timeline_target_height() const
                : 0.0f;
 }
 
-bool ImGuiIntegration::has_active_chrome_animations() const
+bool ImGuiIntegration::timeline_needs_frames(bool figure_is_animated) const
+{
+    return timeline_editor_
+           && (timeline_editor_->is_recording()
+               || (timeline_editor_->is_playing() && show_timeline_ && !figure_is_animated));
+}
+
+bool ImGuiIntegration::has_active_chrome_animations(bool with_timeline) const
 {
     if (layout_manager_ && layout_manager_->is_animating())
         return true;
@@ -689,7 +696,8 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     if (mode_transition_ && mode_transition_->is_active())
         return true;
     // Timeline playback moves the playhead (and the panel) every frame.
-    if (timeline_editor_ && (timeline_editor_->is_playing() || timeline_editor_->is_recording()))
+    if (with_timeline && timeline_editor_
+        && (timeline_editor_->is_playing() || timeline_editor_->is_recording()))
         return true;
     // A CSV file parsing on the worker thread: the progress bar moves and the
     // result is picked up on a frame.

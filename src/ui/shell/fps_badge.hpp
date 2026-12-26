@@ -38,7 +38,7 @@ class FpsBadgeState
     static constexpr double kContinuousFrameMaxS = 0.25;
     static constexpr double kEnterLiveS          = 0.5;
     static constexpr double kHoldS               = 1.0;
-    static constexpr double kSmoothing           = 0.1;   // EMA weight of the newest frame
+    static constexpr double kMeasureS            = 0.5;   // the rate is counted over this time
 
     // Call once per rendered frame.
     void on_frame(TimePoint now)
@@ -57,17 +57,25 @@ class FpsBadgeState
         {
             if (!run_start_)
                 run_start_ = prev;
-            last_continuous_  = now;
-            const double inst = 1.0 / dt;
-            fps_              = fps_ > 0.0 ? fps_ + (inst - fps_) * kSmoothing : inst;
+            last_continuous_ = now;
+            // Frames per time.  Not the mean of 1 / dt: two frames right after each
+            // other, as the display's queue lets through, would count as 1000 fps.
+            ++frames_;
+            elapsed_s_ += dt;
+            if (elapsed_s_ >= kMeasureS)
+            {
+                fps_       = frames_ / elapsed_s_;
+                frames_    = 0;
+                elapsed_s_ = 0.0;
+            }
             if (!live_ && seconds(now - *run_start_) >= kEnterLiveS)
                 live_ = true;
         }
         else
         {
             run_start_.reset();
-            if (!live_)
-                fps_ = 0.0;
+            frames_    = 0;
+            elapsed_s_ = 0.0;
         }
 
         if (live_ && (!last_continuous_ || seconds(now - *last_continuous_) > kHoldS))
@@ -80,7 +88,7 @@ class FpsBadgeState
     // True while the badge shows the measured frame rate.
     bool is_live() const { return live_; }
 
-    // Smoothed frame rate over continuous frames (0 when idle).
+    // Frame rate over the last kMeasureS of continuous frames (0 when idle).
     double fps() const { return live_ ? fps_ : 0.0; }
 
     // "Idle" or e.g. "60 fps" (at most "999 fps").
@@ -110,8 +118,10 @@ class FpsBadgeState
     std::optional<TimePoint> prev_frame_;
     std::optional<TimePoint> run_start_;
     std::optional<TimePoint> last_continuous_;
-    double                   fps_  = 0.0;
-    bool                     live_ = false;
+    int                      frames_    = 0;     // since the last measurement
+    double                   elapsed_s_ = 0.0;   // that they took
+    double                   fps_       = 0.0;
+    bool                     live_      = false;
 };
 
 }   // namespace spectra::ui

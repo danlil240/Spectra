@@ -264,9 +264,15 @@ samples per pixel by default (1 in windows on a computer without a GPU).
 spectra data.csv flight.ulg                       # open files
 spectra run1.csv run2.csv                         # compare files with the same columns
 spectra --layout dashboard.spectra today.csv      # a saved layout with new data
+tail -f -n +1 log.csv | spectra -                 # plot what a program writes, while it does
 spectra --addon PX4 flight.ulg                    # the same as spectra-px4 flight.ulg
 spectra --addon "ROS 2" --topics /cmd_vel:linear.x   # the same as spectra-ros --topics ...
 ```
+
+`-` stands for standard input: `my_program | spectra -` and `spectra - < data.csv` work too. The first line should have the
+names of the columns, so give `tail` the option `-n +1`: without it, it leaves out the start of the file. The column
+picker opens as soon as there is a row, and the plot goes on until the input ends. The data stays then; save the figure
+to keep it. With `--layout`, the layout's curves show the input.
 
 `--addon NAME` takes the rest of the line: everything after the name goes to the add-on. `spectra --help` lists all
 options. The add-ons have their own pages: [PX4](https://danlil240.github.io/Spectra/px4-adapter.html) and

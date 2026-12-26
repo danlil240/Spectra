@@ -36,6 +36,7 @@
 
     #include "ui/app/csv_follow_host.hpp"
     #include "ui/app/launch_files.hpp"
+    #include "ui/app/stdin_spool.hpp"
     #include "ui/app/window_png_export.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -643,6 +644,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         WorkspaceData data     = capture_workspace();
         data.data_palette_name = tm.current_data_palette_name();
         data.source_files      = ui_ctx.data_sidebar.files();
+        std::erase_if(data.source_files, is_stdin_file);
         if (ui_ctx.csv_follow)
             data.followed_files = ui_ctx.csv_follow->followed_files(ui_ctx);
         const auto& ids         = fig_mgr.figure_ids();
@@ -804,7 +806,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     {
                         dirs.push_back(std::filesystem::path(found).parent_path().string());
                         files[binding->source] = found;
-                        if (ui_ctx.csv_follow && ui_ctx.csv_follow->follows(found))
+                        if (ui_ctx.csv_follow && ui_ctx.csv_follow->follows(found)
+                            && !is_stdin_file(found))
                             data.followed_files.push_back(binding->source);
                     }
                 }

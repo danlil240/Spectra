@@ -367,6 +367,7 @@ foreach(_ui_src
     src/ui/app/file_open_handlers.cpp
     src/ui/app/app_native_plugin_host.cpp
     src/ui/app/launch_files.cpp
+    src/ui/app/stdin_spool.cpp
     src/ui/app/window_ui_context_builder.cpp
     src/ui/app/window_manager_bootstrap.cpp
     src/ui/app/window_ui_context_runtime.cpp

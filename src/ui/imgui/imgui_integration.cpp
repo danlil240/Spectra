@@ -71,6 +71,7 @@
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/app/launch_files.hpp"
+    #include "ui/app/stdin_spool.hpp"
     #include "../settings/settings_store.hpp"
 
     #ifndef M_PI
@@ -2753,7 +2754,7 @@ void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<
         csv_dialog_appearing_ = csv_dialog_open_;
         return;
     }
-    if (settings_store_)
+    if (settings_store_ && !is_stdin_file(path))
         settings_store_->add_recent_file(path);
     csv_dialog_open_      = true;
     csv_dialog_appearing_ = true;

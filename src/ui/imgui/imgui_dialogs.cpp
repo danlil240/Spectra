@@ -22,6 +22,7 @@
     #include "../data_sidebar/builtin_providers.hpp"
     #include "../data_sidebar/data_sidebar.hpp"
     #include "axes_context_menu_model.hpp"
+    #include "ui/app/stdin_spool.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/y_axis_ops.hpp"
@@ -475,8 +476,10 @@ void ImGuiIntegration::draw_csv_dialog()
 
             // ── File line ──────────────────────────────────────────────
             {
-                std::string info = csv_file_path_ + "  ·  " + std::to_string(data->num_cols)
-                                   + " columns, " + std::to_string(data->num_rows) + " rows";
+                std::string info =
+                    (is_stdin_file(csv_file_path_) ? "Standard input" : csv_file_path_) + "  ·  "
+                    + std::to_string(data->num_cols) + " columns, " + std::to_string(data->num_rows)
+                    + " rows";
                 // Lines above the table were skipped: say where it begins.
                 const bool names_below = !data->first_lines.empty()
                                          && data->header_line > data->first_lines.front().first;
@@ -1161,7 +1164,7 @@ void ImGuiIntegration::finish_csv_replacement(std::shared_ptr<const CsvData> dat
             toasts_->error(to_name + " does not fit the curves of " + from_name, done.failed);
         return;
     }
-    if (settings_store_)
+    if (settings_store_ && !is_stdin_file(to))
         settings_store_->add_recent_file(to);
     if (!toasts_)
         return;

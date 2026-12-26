@@ -75,6 +75,9 @@ LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
 // "Layout"); the upper-case extension otherwise.
 std::string open_file_kind_label(std::string_view path);
 
+// The command line's name for standard input.
+inline constexpr std::string_view STDIN_ARGUMENT = "-";
+
 // ─── Command line ────────────────────────────────────────────────────────────
 
 struct LaunchArgs
@@ -95,7 +98,7 @@ struct LaunchArgs
 // (also --layout=FILE), --no-plugins, --version/-v, --help/-h and
 // --no-native-dialogs (read by init_native_dialog_policy(), accepted here) and
 // --addon NAME, which takes the rest of the line.  Everything after "--" is a
-// file.  An unknown option is an error.
+// file, and so is "-" (STDIN_ARGUMENT).  An unknown option is an error.
 // Positional paths are kept as given; the caller checks they exist and routes
 // them with classify_open_file().
 LaunchArgs parse_launch_args(int argc, const char* const* argv);

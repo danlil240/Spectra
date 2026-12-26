@@ -15,6 +15,7 @@ namespace spectra
 {
 
 class FigureRegistry;
+class StdinSpool;
 struct WindowUIContext;
 
 class CsvFollowHost
@@ -41,6 +42,10 @@ class CsvFollowHost
     // The ones of a window's figures that are followed, to save with them.
     std::vector<std::string> followed_files(const WindowUIContext& ui);
 
+    // Shows standard input: `open` opens its file once the first rows are there.
+    void read_input(std::shared_ptr<StdinSpool>                  input,
+                    std::function<void(const std::string& path)> open);
+
     CsvFollow& files() { return follow_; }
 
    private:
@@ -54,6 +59,8 @@ class CsvFollowHost
     std::function<std::vector<WindowUIContext*>()> windows_;
     CsvFollow                                      follow_;
     bool                                           changed_ = false;   // curves or views
+    std::shared_ptr<StdinSpool>                    input_;
+    std::function<void(const std::string&)>        open_input_;   // null once it is open
 };
 
 }   // namespace spectra

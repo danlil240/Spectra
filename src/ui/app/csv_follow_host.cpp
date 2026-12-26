@@ -8,6 +8,7 @@
 #include <utility>
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/app/stdin_spool.hpp"
     #include "ui/app/window_ui_context.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
     #include "ui/figures/figure_manager.hpp"
@@ -159,7 +160,9 @@ std::vector<std::string> CsvFollowHost::followed_files(const WindowUIContext& ui
     for (const FigureId id : ui.fig_mgr->figure_ids())
         figures.push_back(figures_.get(id));
     std::vector<std::string> files = follow_.files_in(figures);
-    std::erase_if(files, [this](const std::string& path) { return !follows(path); });
+    std::erase_if(files,
+                  [this](const std::string& path)
+                  { return !follows(path) || is_stdin_file(path); });
     return files;
 }
 
@@ -167,13 +170,20 @@ void CsvFollowHost::choose(const std::string& path, bool on)
 {
     if (on == follow_.follows(path))
         return;
+    const bool input = input_ && is_same(path, input_->path()) && !input_->ended();
     if (on)
-        follow_.follow(path);
+        follow_.follow(path, input ? input_ : nullptr);
     else
         follow_.unfollow(path);
+    if (input)
+        input_->set_followed(on);
+    const std::string cut =
+        on && input_ && is_same(path, input_->path()) ? input_->cut_short() : std::string();
     for (WindowUIContext* ui : windows_with(path))
     {
         ui->toasts.dismiss_replacing(toast_key(path));
+        if (!cut.empty())
+            ui->toasts.warning("The input is not read any further", cut);
         // It is saved with the window's figures.
         if (!ui->document.path().empty())
             ui->document.mark_modified();
@@ -185,6 +195,14 @@ void CsvFollowHost::read_again(const std::string& path)
     follow_.read_again(path);
     for (WindowUIContext* ui : windows_())
         ui->toasts.dismiss_replacing(toast_key(path));
+}
+
+void CsvFollowHost::read_input(std::shared_ptr<StdinSpool>                  input,
+                               std::function<void(const std::string& path)> open)
+{
+    input_      = std::move(input);
+    open_input_ = std::move(open);
+    follow_.follow(input_->path(), input_);
 }
 
 bool CsvFollowHost::update()
@@ -213,10 +231,22 @@ bool CsvFollowHost::update()
 
 void CsvFollowHost::tell(const CsvFollowEvent& event)
 {
-    using Kind                = CsvFollowEvent::Kind;
-    const std::string name    = name_of(event.path);
-    const std::string key     = toast_key(event.path);
-    const auto        windows = event.kind == Kind::Rows ? windows_() : windows_with(event.path);
+    using Kind              = CsvFollowEvent::Kind;
+    const std::string name  = name_of(event.path);
+    const std::string key   = toast_key(event.path);
+    const bool        input = input_ && is_same(event.path, input_->path());
+    if (input && event.kind == Kind::Rows && open_input_)
+    {
+        for (WindowUIContext* ui : windows_())
+            ui->toasts.dismiss_replacing(key);
+        // Listed, for when the Column Picker is closed again.
+        if (WindowUIContext* first = windows_().empty() ? nullptr : windows_().front())
+            first->data_sidebar.add_unloaded_files({input_->path()});
+        std::exchange(open_input_, nullptr)(input_->path());
+    }
+    auto windows = event.kind == Kind::Rows ? windows_() : windows_with(event.path);
+    if (input && windows.empty())   // nothing is plotted of it yet
+        windows = windows_();
     for (WindowUIContext* ui : windows)
     {
         switch (event.kind)
@@ -261,16 +291,35 @@ void CsvFollowHost::tell(const CsvFollowEvent& event)
                 break;
             }
             case Kind::Trouble:
-                ui->toasts.warning(name + " cannot be read",
-                                   event.text + ". Its curves stay, and it is tried again");
+                if (input && open_input_)
+                {
+                    const auto id =
+                        ui->toasts.info_replacing(key, "Waiting for rows on standard input");
+                    ui->toasts.set_lifetime(id, 0.0f);
+                }
+                else
+                    ui->toasts.warning(name + " cannot be read",
+                                       event.text + ". Its curves stay, and it is tried again");
                 break;
             case Kind::Trimmed:
                 ui->toasts.info(
-                    std::format("{} is long: its first rows go now", name),
+                    std::format("{} is long: its first rows go now", input ? "The input" : name),
                     "Its curves keep the newest " + std::to_string(event.data->num_rows) + " rows");
                 break;
             case Kind::Ended:
-                break;   // only an input ends
+            {
+                const size_t rows = event.data ? event.data->rows_before + event.data->num_rows : 0;
+                ui->toasts.dismiss_replacing(key);
+                if (const std::string cut = input_ ? input_->cut_short() : ""; !cut.empty())
+                    ui->toasts.warning("The input is not read any further", cut);
+                else if (rows == 0)
+                    ui->toasts.warning("There was no data on standard input", event.text);
+                else
+                    ui->toasts.info(
+                        "The input has ended",
+                        rows == 1 ? "It had 1 row" : "It had " + std::to_string(rows) + " rows");
+                break;
+            }
         }
     }
 }

@@ -26,6 +26,7 @@
 
 #include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
+#include "ui/app/stdin_spool.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
@@ -425,6 +426,145 @@ TEST(CsvWatch, NewsComesFromAnotherThread)
     followed.append(rows(4, 5));
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     EXPECT_TRUE(files.take().empty());
+}
+
+// ─── Standard input ─────────────────────────────────────────────────────────
+
+namespace
+{
+
+// An input that a test writes into.
+struct Pipe
+{
+    std::size_t read(char* buffer, std::size_t size)
+    {
+        std::unique_lock lock(mutex);
+        changed.wait(lock, [&] { return closed || !text.empty(); });
+        const std::size_t n = std::min(size, text.size());
+        text.copy(buffer, n);
+        text.erase(0, n);
+        taken += n;
+        changed.notify_all();
+        return n;
+    }
+    void write(const std::string& more)
+    {
+        const std::scoped_lock lock(mutex);
+        text += more;
+        changed.notify_all();
+    }
+    void close()
+    {
+        const std::scoped_lock lock(mutex);
+        closed = true;
+        changed.notify_all();
+    }
+    bool is_taken()
+    {
+        std::unique_lock lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(20), [&] { return text.empty(); });
+    }
+
+    std::mutex              mutex;
+    std::condition_variable changed;
+    std::string             text;
+    std::size_t             taken  = 0;
+    bool                    closed = false;
+};
+
+bool soon(const std::function<bool()>& done)
+{
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (std::chrono::steady_clock::now() < until)
+    {
+        if (done())
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+}
+
+std::string contents(const std::string& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+}   // namespace
+
+TEST(StdinSpool, IsAFileUntilItIsClosed)
+{
+    const auto  pipe = std::make_shared<Pipe>();
+    std::string error;
+    auto        spool =
+        StdinSpool::start([pipe](char* b, std::size_t n) { return pipe->read(b, n); }, error);
+    ASSERT_TRUE(spool) << error;
+    const std::string path = spool->path();
+    EXPECT_TRUE(is_stdin_file(path));
+    EXPECT_FALSE(is_stdin_file("/data/stdin.csv"));
+    pipe->write("t,v\r\n");
+    pipe->write("0,1\r\n1,");
+    EXPECT_TRUE(soon([&] { return contents(path) == "t,v\r\n0,1\r\n1,"; }));
+    EXPECT_FALSE(spool->ended());
+    pipe->write("2");
+    pipe->close();
+    EXPECT_TRUE(soon([&] { return spool->ended(); }));
+    EXPECT_EQ(contents(path), "t,v\r\n0,1\r\n1,2");
+    EXPECT_EQ(spool->cut_short(), "");
+    spool.reset();
+    EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(path).parent_path()));
+}
+
+// All of it arrives, however long it is, and the file stays short.
+TEST(StdinSpool, ALongInputIsCutWhileItIsFollowed)
+{
+    const auto  pipe = std::make_shared<Pipe>();
+    std::string error;
+    const auto  spool = StdinSpool::start([pipe](char* b, std::size_t n)
+                                         { return pipe->read(b, std::min<std::size_t>(n, 500)); },
+                                         error,
+                                         4000);
+    ASSERT_TRUE(spool) << error;
+    pipe->write("t,v\n" + rows(0, 5000));
+    pipe->close();
+    CsvFileWatch        watch(spool->path(), {}, spool);
+    std::vector<double> got;
+    std::uintmax_t      longest = 0;
+    bool                over    = false;
+    ASSERT_TRUE(soon(
+        [&]
+        {
+            const auto news = watch.look();
+            if (news && news->data)
+                got.insert(got.end(), news->data->columns[1].begin(), news->data->columns[1].end());
+            longest = std::max(longest, std::filesystem::file_size(spool->path()));
+            over    = news && news->kind == Kind::Ended;
+            return over;
+        }));
+    ASSERT_EQ(got.size(), 5000u);
+    for (size_t i = 0; i < got.size(); ++i)
+        ASSERT_EQ(got[i], 10.0 * static_cast<double>(i));
+    EXPECT_LE(longest, 8500u);
+}
+
+TEST(StdinSpool, AnInputThatNobodyReadsDoesNotStandStill)
+{
+    const auto  pipe = std::make_shared<Pipe>();
+    std::string error;
+    const auto  spool = StdinSpool::start([pipe](char* b, std::size_t n)
+                                         { return pipe->read(b, std::min<std::size_t>(n, 500)); },
+                                         error,
+                                         1000);
+    ASSERT_TRUE(spool) << error;
+    pipe->write("t,v\n" + rows(0, 1000));
+    EXPECT_TRUE(soon([&] { return contents(spool->path()).size() >= 2000; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_FALSE(spool->ended()) << "it waits for the rows to be read";
+    spool->set_followed(false);
+    EXPECT_TRUE(pipe->is_taken());
+    EXPECT_TRUE(spool->ended()) << "rows are missing now";
+    EXPECT_EQ(spool->cut_short(), "It is long, and it was not followed");
+    EXPECT_LE(contents(spool->path()).size(), 2500u);
 }
 
 // ─── The curves ─────────────────────────────────────────────────────────────

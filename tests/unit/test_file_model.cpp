@@ -39,6 +39,7 @@
     #include "ui/app/csv_follow_host.hpp"
     #include "ui/data/axis_link_state.hpp"
     #include "ui/app/session_runtime.hpp"
+    #include "ui/app/stdin_spool.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/docking/dock_arrange.hpp"
@@ -2632,6 +2633,103 @@ TEST_F(FileModelFixture, FollowedFilesAreSavedWithTheirFigures)
     EXPECT_FALSE(ui.document.is_modified());
     ui_ctx_.reset();
     fs::remove_all(dir);
+}
+
+// `my_program | spectra -`: opened once there is a row, and its end is said.
+TEST_F(FileModelFixture, StandardInputOpensWithItsFirstRows)
+{
+    auto&         ui = build(INVALID_FIGURE_ID, true);
+    CsvFollowHost host(registry_, [&ui] { return std::vector<WindowUIContext*>{&ui}; }, {});
+    EXPECT_EQ(ui.csv_follow, &host) << "for a file that is opened at the start";
+    const auto until = [&](const std::function<bool()>& done)
+    {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!done() && std::chrono::steady_clock::now() < end)
+        {
+            host.update();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return done();
+    };
+    const auto told = [&](const std::string& title, const std::string& detail)
+    {
+        return std::ranges::any_of(ui.toasts.toasts(),
+                                   [&](const ui::Toast& t)
+                                   { return t.title == title && t.detail == detail; });
+    };
+    // Hands out one text per read, then the end, once `go` allows it.
+    struct Input
+    {
+        std::vector<std::string>  texts;
+        std::counting_semaphore<> go{0};
+        size_t                    next = 0;
+    };
+    const auto start = [](const std::shared_ptr<Input>& input)
+    {
+        std::string error;
+        auto        spool = StdinSpool::start(
+            [input](char* buffer, std::size_t size) -> std::size_t
+            {
+                input->go.acquire();
+                if (input->next == input->texts.size())
+                    return 0;
+                return input->texts[input->next++].copy(buffer, size);
+            },
+            error);
+        EXPECT_NE(spool, nullptr) << error;
+        return spool;
+    };
+
+    std::vector<std::string> opened;
+    const auto               open  = [&](const std::string& path) { opened.push_back(path); };
+    const auto               input = std::make_shared<Input>();
+    input->texts                   = {"t,v\n", "0,1\n1,2\n"};
+    const auto spool               = start(input);
+    host.read_input(spool, open);
+    input->go.release();
+    until([end = std::chrono::steady_clock::now() + std::chrono::milliseconds(50)]
+          { return std::chrono::steady_clock::now() > end; });
+    EXPECT_TRUE(opened.empty()) << "only the names of the columns are there";
+    input->go.release();
+    ASSERT_TRUE(until([&] { return !opened.empty(); }));
+    EXPECT_EQ(opened, std::vector<std::string>{spool->path()});
+    EXPECT_TRUE(host.follows(spool->path()));
+    EXPECT_EQ(ui.data_sidebar.files(), opened) << "to open it again";
+    // The column picker read it before the last row came.
+    ui.data_sidebar.csv_provider()->add_file(spool->path(), parse_csv_text("t,v\n0,1\n"));
+    host.update();
+    EXPECT_EQ(ui.data_sidebar.csv_provider()->file_at(spool->path())->data->num_rows, 2u);
+    input->go.release();
+    EXPECT_TRUE(until([&] { return told("The input has ended", "It had 2 rows"); }));
+
+    // It is gone with the program: no file remembers it.
+    const std::string file = (fresh_dir("input") / "input.spectra").string();
+    const FigureId    id   = registry_.register_figure(figure_with_line());
+    ui.fig_mgr->add_figure(id, FigureState(id, registry_.get(id)));
+    ASSERT_NE(plot_csv_column(*registry_.get(id)->axes()[0],
+                              parse_csv(spool->path()),
+                              spool->path(),
+                              0,
+                              1),
+              nullptr);
+    ui.document.adopt_opened(file);
+    ASSERT_TRUE(ui.cmd_registry.execute("file.save"));
+    std::string               bytes;
+    WorkspaceDocumentContents contents;
+    ASSERT_TRUE(WorkspaceDocument::read_file(file, bytes));
+    ASSERT_TRUE(WorkspaceDocument::decode(bytes, contents));
+    EXPECT_EQ(contents.workspace_json.find("source_files"), std::string::npos);
+    EXPECT_EQ(contents.workspace_json.find("followed_files"), std::string::npos);
+
+    // Nothing came.
+    opened.clear();
+    const auto empty = std::make_shared<Input>();
+    empty->go.release();
+    host.read_input(start(empty), open);
+    EXPECT_TRUE(
+        until([&] { return told("There was no data on standard input", "File is empty"); }));
+    EXPECT_TRUE(opened.empty());
+    fs::remove_all(fs::path(file).parent_path());
 }
 
 // The panes of a split view come back with their own figures, whatever ids the

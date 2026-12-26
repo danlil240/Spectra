@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -103,6 +104,47 @@ TEST(SeriesStatisticsCompute, AnXRangeKeepsOnlyTheSamplesInside)
     EXPECT_DOUBLE_EQ(st.xmax, 19.0);
 }
 
+TEST(SeriesStatisticsCompute, PercentilesNeedFourValues)
+{
+    Axes axes;
+    // 0 .. 100 in another order: percentile p is the value p.
+    std::vector<float> y(101);
+    for (int i = 0; i <= 100; ++i)
+        y[i] = static_cast<float>(i * 37 % 101);
+    SeriesStatistics st = compute_series_statistics(axes.line(ramp(101), y));
+    EXPECT_DOUBLE_EQ(st.p05, 5.0);
+    EXPECT_DOUBLE_EQ(st.p25, 25.0);
+    EXPECT_DOUBLE_EQ(st.y_median, 50.0);
+    EXPECT_DOUBLE_EQ(st.p75, 75.0);
+    EXPECT_DOUBLE_EQ(st.p95, 95.0);
+
+    st = compute_series_statistics(axes.line(ramp(3), std::vector<float>{-4, 8, -2}));
+    EXPECT_DOUBLE_EQ(st.y_median, -2.0);
+    EXPECT_EQ(st.p25, 0.0);
+    EXPECT_EQ(st.p75, 0.0);
+}
+
+TEST(SeriesStatisticsCompute, FewOrEqualValues)
+{
+    Axes             axes;
+    SeriesStatistics st = compute_series_statistics(axes.line());
+    EXPECT_EQ(st.count, 0u);
+    EXPECT_EQ(st.y_std, 0.0);
+
+    st = compute_series_statistics(axes.line(ramp(1), std::vector<float>{42}));
+    EXPECT_DOUBLE_EQ(st.y_median, 42.0);
+    EXPECT_DOUBLE_EQ(st.y_mean, 42.0);
+    EXPECT_EQ(st.y_std, 0.0);
+
+    st = compute_series_statistics(axes.line(ramp(2), std::vector<float>{10, 20}));
+    EXPECT_DOUBLE_EQ(st.y_median, 15.0);
+
+    st = compute_series_statistics(axes.line(ramp(5), std::vector<float>(5, 5.0f)));
+    EXPECT_DOUBLE_EQ(st.p05, 5.0);
+    EXPECT_DOUBLE_EQ(st.p95, 5.0);
+    EXPECT_EQ(st.y_std, 0.0);
+}
+
 // The samples, not the points of the drawing: a stem is drawn from its baseline.
 TEST(SeriesStatisticsCompute, StemsCountTheirSamples)
 {
@@ -184,6 +226,22 @@ TEST(SeriesDescription, ReadsTheValuesOfBoxesViolinsBandsAndHistograms)
               "Counts: Min=1 Max=2 Range=1 Mean=1.33333");
     EXPECT_EQ(describe_series(hist).preview, (std::vector<float>{2, 1, 1}));   // the bars
     EXPECT_EQ(compute_series_statistics(hist).y_finite, 4u);
+}
+
+TEST(SeriesDescription, ThePreviewOfManyValuesKeepsASpike)
+{
+    Axes               axes;
+    std::vector<float> y = ramp(200);
+    EXPECT_EQ(describe_series(axes.line(ramp(200), y)).preview, y);
+
+    y                  = ramp(10'000);
+    y[4'321]           = 1e6f;
+    y[7'000]           = NaN;
+    const auto preview = describe_series(axes.line(ramp(10'000), y)).preview;
+    EXPECT_EQ(preview.size(), 200u);
+    EXPECT_EQ(preview.front(), 0.0f);
+    EXPECT_EQ(preview.back(), 9'999.0f);
+    EXPECT_EQ(std::count(preview.begin(), preview.end(), 1e6f), 1);
 }
 
 TEST(SeriesStatisticsTable, OneRowPerColumnOfValues)

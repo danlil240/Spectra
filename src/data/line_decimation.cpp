@@ -128,8 +128,9 @@ void M4Blocks::follow(uint64_t edition, uint64_t first)
 {
     if (edition != edition_ || first < first_)
         blocks_.clear();
-    edition_ = edition;
-    first_   = first;
+    first_pass_ = edition != edition_;
+    edition_    = edition;
+    first_      = first;
     if (blocks_.empty())
     {
         first_block_ = first / BLOCK;
@@ -151,7 +152,7 @@ M4Extrema M4Blocks::extrema(const SampleView& y, size_t begin, size_t end)
     // Whole blocks inside [begin, end), by stream index.
     const uint64_t block     = (first_ + begin + BLOCK - 1) / BLOCK;
     const uint64_t block_end = (first_ + end) / BLOCK;
-    if (edition_ == 0 || block_end < block + 2)
+    if (edition_ == 0 || first_pass_ || block_end < block + 2)
         return m4_extrema(y, begin, end);
 
     M4Extrema  e{.lo = static_cast<uint32_t>(begin), .hi = static_cast<uint32_t>(begin)};

@@ -35,6 +35,21 @@ summarise the main changes rather than listing every commit.
 - With the arrow keys the choice in a menu passes over a submenu; Right or Enter opens it and Left closes it.
 - F1 to F12 work while a text field has the caret.
 
+### Fixed
+
+- A `{` or `}` in a title, an axis label or a series name no longer makes figures, subplots or lines
+  disappear when a layout is opened, and a text that ends with a backslash comes back as it was.
+- Settings: names of themes and palettes that contain quotes or backslashes are read as they were saved.
+- Replacing the data of a long line (`set_x`, `set_y`, `set_data`) with `float32` values is as fast as in
+  0.5.1 again: 10 million points with `EmbedSurface` in Python, set and drawn, take 7 ms instead of 23 ms.
+  Python no longer makes `float64` arrays of `float32` ones (since 0.8.1), the new samples go into the
+  memory of the old ones, and the renderer prepares a line for panning only when it is drawn again.
+
+### Removed
+
+- C++: `Animator` and `Keyframe` (`spectra/animator.hpp`), which did nothing. The easing functions stay in
+  that header; animate with `Figure::animate()`.
+
 ## [0.9.0] - 2026-12-26
 
 Panels leave the window and come back, a CSV file can be replaced by another one or compared with others,

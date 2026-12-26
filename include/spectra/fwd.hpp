@@ -43,7 +43,6 @@ class ShapeSeries3D;
 class Renderer;
 class Backend;
 
-class Animator;
 class AnimationController;
 class RegionSelect;
 class LegendInteraction;

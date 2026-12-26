@@ -35,8 +35,7 @@ namespace spectra
 // ─── Simple JSON writer ──────────────────────────────────────────────────────
 
 // Like escape_json(), but also writes JSON structural characters as \u
-// escapes.  The minimal reader below finds objects by counting braces, so
-// free text inside an array element (annotation text) must not contain them.
+// escapes: the readers of 0.9.0 and earlier count the braces inside strings too.
 static std::string escape_json_text(const std::string& s);
 
 // The keys of the levels a series may have.
@@ -609,13 +608,7 @@ std::string Workspace::read_string_value(const std::string& json, const std::str
     if (pos == std::string::npos)
         return "";
 
-    size_t end = pos + 1;
-    while (end < json.size())
-    {
-        if (json[end] == '"' && json[end - 1] != '\\')
-            break;
-        ++end;
-    }
+    const size_t end = json_string_end(json, pos);
     return unescape_json(json.substr(pos + 1, end - pos - 1));
 }
 
@@ -675,6 +668,13 @@ bool Workspace::read_bool_value(const std::string& json, const std::string& key,
     return default_val;
 }
 
+// The object that starts at `brace`; "" when it does not end.
+static std::string object_at(const std::string& json, size_t brace)
+{
+    const size_t end = json_object_end(json, brace);
+    return end == std::string::npos ? std::string{} : json.substr(brace, end - brace + 1);
+}
+
 // Parse array of objects from JSON (finds [...] after key)
 static std::vector<std::string> parse_json_array(const std::string& json, const std::string& key)
 {
@@ -688,28 +688,19 @@ static std::vector<std::string> parse_json_array(const std::string& json, const 
     if (pos == std::string::npos)
         return objects;
 
-    // Find matching objects within the array
-    int    depth     = 0;
-    size_t obj_start = 0;
-    for (size_t i = pos + 1; i < json.size(); ++i)
+    for (size_t i = pos + 1; i < json.size() && json[i] != ']'; ++i)
     {
-        if (json[i] == '{')
+        if (json[i] == '"')
         {
-            if (depth == 0)
-                obj_start = i;
-            ++depth;
+            i = json_string_end(json, i);
         }
-        else if (json[i] == '}')
+        else if (json[i] == '{')
         {
-            --depth;
-            if (depth == 0)
-            {
-                objects.push_back(json.substr(obj_start, i - obj_start + 1));
-            }
-        }
-        else if (json[i] == ']' && depth == 0)
-        {
-            break;
+            const size_t end = json_object_end(json, i);
+            if (end == std::string::npos)
+                break;
+            objects.push_back(json.substr(i, end - i + 1));
+            i = end;
         }
     }
     return objects;
@@ -762,9 +753,7 @@ static std::vector<std::string> parse_json_string_array(const std::string& json,
             break;
         if (json[i] != '"')
             continue;
-        size_t end = i + 1;
-        while (end < json.size() && json[end] != '"')
-            end += json[end] == '\\' ? 2 : 1;
+        const size_t end = json_string_end(json, i);
         if (end >= json.size())
             break;
         out.push_back(unescape_json(json.substr(i + 1, end - i - 1)));
@@ -1058,24 +1047,8 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             auto brace = json.find('{', interaction_pos);
             if (brace != std::string::npos)
             {
-                int    depth = 0;
-                size_t end   = brace;
-                for (size_t i = brace; i < json.size(); ++i)
-                {
-                    if (json[i] == '{')
-                        ++depth;
-                    else if (json[i] == '}')
-                    {
-                        --depth;
-                        if (depth == 0)
-                        {
-                            end = i;
-                            break;
-                        }
-                    }
-                }
-                std::string interaction_json = json.substr(brace, end - brace + 1);
-                auto        marker_objects   = parse_json_array(interaction_json, "markers");
+                const std::string interaction_json = object_at(json, brace);
+                auto              marker_objects   = parse_json_array(interaction_json, "markers");
                 for (const auto& m_json : marker_objects)
                 {
                     OverlaySnapshot::MarkerEntry m;
@@ -1159,23 +1132,7 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             auto brace = json.find('{', tl_pos);
             if (brace != std::string::npos)
             {
-                int    depth = 0;
-                size_t end   = brace;
-                for (size_t i = brace; i < json.size(); ++i)
-                {
-                    if (json[i] == '{')
-                        ++depth;
-                    else if (json[i] == '}')
-                    {
-                        --depth;
-                        if (depth == 0)
-                        {
-                            end = i;
-                            break;
-                        }
-                    }
-                }
-                std::string tl_json = json.substr(brace, end - brace + 1);
+                const std::string tl_json = object_at(json, brace);
                 data.timeline.playhead =
                     static_cast<float>(read_number_value(tl_json, "playhead", 0));
                 data.timeline.duration =

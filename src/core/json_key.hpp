@@ -20,6 +20,33 @@
 namespace spectra
 {
 
+// The offset of the quote that ends the string literal starting at `quote`, or
+// json.size() when it does not end.
+inline size_t json_string_end(std::string_view json, size_t quote)
+{
+    size_t i = quote + 1;
+    while (i < json.size() && json[i] != '"')
+        i += (json[i] == '\\') ? 2 : 1;
+    return i < json.size() ? i : json.size();
+}
+
+// The offset of the '}' that ends the object starting at `brace`, or npos when it
+// does not end.  Braces inside strings do not count.
+inline size_t json_object_end(std::string_view json, size_t brace)
+{
+    int depth = 0;
+    for (size_t i = brace; i < json.size(); ++i)
+    {
+        if (json[i] == '"')
+            i = json_string_end(json, i);
+        else if (json[i] == '{')
+            ++depth;
+        else if (json[i] == '}' && --depth == 0)
+            return i;
+    }
+    return std::string_view::npos;
+}
+
 // Return the offset of the opening quote of key token `key`, or npos.
 // The result is a drop-in replacement for `json.find("\"" + key + "\"")`:
 // the key token spans [pos, pos + key.size() + 2).
@@ -49,9 +76,7 @@ inline size_t json_find_key(std::string_view json, std::string_view key)
 
         // Scan the string literal starting at i.
         const size_t start = i;
-        size_t       j     = i + 1;
-        while (j < n && json[j] != '"')
-            j += (json[j] == '\\') ? 2 : 1;
+        const size_t j     = json_string_end(json, i);
         if (j >= n)
             break;   // unterminated string
 

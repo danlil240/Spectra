@@ -1,10 +1,9 @@
-"""POSIX shared memory blob management for zero-copy large array transfer.
+"""POSIX shared memory blobs for large arrays.  Not in use.
 
-For arrays > 1 MB, data can be placed in shared memory instead of being
-sent inline through the socket. The backend and agents open the same
-shm segment read-only, avoiding copies.
+The client sends every array through the socket, whatever its size: nothing in
+the library creates a blob.
 
-Memory lifetime:
+The planned memory lifetime:
   - Python creates shm, writes data
   - Backend and agent open shm read-only
   - Backend sends BLOB_RELEASE to Python when all agents have ACK'd
@@ -17,7 +16,7 @@ import time
 import threading
 from typing import Optional, Dict
 
-# Shared memory threshold: use shm for arrays > 1 MB
+# Smaller arrays are not worth a blob
 SHM_THRESHOLD = 1 * 1024 * 1024
 
 # TTL for unreleased blobs (seconds)

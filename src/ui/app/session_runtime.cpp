@@ -1,6 +1,5 @@
 #include "session_runtime.hpp"
 
-#include <spectra/animator.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/event_bus.hpp>
 #include <spectra/figure.hpp>
@@ -115,7 +114,6 @@ uint64_t shown_in_all(WindowManager& windows, FigureRegistry& registry)
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
 void SessionRuntime::pump_interactive_frame(FrameScheduler& scheduler,
-                                            Animator&       animator,
                                             WindowManager*  window_mgr,
                                             FrameState&     frame_state)
 {
@@ -134,7 +132,6 @@ void SessionRuntime::pump_interactive_frame(FrameScheduler& scheduler,
 
     scheduler.begin_frame();
     commit_thread_safe_series(open_window_contexts(window_mgr), window_mgr);
-    animator.evaluate(scheduler.elapsed_seconds());
     const float animation_dt = scheduler.dt();
     redraw_tracker_.mark_dirty("interactive");
 
@@ -257,7 +254,6 @@ void SessionRuntime::queue_move(PendingMove pm)
 }
 
 FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
-                                Animator&        animator,
                                 CommandQueue&    cmd_queue,
                                 bool             headless,
                                 WindowUIContext* headless_ui_ctx,
@@ -316,11 +312,6 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
     commit_thread_safe_series({}, nullptr);
 #endif
     SPECTRA_PROFILE_END(profiler_, "series_commit");
-
-    // Evaluate the Animator (spectra/animator.hpp)
-    SPECTRA_PROFILE_BEGIN(profiler_, "animator");
-    animator.evaluate(scheduler.elapsed_seconds());
-    SPECTRA_PROFILE_END(profiler_, "animator");
 
     scheduled_animation = vsync_mode && animation_tick_gate_.active();
     if (scheduled_animation)

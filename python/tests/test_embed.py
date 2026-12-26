@@ -172,6 +172,53 @@ class TestSeries:
         series = ax.line(x, y, label="np.sin")
         assert isinstance(series, EmbedSeries)
 
+    @pytest.mark.parametrize("call", [
+        lambda ax, line, line3d, v: line.set_x(v),
+        lambda ax, line, line3d, v: line.set_y(v),
+        lambda ax, line, line3d, v: line.set_data(v, v),
+        lambda ax, line, line3d, v: line.append_data(v, v),
+        lambda ax, line, line3d, v: ax.line(v, v),
+        lambda ax, line, line3d, v: ax.scatter(v, v),
+        lambda ax, line, line3d, v: line3d.set_z(v),
+    ], ids=["set_x", "set_y", "set_data", "append_data", "line", "scatter", "set_z"])
+    def test_arrays_go_to_the_library_without_a_copy(self, call):
+        """A copy of a long array costs more than drawing it.  0.8.1 and 0.9.0 made
+        float64 arrays of float32 ones, and live plots became up to four times slower."""
+        import tracemalloc
+
+        np = pytest.importorskip("numpy")
+        fig = EmbedSurface(128, 128).figure()
+        ax = fig.subplot(1, 2, 1)
+        line = ax.line([0, 1], [0, 1])
+        line3d = fig.subplot3d(1, 2, 2).line3d([0, 1], [0, 1], [0, 1])
+        for dtype in (np.float32, np.float64):
+            values = np.arange(100_000, dtype=dtype)
+            tracemalloc.start()
+            try:
+                call(ax, line, line3d, values)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            assert peak < values.nbytes / 4, dtype.__name__
+
+    def test_float32_and_float64_arrays_draw_the_same(self):
+        np = pytest.importorskip("numpy")
+        t0 = 1766480000.0   # a float32 is exact in steps of 128 s here
+        x64 = t0 + 128.0 * np.arange(500)
+        y64 = np.sin(np.arange(500) / 20).astype(np.float32).astype(np.float64)
+        limits, pictures = [], []
+        for x, y in ((x64, y64), (x64.astype(np.float32), y64.astype(np.float32)),
+                     (x64, y64.astype(np.float32))):
+            surface = EmbedSurface(200, 150)
+            ax = surface.figure().subplot(1, 1, 1)
+            line = ax.line([0, 1], [0, 1])
+            line.set_data(x, y)
+            limits.append(ax.get_xlim() + ax.get_ylim())
+            pictures.append(surface.render())
+        assert limits[1] == pytest.approx(limits[0], abs=1e-6, rel=0)
+        assert limits[2] == pytest.approx(limits[0], abs=1e-6, rel=0)
+        assert pictures[0] == pictures[1] == pictures[2]
+
     def test_length_mismatch(self):
         s = EmbedSurface(128, 128)
         fig = s.figure()

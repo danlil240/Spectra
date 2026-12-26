@@ -20,7 +20,6 @@ class Backend;
 class Renderer;
 class FigureRegistry;
 class FrameScheduler;
-class Animator;
 class CommandQueue;
 class EventSystem;
 struct WindowContext;
@@ -117,7 +116,6 @@ class SessionRuntime
     // The caller provides the GLFW/WindowManager pointers and the
     // headless flag.  Returns the updated FrameState for the initial window.
     FrameState tick(FrameScheduler&  scheduler,
-                    Animator&        animator,
                     CommandQueue&    cmd_queue,
                     bool             headless,
                     WindowUIContext* headless_ui_ctx,
@@ -137,7 +135,6 @@ class SessionRuntime
     // Win32: render synchronously while the OS size/move modal loop blocks tick().
     // The caller delivers what it feeds the figures with (topics, IPC) first.
     void pump_interactive_frame(FrameScheduler& scheduler,
-                                Animator&       animator,
                                 WindowManager*  window_mgr,
                                 FrameState&     frame_state);
 #endif

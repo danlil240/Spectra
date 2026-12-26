@@ -6,7 +6,6 @@
 // the ONLY difference from app_inproc.  One line in CMake controls which
 // mode is used.
 
-#include <spectra/animator.hpp>
 #include <spectra/axes3d.hpp>
 #include <spectra/color.hpp>
 #include <spectra/figure.hpp>
@@ -611,7 +610,6 @@ int main(int argc, char* argv[])
     // Windowed agent uses VK_PRESENT_MODE_FIFO_KHR (VSync) — don't
     // double-pace with FrameScheduler sleep on top.
     scheduler.set_mode(spectra::FrameScheduler::Mode::VSync);
-    spectra::Animator       animator;
     spectra::SessionRuntime session(*backend, *renderer_ptr, registry);
 
     frame_state.has_animation = active_figure ? active_figure->has_animation() : false;
@@ -660,8 +658,8 @@ int main(int argc, char* argv[])
     }
 
     window_mgr->set_interactive_frame_handler(
-        [&session, &scheduler, &animator, &window_mgr, &frame_state]()
-        { session.pump_interactive_frame(scheduler, animator, window_mgr.get(), frame_state); });
+        [&session, &scheduler, &window_mgr, &frame_state]()
+        { session.pump_interactive_frame(scheduler, window_mgr.get(), frame_state); });
 
     initial_wctx = window_mgr->create_first_window_with_ui(glfw->native_window(), all_ids);
     if (initial_wctx && cascade_index > 0)
@@ -1954,7 +1952,7 @@ int main(int argc, char* argv[])
             [&]()
             {
                 exchange_with_backend();
-                session.pump_interactive_frame(scheduler, animator, window_mgr.get(), frame_state);
+                session.pump_interactive_frame(scheduler, window_mgr.get(), frame_state);
             });
 #endif
 
@@ -1975,7 +1973,6 @@ int main(int argc, char* argv[])
             session.redraw_tracker().mark_dirty("themed export");
         }
         session.tick(scheduler,
-                     animator,
                      cmd_queue,
                      false,
                      ui_ctx_ptr,

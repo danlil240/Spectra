@@ -28,7 +28,7 @@
   <text x="430" y="232" font-family="system-ui,sans-serif" font-size="12" fill="#c8d6ea">FigureRegistry · Figure</text>
   <text x="430" y="254" font-family="system-ui,sans-serif" font-size="12" fill="#c8d6ea">Axes / Axes3D</text>
   <text x="430" y="276" font-family="system-ui,sans-serif" font-size="12" fill="#c8d6ea">Line · Scatter · Surface · Mesh</text>
-  <text x="430" y="298" font-family="system-ui,sans-serif" font-size="12" fill="#c8d6ea">TimelineEditor · Animator</text>
+  <text x="430" y="298" font-family="system-ui,sans-serif" font-size="12" fill="#c8d6ea">TimelineEditor · AnimationController</text>
 
   <rect x="740" y="168" width="300" height="200" rx="14" fill="#0d1520" stroke="#38dcca" stroke-width="2"/>
   <text x="890" y="200" text-anchor="middle" font-family="system-ui,sans-serif" font-size="15" font-weight="700" fill="#eef5ff">Render thread</text>

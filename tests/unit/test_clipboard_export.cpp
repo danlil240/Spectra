@@ -298,7 +298,7 @@ TEST(FigureTable, HoldsTheSeriesOnTheRightAxis)
     options.only_series = {&b};
     EXPECT_EQ(figure_series_table(fig, options, ','), "t,b\n0,20\n1,21\n2,22\n3,23\n");
     options           = {};
-    options.only_axes = &ax;
+    options.only_axes = {&ax};
     EXPECT_EQ(figure_table_stats(fig, options).series, 2u);
     ax.xlim(0.5, 2.5);
     EXPECT_TRUE(figure_is_x_zoomed(fig));

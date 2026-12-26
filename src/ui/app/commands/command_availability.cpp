@@ -87,6 +87,8 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
          "plot.vline_zero",
          "series.edit_style",
          "series.limits",
+         "events.find",
+         "events.marked",
          "series.cycle_selection",
          "series.cycle_selection_back",
          "data.copy_to_clipboard",
@@ -234,6 +236,23 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
             return range && range->x.lo < range->x.hi
                        ? Reason()
                        : Reason("Place both cursors first, with the Cursors tool");
+        });
+
+    set({"events.next", "events.previous"},
+        [ui, figure]()
+        {
+            return ui->imgui_ui && ui->imgui_ui->events_panel().can_step(figure())
+                       ? Reason()
+                       : Reason("Search for events first, with Find Events");
+        });
+    set({"events.keep_range"},
+        [ui, figure]()
+        {
+            const Figure* fig  = figure();
+            const auto*   data = ui->data_interaction.get();
+            return fig && data && (data->region_range() || data->cursor_range(*fig))
+                       ? Reason()
+                       : Reason("Drag a range with the ROI tool, or place two cursors, first");
         });
 
     // One toast, whatever is pressed how often.

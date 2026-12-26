@@ -158,6 +158,17 @@ TEST(TimeCursorDifference, TimeWithItsFrequency)
 
 // ─── Steps ──────────────────────────────────────────────────────────────────
 
+TEST(TimeCursorDifference, DatesAreSecondsApart)
+{
+    Figure figure;
+    Axes&  axes = figure.subplot(1, 1, 1);
+    axes.xlabel("t (ms)");
+    EXPECT_EQ(cursors::length_unit(axes), "ms");
+    axes.xaxis_datetime(true);
+    EXPECT_EQ(cursors::x_unit(axes), "");
+    EXPECT_EQ(cursors::length_unit(axes), "s");
+}
+
 TEST(TimeCursorStep, SampleBySampleAndToThePeaks)
 {
     Figure fig;

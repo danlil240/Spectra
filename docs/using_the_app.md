@@ -85,6 +85,7 @@ enough room.
 - **Measure:** **M**, then drag between two points.
 - **Two cursors across the plots:** **X**, see [below](#two-cursors-across-the-plots).
 - **Statistics:** **Tools > Statistics...**
+- **Find when something happened:** **Ctrl+F**, see [below](#find-events).
 
 ### Two cursors across the plots
 
@@ -119,12 +120,59 @@ still within it.
 - **In the legend** the name has that colour while the last sample is beyond a limit. A dot on the line sample
   stays when the signal was beyond one earlier. The **Topics** panel colours the topic in the same way.
 - **The Limits window** lists every violation in the figure, the newest first: the signal, the level, when it
-  started, how long it lasted and the peak. Click one to zoom to it. **Copy as TSV** copies the list.
+  started, how long it lasted and the peak. Click one to zoom to it. Right-click one to keep it as an
+  [event](#mark-events). **Copy as TSV** copies the list.
 
 Live signals are checked as their samples arrive, also in tabs that are not in front. Violations stay in the list
 when a live plot has dropped their samples; the newest 1000 of each signal are kept. The list is made
 again when the data or the limits change, and it is not saved. The limits are saved with the figure and in
 [layouts](layouts.md), and undo takes a change back.
+
+### Find events
+
+Press **Ctrl+F** and type a condition over the curves of the figure, such as `current_a > 8` or
+`speed > 1400 && current_a < 2`. The **Events** window lists every time it is true, with the start, the end, the
+duration and the highest value (the lowest, for a condition such as `speed < 300`). Names, numbers and functions
+are those of [Custom Formula](#custom-formula); **Insert curve** lists the names. Combine conditions with `&&`
+(and) and `||` (or).
+
+The list above the field has more to look for:
+
+| Choice | What it finds |
+|---|---|
+| **Rises through**, **Falls through** | From where a curve goes through a value until it is back |
+| **Peaks above** | The tops of a curve that are higher than a value |
+| **Gaps longer than** | Where a curve has no samples for longer than a time. Empty: 10 times the usual time between two samples |
+
+- **F3** and **Shift+F3** go to the next and the previous hit, and a click on a row goes to that one. The view
+  moves only when the hit is not in it, and keeps its zoom. Right-click a row for **Zoom To**.
+- A mark on the x axis of each plot shows where the hits are, as long as the window is open.
+- **Options** leaves out short hits and joins those that are close together. When noise cuts a hit into many,
+  **Join close hits** sets that for you. For the choices with a value, changes smaller than the noise of the curve
+  do not count; you can type another size there.
+- **Copy as TSV** and **Export CSV...** take the list along.
+
+The list follows live data and edits. A missing sample neither starts nor ends a hit.
+
+### Mark events
+
+Give a stretch of the x axis a name, such as "Take-off" or "Motor 3 failed":
+
+- Drag a box with the ROI tool (**I**) and choose **Keep as Event...**, or
+- right-click a hit in the **Events** window or a violation in the **Limits** window > **Keep as Event...**, or
+- place two cursors and pick **Tools > Keep Range as Event...**
+
+The event is a band with its name behind the data, in every plot over the same x axis. It is saved with the
+figure and in [layouts](layouts.md), and is in exported images.
+
+| To | Do this |
+|---|---|
+| Move its start or end | Drag that edge in the plot, with the Pan, Select or ROI tool |
+| Change the name, note or color | Right-click the band > **Event: ... > Edit...**, or double-click its row |
+| See all events | **Tools > Marked Events**. A click on a row shows the event |
+| Zoom to it, copy or export its samples, remove it | The same right-click menu, on the band or on the row |
+
+**Copy Data** and **Export CSV** take the samples of one subplot or of all. Undo takes every change back.
 
 ### A region of the plot (ROI)
 
@@ -134,7 +182,8 @@ Press **I** and drag a box. It shows the statistics of the samples in the box, w
 |---|---|
 | **Copy Stats** | Copies the statistics as text |
 | **Zoom to ROI** | Zooms the plot to the box |
-| **Copy x range**, **Export x range...** | Copies the samples, or saves them as CSV. They take **every** series over the x range of the box, also samples above or below it |
+| **Copy x range**, **Export x range...** | Copies the samples, or saves them as CSV. They take **every** series over the x range of the box, also samples above or below it. With several plots over the same x axis, the export asks for this one or all |
+| **Keep as Event...** | Names the x range of the box and [marks it](#mark-events) in the plots |
 | **Dismiss** | Removes the box |
 
 ## Edit data

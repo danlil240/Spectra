@@ -450,6 +450,8 @@ foreach(_ui_src
     src/ui/overlay/measure_math.cpp
     src/ui/overlay/time_cursors.cpp
     src/ui/overlay/limit_monitor.cpp
+    src/ui/overlay/formula_series.cpp
+    src/ui/overlay/event_search.cpp
     src/ui/overlay/marked_events.cpp
     src/ui/overlay/offview_hint.cpp
     src/adapters/data_source_registry.cpp
@@ -914,6 +916,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/cursor_overlay.cpp
         src/ui/overlay/cursor_panel.cpp
         src/ui/overlay/limits_panel.cpp
+        src/ui/overlay/events_panel.cpp
         src/ui/overlay/data_marker.cpp
         src/ui/overlay/marker_actions.cpp
         src/ui/overlay/annotation.cpp

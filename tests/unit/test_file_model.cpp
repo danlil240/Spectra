@@ -2036,7 +2036,7 @@ TEST(ExportFigureCsv, RegionKeepsOneAxesAndItsXRange)
     fig.subplot(1, 2, 2).line(xs, yb).label("b");
 
     CsvExportOptions o;
-    o.only_axes   = fig.axes()[1].get();
+    o.only_axes   = {fig.axes()[1].get()};
     o.x_range_set = true;
     o.x_min       = 2.5;   // given in either order
     o.x_max       = 0.5;

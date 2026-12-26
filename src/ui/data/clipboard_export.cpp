@@ -492,7 +492,9 @@ std::string build_figure_table(const Figure&           figure,
         figure,
         [&](const Series& s, const Axes& ax)
         {
-            if (options.only_axes && &ax != options.only_axes)
+            if (!options.only_axes.empty()
+                && std::find(options.only_axes.begin(), options.only_axes.end(), &ax)
+                       == options.only_axes.end())
                 return;
             if (!options.only_series.empty()
                 && std::find(options.only_series.begin(), options.only_series.end(), &s)

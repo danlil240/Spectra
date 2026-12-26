@@ -494,6 +494,7 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
         buttons.push_back("Zoom to ROI");
     if (on_action_)
     {
+        buttons.push_back("Keep as Event...");
         buttons.push_back("Copy x range");
         buttons.push_back("Export x range...");
     }
@@ -600,11 +601,29 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
             // The rows of this subplot inside the rectangle's x range: every
             // series, also what lies above or below the box.
             ImGui::SameLine();
+            if (ImGui::SmallButton("Keep as Event..."))
+                on_action_(Action::KeepEvent);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                ImGui::SetTooltip("Name this x range and mark it in the plots");
+            ImGui::SameLine();
             if (ImGui::SmallButton("Copy x range"))
                 on_action_(Action::Copy);
             ImGui::SameLine();
             if (ImGui::SmallButton("Export x range..."))
-                on_action_(Action::ExportCsv);
+            {
+                if (several_plots_)
+                    ImGui::OpenPopup("##export_which");
+                else
+                    on_action_(Action::ExportCsv);
+            }
+            if (ImGui::BeginPopup("##export_which"))
+            {
+                if (ImGui::MenuItem("This Subplot..."))
+                    on_action_(Action::ExportCsv);
+                if (ImGui::MenuItem("All Subplots..."))
+                    on_action_(Action::ExportCsvAll);
+                ImGui::EndPopup();
+            }
         }
         ImGui::SameLine();
         if (ImGui::SmallButton("Dismiss"))

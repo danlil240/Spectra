@@ -84,6 +84,8 @@ std::optional<CursorRange> between(const Figure&          figure,
 // The unit of the x axis: "Time (s)" -> "s", and of a time also as a column of a file
 // writes it, "time_ms" -> "ms".  "" for dates.
 std::string x_unit(const Axes& axes);
+// Of a length on it: dates are seconds apart.
+std::string length_unit(const Axes& axes);
 
 // "Δx  3.37 m"; over time "Δt  3.37 s" and "1/Δt  0.297 Hz".
 std::vector<std::string> difference_lines(const Axes& axes, double from, double to);

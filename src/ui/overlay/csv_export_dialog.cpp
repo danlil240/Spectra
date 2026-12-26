@@ -12,6 +12,9 @@
     #include <filesystem>
     #include <initializer_list>
     #include <limits>
+    #include <string_view>
+    #include <utility>
+    #include "io/write_file.hpp"
 
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/imgui/popup_keys.hpp"
@@ -141,10 +144,10 @@ bool CsvExportDialog::export_to(const Figure&           figure,
 
 namespace
 {
-CsvExportOptions region_options(const Axes* axes, double x_min, double x_max)
+CsvExportOptions region_options(std::vector<const Axes*> axes, double x_min, double x_max)
 {
     CsvExportOptions o;
-    o.only_axes   = axes;
+    o.only_axes   = std::move(axes);
     o.x_range_set = true;
     o.x_min       = x_min;
     o.x_max       = x_max;
@@ -152,38 +155,81 @@ CsvExportOptions region_options(const Axes* axes, double x_min, double x_max)
 }
 }   // namespace
 
-void CsvExportDialog::copy_region(const Figure& figure,
-                                  const Axes*   axes,
-                                  double        x_min,
-                                  double        x_max)
+void CsvExportDialog::copy_region(const Figure&            figure,
+                                  std::vector<const Axes*> axes,
+                                  double                   x_min,
+                                  double                   x_max)
 {
     copy_table(figure,
-               region_options(axes, x_min, x_max),
+               region_options(std::move(axes), x_min, x_max),
                toasts_,
                [](const char* text) { ImGui::SetClipboardText(text); });
 }
 
-void CsvExportDialog::export_region(const Figure& figure,
-                                    const Axes*   axes,
-                                    double        x_min,
-                                    double        x_max)
+void CsvExportDialog::ask_path(const std::string&                      title,
+                               const std::string&                      suggested,
+                               std::function<void(const std::string&)> chosen)
 {
-    region_options_  = region_options(axes, x_min, x_max);
-    std::string stem = host_.default_stem ? host_.default_stem() : std::string();
-    if (stem.empty())
-        stem = "spectra_data";
-    ask_save_path_async("Export Selected Range as CSV",
-                        csv_export_name(figure, stem + "_roi"),
+    ask_save_path_async(title,
+                        suggested,
                         {"*.csv"},
                         "CSV file",
                         host_.start_dir ? host_.start_dir() : std::string(),
-                        [this](const std::string& chosen)
+                        [chosen = std::move(chosen)](const std::string& picked)
                         {
-                            std::string path = chosen;
+                            std::string path = picked;
                             if (std::filesystem::path(path).extension().empty())
                                 path += ".csv";
-                            region_path_ = path;
+                            chosen(path);
                         });
+}
+
+std::string CsvExportDialog::stem_with(const std::string& name) const
+{
+    std::string stem = host_.default_stem ? host_.default_stem() : std::string();
+    if (stem.empty())
+        stem = "spectra_data";
+    stem += '_';
+    // Only what every file system takes.
+    for (const char c : name)
+        stem += std::string_view("/\\:*?\"<>| ").find(c) != std::string_view::npos
+                        || static_cast<unsigned char>(c) < 32
+                    ? '_'
+                    : c;
+    return stem;
+}
+
+void CsvExportDialog::export_region(const Figure&            figure,
+                                    std::vector<const Axes*> axes,
+                                    double                   x_min,
+                                    double                   x_max,
+                                    const std::string&       name)
+{
+    region_options_ = region_options(std::move(axes), x_min, x_max);
+    ask_path("Export Selected Range as CSV",
+             csv_export_name(figure, stem_with(name)),
+             [this](const std::string& path) { region_path_ = path; });
+}
+
+void CsvExportDialog::export_list(const std::string& name, std::string csv)
+{
+    ask_path("Export List as CSV",
+             stem_with(name) + ".csv",
+             [this, csv = std::move(csv)](const std::string& path)
+             {
+                 const std::string file = std::filesystem::path(path).filename().string();
+                 std::string       problem;
+                 if (host_.is_plotted_file && host_.is_plotted_file(path))
+                     problem = file + " is the file you are plotting. Choose another name.";
+                 else if (!io::write_file(path, csv))
+                     problem = io::write_error(path, csv.size());
+                 else if (host_.on_exported)
+                     host_.on_exported(path);
+                 if (toasts_ && problem.empty())
+                     toasts_->success("Exported " + file, ui::ToastQueue::folder_detail(path));
+                 else if (toasts_)
+                     toasts_->error("Could not export CSV", problem);
+             });
 }
 
 const SeriesTableStats& CsvExportDialog::table_stats(const Figure& figure)

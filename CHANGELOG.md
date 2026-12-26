@@ -11,6 +11,23 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- The command palette (Ctrl+K) finds the signals of the open files and live topics, with their file and
+  unit. Enter plots a signal in the plot clicked last, Shift+Enter in a new subplot, and with Ctrl the
+  palette stays open for the next one. `@` shows signals only.
+- Every transform, the two-series combinations, Low-Pass Filter and Custom Formula are commands: the palette
+  finds them, **Settings > Shortcuts** gives them a key and automation can run them.
+- Menus and panels without a mouse: a tap of Alt or F10 opens the menu bar, Left and Right go to the menu
+  next to the open one, and F6 / Shift+F6 give the keyboard to the next or previous panel. Esc gives it back
+  to the plot. The switches, section headers and colour fields of the Inspector and of dialogs can be
+  reached with Tab.
+
+### Changed
+
+- With the arrow keys the choice in a menu passes over a submenu; Right or Enter opens it and Left closes it.
+- F1 to F12 work while a text field has the caret.
+
 ## [0.9.0] - 2026-12-26
 
 Panels leave the window and come back, a CSV file can be replaced by another one or compared with others,

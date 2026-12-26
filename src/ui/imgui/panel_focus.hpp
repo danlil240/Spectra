@@ -20,15 +20,14 @@ inline std::vector<ImGuiWindow*> panels_for_keyboard()
     const ImGuiContext*       ctx = ImGui::GetCurrentContext();
     if (!ctx)
         return panels;
-    constexpr ImGuiWindowFlags NOT_A_PANEL =
-        ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_Modal
-        | ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus;
+    constexpr ImGuiWindowFlags NOT_A_PANEL = ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip
+                                             | ImGuiWindowFlags_Modal | ImGuiWindowFlags_NoNavInputs
+                                             | ImGuiWindowFlags_NoNavFocus;
     for (ImGuiWindow* w : ctx->Windows)
     {
-        const std::string_view name = w->Name;
-        const bool             titled =
-            !name.starts_with("##") || name == "##data_sidebar" || name == "##inspector"
-            || name == "##timeline_panel";
+        const std::string_view name   = w->Name;
+        const bool             titled = !name.starts_with("##") || name == "##data_sidebar"
+                            || name == "##inspector" || name == "##timeline_panel";
         if (!titled || name.starts_with("Debug##") || w->RootWindow != w || !w->WasActive
             || w->Hidden || w->Collapsed || (w->Flags & NOT_A_PANEL) != 0
             || w->Viewport != ImGui::GetMainViewport()
@@ -39,9 +38,7 @@ inline std::vector<ImGuiWindow*> panels_for_keyboard()
     std::stable_sort(panels.begin(),
                      panels.end(),
                      [](const ImGuiWindow* a, const ImGuiWindow* b)
-                     {
-                         return a->Pos.x != b->Pos.x ? a->Pos.x < b->Pos.x : a->Pos.y < b->Pos.y;
-                     });
+                     { return a->Pos.x != b->Pos.x ? a->Pos.x < b->Pos.x : a->Pos.y < b->Pos.y; });
     return panels;
 }
 

@@ -366,12 +366,11 @@ TEST_F(FrameLoop, F10AndAltOpenTheMenusAndTheArrowsWalkThroughThem)
     EXPECT_EQ(menu(), "");
 
     // The shortcuts of the plot work again.
-    const bool grid = app_->figure_registry().get(window().active_figure_id)->axes()[0]
-                          ->grid_enabled();
+    const bool grid =
+        app_->figure_registry().get(window().active_figure_id)->axes()[0]->grid_enabled();
     press(GLFW_KEY_G);
-    EXPECT_NE(
-        app_->figure_registry().get(window().active_figure_id)->axes()[0]->grid_enabled(),
-        grid);
+    EXPECT_NE(app_->figure_registry().get(window().active_figure_id)->axes()[0]->grid_enabled(),
+              grid);
 }
 
 TEST_F(FrameLoop, AltWithAnythingElseOpensNoMenu)

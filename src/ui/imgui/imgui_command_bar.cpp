@@ -440,9 +440,9 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const MenuItemsFn& i
 
         // Esc, F10 and Alt close the menu; Ctrl+K closes it and opens the
         // command palette (an open popup otherwise keeps the keyboard).
-        const bool opened_now   = ImGui::IsWindowAppearing();   // by the same F10
-        const bool close_asked  = std::exchange(menu_move_, MenuMove::None) == MenuMove::Close;
-        const bool esc_pressed  = close_asked || ImGui::IsKeyPressed(ImGuiKey_Escape, false)
+        const bool opened_now  = ImGui::IsWindowAppearing();   // by the same F10
+        const bool close_asked = std::exchange(menu_move_, MenuMove::None) == MenuMove::Close;
+        const bool esc_pressed = close_asked || ImGui::IsKeyPressed(ImGuiKey_Escape, false)
                                  || (!opened_now && ImGui::IsKeyPressed(ImGuiKey_F10, false));
         const bool palette_keys = ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift
                                   && !ImGui::GetIO().KeyAlt

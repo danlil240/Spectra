@@ -581,9 +581,8 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
                 key == GLFW_KEY_ESC_
                 || (!ui.cmd_palette.is_open() && is_shortcut_in_text_field(layout_key, mods));
         else
-            is_app_shortcut =
-                ((mods & GLFW_MOD_CTRL_) != 0 || key == GLFW_KEY_DELETE_ || key == GLFW_KEY_ESC_
-                 || is_function_key(key));
+            is_app_shortcut = ((mods & GLFW_MOD_CTRL_) != 0 || key == GLFW_KEY_DELETE_
+                               || key == GLFW_KEY_ESC_ || is_function_key(key));
     }
     if (is_app_shortcut && shortcut_mgr.on_key(layout_key, action, mods))
     {

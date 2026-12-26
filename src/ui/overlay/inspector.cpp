@@ -873,7 +873,8 @@ void Inspector::draw_series_browser(Figure& fig)
         {
             ImVec2 bmax(pos.x + btn_w, pos.y + bar_h);
             ImGui::SetCursorScreenPos(pos);
-            bool clicked = ImGui::InvisibleButton(id, ImVec2(btn_w, bar_h), ImGuiButtonFlags_EnableNav);
+            bool clicked =
+                ImGui::InvisibleButton(id, ImVec2(btn_w, bar_h), ImGuiButtonFlags_EnableNav);
             bool hovered = ImGui::IsItemHovered();
             if (hovered)
                 dl->AddRectFilled(pos, bmax, hov_col, tokens::RADIUS_SM * scale);
@@ -1122,7 +1123,8 @@ void Inspector::draw_series_browser(Figure& fig)
 
             // Use InvisibleButton for the hitbox, draw icon manually centered
             ImGui::SetCursorScreenPos(ImVec2(x_eye, cy - eye_w * 0.5f));
-            bool eye_clicked = ImGui::InvisibleButton("##eye", ImVec2(eye_w, eye_w), ImGuiButtonFlags_EnableNav);
+            bool eye_clicked =
+                ImGui::InvisibleButton("##eye", ImVec2(eye_w, eye_w), ImGuiButtonFlags_EnableNav);
             bool eye_hovered = ImGui::IsItemHovered();
             if (eye_clicked)
             {
@@ -1159,7 +1161,9 @@ void Inspector::draw_series_browser(Figure& fig)
             // ── Series name (InvisibleButton + manual draw) ──
             float text_h = ImGui::GetTextLineHeight();
             ImGui::SetCursorScreenPos(ImVec2(x_name, cy - text_h * 0.5f));
-            ImGui::InvisibleButton("##name", ImVec2(name_w, text_h + 4.0f * scale), ImGuiButtonFlags_EnableNav);
+            ImGui::InvisibleButton("##name",
+                                   ImVec2(name_w, text_h + 4.0f * scale),
+                                   ImGuiButtonFlags_EnableNav);
             bool name_clicked = ImGui::IsItemClicked(0) || item_pressed_with_key();
 
             if (name_clicked)
@@ -1257,7 +1261,9 @@ void Inspector::draw_series_browser(Figure& fig)
                     [&](const char* id, const char* glyph, ImVec2 pos, ImVec4 normal_col) -> bool
                 {
                     ImGui::SetCursorScreenPos(pos);
-                    bool clicked = ImGui::InvisibleButton(id, ImVec2(btn_w, btn_h), ImGuiButtonFlags_EnableNav);
+                    bool clicked = ImGui::InvisibleButton(id,
+                                                          ImVec2(btn_w, btn_h),
+                                                          ImGuiButtonFlags_EnableNav);
                     bool hovered = ImGui::IsItemHovered();
                     if (removal_guard_)
                     {
@@ -2209,7 +2215,9 @@ void Inspector::draw_reference_lines(Axes& ax)
 
         ImGui::SetCursorScreenPos(ImVec2(btn_x, btn_y));
         std::string del_id = std::format("##refdel_{}", ri);
-        if (ImGui::InvisibleButton(del_id.c_str(), ImVec2(btn_sz, btn_sz), ImGuiButtonFlags_EnableNav))
+        if (ImGui::InvisibleButton(del_id.c_str(),
+                                   ImVec2(btn_sz, btn_sz),
+                                   ImGuiButtonFlags_EnableNav))
             to_remove.push_back(ref.index);
 
         if (ImGui::IsItemHovered())

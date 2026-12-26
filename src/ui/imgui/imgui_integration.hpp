@@ -1701,8 +1701,8 @@ class ImGuiIntegration
     };
     void        resolve_menu_move();
     MenuMove    menu_move_ = MenuMove::None;
-    std::string menu_to_open_;               // the menu a key opens this frame
-    bool        menu_arrow_used_ = false;    // Left or Right acted on a submenu
+    std::string menu_to_open_;              // the menu a key opens this frame
+    bool        menu_arrow_used_ = false;   // Left or Right acted on a submenu
 
     void         update_panel_keys();
     unsigned int panel_keys_ = 0;   // ImGuiID of the panel that got the keyboard with F6

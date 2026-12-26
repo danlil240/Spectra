@@ -1155,7 +1155,8 @@ bool toggle_field(const char* label, bool& value)
     float       radius = height * 0.5f;
 
     // Invisible button for interaction
-    bool clicked = ImGui::InvisibleButton("##toggle", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
+    bool clicked =
+        ImGui::InvisibleButton("##toggle", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
     if (clicked)
     {
         log_ui_action("widget", label, "ok", "toggle");

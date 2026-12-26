@@ -11,6 +11,14 @@ live topics in [topics.md](topics.md).
 **Find anything:** **Ctrl+K** opens the command palette. Type what you want ("grid", "screenshot", "statistics").
 A command that cannot run now says what is missing. **F1** lists every key and mouse gesture.
 
+The palette also finds the signals of the open files and live topics: type part of a name ("speed"), or `@` first to
+see signals only. **Enter** plots the signal in the plot you clicked last, **Shift+Enter** in a new subplot, and with
+**Ctrl** the palette stays open for the next one. A filled dot marks a signal that is already plotted.
+
+**Without a mouse:** a tap of **Alt**, or **F10**, opens the menus; the arrows walk through them and **Enter** runs
+the chosen row. **F6** gives the keyboard to the next panel and **Shift+F6** to the one before; there **Tab** and the
+arrows go from control to control. **Esc** gives it back to the plot. On macOS only F10 opens the menus.
+
 ## Move around in a plot
 
 | Action | 2D plot | 3D plot |

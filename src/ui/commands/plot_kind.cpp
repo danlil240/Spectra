@@ -171,7 +171,7 @@ std::unique_ptr<LineSeries> line_of_states(const StateSeries& s)
     detail::StoredSamples::set(*line, x.values(), detail::SampleCopy(std::move(y)).values());
     line->label(s.label());
     line->visible(s.visible()).opacity(s.opacity());
-    line->x_offset(s.x_offset());
+    line->time_shift(s.time_shift()).x_offset(s.x_offset());
     // The states were called after the numbers, steps from one to the next.
     line->draw_style(DrawStyle::StepsPost);
     return line;

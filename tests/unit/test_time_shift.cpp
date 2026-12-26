@@ -25,6 +25,7 @@
 #include "core/data_binding.hpp"
 #include "core/legend_layout.hpp"
 #include "core/x_unit.hpp"
+#include "ui/commands/plot_kind.hpp"
 #include "ui/commands/series_clipboard.hpp"
 #include "ui/commands/series_transform.hpp"
 #include "ui/commands/time_shift.hpp"
@@ -378,6 +379,28 @@ TEST(TimeShiftOfAFile, MovesItsStripsOfStatesToo)
     EXPECT_EQ(later.time_shift(), 2.0);
     // The curves have values to line up by.
     EXPECT_EQ(align::curves_of(runs.figures).size(), 5u);
+}
+
+// Drawn another way, a curve still moves with the others of its file, and back.
+TEST(TimeShiftOfAFile, StaysWithACurveThatIsPlottedAsAnotherKind)
+{
+    Runs        runs;
+    LineSeries& gear = runs.current.line(Values{0.0, 7.7, 19.0}, Values{0.0, 1.0, 0.0});
+    gear.set_data_binding(csv_binding_uri("/runs/run2.csv", "time", "gear"));
+    const auto group = [&] { return shift_group(runs.figures, *runs.b1); };
+    ASSERT_TRUE(set_time_shift(nullptr, group(), -1.7));
+    Series* curve = &gear;
+    for (const PlotKind kind :
+         {PlotKind::States, PlotKind::Line, PlotKind::Scatter, PlotKind::States, PlotKind::Line})
+    {
+        curve = convert_series_now(runs.current, *curve, kind);
+        ASSERT_NE(curve, nullptr) << plot_kind_name(kind);
+        EXPECT_EQ(curve->time_shift(), -1.7) << plot_kind_name(kind);
+        EXPECT_DOUBLE_EQ(curve->x_offset(), runs.b1->x_offset()) << plot_kind_name(kind);
+    }
+    ASSERT_TRUE(set_time_shift(nullptr, group(), 0.0));
+    EXPECT_EQ(curve->time_shift(), 0.0);
+    EXPECT_DOUBLE_EQ(curve->x_offset(), runs.b1->x_offset());
 }
 
 TEST(TimeShiftOfAFile, OfStatesAloneGoesByTheirTimes)

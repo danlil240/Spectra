@@ -10,7 +10,6 @@
 #include <utility>
 #include <spectra/logger.hpp>
 
-#include "core/axes_data_extent.hpp"
 #include "core/axis_scale.hpp"
 #include "gesture_recognizer.hpp"
 #include "ui/animation/animation_controller.hpp"
@@ -2451,8 +2450,7 @@ void InputHandler::fit_gutter_axis(AxisGutter gutter, Axes* axes)
     {
         // Y: the data inside the visible X range (what is on screen), padded
         // the way autoscale pads; the full fit when none is visible.
-        const AxisLimits shown = x_reversed ? AxisLimits{x.max, x.min} : x;
-        detail::fitted_y_in(*axes, shown.min, shown.max, fy);
+        axes->fitted_y_limits(x, fy);
         if (std::isfinite(fy.min) && std::isfinite(fy.max) && fy.max > fy.min)
         {
             if (y.min > y.max)

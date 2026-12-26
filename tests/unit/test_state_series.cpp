@@ -343,6 +343,26 @@ TEST(StateStrips, LeaveRoomOnALogAxisToo)
     EXPECT_LE(axes_data_map(ax).map_y(1.0), state_strips(ax)[0].row.y + 0.5);
 }
 
+// The range that keeps to what x shows is remembered, the height of the plot is not.
+TEST(StateStrips, LeaveRoomInAPlotThatChangesItsHeight)
+{
+    Figure                   fig;
+    auto&                    ax = fig.subplot(1, 1, 1);
+    const std::vector<float> v{0, 1, 2};
+    ax.line(v, v);
+    ax.states(xs({0, 1}), names({"A", "B"}));
+    ax.keep_y_fitted(true);
+    laid_out(fig);
+    for (const float height : {600.0f, 120.0f, 400.0f})
+    {
+        ax.set_viewport({50.0f, 50.0f, 300.0f, height});
+        EXPECT_NEAR(axes_data_map(ax).map_y(-0.1), state_strips(ax)[0].row.y, 0.01) << height;
+    }
+    // The right axis brings one more.
+    ax.twinx().states(xs({0, 1}), names({"C", "D"}));
+    EXPECT_NEAR(axes_data_map(ax).map_y(-0.1), state_strips(*ax.twin())[0].row.y, 0.01);
+}
+
 TEST(StateStrips, ManyRowsLeaveMostOfThePlotToTheData)
 {
     Figure                   fig;

@@ -1434,7 +1434,6 @@ bool detail::fitted_y_in(const Axes& axes, double x_min, double x_max, AxisLimit
                           axes.yscale(),
                           x,
                           y);
-    y = with_strip_room(axes, y);
     return true;
 }
 
@@ -2046,8 +2045,9 @@ bool Axes::fitted_y_limits(const AxisLimits& x, AxisLimits& y) const
         c.fit_scale = yscale_;
         c.has_fit   = true;
     }
+    // The room for strips depends on more: the height of the plot, and the other axis.
     if (c.fit_found)
-        y = c.fit;
+        y = with_strip_room(*this, c.fit);
     return c.fit_found;
 }
 

@@ -17,6 +17,7 @@
     #include <memory>
     #include <thread>
     #include <unordered_map>
+    #include <windowsx.h>
 
 namespace spectra
 {
@@ -26,10 +27,12 @@ namespace
 
 constexpr UINT_PTR kSubclassId = 1;
 
-// Windows runs its own message loop while the user holds the title bar or an
-// edge, and sends size and move messages only while the mouse moves.  This clock
-// draws in between: live plots go on, and the last size of a drag is drawn.
+// Windows runs its own message loop while the user holds the title bar, one of its
+// buttons or an edge, and sends size and move messages only while the mouse moves.
+// This clock draws in between: live plots go on, and the last size of a drag is drawn.
 // Not SetTimer(): that has steps of 15.6 ms, fewer than a display of 120 Hz has.
+// Not PostMessage(): while a button of the title bar is held, Windows takes only
+// messages that are sent.
 class SizeMoveClock
 {
    public:
@@ -55,7 +58,7 @@ class SizeMoveClock
         while (!stop.stop_requested())
         {
             Sleep(2);
-            if (!waiting_.exchange(true) && !PostMessageW(hwnd, message(), 0, 0))
+            if (!waiting_.exchange(true) && !SendNotifyMessageW(hwnd, message(), 0, 0))
                 waiting_ = false;
         }
     }
@@ -66,6 +69,12 @@ class SizeMoveClock
 
 // The windows that are held.
 std::unordered_map<HWND, std::unique_ptr<SizeMoveClock>> g_size_move;
+
+void hold(HWND hwnd)
+{
+    if (auto& clock = g_size_move[hwnd]; !clock)
+        clock = std::make_unique<SizeMoveClock>(hwnd);
+}
 
 LRESULT CALLBACK
 win32_subclass_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR ref_data)
@@ -84,8 +93,25 @@ win32_subclass_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR,
 
     switch (msg)
     {
-        case WM_ENTERSIZEMOVE:
-            g_size_move[hwnd] = std::make_unique<SizeMoveClock>(hwnd);
+        case WM_NCLBUTTONDOWN:
+        {
+            // After a press on the title bar Windows waits up to 500 ms for the mouse to
+            // move.  A move to where it is ends that at once: each frame we send would
+            // start the wait again, and a release that is missed would never end it.
+            if (wparam == HTCAPTION)
+            {
+                POINT at{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+                ScreenToClient(hwnd, &at);
+                PostMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(at.x, at.y));
+            }
+            // Returns when the button is released.
+            hold(hwnd);
+            const LRESULT result = DefSubclassProc(hwnd, msg, wparam, lparam);
+            g_size_move.erase(hwnd);
+            return result;
+        }
+        case WM_ENTERSIZEMOVE:   // also from the keyboard, with Move in the window's menu
+            hold(hwnd);
             break;
         case WM_EXITSIZEMOVE:
             g_size_move.erase(hwnd);

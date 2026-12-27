@@ -74,8 +74,8 @@ summarise the main changes rather than listing every commit.
   `field` that ends in `*` stands for the fields that change, and `"steps": true` draws steps.
 - **Interactive HTML export.** File > Export > Interactive HTML..., or `savefig("plot.html")` in Python and
   C++, writes a figure as one page that opens in any browser, also offline: zoom, pan, values at the pointer,
-  linked plots, legend clicks, touch. The page holds the data of all curves, hidden ones too. 3D plots are
-  pictures in it.
+  linked plots, legend clicks, touch. The page holds the data of the curves it shows; hidden ones
+  are left out. 3D plots are pictures in it.
 - **Reports without a window.** `spectra --layout dash.spectra --export report.pdf today.csv` (or `today.ulg`)
   writes the figures of a layout as PNG, SVG, PDF or interactive HTML with new data. `--size`, `--dpi` and
   `--theme` go with it; what is missing is an error with exit code 1. There is a man page for `spectra`.

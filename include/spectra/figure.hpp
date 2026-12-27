@@ -290,7 +290,8 @@ class Figure
     bool save_pdf(const std::string& path, const ExportOptions& options);
     /// @brief Request an interactive HTML page: one file with the figure's data and
     /// a viewer that opens in any browser, without a network connection (see
-    /// save_png() for the return value).  Whoever has the file has the data.
+    /// save_png() for the return value).  Whoever has the file has the data.  Hidden
+    /// series are left out.
     bool save_html(const std::string& path);
     /// @brief Request an interactive HTML page with per-export options (theme).
     bool save_html(const std::string& path, const ExportOptions& options);

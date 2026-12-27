@@ -813,13 +813,16 @@ class Plot {
     this.sides = [d.left, d.right].filter(Boolean).map((side, index) => ({
       y: new Axis(side.y, false),
       texts: side.texts || [],
-      series: side.series.map((s) => ({ d: s, side: index, hidden: !!s.off })),
+      series: side.series.map((s) => ({ d: s, side: index, hidden: false })),
     }));
     this.hold = { left: 0, right: 0, over: 0, xRow: false, yRow: false };
     // The strips of states from the top row to the last, and whether there is nothing else.
     this.strips = this.sides.slice().reverse().flatMap((side) => side.series.filter((s) => s.d.strip));
     this.onlyStrips = this.strips.length > 0 && this.sides.every((side) => side.series.every((s) => s.d.strip || s.d.noFit));
-    if (this.onlyStrips) this.sides.forEach((side, i) => { side.y.rows = () => stripTicks(this, i); });
+    if (this.onlyStrips) {
+      this.sides.forEach((side, i) => { side.y.rows = () => stripTicks(this, i); });
+      delete d.legend;   // their names are on the axis
+    }
     this.collect();
   }
   collect() {
@@ -1015,10 +1018,10 @@ function fitted(plot, i, x0, x1) {
   }
   return [lo, hi];
 }
-// The first view of the plot: nothing is zoomed and no curve is hidden or shown.
+// The first view of the plot: nothing is zoomed and no curve is hidden.
 function untouched(plot, i) {
   return plot.x.min === plot.x.home[0] && plot.x.max === plot.x.home[1]
-    && plot.sides[i].series.every((s) => s.hidden === !!s.d.off);
+    && plot.sides[i].series.every((s) => !s.hidden);
 }
 // Gives the y axes that no gesture has set their range: with room for the strips below
 // the data, and fitted to what x shows if they keep to that; not while it `moves`.

@@ -455,18 +455,80 @@ TEST(HtmlExport, TheRightAxisHasItsOwnSeriesAndRange)
     EXPECT_EQ(rows[1]["side"].number, 1.0);
 }
 
-TEST(HtmlExport, AHiddenSeriesIsMarkedAndKeepsItsData)
+// Whoever gets the page could show them again: it is the page of the figure without them.
+TEST(HtmlExport, HiddenCurvesAreNotInThePage)
+{
+    const auto page_of = [](bool with_hidden, bool with_shown)
+    {
+        Figure fig({.width = 800, .height = 600});
+        auto&  ax    = fig.subplot(1, 1, 1);
+        auto&  right = ax.twinx();
+        // The palette goes by the place of a series.
+        const auto shown = [&](Axes& a, const char* name)
+        {
+            if (with_shown)
+                a.line(ramp(5), ramp(5)).label(name).color(Color{1.0f, 0.0f, 0.0f, 1.0f});
+        };
+        const auto hide = [](Series& s) { s.label("secret").visible(false); };
+        if (with_hidden)
+        {
+            hide(ax.line(ramp(7), ramp(7)));
+            hide(ax.scatter(ramp(7), ramp(7)));
+        }
+        shown(ax, "first");
+        if (with_hidden)
+        {
+            hide(ax.bar({"secret a", "secret b"}, std::vector<float>{1.0f, 2.0f}));
+            hide(ax.states(std::vector<double>{0.0, 2.0},
+                           std::vector<std::string>{"secret on", "secret off"}));
+            hide(ax.shapes().text(1.0f, 1.0f, "secret text"));
+            // Long enough for a remark below the figure.
+            hide(ax.line(ramp(HTML_MAX_POINTS + 1), ramp(HTML_MAX_POINTS + 1)));
+            hide(right.line(ramp(7), ramp(7)));
+        }
+        shown(ax, "second");
+        shown(right, "third");
+        ax.xlim(0.0, 4.0);
+        ax.ylim(0.0, 4.0);
+        right.ylim(0.0, 8.0);
+        return Page(fig);
+    };
+    for (const bool with_shown : {true, false})
+    {
+        SCOPED_TRACE(with_shown);
+        const Page page = page_of(true, with_shown);
+        EXPECT_EQ(count_of(page.html, "secret"), 0u);
+        EXPECT_EQ(page.remarks(), "");
+        EXPECT_EQ(page.plot()["left"]["series"].size(), with_shown ? 2u : 0u);
+        EXPECT_EQ(page.plot()["legend"]["rows"].size(), with_shown ? 3u : 0u);
+        // Not EXPECT_EQ, which would print both pages.
+        EXPECT_TRUE(page.html == page_of(false, with_shown).html);
+    }
+}
+
+// The window shows them as long as the curve is there; they have its name and a value.
+TEST(HtmlExport, DataTipsOfHiddenCurvesAreNotInThePage)
 {
     Figure fig({.width = 800, .height = 600});
     auto&  ax = fig.subplot(1, 1, 1);
     ax.line(ramp(3), ramp(3)).label("shown");
-    ax.line(ramp(5), ramp(5)).label("hidden").visible(false);
-    const Page page(fig);
-    EXPECT_FALSE(page.series(0).has("off"));
-    EXPECT_EQ(page.series(1)["off"].number, 1.0);
-    EXPECT_EQ(page.column(page.series(1)["pts"]["x"]).size(), 5u);
-    // Its legend entry shows it again.
-    EXPECT_EQ(page.plot()["legend"]["rows"].size(), 2u);
+    ax.line(ramp(3), ramp(3)).label("hidden").visible(false);
+    auto& right = ax.twinx();
+    right.line(ramp(3), ramp(3)).label("hidden").visible(false);
+    right.line(ramp(3), ramp(3)).label("shown");
+    HtmlExtras extras;
+    const auto tip = [&](std::string text, bool on_right, int series)
+    { extras.notes.push_back({.right = on_right, .lines = {std::move(text)}, .series = series}); };
+    tip("left shown", false, 0);
+    tip("left hidden", false, 1);
+    tip("right hidden", true, 0);
+    tip("right shown", true, 1);
+    tip("a note", false, -1);
+    const Page               page(fig, extras);
+    std::vector<std::string> texts;
+    for (const Value& note : page.plot()["notes"].items)
+        texts.push_back(note["lines"][0].text);
+    EXPECT_EQ(texts, (std::vector<std::string>{"left shown", "right shown", "a note"}));
 }
 
 TEST(HtmlExport, EveryKindOfSeriesHasShapesAndReadouts)
@@ -1415,8 +1477,16 @@ TEST(HtmlExport, StripsAreThoseOfTheApp)
                 script += "]},\n";
             }
         ax.clear_xlim();
+        // Hidden with a click in the page, which has no series that are hidden in the app.
+        script += "], hidden = [";
+        for (const auto& s : ax.series())
+        {
+            script += s->visible() ? "false," : "true,";
+            s->visible(true);
+        }
         script += R"(];
         const p = V.plots[0];
+        p.sides[0].series.forEach((s, i) => { s.hidden = hidden[i]; });
         const near = (a, b) => Math.abs(a - b) < 0.02;
         for (const c of cases) {
           p.x.set(c.lo, c.hi);
@@ -1468,6 +1538,24 @@ TEST(HtmlExport, StripsAreThoseOfTheApp)
     right.line(ramp(700), ramp(700));
     right.states(t, states).label("door");
     check(both, {{60.0f, 20.0f, 500.0f, 400.0f}, {60.0f, 20.0f, 300.0f, 60.0f}}, "over data");
+}
+
+TEST(HtmlExport, StripsBesideAHiddenCurveHaveThePlotForThemselves)
+{
+    Figure fig({.width = 800, .height = 600});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.line(ramp(9), ramp(9)).label("speed").visible(false);
+    ax.states(std::vector<double>{0.0, 3.0}, std::vector<std::string>{"idle", "run"})
+        .label("motor");
+    ax.states(std::vector<double>{0.0, 5.0}, std::vector<std::string>{"open", "shut"})
+        .label("door");
+    // Their names are on the y axis, so there is no legend.
+    const std::string result = script_result(fig, R"(
+    out = V.plots[0].sides[0].y.ticks().labels.join() + ' ' + document.querySelectorAll('.legend').length;
+    )");
+    if (result.empty())
+        GTEST_SKIP() << "no browser";
+    EXPECT_EQ(result, ".motor,door 0");
 }
 
 TEST(HtmlExport, NamesOfMarkedRangesAreWhereTheAppHasThem)

@@ -259,8 +259,8 @@ class Figure:
         """Write this figure to a PNG, SVG, PDF or HTML file and return its absolute path.
 
         An HTML file is an interactive page for any browser: zoom, pan, read
-        values.  It needs no network connection and holds the figure's data
-        (hidden curves too), so whoever has the file has the data.
+        values.  It needs no network connection and holds the data of the
+        figure's visible curves, so whoever has the file has that data.
 
         ``path`` may also be a binary file object (``io.BytesIO()``, an open
         file): the image bytes are written to it (PNG unless ``format`` is

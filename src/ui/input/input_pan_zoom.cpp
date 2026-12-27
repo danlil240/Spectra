@@ -1236,7 +1236,7 @@ void InputHandler::handle_scroll_2d(double   x_offset,
     {
         const float now  = active_axes_->presented_buffer_seconds();
         const float from = same && glide.seconds_end > 0.0f ? glide.seconds_end : now;
-        const float to   = live_window(*active_axes_, from * factor);
+        const float to   = live_window(*active_axes_, static_cast<double>(from) * factor);
         if (smooth || same)
         {
             glide_.axes        = active_axes_.get();

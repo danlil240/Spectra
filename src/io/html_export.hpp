@@ -2,7 +2,8 @@
 
 // A figure as one HTML file: its data and a small viewer (html_viewer.js) that
 // draws it on a canvas, so that whoever gets the file can zoom and read values in
-// a browser, without Spectra and without a network connection.
+// a browser, without Spectra and without a network connection.  Hidden series are not
+// in it.
 //
 // What a series looks like comes from the same series modules as the renderer and
 // the SVG / PDF export (draw/series_module.hpp), for all of its data instead of
@@ -31,12 +32,14 @@ struct HtmlExtras
         bool                     right = false;   // y is on the right axis
         double                   x     = 0.0;
         double                   y     = 0.0;
-        std::vector<std::string> lines{};       // plain text
-        std::optional<float>     dx{};          // of the box's centre from the point, in
-        std::optional<float>     dy{};          // pixels; none: above the point
-        std::optional<Color>     ink{};         // text
-        std::optional<Color>     edge{};        // border and arrow
-        int                      series = -1;   // take the border colour of this series
+        std::vector<std::string> lines{};   // plain text
+        std::optional<float>     dx{};      // of the box's centre from the point, in
+        std::optional<float>     dy{};      // pixels; none: above the point
+        std::optional<Color>     ink{};     // text
+        std::optional<Color>     edge{};    // border and arrow
+        // The series of a data tip: gives the border colour.  The tip of a hidden series
+        // is not in the page.
+        int series = -1;
     };
     std::vector<Note> notes;
     // Plots (indices in Figure::axes()) whose x axes move together.

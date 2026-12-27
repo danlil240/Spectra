@@ -1493,7 +1493,6 @@ void PageWriter::series(const Axes& a, const Series& s)
     j_.open('{');
     text("name", legend_text(a, s));
     color("c", c);
-    j_.flag("off", !s.visible());
     fitting(a, s);
     categories(s);
     if (const auto* cs = dynamic_cast<const CustomSeries*>(&s))
@@ -1636,7 +1635,8 @@ void PageWriter::zone()
     j_.close(']').close('}');
 }
 
-// The y axis and the series of the plot, or of its right axis.
+// The y axis and the series of the plot, or of its right axis.  Not the hidden ones:
+// whoever hides a curve does not expect to hand it on, and a click would show it.
 void PageWriter::side(const Axes& a, bool right)
 {
     j_.open('{').key("y");
@@ -1645,7 +1645,7 @@ void PageWriter::side(const Axes& a, bool right)
     int index = 0;
     for (const auto& s : a.series())
     {
-        if (!s)
+        if (!s || !s->visible())
             continue;
         place_[s.get()] = {right ? 1 : 0, index++};
         series(a, *s);
@@ -1699,10 +1699,22 @@ void PageWriter::annotations(const Axes& a)
 
 void PageWriter::notes(size_t index)
 {
+    const auto series_of = [&](const HtmlExtras::Note& n) -> const Series*
+    {
+        if (n.series < 0 || index >= figure_.axes().size() || !figure_.axes()[index])
+            return nullptr;
+        const Axes* host = figure_.axes()[index].get();
+        const Axes* from = n.right ? host->twin() : host;
+        const auto  at   = static_cast<size_t>(n.series);
+        return from && at < from->series().size() ? from->series()[at].get() : nullptr;
+    };
     bool any = false;
     for (const HtmlExtras::Note& n : extras_.notes)
     {
         if (n.axes != index || n.lines.empty())
+            continue;
+        const Series* s = series_of(n);
+        if (s && !s->visible())
             continue;
         if (!any)
             j_.key("notes").open('[');
@@ -1713,13 +1725,8 @@ void PageWriter::notes(size_t index)
         if (n.ink)
             color("c", *n.ink);
         std::optional<Color> edge = n.edge;
-        if (!edge && n.series >= 0 && index < figure_.axes().size() && figure_.axes()[index])
-        {
-            const Axes* host = figure_.axes()[index].get();
-            const Axes* from = n.right ? host->twin() : host;
-            if (from && static_cast<size_t>(n.series) < from->series().size())
-                edge = vector_series_color(*from->series()[static_cast<size_t>(n.series)], style_);
-        }
+        if (!edge && s)
+            edge = vector_series_color(*s, style_);
         if (edge)
             color("edge", *edge);
         j_.key("lines").open('[');
@@ -1772,7 +1779,8 @@ void PageWriter::legend(const AxesBase& a)
     const LegendConfig& cfg = figure_.legend();
     if (!cfg.visible || cfg.position == LegendPosition::None)
         return;
-    const std::vector<Series*> entries = legend_layout::legend_entries(a);
+    std::vector<Series*> entries = legend_layout::legend_entries(a);
+    std::erase_if(entries, [&](const Series* s) { return !place_.contains(s); });
     if (entries.empty())
         return;
     LegendPosition at   = legend_layout::effective_position(a, cfg);
@@ -1796,10 +1804,8 @@ void PageWriter::legend(const AxesBase& a)
     j_.key("rows").open('[');
     for (const Series* s : entries)
     {
-        const auto place = place_.find(s);
-        if (place == place_.end())
-            continue;
-        j_.open('{').field("side", place->second[0]).field("i", place->second[1]);
+        const std::array<int, 2>& place = place_.at(s);
+        j_.open('{').field("side", place[0]).field("i", place[1]);
         text("t", legend_text(a, *s));
         Color c =
             legend_layout::swatch_colormap_color(*s).value_or(vector_series_color(*s, style_));

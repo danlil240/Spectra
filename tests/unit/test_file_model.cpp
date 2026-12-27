@@ -2639,13 +2639,15 @@ TEST_F(FileModelFixture, FollowedFilesAreSavedWithTheirFigures)
         EXPECT_EQ(layout.followed_files, std::vector<std::string>{"log.csv"});
         ui_ctx_.reset();
     }
-    auto&      ui   = build(INVALID_FIGURE_ID, true);
-    const auto host = follow();
+    auto& ui   = build(INVALID_FIGURE_ID, true);
+    auto  host = follow();
     ASSERT_TRUE(ui.open_file_fn(saved));
     host->update();
     EXPECT_TRUE(host->follows(log));
     EXPECT_FALSE(host->follows((dir / "still.csv").string()));
     EXPECT_FALSE(ui.document.is_modified());
+    // Its thread reads the files, and Windows does not delete an open file.
+    host.reset();
     ui_ctx_.reset();
     fs::remove_all(dir);
 }

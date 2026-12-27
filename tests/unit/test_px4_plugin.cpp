@@ -166,6 +166,7 @@ class Px4PluginTest : public ::testing::Test
         if (m)
         {
             EXPECT_TRUE(m->window_agent);
+            EXPECT_TRUE(m->log_fields);
             loader_->load({*m}, [](const char*) -> const char* { return nullptr; });
         }
         return *loader_;
@@ -290,6 +291,30 @@ TEST_F(Px4PluginTest, ShowsAFlightLog)
     ASSERT_TRUE(loader.set_enabled("PX4", false));
     EXPECT_EQ(logs->file_view(logs->files()[0].id), nullptr);
     EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+// `spectra --export` has no window: only the fields that the plugin computes.
+TEST_F(Px4PluginTest, GivesItsFieldsWithoutAWindow)
+{
+    NativePluginLoader&       loader = load();
+    ui::logs::LogBrowserPanel logs;
+    const auto                fields = loader.log_fields(logs);
+    ASSERT_NE(fields, nullptr);
+    LineSeries roll;
+    EXPECT_EQ(fields->bind_ulog("vehicle_attitude", "roll_deg", roll).message, "no ULog is open");
+
+    const std::string second = second_log();
+    ASSERT_TRUE(logs.open_file(second) && logs.open_file(kLog)) << logs.status();
+    const auto bind = [&](const std::string& file)
+    { return fields->bind_ulog_of(file, "vehicle_attitude", "roll_deg", roll); };
+    EXPECT_EQ(bind("").status, BindingStatus::Bound);
+    EXPECT_EQ(bind("").file, ui::logs::log_source(kLog));   // the one opened last
+    EXPECT_EQ(bind(ui::logs::log_source(second)).file, ui::logs::log_source(second));
+    EXPECT_EQ(bind("/gone.ulg").message, "gone.ulg is not open");
+    EXPECT_EQ(roll.point_count(), 10u);
+
+    ASSERT_TRUE(loader.set_enabled("PX4", false));
+    EXPECT_EQ(loader.log_fields(logs), nullptr);
 }
 
 // The plugin's exceptions stay in it: a second registration of its panel and

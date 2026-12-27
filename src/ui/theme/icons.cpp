@@ -277,6 +277,7 @@ void IconFont::build_icon_map()
         Icon::FileText,
         Icon::Grid,
         Icon::List,
+        Icon::Table,
         Icon::Fullscreen,
         Icon::FullscreenExit,
         Icon::Edit,

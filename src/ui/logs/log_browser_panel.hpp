@@ -54,6 +54,9 @@ struct LogFieldDragPayload
     uint32_t field_index = 0;
 };
 
+// What bindings call the log at @p path (DataBinding::file): its full path, with '/'.
+std::string log_source(const std::string& path);
+
 class LogBrowserPanel
 {
    public:
@@ -71,9 +74,10 @@ class LogBrowserPanel
 
     struct OpenFile
     {
-        uint32_t                                  id = 0;
-        std::string                               path;
-        std::string                               name;   // file name without directories
+        uint32_t    id = 0;
+        std::string path;
+        std::string name;     // file name without directories
+        std::string source;   // its name in bindings: log_source(path)
         std::unique_ptr<spectra::logs::LogReader> reader;
         spectra::logs::LogFieldNode               tree;
         std::unique_ptr<LogFileView>              view;               // a plugin's, or null
@@ -117,6 +121,16 @@ class LogBrowserPanel
                                       const std::string&           label,
                                       const std::function<void()>& change)>;
     void set_edit_recorder(EditFn fn) { edit_ = std::move(fn); }
+    // Opens the Shift in Time window for the curves of the file at `path`; `can`: whether
+    // there are any.
+    void set_shift_file(std::function<void(const std::string& path)> open,
+                        std::function<bool(const std::string& path)> can)
+    {
+        shift_file_ = std::move(open);
+        can_shift_  = std::move(can);
+    }
+    bool can_shift_in_time(uint32_t file_id) const;
+    void shift_in_time(uint32_t file_id) const;
 
     // ─── Files ───────────────────────────────────────────────────────────
 
@@ -177,16 +191,24 @@ class LogBrowserPanel
     // AxesProvider's axes when null).  Returns the new series, or nullptr
     // (with status() set) on failure.
     LineSeries* plot_field(uint32_t file_id, size_t field_index, Axes* target = nullptr);
-    // The same for a dropped field, as an undo step.
-    LineSeries* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr);
+    // The same for any field: a text becomes a strip of states.
+    Series* plot_signal(uint32_t file_id, size_t field_index, Axes* target = nullptr);
+    // plot_signal() of a dropped field, as an undo step.
+    Series* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr);
+    // `names` are the states of the numbers of the field that `binding`
+    // (Series::data_binding()) names: calls them as an open log does.
+    void name_states(const std::string& binding, std::vector<std::string>& names) const;
 
     // Plotted fields name their source in Series::data_binding(), so that a
     // layout finds them again: ulog://, and log:// for the other formats.
-    // Fills `series`, a line or scatter on `ax`, with the field that `binding`
-    // names, of the log opened last that has it.  Returns why it cannot.
+    // Fills `series`, a line, a scatter or states on `ax`, with the field that `binding`
+    // names, of its file, else of the log opened last that has it.  Returns why it cannot.
     std::string fill_series(const DataBinding& binding, Axes& ax, Series& series) const;
     // That log, or null.
     const OpenFile* file_with(const DataBinding& binding) const;
+    // The open log that a binding calls @p source: the file at that path, else one of that
+    // name (a copy in another folder), or null.
+    const OpenFile* file_named(const std::string& source) const;
     // Called when a log is opened (with its path) and when one is closed ("").
     using FilesChangedFn = std::function<void(const std::string& opened)>;
     void set_files_changed_callback(FilesChangedFn fn) { files_changed_ = std::move(fn); }
@@ -270,10 +292,7 @@ class LogBrowserPanel
                        ClosedFile*                               closed);
     // Names `line`, `field` of the log `path`, by its file when `ax` shows the same field of
     // another log; that one too, unless the user named it.
-    void name_by_file(Axes&              ax,
-                      LineSeries&        line,
-                      const std::string& path,
-                      const std::string& field);
+    void name_by_file(Axes& ax, Series& line, const std::string& path, const std::string& field);
     void start_next_load();
     // Asks the factories, in order, for a view of `file` (one without a view).
     void make_view(OpenFile& file);
@@ -311,17 +330,20 @@ class LogBrowserPanel
     std::deque<std::unique_ptr<LoadJob>> loads_;   // the first one is being read
     uint64_t                             background_bytes_ = 1024u * 1024u;
 
-    AxesProvider             axes_provider_;
-    EditFn                   edit_;
-    OpenDialogFn             open_dialog_cb_;
-    FigureFactory            figure_factory_;
-    FigureListFn             figure_list_;
-    ShowFigureFn             show_figure_;
-    SavePathFn               save_path_cb_;
-    FilesChangedFn           files_changed_;
-    std::vector<ViewFactory> view_factories_;
-    uint64_t                 next_view_factory_ = 1;
-    Figure*                  draw_figure_       = nullptr;   // draw()'s figure, only while it runs
+    AxesProvider  axes_provider_;
+    EditFn        edit_;
+    OpenDialogFn  open_dialog_cb_;
+    FigureFactory figure_factory_;
+    FigureListFn  figure_list_;
+    ShowFigureFn  show_figure_;
+    SavePathFn    save_path_cb_;
+
+    std::function<void(const std::string& path)> shift_file_;
+    std::function<bool(const std::string& path)> can_shift_;
+    FilesChangedFn                               files_changed_;
+    std::vector<ViewFactory>                     view_factories_;
+    uint64_t                                     next_view_factory_ = 1;
+    Figure* draw_figure_ = nullptr;   // draw()'s figure, only while it runs
 
     std::string status_;
     bool        status_error_    = false;

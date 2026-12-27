@@ -16,15 +16,19 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "ipc/message.hpp"
 #include "ui/data/csv_loader.hpp"
+#include "ui/data/csv_watch.hpp"
 #include "ui/data_sidebar/data_provider.hpp"
 
 namespace spectra
 {
+class Figure;
 class FigureManager;
+class UlogBindingProvider;
 class UndoManager;
 }   // namespace spectra
 
@@ -79,6 +83,16 @@ class LogFileProvider final : public DataProvider
         : panel_(panel), open_dialog_(std::move(open_dialog)), unloaded_(std::move(open_file))
     {
     }
+    // `replace_file` asks for the log that takes the place of one; `shown_figure` is the
+    // one on screen; `ulog` reads the ULog fields (may give null).  Each may be empty.
+    void set_plot_hooks(OpenFileFn                            replace_file,
+                        std::function<Figure*()>              shown_figure,
+                        std::function<UlogBindingProvider*()> ulog)
+    {
+        replace_file_ = std::move(replace_file);
+        shown_figure_ = std::move(shown_figure);
+        ulog_         = std::move(ulog);
+    }
 
     std::string_view id() const override { return "logs"; }
     std::string_view title() const override { return "Log files"; }
@@ -93,9 +107,18 @@ class LogFileProvider final : public DataProvider
     bool supports_reopen() const override { return true; }
     bool reopen_source(uint64_t source_key) override;
 
+    bool        supports_replace() const override { return static_cast<bool>(replace_file_); }
+    void        replace_source(uint64_t source_key) override;
+    bool        supports_add_to_plots() const override { return static_cast<bool>(shown_figure_); }
+    bool        can_add_to_plots(uint64_t source_key) const override;
+    std::string add_to_plots(uint64_t source_key) override;
+    std::vector<std::pair<uint64_t, uint64_t>> same_fields(uint64_t source_key,
+                                                           uint64_t field_key) const override;
+
     std::string open_label() const override { return open_dialog_ ? "Open Log..." : ""; }
     void        open() override;
     void        list_files(std::vector<std::string>& out) const override;
+    std::string source_path(uint64_t source_key) const override;
     bool        add_unloaded(const std::string& path) override;
     bool        set_source_running(uint64_t source_key, bool run) override;
     std::string details_label() const override { return "Show Log Browser"; }
@@ -103,9 +126,12 @@ class LogFileProvider final : public DataProvider
     std::string empty_hint() const override;
 
    private:
-    logs::LogBrowserPanel* panel_ = nullptr;
-    std::function<void()>  open_dialog_;
-    UnloadedFiles          unloaded_;
+    logs::LogBrowserPanel*                panel_ = nullptr;
+    std::function<void()>                 open_dialog_;
+    UnloadedFiles                         unloaded_;
+    OpenFileFn                            replace_file_;
+    std::function<Figure*()>              shown_figure_;
+    std::function<UlogBindingProvider*()> ulog_;
 };
 
 // ─── Live topics ────────────────────────────────────────────────────────────
@@ -122,6 +148,7 @@ class TopicProvider final : public DataProvider
     void        list_sources(std::vector<DataSource>& out) override;
     PlotResult  plot_field(uint64_t source_key, uint64_t field_key, const PlotTarget& t) override;
     DragPayload drag_payload(uint64_t source_key, uint64_t field_key) const override;
+    bool        plots_at_once() const override;
     bool        set_source_running(uint64_t source_key, bool run) override;
 
     std::string details_label() const override { return "Show Topics Panel"; }
@@ -140,7 +167,15 @@ class TopicProvider final : public DataProvider
     std::unordered_map<uint64_t, std::string>         source_names_;
 };
 
-// ─── CSV files ──────────────────────────────────────────────────────────────
+// ─── Table files ────────────────────────────────────────────────────────────
+
+// Following the files, when the app can (see CsvFollowHost).
+struct CsvFollowing
+{
+    std::function<bool()>                                     available{};
+    std::function<bool(const std::string& path)>              is_followed{};
+    std::function<void(const std::string& path, bool follow)> follow{};
+};
 
 class CsvProvider final : public DataProvider
 {
@@ -158,20 +193,27 @@ class CsvProvider final : public DataProvider
         std::filesystem::file_time_type written{};
         // Curves may still show what an earlier version of the file had.
         bool outdated = false;
+        // `data` when it was read another way than the rows that come in: they are
+        // put below it as they are read here.
+        std::shared_ptr<CsvData> own{};
     };
 
     // `open_dialog` shows the host's CSV file dialog (may be empty).
-    // `replace_file` asks for the file that takes the place of one (may be empty).
+    // `replace_file` asks for the file that takes the place of one, `reload_file` reads
+    // one again for its curves too (may be empty).
     explicit CsvProvider(std::function<void()> open_dialog  = {},
                          OpenFileFn            open_file    = {},
-                         OpenFileFn            replace_file = {})
+                         OpenFileFn            replace_file = {},
+                         OpenFileFn            reload_file  = {},
+                         CsvFollowing          following    = {})
         : open_dialog_(std::move(open_dialog)), unloaded_(std::move(open_file)),
-          replace_file_(std::move(replace_file))
+          replace_file_(std::move(replace_file)), reload_file_(std::move(reload_file)),
+          following_(std::move(following))
     {
     }
 
     std::string_view id() const override { return "csv"; }
-    std::string_view title() const override { return "CSV files"; }
+    std::string_view title() const override { return "Table files"; }
     Icon             icon() const override { return Icon::FileText; }
 
     void        list_sources(std::vector<DataSource>& out) override;
@@ -180,10 +222,16 @@ class CsvProvider final : public DataProvider
     bool        supports_close() const override { return true; }
     bool        close_source(uint64_t source_key) override;
     void        list_files(std::vector<std::string>& out) const override;
+    std::string source_path(uint64_t source_key) const override;
     bool        add_unloaded(const std::string& path) override;
     bool        set_source_running(uint64_t source_key, bool run) override;
     bool        supports_replace() const override { return static_cast<bool>(replace_file_); }
     void        replace_source(uint64_t source_key) override;
+    bool        supports_reload(uint64_t source_key) const override;
+    void        reload_source(uint64_t source_key) override;
+    bool        supports_follow(uint64_t source_key) const override;
+    bool        is_followed(uint64_t source_key) const override;
+    void        follow_source(uint64_t source_key, bool on) override;
     // Take a file that is not read yet off the list.
     bool forget(const std::string& path);
     // Bring back a file close_source() closed, with its id and x column
@@ -192,12 +240,12 @@ class CsvProvider final : public DataProvider
     bool supports_reopen() const override { return true; }
     bool reopen_source(uint64_t source_key) override;
 
-    std::string open_label() const override { return open_dialog_ ? "Open CSV..." : ""; }
+    std::string open_label() const override { return open_dialog_ ? "Open Table..." : ""; }
     void        open() override;
     std::string empty_hint() const override;
 
-    // Add (or replace, by path) a parsed file.  Files with a parse error are
-    // ignored.  Returns the file id, 0 if ignored.
+    // Add (or replace, by path and table) a parsed file.  Files with a parse error
+    // are ignored.  Returns the file id, 0 if ignored.
     uint64_t add_file(const std::string& path, CsvData data);
     // Same, sharing the parsed data with the caller (the Column Picker) so a
     // large file is held in memory once.
@@ -216,11 +264,25 @@ class CsvProvider final : public DataProvider
     // unless it is the only one.
     static int x_column(const CsvData& data);
 
+    // Unlike close_source() without a way back: nothing was done with it.
+    void remove_file(uint64_t id);
     // The same file read another way (csv_with_date_order()): its entry stays.
     void replace_data(const std::string& path, std::shared_ptr<const CsvData> data);
 
-    // Id of the loaded file at `path`, 0 when it is not loaded.
-    uint64_t file_id(const std::string& path) const;
+    // The rows of the file at `path` as it is being written: all in `data`, of which
+    // `rows` are new (null: all of them).  `stamp`: the version that they are of.
+    void take_rows(const std::string&             path,
+                   std::shared_ptr<const CsvData> data,
+                   const CsvData*                 rows,
+                   const CsvFileStamp&            stamp);
+
+    // What a file is called in the list: "run1.csv", "book.xlsx: Sheet 2".
+    std::string title(const File& file) const;
+    // The loaded file at `path`, null when it is not loaded.
+    const File* file_at(const std::string& path) const;
+    // Id of the loaded file at `path`, 0 when it is not loaded.  Each table of a file
+    // with several (CsvOptions::table) has its own; without `table` the first is meant.
+    uint64_t file_id(const std::string& path, const std::string* table = nullptr) const;
     // The contents of the loaded file at `path`, null when it is not loaded.
     std::shared_ptr<const CsvData> file_data(const std::string& path) const;
     // True when the file at `path` was loaded and has changed since, or was
@@ -236,6 +298,9 @@ class CsvProvider final : public DataProvider
 
    private:
     static bool changed_on_disk(const File& file);
+    // The entry of the same table of the file.
+    std::vector<File>::iterator find_table(const std::string& path, const CsvData& data);
+    const File*                 loaded(uint64_t source_key) const;
 
     std::vector<File>     files_;
     std::vector<File>     closed_;   // kept for reopen_source()
@@ -243,6 +308,8 @@ class CsvProvider final : public DataProvider
     std::function<void()> open_dialog_;
     UnloadedFiles         unloaded_;
     OpenFileFn            replace_file_;
+    OpenFileFn            reload_file_;
+    CsvFollowing          following_;
 };
 
 // Hooks the host supplies to install_builtin_providers().
@@ -254,6 +321,12 @@ struct BuiltinProviderHooks
     std::function<void()>  open_csv_dialog;
     OpenFileFn             open_file;
     OpenFileFn             replace_csv_file;   // asks for another file in place of this one
+    OpenFileFn             reload_csv_file;    // reads it again, for its curves too
+    CsvFollowing           follow_csv_file;
+    OpenFileFn             replace_log_file;
+    // For the fields of a log next to those of others: LogFileProvider::set_plot_hooks().
+    std::function<Figure*()>              shown_figure;
+    std::function<UlogBindingProvider*()> ulog_provider;
 };
 
 // Register the providers above (CSV always; logs / topics when their panel is

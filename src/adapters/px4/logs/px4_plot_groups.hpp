@@ -81,6 +81,8 @@ struct AutoPlotField
     bool        live{false};   // samples come from the live MAVLink link
     // Drawn against the subplot's right (twin) Y axis.
     bool right_axis{false};
+    // Drawn as steps: a state or a flag holds until the next sample.
+    bool steps{false};
     // Only in a preset that has not met a log yet: the other sources of this
     // field; the first one the log holds is used and the list is then emptied.
     std::vector<FieldAlternative> alternatives;

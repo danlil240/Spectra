@@ -28,7 +28,9 @@
 #include <vector>
 
 #include "core/series_columns.hpp"
+#include "core/state_strips.hpp"
 #include "core/text_metrics.hpp"
+#include "core/x_unit.hpp"
 
 namespace spectra::legend_layout
 {
@@ -636,6 +638,15 @@ std::array<size_t, N> overlap_scores(const Axes&                          axes,
             }
         }
     }
+    for (const StateStrip& strip : state_strips(axes))
+        for (size_t b = 0; b < N; ++b)
+        {
+            const Rect& r  = boxes[b];
+            const Rect& s  = strip.row;
+            const float iw = std::min(r.x + r.w, s.x + s.w) - std::max(r.x, s.x);
+            const float ih = std::min(r.y + r.h, s.y + s.h) - std::max(r.y, s.y);
+            covered_area[b] += std::max(0.0f, iw) * std::max(0.0f, ih);
+        }
     std::array<size_t, N> scores{};
     for (size_t b = 0; b < N; ++b)
     {
@@ -1114,11 +1125,13 @@ inline std::vector<int> hidden_entry_indices(int n, int first, int shown)
 // the legend.  Works for 2D and 3D axes alike, so the window (ImGui) and the
 // GPU / PNG export legends list the same entries.  Hidden series stay listed
 // (dimmed) so they can be toggled back on.  A twinx() twin's entries follow
-// its host's.
+// its host's.  A plot with only strips of states names them on its y axis.
 inline std::vector<Series*> legend_entries(const AxesBase& axes)
 {
     std::vector<Series*> out;
-    auto                 add = [&out](const AxesBase& a)
+    if (const auto* a2 = dynamic_cast<const Axes*>(&axes); a2 && only_state_strips(*a2))
+        return out;
+    auto add = [&out](const AxesBase& a)
     {
         for (const auto& s : a.series())
         {
@@ -1149,11 +1162,15 @@ inline bool on_right_axis(const AxesBase& axes, const Series* s)
     return false;
 }
 
-// Text of @p s's entry in @p axes' legend: its label, marked when it is on
-// the right Y axis.  The window, PNG and SVG / PDF legends all use it.
+// Text of @p s's entry in @p axes' legend: its label, how far it is moved in
+// time, and a mark when it is on the right Y axis.  The window, PNG and SVG / PDF
+// legends all use it.
 inline std::string entry_label(const AxesBase& axes, const Series& s)
 {
-    return on_right_axis(axes, &s) ? s.label() + RIGHT_AXIS_SUFFIX : s.label();
+    std::string text = s.label();
+    if (const auto* plot = dynamic_cast<const Axes*>(&axes); plot && s.time_shift() != 0.0)
+        text += ", " + time_shift_text(s.time_shift(), shift_unit(*plot));
+    return on_right_axis(axes, &s) ? text + RIGHT_AXIS_SUFFIX : text;
 }
 
 // Two of the names start with the same LABEL_SHARED_START bytes

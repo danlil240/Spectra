@@ -4,6 +4,7 @@
 
     #include "glfw_utils.hpp"
     #include "window_placement.hpp"
+    #include <cmath>
     #include <spectra/logger.hpp>
 
     #define GLFW_INCLUDE_NONE
@@ -17,7 +18,11 @@ GlfwAdapter::~GlfwAdapter()
     shutdown();
 }
 
-bool GlfwAdapter::init(uint32_t width, uint32_t height, const std::string& title)
+bool GlfwAdapter::init(uint32_t               width,
+                       uint32_t               height,
+                       const std::string&     title,
+                       const WindowPlacement* was,
+                       int                    others)
 {
     configure_glfw_platform();
     if (!glfwInit())
@@ -47,10 +52,17 @@ bool GlfwAdapter::init(uint32_t width, uint32_t height, const std::string& title
     set_app_id_hints();
 
     #ifndef __EMSCRIPTEN__
+    if (was)
+    {
+        placement_           = place_window_again(*was, glfw_displays(), others);
+        const WindowRect& at = placement_->rect;
+        width  = static_cast<uint32_t>(std::max(1L, std::lround(at.w / placement_->scale)));
+        height = static_cast<uint32_t>(std::max(1L, std::lround(at.h / placement_->scale)));
+    }
     // Never open larger than the screen: a 1500x900 default overflows a small
     // laptop display.  Scale down (keeping the aspect ratio) to fit the
     // primary monitor's work area with a margin.
-    if (GLFWmonitor* mon = glfwGetPrimaryMonitor())
+    else if (GLFWmonitor* mon = glfwGetPrimaryMonitor())
     {
         ScreenWorkArea wa;
         glfwGetMonitorWorkarea(mon, &wa.x, &wa.y, &wa.w, &wa.h);
@@ -100,6 +112,19 @@ bool GlfwAdapter::init(uint32_t width, uint32_t height, const std::string& title
 
     set_window_icon(window_);
 
+    if (placement_)
+    {
+        const WindowRect& at = placement_->rect;
+        if (placement_->positioned && glfw_places_windows())
+            glfwSetWindowPos(window_, at.x, at.y);
+        int w = 0;
+        int h = 0;
+        glfwGetWindowSize(window_, &w, &h);
+        if (w != at.w || h != at.h)   // made for the scale of the primary monitor
+            glfwSetWindowSize(window_, at.w, at.h);
+        if (placement_->maximized)
+            glfwMaximizeWindow(window_);
+    }
     return true;
 }
 

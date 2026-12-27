@@ -13,6 +13,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 
 #include "core/data_origin.hpp"
 #include "core/stored_samples.hpp"
@@ -40,17 +41,45 @@ bool is_xy_series(const Series* s)
 
 using detail::SampleCopy;
 
+// The samples of a source.  Those of a strip of states only say when: a formula reads it
+// by its name.
+data::SampleView x_of(const Series& s)
+{
+    if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+        return states->columns().x();
+    return detail::stored_x(s);
+}
+data::SampleView y_of(const Series& s)
+{
+    if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+        return states->columns().y();
+    return detail::stored_y(s);
+}
+
+// What the result starts from: the source, or for a strip of states a line that holds
+// each value until the next one, as a state does.
+SeriesSnapshot result_of(const Series& source)
+{
+    if (!dynamic_cast<const StateSeries*>(&source))
+        return SeriesClipboard::snapshot(source);
+    LineSeries line;
+    line.draw_style(DrawStyle::StepsPost);
+    return SeriesClipboard::snapshot(line);
+}
+
 void set_series_data(Series&           s,
                      const SampleCopy& x,
                      const SampleCopy& y,
                      double            x_off,
-                     double            y_off)
+                     double            y_off,
+                     double            time_shift)
 {
     if (auto* ls = dynamic_cast<LineSeries*>(&s))
         detail::StoredSamples::set(*ls, x.values(), y.values());
     else if (auto* sc = dynamic_cast<ScatterSeries*>(&s))
         detail::StoredSamples::set(*sc, x.values(), y.values());
-    s.x_offset(x_off);
+    if (s.time_shift() != time_shift || s.x_offset() != x_off)
+        s.time_shift(time_shift).x_offset(x_off);
     s.y_offset(y_off);
 }
 
@@ -138,7 +167,8 @@ Series* create_copy(Axes&                 ax,
     Series* s = SeriesClipboard::paste_to(ax, snap);
     if (!s)
         return nullptr;
-    s->x_offset(x_off);
+    if (s->x_offset() != x_off)
+        s->time_shift(0.0).x_offset(x_off);   // an x of its own
     s->y_offset(y_off);
     s->set_data_binding(binding);
     const auto src_idx = source ? index_of(ax, source) : std::nullopt;
@@ -242,6 +272,7 @@ struct OverwriteRecord
     Series*     series = nullptr;
     SampleCopy  old_x, old_y, new_x, new_y;
     double      old_x_off = 0.0, old_y_off = 0.0, new_x_off = 0.0, new_y_off = 0.0;
+    double      old_shift = 0.0, new_shift = 0.0;   // Series::time_shift()
     std::string old_label, new_label;
     std::string old_binding, new_binding;
 };
@@ -299,7 +330,7 @@ void undo_state(TransformState& st)
     {
         if (!o.axes || !index_of(*o.axes, o.series))
             continue;
-        set_series_data(*o.series, o.old_x, o.old_y, o.old_x_off, o.old_y_off);
+        set_series_data(*o.series, o.old_x, o.old_y, o.old_x_off, o.old_y_off, o.old_shift);
         o.series->label(o.old_label);
         o.series->set_data_binding(o.old_binding);
     }
@@ -321,7 +352,7 @@ void redo_state(TransformState& st)
     {
         if (!o.axes || !index_of(*o.axes, o.series))
             continue;
-        set_series_data(*o.series, o.new_x, o.new_y, o.new_x_off, o.new_y_off);
+        set_series_data(*o.series, o.new_x, o.new_y, o.new_x_off, o.new_y_off, o.new_shift);
         o.series->label(o.new_label);
         o.series->set_data_binding(o.new_binding);
     }
@@ -771,18 +802,17 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         SampleCopy            x;
         SampleCopy            y;
         double                y_off = 0.0;   // value = y_off + y
+        std::string           step;
     };
     const auto reads_doubles = [](const SeriesTransformTarget& t)
-    {
-        return t.series
-               && (detail::stored_x(*t.series).has_doubles()
-                   || detail::stored_y(*t.series).has_doubles());
-    };
+    { return t.series && (x_of(*t.series).has_doubles() || y_of(*t.series).has_doubles()); };
     std::vector<Pending> pending;
     pending.reserve(targets.size());
     for (const auto& t : targets)
     {
-        if (!t.axes || !t.series || !is_xy_series(t.series))
+        if (!t.axes || !t.series)
+            continue;
+        if (!is_xy_series(t.series) && !(named && dynamic_cast<const StateSeries*>(t.series)))
             continue;
         const auto idx = index_of(*t.axes, t.series);
         if (!idx)
@@ -791,8 +821,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         if (add_y_in_range(*t.series, on.old_x, on.sources))
             on.had_source = true;
 
-        const auto   xs    = detail::stored_x(*t.series);
-        const auto   ys    = detail::stored_y(*t.series);
+        const auto   xs    = x_of(*t.series);
+        const auto   ys    = y_of(*t.series);
         const double y_off = t.series->y_offset();
 
         Pending p;
@@ -827,6 +857,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         }
         if (spec.available && !spec.available())
             return {};
+        p.step         = spec.step_at ? spec.step_at(seconds_per_x) : spec.step;
         const size_t n = std::min(x.size(), y.size());
         x.resize(n);
         y.resize(n);
@@ -885,8 +916,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                                spec.formula);
     };
 
-    const auto copy_binding = [&](const Series& src)
-    { return file_binding_with_step(src.data_binding(), spec.step).value_or(""); };
+    const auto copy_binding = [](const Pending& p)
+    { return file_binding_with_step(p.target.series->data_binding(), p.step).value_or(""); };
 
     if (mode == SeriesTransformMode::NewSubplot)
     {
@@ -909,7 +940,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                            for (auto& p : pending)
                            {
                                const Series&  src  = *p.target.series;
-                               SeriesSnapshot snap = SeriesClipboard::snapshot(src);
+                               SeriesSnapshot snap = result_of(src);
                                set_samples(snap, std::move(p.x), std::move(p.y));
                                snap.label   = result_name(p);
                                snap.visible = true;
@@ -930,7 +961,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                                        snap,
                                                        spec.x_absolute ? 0.0 : src.x_offset(),
                                                        p.y_off,
-                                                       copy_binding(src));
+                                                       copy_binding(p));
                                if (!s)
                                    continue;
                                result.created.push_back(s);
@@ -996,6 +1027,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 o.old_y     = SampleCopy(detail::stored_y(src));
                 o.old_x_off = src.x_offset();
                 o.old_y_off = src.y_offset();
+                o.old_shift = src.time_shift();
+                o.new_shift = spec.x_absolute ? 0.0 : o.old_shift;
                 o.old_label = src.label();
                 o.new_x     = std::move(p.x);
                 o.new_y     = std::move(p.y);
@@ -1005,9 +1038,9 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 // A live series stays connected to its topic.
                 o.old_binding = src.data_binding();
                 o.new_binding =
-                    file_binding_with_step(o.old_binding, spec.step).value_or(o.old_binding);
+                    file_binding_with_step(o.old_binding, p.step).value_or(o.old_binding);
                 keep_samples(src);   // the undo's Samples op holds them
-                set_series_data(src, o.new_x, o.new_y, o.new_x_off, o.new_y_off);
+                set_series_data(src, o.new_x, o.new_y, o.new_x_off, o.new_y_off, o.new_shift);
                 src.label(o.new_label);
                 src.set_data_binding(o.new_binding);
                 told.resampled.push_back(&src);
@@ -1018,13 +1051,13 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 CopyRecord c;
                 c.axes   = p.target.axes;
                 c.source = named ? nullptr : &src;   // null: added last
-                c.snap   = SeriesClipboard::snapshot(src);
+                c.snap   = result_of(src);
                 set_samples(c.snap, std::move(p.x), std::move(p.y));
                 c.snap.label   = name;
                 c.snap.visible = true;
                 c.x_off        = x_off;
                 c.y_off        = p.y_off;
-                c.binding      = copy_binding(src);
+                c.binding      = copy_binding(p);
                 if (named)
                     style_as_new_series(c.snap, *c.axes);
                 else

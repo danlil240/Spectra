@@ -69,6 +69,8 @@ class NativePluginLoader
 
     void attach_window(WindowHost& window);
     void detach_window(WindowHost& window);
+    // NativePlugin::log_fields() of the first plugin that has some, or null.
+    std::unique_ptr<UlogBindingProvider> log_fields(const ui::logs::LogBrowserPanel& logs);
     // Detaches every attached window, then calls each plugin's shutdown().
     // Idempotent.
     void shutdown();

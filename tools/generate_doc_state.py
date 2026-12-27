@@ -76,7 +76,7 @@ PY_SERIES_TABLES = {
 # One that gets a method moves up, and its properties are then listed and tested.
 PY_NO_CLIENT = {
     "BoxPlotState", "ViolinState", "MeshState", "ChunkedLineState", "ShapesState",
-    "Shapes3DState", "CustomState",
+    "Shapes3DState", "CustomState", "StatesState",
 }
 # The Rust client's series types (SeriesKind) and their tables; the types it has
 # no method for, as above.
@@ -89,7 +89,9 @@ RUST_SERIES_TABLES = {
 }
 RUST_NO_CLIENT = {
     "MeshState", "ChunkedLineState", "ShapesState", "Shapes3DState", "CustomState",
+    "StatesState",
 }
+RUST_NO_PROPERTY = {("AxesState", "marked_ranges")}   # lists of tables have no Rust type
 # Schema enums that are an enum of rust/src/style.rs: its name and its variants in
 # the schema's order.
 RUST_ENUMS = {
@@ -624,7 +626,9 @@ def gen_tests(nodes: list[Node], schema: dict) -> str:
                 body = "".join(f"    {s}\n" for s in stmts)
                 o.append(f"TEST({suite}, {pascal(f['name'])}{suffix})\n{{\n    {n.state} s;\n{body}"
                          f"    check_property(s, {n.prop}::{pascal(f['name'])});\n}}\n")
-        body = "".join(f"    {s}\n" for f in n.fields for s in sample_statements("s", f, schema))
+        dropped = {attrs(f).get("drops") for f in n.fields}
+        body = "".join(f"    {s}\n" for f in n.fields if f["name"] not in dropped
+                       for s in sample_statements("s", f, schema))
         o.append(f"TEST({suite}, AllProperties)\n{{\n    {n.state} s;\n{body}    check_state(s);\n}}\n")
         o.append(f"TEST({suite}, ResetsToDefaults)\n{{\n    {n.state} s;\n{body}    check_reset(s);\n}}\n")
     return "\n".join(o)
@@ -984,12 +988,17 @@ def rust_tables(nodes: list[Node]) -> list[Node]:
     return [n for n in nodes if n.name not in RUST_NO_CLIENT]
 
 
+def rust_props(node: Node) -> list[dict]:
+    """The properties of @p node that the Rust client sets."""
+    return [f for f in node.public if (node.name, f["name"]) not in RUST_NO_PROPERTY]
+
+
 def gen_rust(nodes: list[Node], schema: dict) -> str:
     kinds = {table: kind for kind, table in RUST_SERIES_TABLES.items()}
     tables = rust_tables(nodes)
     enums = {}   # the new ones, in the order their properties come
     for n in tables:
-        for f in n.public:
+        for f in rust_props(n):
             t = f["type"]
             if t["base_type"] in INTS and t.get("index", -1) >= 0:
                 enum = schema["enums"][t["index"]]
@@ -1023,7 +1032,7 @@ def gen_rust(nodes: list[Node], schema: dict) -> str:
             f"pub enum {name} {{",
         ]
         fields = []
-        for f in n.public:
+        for f in rust_props(n):
             rust, value = rust_type(f, schema)
             variant = pascal(f["name"])
             o += [f"    /// {rust_doc(f, schema)}", f"    {variant}({rust}),"]
@@ -1188,13 +1197,13 @@ def gen_rust_test(nodes: list[Node], schema: dict) -> str:
               f"    type State<'a> = doc::{n.name}<'a>;",
               "    fn samples() -> Vec<(u16, Self)> {",
               "        vec!["]
-        for f in n.public:
+        for f in rust_props(n):
             o.append(f"            ({f.get('id', 0)}, Self::{pascal(f['name'])}"
                      f"({rust_sample(f, schema)})),")
         o += ["        ]", "    }",
               "    fn is_in(&self, s: &Self::State<'_>) -> bool {",
               "        match self {"]
-        for f in n.public:
+        for f in rust_props(n):
             t, name = f["type"], f["name"]
             got = f"s.{name}{'_' if name in ('box', 'type') else ''}()"
             value = "v"

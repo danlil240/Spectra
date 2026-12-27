@@ -44,6 +44,9 @@ Axes and figures: `title`, `suptitle`, `xlabel`, `ylabel`, `xlim`, `ylim`, `xtic
 `subplots(rows, cols, sharex=)`, `subplot3d`, `figure`, `tab`, `gcf`, `gca`, `clear`, `close`,
 `close_all`. `xlim` and `ylim` take two numbers or one pair. Labels accept mathtext such as `$\alpha_1$`. Datetime x values give a date axis in UTC;
 a `datetime` or `date` without a time zone is shown as given. Limits read back are Unix seconds.
+`ax.keep_y_fitted = True` fits the y range to the samples in view, also after every zoom and pan in the window
+(newer than 0.9.0). `fig.time_zone = "Europe/Berlin"`, `"+02:00"` or `"UTC"` shows the date axes of a figure in that
+time zone, with its name on the axis; `""` leaves the times as they are in the data (newer than 0.9.0).
 
 ```python
 import numpy as np
@@ -258,6 +261,7 @@ with ax.batch() as b:                 # one round trip for several changes
 series.set(line_style=":", color="C1", show_in_legend=False)     # any property, one message
 ax.set(minor_grid=False, tick_length=8, tick_color="gray")
 fig.set(legend_position="TopLeft", margin_left=90)
+ax.set(marked_ranges=[{"start": 0.5, "end": 0.8, "name": "Take-off"}])   # named bands behind the data
 print(ax.properties())                # {name: type}; also on figures, series and annotations
 fig.apply_style("talk")
 png = fig.to_png()                    # PNG bytes, to show or send without a file

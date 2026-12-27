@@ -421,6 +421,27 @@ TEST_F(UiShellFixture, ShowingOnePanelLeavesTheInspectorAsItWas)
     EXPECT_FALSE(lm.is_inspector_visible());
 }
 
+TEST_F(UiShellFixture, TheDataTableIsAPanel)
+{
+    auto& ui = build(true);
+    ui.app_shell->ensure_initialized();
+    ui::TablePanel& table = ui.imgui_ui->table_panel();
+    EXPECT_FALSE(table.is_visible());
+    ASSERT_TRUE(ui.cmd_registry.execute("panel.toggle_table"));
+    EXPECT_TRUE(table.is_visible());
+    EXPECT_TRUE(ui.app_shell->panel_visible("core.table"));
+    ASSERT_TRUE(ui.cmd_registry.execute("panel.toggle_table"));
+    EXPECT_FALSE(table.is_visible());
+
+    // Ctrl+G opens it, and does not close it when it is open.
+    table.show_file("flight.csv");
+    EXPECT_EQ(ui.shortcut_mgr.command_for_shortcut(Shortcut::from_string("Ctrl+G")), "table.go_to");
+    ASSERT_TRUE(ui.cmd_registry.execute("table.go_to"));
+    EXPECT_TRUE(table.is_visible());
+    ASSERT_TRUE(ui.cmd_registry.execute("table.go_to"));
+    EXPECT_TRUE(table.is_visible());
+}
+
 // A log's fields are listed in one place: the Data sidebar, or the Log Browser
 // when that is on screen.
 TEST_F(UiShellFixture, OpeningALogShowsOneBrowser)
@@ -750,8 +771,8 @@ TEST_F(UiShellFixture, PaletteFindsPropertyEditsAndSpectrum)
                  {"axis label", "axes.edit_properties"},
                  {"fft", "data.show_spectrum"},
                  {"derivative", "transform.derivative"},
-                 {"smooth", "transform.low_pass"},
-                 {"filter", "transform.low_pass"}};
+                 {"low pass", "transform.low_pass"},
+                 {"notch", "transform.band_stop"}};
     for (const auto& c : cases)
     {
         SCOPED_TRACE(c.query);
@@ -759,6 +780,16 @@ TEST_F(UiShellFixture, PaletteFindsPropertyEditsAndSpectrum)
         ASSERT_FALSE(results.empty());
         EXPECT_EQ(results.front().command->id, c.first);
     }
+    // Three filters make a curve smooth.
+    std::vector<std::string> smooth;
+    for (const auto& r : ui.cmd_registry.search("smooth", 3))
+        smooth.push_back(r.command->id);
+    std::sort(smooth.begin(), smooth.end());
+    EXPECT_EQ(smooth,
+              (std::vector<std::string>{"transform.gaussian",
+                                        "transform.low_pass",
+                                        "transform.moving_average"}));
+    EXPECT_GE(ui.cmd_registry.search("filter", 20).size(), 7u);
     // "label": the series label and the axis labels come first.
     const auto label = ui.cmd_registry.search("label", 5);
     ASSERT_GE(label.size(), 2u);

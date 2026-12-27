@@ -68,6 +68,8 @@ json field_to_json(const AutoPlotField& f)
         j["log"] = static_cast<int>(f.log_id);   // absent means the primary log
     if (f.right_axis)
         j["right_axis"] = true;
+    if (f.steps)
+        j["steps"] = true;
     if (!f.alternatives.empty())
     {
         json alts = json::array();
@@ -135,6 +137,7 @@ bool field_from_json(const json& j, AutoPlotField& out)
     out.live       = get_bool(j, "live", false);
     out.log_id     = get_number(j, "log", 0.0) >= 1.0 ? 1 : 0;
     out.right_axis = get_bool(j, "right_axis", false);
+    out.steps      = get_bool(j, "steps", false);
     return true;
 }
 
@@ -232,6 +235,8 @@ std::string Px4Session::to_json_text() const
     root["show_events"]       = show_events;
     root["history_window_s"]  = history_window_s;
     root["time_origin"]       = time_origin_key(time_origin);
+    if (manual_offset_s != 0.0)
+        root["manual_offset_s"] = manual_offset_s;
     if (!link.empty())
     {
         root["link"]           = link;
@@ -296,6 +301,7 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
     if (s.history_window_s <= 0.0)
         s.history_window_s = 60.0;
     s.time_origin                = time_origin_from_key(get_string(root, "time_origin"));
+    s.manual_offset_s            = get_number(root, "manual_offset_s", 0.0);
     s.link                       = get_string(root, "link");
     s.send_heartbeat             = get_bool(root, "send_heartbeat", false);
     s.rate_requests              = get_bool(root, "rate_requests", true);

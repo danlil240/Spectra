@@ -97,6 +97,20 @@ inline bool default_button_key_pressed()
                || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
 }
 
+// Enter for the main button of the window being drawn, also out of a field in which something
+// is typed.  Call it before the widgets, which take the key for themselves.
+inline bool dialog_enter_pressed()
+{
+    // Not in the first frame: the Enter that opened it (command palette) is still down then.
+    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || ImGui::IsWindowAppearing()
+        || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
+        return false;
+    if (ImGui::GetIO().WantTextInput)
+        return ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+               || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+    return default_button_key_pressed();
+}
+
 // Call before ImGui::NewFrame(): Tab, the arrow keys, Enter and Escape work in an open list or
 // menu, in a dialog and in a panel that got the keyboard with F6 (@p in_panel).  Elsewhere they
 // are the plot's, and a click into a panel must not take them from it.

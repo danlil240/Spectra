@@ -9,6 +9,7 @@
 
 #include "binding_resolver.hpp"
 #include "core/data_binding.hpp"
+#include "ui/app/launch_files.hpp"
 #include "ui/data/csv_plot.hpp"
 
 namespace spectra
@@ -46,21 +47,19 @@ std::vector<Source> csv_sources_of(const std::vector<std::string>& bindings)
 class CsvHead
 {
    public:
-    explicit CsvHead(const std::string& path) : text_(read_csv_head(path)) {}
+    explicit CsvHead(const std::string& path) : path_(path) {}
 
     const CsvData& read(const std::string& options)
     {
         const auto it = read_.find(options);
         if (it != read_.end())
             return it->second;
-        return read_
-            .emplace(options,
-                     parse_csv_text(text_, nullptr, nullptr, csv_options_from_text(options)))
+        return read_.emplace(options, parse_csv_head(path_, csv_options_from_text(options)))
             .first->second;
     }
 
    private:
-    std::string                    text_;
+    std::string                    path_;
     std::map<std::string, CsvData> read_;
 };
 
@@ -188,8 +187,56 @@ std::vector<CsvMatch> match_csv_files(const std::vector<std::string>& bindings,
     return ordered;
 }
 
+std::vector<CsvMatch> match_log_files(const std::vector<std::string>& bindings,
+                                      const std::vector<std::string>& files)
+{
+    struct Log
+    {
+        std::string name;
+        bool        ulog = false;
+        bool        done = false;
+    };
+    std::vector<Log> own;
+    for (const std::string& uri : bindings)
+        if (const auto b = parse_data_binding(uri);
+            b && (b->scheme == BindingScheme::Ulog || b->scheme == BindingScheme::Log))
+        {
+            const bool ulog = b->scheme == BindingScheme::Ulog;
+            if (std::ranges::none_of(own,
+                                     [&](const Log& l)
+                                     { return l.name == b->file && l.ulog == ulog; }))
+                own.push_back({b->file, ulog});
+        }
+    std::vector<Log> given;
+    for (const std::string& file : files)
+        if (classify_open_file(file) == OpenFileKind::Log)
+            given.push_back({fs::path(file).generic_string(), open_file_extension(file) == "ulg"});
+
+    std::vector<CsvMatch> matches;
+    const auto            put_in_place = [&](const auto& fits)
+    {
+        for (Log& to : given)
+            for (Log& from : own)
+                if (!to.done && !from.done && to.ulog == from.ulog && fits(from.name, to.name))
+                {
+                    to.done = from.done = true;
+                    if (from.name != to.name)
+                        matches.push_back({from.name, to.name});
+                }
+    };
+    put_in_place([](const std::string& from, const std::string& to) { return from == to; });
+    put_in_place([](const std::string& from, const std::string& to)
+                 { return fs::path(from).filename() == fs::path(to).filename(); });
+    put_in_place([](const std::string&, const std::string&) { return true; });
+    return matches;
+}
+
 void use_csv_matches(WorkspaceData& data, const std::vector<CsvMatch>& matches)
 {
+    for (std::string& followed : data.followed_files)
+        if (const auto match = std::ranges::find(matches, followed, &CsvMatch::source);
+            match != matches.end())
+            followed = fs::path(match->file).generic_string();
     for (auto& figure : data.figures)
     {
         // As the bindings are now: a file may take the name of another source.
@@ -199,16 +246,16 @@ void use_csv_matches(WorkspaceData& data, const std::vector<CsvMatch>& matches)
         std::vector<std::string> sources;   // the files of the series from now on
         const auto               match_of = [&](const std::optional<DataBinding>& b)
         {
-            return b && b->scheme == BindingScheme::Csv
-                       ? std::ranges::find(matches, b->source, &CsvMatch::source)
+            return b && !binding_file(*b).empty()
+                       ? std::ranges::find(matches, binding_file(*b), &CsvMatch::source)
                        : matches.end();
         };
         for (const auto& b : bindings)
         {
             const auto match = match_of(b);
             sources.push_back(match != matches.end() ? fs::path(match->file).generic_string()
-                              : b && b->scheme == BindingScheme::Csv ? b->source
-                                                                     : std::string());
+                              : b                    ? binding_file(*b)
+                                                     : std::string());
         }
         for (std::size_t i = 0; i < figure.series.size(); ++i)
         {
@@ -220,11 +267,19 @@ void use_csv_matches(WorkspaceData& data, const std::vector<CsvMatch>& matches)
             for (std::size_t k = 0; k < figure.series.size(); ++k)
                 if (figure.series[k].axes_index == series.axes_index && !sources[k].empty())
                     beside.push_back(sources[k]);
-            const std::string from = bindings[i]->source;
-            bindings[i]->source    = sources[i];
-            series.binding         = format_data_binding(*bindings[i]);
-            series.name =
-                csv_label_of_file(series.name, bindings[i]->field, from, sources[i], beside);
+            const std::string from = binding_file(*bindings[i]);
+            const bool        csv  = bindings[i]->scheme == BindingScheme::Csv;
+            (csv ? bindings[i]->source : bindings[i]->file) = sources[i];
+            series.binding                                  = format_data_binding(*bindings[i]);
+            if (fs::path(from).filename() != fs::path(sources[i]).filename())
+                series.time_shift = 0.0;
+            // The curve of a log need not be named like its field.
+            series.name = csv_label_of_file(
+                series.name,
+                csv ? binding_field(*bindings[i]) : label_without_file(series.name, from),
+                from,
+                sources[i],
+                beside);
             if (figure.custom_tab_title == fs::path(from).stem().string())
                 figure.custom_tab_title = fs::path(sources[i]).stem().string();
         }

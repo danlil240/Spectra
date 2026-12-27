@@ -5,15 +5,20 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <set>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 
+#include "core/bidi.hpp"
 #include "core/data_binding.hpp"
 #include "core/figure_layout.hpp"
+#include "ui/app/launch_files.hpp"
+#include "ui/logs/log_browser_panel.hpp"
 #include "../dialogs/file_dialog.hpp"
+#include "ui/data/table_file.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include "imgui.h"
@@ -51,7 +56,7 @@ BindingResult bound_result(const std::string& uri)
     const auto b = parse_data_binding(uri);
     return {BindingStatus::Bound,
             "",
-            b && b->scheme == BindingScheme::Csv ? std::filesystem::path(b->source).string() : ""};
+            b ? std::filesystem::path(binding_file(*b)).string() : std::string()};
 }
 
 bool from_csv(const Series& series)
@@ -83,7 +88,7 @@ void LayoutSession::poll()
         opens.swap(pending_opens_);
         for (auto& open : opens)
         {
-            given_files_ = std::move(open.csv_files);
+            given_files_ = std::move(open.files);
             open_fn_(open.path);
             for (const std::string& spare : std::exchange(given_files_, {}))
                 if (spare_file_fn_)
@@ -123,9 +128,14 @@ void LayoutSession::poll()
 
 std::vector<CsvMatch> LayoutSession::match_given_files(const std::vector<std::string>& bindings)
 {
-    if (given_files_.empty())
+    std::vector<std::string> files;
+    std::ranges::copy_if(given_files_,
+                         std::back_inserter(files),
+                         [](const std::string& f)
+                         { return classify_open_file(f) == OpenFileKind::Csv; });
+    if (files.empty())
         return {};
-    auto matches = match_csv_files(bindings, given_files_);
+    auto matches = match_csv_files(bindings, files);
     std::erase_if(given_files_,
                   [&](const std::string& file)
                   {
@@ -135,6 +145,25 @@ std::vector<CsvMatch> LayoutSession::match_given_files(const std::vector<std::st
                           [&](const CsvMatch& m)
                           { return std::filesystem::equivalent(m.file, file, ec); });
                   });
+    return matches;
+}
+
+std::vector<CsvMatch> LayoutSession::match_given_logs(const std::vector<std::string>& bindings,
+                                                      bool                            take)
+{
+    // Bindings of open logs name them by their full path.
+    std::vector<std::string> files = given_files_;
+    for (std::string& file : files)
+        file = ui::logs::log_source(file);
+    auto matches = match_log_files(bindings, files);
+    if (take)
+        std::erase_if(
+            given_files_,
+            [&](const std::string& file)
+            {
+                return std::ranges::find(matches, ui::logs::log_source(file), &CsvMatch::file)
+                       != matches.end();
+            });
     return matches;
 }
 
@@ -150,16 +179,48 @@ void LayoutSession::logs_changed(const std::string& opened)
     if (!opened.empty() && opened == replacing_log_)
     {
         replace_logs_ = true;
+        picked_log_   = ui::logs::log_source(opened);
         replacing_log_.clear();
     }
 }
 
+void LayoutSession::log_replaced(const std::string& from, const std::string& to)
+{
+    for (auto& slot : slots_)
+        if (auto b = parse_data_binding(slot.uri);
+            b && from_log(slot) && !b->file.empty() && b->file == from
+            && slot.result.status == BindingStatus::Unresolved)
+        {
+            b->file     = to;
+            slot.uri    = format_data_binding(*b);
+            retry_logs_ = true;
+        }
+}
+
 void LayoutSession::fill_from_logs(std::vector<const LayoutBindingSlot*>& filled)
 {
+    // Those that name the log that the picked one takes the place of, else all of them when
+    // they do not name several.
+    std::set<std::string> named;
+    for (const auto& slot : slots_)
+        if (const auto b = parse_data_binding(slot.uri); b && from_log(slot) && !b->file.empty())
+            named.insert(b->file);
+    const auto replaced = [&](LayoutBindingSlot& slot)
+    {
+        auto b = parse_data_binding(slot.uri);
+        if (!replace_logs_ || !b || (named.size() > 1 && b->file != replaced_log_))
+            return false;
+        if (!b->file.empty())
+        {
+            b->file  = picked_log_;
+            slot.uri = format_data_binding(*b);
+        }
+        return true;
+    };
     std::vector<LayoutBindingSlot*> slots;
     for (auto& slot : slots_)
     {
-        if (!from_log(slot) || (!replace_logs_ && slot.result.status != BindingStatus::Unresolved))
+        if (!from_log(slot) || (!replaced(slot) && slot.result.status != BindingStatus::Unresolved))
             continue;
         slots.push_back(&slot);
         note_view(slot, *registry_);
@@ -406,8 +467,8 @@ void LayoutSession::pick_csv_for_selected()
         start = (home && *home) ? home : "/";
     }
     ask_open_path_async("Locate " + source,
-                        {"*.csv", "*.tsv", "*.txt"},
-                        "CSV files",
+                        table_file_patterns(),
+                        "Tables",
                         start,
                         [this, source](const std::string& path)
                         {
@@ -432,27 +493,56 @@ void LayoutSession::draw_log_row()
                            { return s.result.status == status && from_log(s); });
     };
     const bool missing = !any(BindingStatus::Bound);
-    if (!missing && any(BindingStatus::Unresolved))
-        ImGui::TextWrapped("The open log does not have all the curves of this layout.");
+    // One of several logs that the layout names.
+    std::string closed;
+    std::string shown;   // the log to replace: that of the selected curve, else the first
+    std::vector<std::string> not_there;
+    for (size_t i = 0; i < slots_.size(); ++i)
+    {
+        const auto b = parse_data_binding(slots_[i].uri);
+        if (!b || !from_log(slots_[i]))
+            continue;
+        const auto& result = slots_[i].result;
+        if (closed.empty() && result.status == BindingStatus::Unresolved && !result.no_field)
+            closed = b->file;
+        if (const std::string field = binding_field(*b);
+            result.status == BindingStatus::Unresolved
+            && std::ranges::find(not_there, field) == not_there.end())
+            not_there.push_back(field);
+        if (result.status == BindingStatus::Bound
+            && (shown.empty() || selected_ == static_cast<int>(i)))
+            shown = result.file;
+    }
+    std::string needed;   // in one piece: the order of the letters is that of the sentence
     if (missing)
     {
         std::string names;
         for (const std::string& log : logs_)
             names += (names.empty() ? "" : ", ") + std::filesystem::path(log).filename().string();
-        ImGui::TextWrapped(
-            "%s",
-            names.empty() ? "This layout needs a flight log or a recording."
-                          : ("This layout needs a log. It was made from " + names + ".").c_str());
+        needed = names.empty() ? "This layout needs a flight log or a recording."
+                               : "This layout needs a log. It was made from " + names + ".";
     }
-    if (!ImGui::Button(missing ? "Open log..." : "Replace log..."))
+    else if (!closed.empty())
+        needed = std::filesystem::path(closed).filename().string() + " is not open.";
+    else if (any(BindingStatus::Unresolved))
+        needed = "The open log does not have " + first_names(not_there) + ".";
+    if (!needed.empty())
+        ImGui::TextWrapped("%s", visual_order(needed).c_str());
+    const bool opens = missing || !closed.empty();
+    if (!ImGui::Button(opens ? "Open log..." : "Replace log..."))
         return;
+    if (!opens && replace_log_fn_ && !shown.empty())
+    {
+        replace_log_fn_(shown);
+        return;
+    }
     std::string     folder;
     std::error_code ec;
     for (const std::string& log : logs_)
         if (const auto dir = std::filesystem::path(log).parent_path();
             folder.empty() && std::filesystem::is_directory(dir, ec))
             folder = dir.string();
-    pick_log_(folder, [this](const std::string& path) { use_log(path); });
+    pick_log_(folder, [this, closed](const std::string& path) { use_log(path, closed); });
 #endif
 }
 

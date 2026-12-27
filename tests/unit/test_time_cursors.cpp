@@ -8,6 +8,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <string>
 #include <vector>
@@ -158,6 +159,17 @@ TEST(TimeCursorDifference, TimeWithItsFrequency)
 
 // ─── Steps ──────────────────────────────────────────────────────────────────
 
+TEST(TimeCursorDifference, DatesAreSecondsApart)
+{
+    Figure figure;
+    Axes&  axes = figure.subplot(1, 1, 1);
+    axes.xlabel("t (ms)");
+    EXPECT_EQ(cursors::length_unit(axes), "ms");
+    axes.xaxis_datetime(true);
+    EXPECT_EQ(cursors::x_unit(axes), "");
+    EXPECT_EQ(cursors::length_unit(axes), "s");
+}
+
 TEST(TimeCursorStep, SampleBySampleAndToThePeaks)
 {
     Figure fig;
@@ -218,6 +230,27 @@ TEST(TimeCursorTable, ValuesAtAndBetweenTheCursors)
     EXPECT_NE(tsv.find("x\t\t6\t2\t-4\t"), std::string::npos) << tsv;
     EXPECT_NE(tsv.find("speed\tleft\t6\t2\t-4\t2\t9\t5\t5\n"), std::string::npos) << tsv;
     EXPECT_NE(tsv.find("short\tleft\t\t4\t\t4\t4\t4\t2\n"), std::string::npos) << tsv;
+}
+
+TEST(TimeCursorTable, AStripOfStatesHasNamesAtTheCursors)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.line(ramp(11), ramp(11)).label("speed");
+    ax.states(std::vector<double>{0, 3, 5, 8}, std::vector<std::string>{"OK", "WARN", "", "OK"})
+        .label("mode");
+    const CursorPair pair = pair_at(ax, 4.0, 6.0);
+    cursors::Table   table;
+    EXPECT_TRUE(table.refresh(fig, pair, nullptr, probe::ProbeMode::Interpolate));
+    ASSERT_EQ(table.rows().size(), 2u);
+    const auto& mode = table.rows()[1];
+    EXPECT_EQ(mode.name, "mode");
+    EXPECT_EQ(mode.state_a, "WARN");
+    EXPECT_EQ(mode.state_b, "") << "a gap";
+    EXPECT_FALSE(mode.at_a);
+    EXPECT_FALSE(mode.change());
+    EXPECT_NE(table.tsv(&ax, pair).find("mode\t"), std::string::npos);
+    EXPECT_NE(table.tsv(&ax, pair).find("\tWARN\t"), std::string::npos) << table.tsv(&ax, pair);
 }
 
 TEST(TimeCursorTable, ManySamplesAreSummedOnceTheCursorsRest)
@@ -434,6 +467,34 @@ TEST_F(CursorTool, KeysStepTheLastOne)
     EXPECT_TRUE(di_.step_cursor(*fig_, -2));
     EXPECT_DOUBLE_EQ(pair().b->x, 5.0);
     EXPECT_DOUBLE_EQ(pair().a->x, 2.0);
+}
+
+// A click on a row of the Data Table.
+TEST_F(CursorTool, ARowOfTheTableMovesA)
+{
+    const Series* curve = low().series()[0].get();
+    di_.put_cursor_a(*fig_, low(), 3.0, curve);
+    ASSERT_TRUE(pair().a);
+    EXPECT_DOUBLE_EQ(pair().a->x, 3.0);
+    EXPECT_FALSE(pair().b);
+
+    click(sx(6.0), sy(top(), 6.0));
+    ASSERT_TRUE(pair().both());
+    di_.put_cursor_a(*fig_, low(), 4.0, curve);
+    EXPECT_DOUBLE_EQ(pair().a->x, 4.0);
+    EXPECT_DOUBLE_EQ(pair().b->x, 6.0);
+    // The arrow keys go on from there, sample by sample.
+    EXPECT_TRUE(di_.step_cursor(*fig_, 1));
+    EXPECT_DOUBLE_EQ(pair().a->x, 5.0);
+
+    // In a plot over something else they start again.
+    Figure other;
+    Axes&  dates = other.subplot(1, 1, 1);
+    dates.line(ramp(11), ramp(11));
+    di_.put_cursor_a(other, dates, 1.0, nullptr);
+    ASSERT_NE(di_.cursors_of(other), nullptr);
+    EXPECT_DOUBLE_EQ(di_.cursors_of(other)->a->x, 1.0);
+    EXPECT_DOUBLE_EQ(pair().a->x, 5.0);
 }
 
 TEST_F(CursorTool, ZoomToThemIsOneStepOfTheViewHistory)

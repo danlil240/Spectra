@@ -17,6 +17,7 @@
     #include <spectra/series3d.hpp>
     #include <spectra/series_image.hpp>
     #include <spectra/series_shapes.hpp>
+    #include <spectra/series_states.hpp>
     #include <spectra/series_stats.hpp>
     #include <utility>
 
@@ -58,6 +59,8 @@ const char* series_type_label(const Series* s)
         return "Line";
     if (dynamic_cast<const ScatterSeries*>(s))
         return "Scatter";
+    if (dynamic_cast<const StateSeries*>(s))
+        return "States";
     if (dynamic_cast<const LineSeries3D*>(s))
         return "3D Line";
     if (dynamic_cast<const ScatterSeries3D*>(s))
@@ -98,6 +101,8 @@ std::string amount_text(const Series* s)
         n = cs->point_count();
     else if (auto* ss = dynamic_cast<const ScatterSeries*>(s))
         n = ss->point_count();
+    else if (auto* states = dynamic_cast<const StateSeries*>(s))
+        n = states->point_count();
     else if (auto* ls3 = dynamic_cast<const LineSeries3D*>(s))
         n = ls3->point_count();
     else if (auto* ss3 = dynamic_cast<const ScatterSeries3D*>(s))
@@ -871,6 +876,22 @@ void DataEditor::draw_data_table_2d(Series&         series,
         x_name.empty() ? "X" : visual_order(x_name),
         series.label().empty() ? "Y" : visual_order(series.label())};
 
+    if (const auto* states = dynamic_cast<const StateSeries*>(&series))
+    {
+        const data::SampleView xs(states->columns().x());
+        const bool             doubles = xs.has_doubles();
+        const auto             text    = [&](int row, int col)
+        {
+            const auto idx = static_cast<size_t>(row);
+            return col == 0 ? format_sample(xs[idx], series.x_offset(), !doubles)
+                            : visual_order(states->name_at(idx));
+        };
+        draw_grid({series, static_cast<int>(states->point_count()), 2, text, {}},
+                  names,
+                  series_idx,
+                  table_h);
+        return;
+    }
     if (!dynamic_cast<LineSeries*>(&series) && !dynamic_cast<ScatterSeries*>(&series))
     {
         const std::vector<float>* x = nullptr;

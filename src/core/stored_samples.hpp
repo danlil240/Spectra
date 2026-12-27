@@ -8,6 +8,9 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
+#include <spectra/series_states.hpp>
+#include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -33,14 +36,31 @@ struct StoredSamples
     static void set(LineSeries& s, const Values& x, const Values& y);
     static void set(ScatterSeries& s, const Values& x, const Values& y);
 
+    // The same for states: y holds an index into `names` for each sample, NaN for none.
+    // `slots` are the palette slots the names have where they come from.
+    static void set(StateSeries&                   s,
+                    const Values&                  x,
+                    const Values&                  y,
+                    std::vector<std::string>       names,
+                    std::span<const std::uint32_t> slots);
+
     // Give `s` the x samples and x offset of `from`.  They take memory once until
     // one of the two series changes them.
     static void share_x(LineSeries& s, const LineSeries& from);
+
+    // Series::x_offset() without the time shift, which this leaves as it is.
+    static double source_x_offset(const Series& s) { return s.x_offset_; }
+    static void   source_x_offset(Series& s, double offset);
 
     // Append points.  x and y must be of the same length.
     static void append(LineSeries& s, const Values& x, const Values& y);
     static void append(ScatterSeries& s, const Values& x, const Values& y);
     static void append(ChunkedLineSeries& s, const Values& x, const Values& y);
+    // Append states: absolute x, and for each an index into `names`, NaN for none.
+    static void append(StateSeries&                    s,
+                       std::span<const double>         x,
+                       std::span<const double>         states,
+                       const std::vector<std::string>& names);
 
     // Replace point `index`; false if there is none.
     static bool set_point(LineSeries& s, std::size_t index, double x, double y);
@@ -52,6 +72,7 @@ struct StoredSamples
     static Columns columns(const LineSeries& s);
     static Columns columns(const ScatterSeries& s);
     static Columns columns(const ChunkedLineSeries& s);
+    static Columns columns(const StateSeries& s);
 
     // The values of an image or contour, the points of a 3D series (x, y, z) and
     // the data of a mesh as they are now: see SharedValues.

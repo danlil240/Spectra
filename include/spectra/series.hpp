@@ -335,11 +335,18 @@ class Series
     /// while axis limits, ticks, and cursor readouts show absolute values.
     Series& x_offset(double off)
     {
-        x_offset_ = off;
+        x_offset_ = off - time_shift_;
         dirty_    = true;
         return *this;
     }
-    double x_offset() const { return x_offset_; }
+    double x_offset() const { return x_offset_ + time_shift_; }
+
+    /// How far the data is moved along x, in x units, to line it up with other
+    /// data: a run that was started later, a logger with another clock.  It is
+    /// part of x_offset() and changes no sample: 0 shows the data where it was.
+    /// set_x() and append() take the x of the source, without the shift.
+    Series& time_shift(double shift);
+    double  time_shift() const { return time_shift_; }
 
     /// Logical y value = y_offset() + stored y.  Same idea as x_offset() for
     /// data such as 1e7 + small variations, where float storage would quantise
@@ -527,6 +534,8 @@ class Series
     virtual size_t memory_bytes() const { return 0; }
 
    protected:
+    friend struct detail::StoredSamples;
+
     Series& apply_format_string(std::string_view fmt);
 
     // Double-precision streaming hooks behind the append()/erase_*() templates.
@@ -543,8 +552,9 @@ class Series
     char                 color_letter_     = '\0';   ///< format-string colour letter, '\0' = none
     PlotStyle            style_;                     ///< line/marker style, sizes, opacity
     bool                 visible_                 = true;
-    double               x_offset_                = 0.0;
+    double               x_offset_                = 0.0;   ///< without time_shift_
     double               y_offset_                = 0.0;
+    double               time_shift_              = 0.0;
     bool                 excluded_from_autoscale_ = false;
     bool                 show_in_legend_          = true;
     bool                 is_reference_line_       = false;

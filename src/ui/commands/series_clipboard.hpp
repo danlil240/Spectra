@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <mutex>
+#include <optional>
 #include <spectra/color.hpp>
 #include <spectra/fwd.hpp>
 #include <spectra/plot_style.hpp>
@@ -24,6 +26,7 @@ struct SeriesSnapshot
         Scatter3D,
         Bar,         // x_data: positions, y_data: heights
         Histogram,   // y_data: the raw values (x_data empty)
+        States,      // y_data: an index into state_names, NaN for none
     };
 
     Type               type = Type::Line;
@@ -34,8 +37,9 @@ struct SeriesSnapshot
     PlotStyle          style;
     ValueLimits        limits;
     bool               visible    = true;
-    float              line_width = 2.0f;   // LineSeries / LineSeries3D
-    float              point_size = 4.0f;   // ScatterSeries / ScatterSeries3D
+    float              line_width = 2.0f;                 // LineSeries / LineSeries3D
+    DrawStyle          draw_style = DrawStyle::Default;   // LineSeries
+    float              point_size = 4.0f;                 // ScatterSeries / ScatterSeries3D
     std::vector<float> x_data;
     std::vector<float> y_data;
     std::vector<float> z_data;   // 3D only (empty for 2D)
@@ -46,8 +50,9 @@ struct SeriesSnapshot
     std::vector<double> z_doubles;
     // Logical value = offset + stored float (Series::x_offset / y_offset):
     // epoch-scale or large-valued columns keep their place when moved.
-    double x_offset = 0.0;
-    double y_offset = 0.0;
+    double x_offset   = 0.0;
+    double time_shift = 0.0;   // part of x_offset
+    double y_offset   = 0.0;
 
     // BarSeries / HistogramSeries: fill and outline.
     StatFillStyle fill;
@@ -64,6 +69,9 @@ struct SeriesSnapshot
     bool hist_density    = false;
 
     std::optional<std::pair<double, double>> hist_range;
+    // StateSeries
+    std::vector<std::string>   state_names;
+    std::vector<std::uint32_t> state_slots;
 
     bool is_3d() const { return type == Type::Line3D || type == Type::Scatter3D; }
     bool is_2d() const { return !is_3d(); }

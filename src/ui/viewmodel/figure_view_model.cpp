@@ -40,8 +40,9 @@ void FigureViewModel::restore_axes_state()
         {
             model_->axes_mut()[i]->xlim(axes_snapshots_[i].x_limits.min,
                                         axes_snapshots_[i].x_limits.max);
-            model_->axes_mut()[i]->ylim(axes_snapshots_[i].y_limits.min,
-                                        axes_snapshots_[i].y_limits.max);
+            if (!model_->axes()[i]->keep_y_fitted())
+                model_->axes_mut()[i]->ylim(axes_snapshots_[i].y_limits.min,
+                                            axes_snapshots_[i].y_limits.max);
         }
     }
 }

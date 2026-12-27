@@ -15,6 +15,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "core/series_columns.hpp"
@@ -177,12 +178,13 @@ std::span<const double> as_doubles(const Stored::Values& v, std::vector<double>&
     return own;
 }
 
-// The offsets of a series, which go into every buffer of it.
+// The offsets of a series, which go into every buffer of it.  Its time shift is a
+// property of its own.
 struct Offsets
 {
     double x = 0.0;
     double y = 0.0;
-    Offsets(const Series& s) : x(s.x_offset()), y(s.y_offset()) {}
+    Offsets(const Series& s) : x(Stored::source_x_offset(s)), y(s.y_offset()) {}
 };
 
 // Without samples (NONE) the union is left out, its type too: a type without
@@ -268,6 +270,34 @@ std::vector<uint8_t> scatter_buffer(const Offsets&          s,
                                     const auto c = floats(b, colors);
                                     return fb::CreateScatterData(b, x.f32, y.f32, c, x.f64, y.f64);
                                 });
+}
+
+// @p states: indices into the names, NaN = none (StateSeries::columns()).
+std::vector<uint8_t> states_buffer(const Offsets&                  s,
+                                   const data::SampleView&         xs,
+                                   const data::SampleView&         states,
+                                   const std::vector<std::string>& names,
+                                   std::span<const uint32_t>       slots)
+{
+    return one<fb::StatesData>(
+        s,
+        [&](Builder& b)
+        {
+            const Axis x       = axis(b, xs);
+            int32_t*   indices = nullptr;
+            const auto index   = b.CreateUninitializedVector(states.size(), &indices);
+            states.for_each_run(0,
+                                states.size(),
+                                [indices](auto run, size_t at)
+                                {
+                                    for (const auto v : run)
+                                        indices[at++] = v >= 0 ? static_cast<int32_t>(v)
+                                                               : StateSeries::NO_STATE;
+                                });
+            const auto n = b.CreateVectorOfStrings(names);
+            const auto c = b.CreateVector(slots.data(), slots.size());
+            return fb::CreateStatesData(b, x.f32, x.f64, index, n, c);
+        });
 }
 
 // Points [first, first + count) of a line or scatter as one buffer.
@@ -368,6 +398,13 @@ size_t array_bytes(const Series& s)
         f(br->bar_positions().size() + br->bar_heights().size());
     else if (const auto* st = dynamic_cast<const StemSeries*>(&s))
         f(st->stem_x().size() + st->stem_y().size());
+    else if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+    {
+        f(axis_bytes(states->columns().x()), 1);
+        f(states->point_count(), sizeof(int32_t));
+        for (const std::string& name : states->state_names())
+            f(name.size() + 16, 1);
+    }
     else if (const auto* cs = dynamic_cast<const CustomSeries*>(&s))
         f(cs->data_byte_size(), 1);
     else if (const auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
@@ -526,6 +563,12 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t bl
         return {line_buffer(s, x_samples(*l), y_samples(*l))};
     if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
         return {scatter_buffer(s, x_samples(*sc), y_samples(*sc), sc->color_values_data())};
+    if (const auto* st = dynamic_cast<const StateSeries*>(&s))
+        return {states_buffer(s,
+                              st->columns().x(),
+                              st->columns().y(),
+                              st->state_names(),
+                              st->state_slots())};
     if (const Encoder encode = lent_encoder(s, bytes))
     {
         std::vector<std::vector<uint8_t>> out;
@@ -624,6 +667,8 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t bl
 
 bool samples_need_doubles(const Series& series)
 {
+    if (const auto* st = dynamic_cast<const StateSeries*>(&series))
+        return needs_doubles(st->columns().x());
     if (const auto* c = dynamic_cast<const ChunkedLineSeries*>(&series))
         return needs_doubles(Stored::x(*c)) || needs_doubles(Stored::y(*c));
     if (const auto* l = dynamic_cast<const LineSeries*>(&series))
@@ -647,11 +692,14 @@ struct SamplesCopy::Points
         Line,
         Scatter,
         Chunked,
+        States,
     };
-    Type               type;
-    Offsets            offsets;
-    Stored::Columns    columns;
-    std::vector<float> colors = {};   // of a scatter
+    Type                     type;
+    Offsets                  offsets;
+    Stored::Columns          columns;
+    std::vector<float>       colors = {};   // of a scatter
+    std::vector<std::string> names  = {};   // of states
+    std::vector<uint32_t>    slots  = {};
 };
 
 SamplesCopy::SamplesCopy(const Series& series)
@@ -666,6 +714,15 @@ SamplesCopy::SamplesCopy(const Series& series)
         const auto colors = sc->color_values_data();
         points_           = std::make_shared<Points>(
             Points{Type::Scatter, series, Stored::columns(*sc), {colors.begin(), colors.end()}});
+    }
+    else if (const auto* st = dynamic_cast<const StateSeries*>(&series))
+    {
+        const auto slots = st->state_slots();
+        points_          = std::make_shared<Points>(Points{.type    = Type::States,
+                                                           .offsets = series,
+                                                           .columns = Stored::columns(*st),
+                                                           .names   = st->state_names(),
+                                                           .slots   = {slots.begin(), slots.end()}});
     }
     else if (const size_t bytes = array_bytes(series); bytes <= MAX_SAMPLE_BYTES)
     {
@@ -699,6 +756,8 @@ bool SamplesCopy::write(const std::function<bool(std::span<const uint8_t>)>& wri
                              write);
     if (axis_bytes(x) + axis_bytes(y) + points_->colors.size() * sizeof(float) > MAX_SAMPLE_BYTES)
         return false;
+    if (points_->type == Points::Type::States)
+        return write(states_buffer(points_->offsets, x, y, points_->names, points_->slots));
     return write(points_->type == Points::Type::Line
                      ? line_buffer(points_->offsets, x, y)
                      : scatter_buffer(points_->offsets, x, y, points_->colors));
@@ -876,6 +935,35 @@ bool apply_one(const fb::SeriesData& d, Series& s, bool check_only)
             st->set_data(x, span_of(v->y()));
             return true;
         }
+        case fb::SeriesSamples::StatesData:
+        {
+            auto*      st     = dynamic_cast<StateSeries*>(&s);
+            auto*      v      = d.samples_as_StatesData();
+            const auto x      = values_of(v->x(), v->x64());
+            const auto states = span_of(v->states());
+            if (!st || size_of(x) != states.size())
+                return false;
+            if (check_only)
+                return true;
+            std::vector<std::string> names;
+            if (v->names())
+                for (const auto* name : *v->names())
+                    names.push_back(name->str());
+            // An index outside the names is no state (StateSeries::state_at()).
+            std::vector<float> indices(states.size());
+            std::ranges::transform(states,
+                                   indices.begin(),
+                                   [](int32_t i) {
+                                       return i >= 0 ? static_cast<float>(i)
+                                                     : std::numeric_limits<float>::quiet_NaN();
+                                   });
+            Stored::set(*st,
+                        x,
+                        {.floats = indices, .doubles = {}},
+                        std::move(names),
+                        span_of(v->slots()));
+            return true;
+        }
         case fb::SeriesSamples::CustomData:
         {
             auto*      cs    = dynamic_cast<CustomSeries*>(&s);
@@ -1012,7 +1100,7 @@ bool apply_samples(std::span<const uint8_t> bytes, Series& series, bool check_on
         return false;
     if (check_only)
         return true;
-    series.x_offset(d->x_offset());
+    Stored::source_x_offset(series, d->x_offset());
     series.y_offset(d->y_offset());
     return true;
 }

@@ -109,6 +109,8 @@ std::optional<NativePluginManifest> load_native_plugin_manifest(const std::strin
         m.opens_directories = dirs->get<bool>();
     if (const auto agent = j.find("window_agent"); agent != j.end() && agent->is_boolean())
         m.window_agent = agent->get<bool>();
+    if (const auto fields = j.find("log_fields"); fields != j.end() && fields->is_boolean())
+        m.log_fields = fields->get<bool>();
     return m;
 }
 

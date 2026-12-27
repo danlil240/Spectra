@@ -197,8 +197,17 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
                         ulog ? "ULog binding needs a field: ulog://<topic>.<field>"
                              : "log binding needs a field: log://<topic>.<field>");
         static constexpr std::string_view STEPS = "?steps=";
+        static constexpr std::string_view FROM  = "file=";
         std::string_view                  path  = rest.substr(dot + 1);
         std::string_view                  after = {};
+        std::string_view                  from  = {};
+        // The steps come first: versions that do not know "file" find them there.
+        if (const auto q = path.rfind(FROM);
+            q != std::string_view::npos && q > 0 && (path[q - 1] == '?' || path[q - 1] == '&'))
+        {
+            from = path.substr(q + FROM.size());
+            path = path.substr(0, q - 1);
+        }
         if (const auto q = path.find(STEPS); q != std::string_view::npos)
         {
             after = path.substr(q + STEPS.size());
@@ -207,13 +216,15 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
         auto topic = decode_component(rest.substr(0, dot));
         auto field = decode_component(path);
         auto steps = decode_component(after);
-        if (!topic || !field || !steps)
+        auto file  = decode_component(from);
+        if (!topic || !field || !steps || !file)
             return fail(error, "bad percent-encoding in log binding");
         if (topic->empty() || field->empty())
             return fail(error, "log binding needs a topic and a field");
         b.source = std::move(*topic);
         b.field  = std::move(*field);
         b.steps  = std::move(*steps);
+        b.file   = std::move(*file);
         return b;
     }
 
@@ -268,6 +279,8 @@ std::string format_data_binding(const DataBinding& b)
             out += encode_component(b.field);
             if (!b.steps.empty())
                 out += "?steps=" + encode_component(b.steps);
+            if (!b.file.empty())
+                out += (b.steps.empty() ? "?file=" : "&file=") + encode_component(b.file);
             break;
         }
     }
@@ -312,6 +325,32 @@ bool same_csv_source(std::string_view a, std::string_view b)
     const std::string_view name_a = csv_file_name(a);
     const std::string_view name_b = csv_file_name(b);
     return a == b || (name_a == name_b && (name_a == a || name_b == b));
+}
+
+const std::string& binding_file(const DataBinding& binding)
+{
+    return binding.scheme == BindingScheme::Csv ? binding.source : binding.file;
+}
+
+std::string binding_field(const DataBinding& binding)
+{
+    if (binding.scheme != BindingScheme::Ulog && binding.scheme != BindingScheme::Log)
+        return binding.field;
+    std::string topic = binding.source;
+    if (const auto at = topic.rfind('/');
+        binding.scheme == BindingScheme::Ulog && at != std::string::npos)
+    {
+        topic[at] = '[';
+        topic += ']';
+    }
+    return topic + "." + binding.field;
+}
+
+bool reads_file(const DataBinding& binding, std::string_view path)
+{
+    if (binding.scheme == BindingScheme::Csv)
+        return same_csv_source(binding.source, path);
+    return binding.scheme != BindingScheme::Topic && binding.file == path;
 }
 
 bool same_csv_binding(std::string_view a, std::string_view b)

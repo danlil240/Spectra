@@ -5,6 +5,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include "ipc/figure_document.hpp"
 #include "ipc/figure_ops.hpp"
 #include "ui/commands/doc_edit.hpp"
+#include "ui/commands/time_shift.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
@@ -81,7 +83,8 @@ bool can_snapshot(const Series& series)
            || dynamic_cast<const LineSeries3D*>(&series)
            || dynamic_cast<const ScatterSeries3D*>(&series)
            || dynamic_cast<const BarSeries*>(&series)
-           || dynamic_cast<const HistogramSeries*>(&series);
+           || dynamic_cast<const HistogramSeries*>(&series)
+           || dynamic_cast<const StateSeries*>(&series);
 }
 
 std::vector<SeriesRef> live_selection(const Host& host, const ui::SelectionContext& sel)
@@ -922,6 +925,14 @@ size_t record_added_since(const Host&         host,
     const auto added = added_since(host, before);
     if (added.empty() || !host.undo)
         return 0;
+    // A file has one shift in time, for what is plotted from it later as well.
+    std::vector<Figure*> figures;
+    for (const FigureId id : host.figure_ids())
+        if (Figure* fig = host.figure(id))
+            figures.push_back(fig);
+    for (const SeriesRef& ref : added)
+        if (auto* axes = dynamic_cast<Axes*>(ref.owner.axes))
+            take_shift_of_file(figures, *axes, *ref.series);
     // Every new series reaches the figure's other copies (one named already
     // is left alone), then the step.
     if (host.added)

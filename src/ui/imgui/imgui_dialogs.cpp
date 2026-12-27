@@ -11,6 +11,7 @@
     #include <utility>
     #include <vector>
 
+    #include <spectra/series_states.hpp>
     #include "imgui_integration_internal.hpp"
     #include "core/bidi.hpp"
     #include "core/datetime_ticks.hpp"
@@ -22,6 +23,7 @@
     #include "../data_sidebar/builtin_providers.hpp"
     #include "../data_sidebar/data_sidebar.hpp"
     #include "axes_context_menu_model.hpp"
+    #include "ui/app/stdin_spool.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/y_axis_ops.hpp"
@@ -37,11 +39,14 @@
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/overlay/visibility_refit.hpp"
     #include "ui/data/axis_link.hpp"
+    #include "ui/data/table_file.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/input/tool_hints.hpp"
     #include "ui/logs/log_browser_panel.hpp"
+    #include "ui/logs/log_plots.hpp"
     #include "ui/workspace/layout_session.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/commands/time_shift.hpp"
     #include "ui/commands/transform_steps.hpp"
     #include "ui/commands/command_registry.hpp"
 
@@ -150,9 +155,10 @@ void ImGuiIntegration::draw_csv_import_options(const CsvData& data)
     };
     const float w = ImGui::GetContentRegionAvail().x - style.ItemSpacing.x * 2.0f;
 
-    const int  line = chosen.header_line;
-    const auto name = [](size_t number, const std::string& text)
-    { return "Line " + std::to_string(number) + ": " + text; };
+    const int  line  = chosen.header_line;
+    const bool sheet = data.source == CsvSource::Sheet;
+    const auto name  = [sheet](size_t number, const std::string& text)
+    { return (sheet ? "Row " : "Line ") + std::to_string(number) + ": " + text; };
     std::string now = line == CsvOptions::NO_HEADER ? "None" : "Auto";
     for (const auto& [number, text] : data.first_lines)
         if (line > 0 && number == data.header_line)
@@ -178,10 +184,38 @@ void ImGuiIntegration::draw_csv_import_options(const CsvData& data)
             choice(sign_name, value, sign);
         ImGui::EndCombo();
     };
-    signs("Separator", chosen.separator, SEPARATORS);
-    signs("Decimal", chosen.decimal, DECIMALS);
+    if (!sheet)
+    {
+        signs("Separator", chosen.separator, SEPARATORS);
+        signs("Decimal", chosen.decimal, DECIMALS);
+    }
     if (chosen != data.options)
         read_csv_again(chosen);
+}
+
+// The sheets of a workbook, or the arrays of each length, to choose from.
+void ImGuiIntegration::draw_csv_tables(const CsvData& data)
+{
+    const char* text = data.source == CsvSource::Sheet ? "Sheet" : "Table";
+    const auto  now  = std::ranges::find(data.tables, data.options.table, &CsvTable::name);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(text);
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (!ImGui::BeginCombo("##csv_table",
+                           now == data.tables.end() ? "" : visual_order(now->label).c_str()))
+        return;
+    for (auto table = data.tables.begin(); table != data.tables.end(); ++table)
+    {
+        ImGui::PushID(static_cast<int>(table - data.tables.begin()));
+        // Its names may be in another row.
+        if (ImGui::Selectable(visual_order(table->label).c_str(), table == now) && table != now)
+            read_csv_again({.table = table->name});
+        if (table == now)
+            ImGui::SetItemDefaultFocus();
+        ImGui::PopID();
+    }
+    ImGui::EndCombo();
 }
 
 std::string ImGuiIntegration::csv_computed_x_text(size_t row)
@@ -385,14 +419,16 @@ void ImGuiIntegration::draw_csv_dialog()
     const float dialog_w = std::min(600.0f * ui_s, std::max(360.0f, io.DisplaySize.x - 48.0f));
     const float row_h    = ImGui::GetFrameHeightWithSpacing();
     // The rows of draw_csv_computed_x().
-    const CsvXSource x_from    = csv_picker_.x_source();
-    const float      x_rows_h  = x_from == CsvXSource::Column
-                                     ? 0.0f
-                                     : row_h * (x_from == CsvXSource::SecondsFraction ? 2.0f : 1.0f)
+    const CsvXSource x_from   = csv_picker_.x_source();
+    const float      x_rows_h = x_from == CsvXSource::Column
+                                    ? 0.0f
+                                    : row_h * (x_from == CsvXSource::SecondsFraction ? 2.0f : 1.0f)
                                      + ImGui::GetTextLineHeightWithSpacing();
-    const float      options_h = (csv_import_options_ ? row_h : 0.0f)
-                            + (csv_reload_count_ > 0 ? row_h : 0.0f)
-                            + (csv_runs_.empty() ? 0.0f : row_h) + x_rows_h;
+    const float      options_h =
+        (csv_import_options_ ? row_h : 0.0f) + (csv_reload_count_ > 0 ? row_h : 0.0f)
+        + (data && data->tables.size() > 1 ? row_h : 0.0f)
+        + (data && !data->left_out.empty() ? ImGui::GetTextLineHeightWithSpacing() : 0.0f)
+        + (csv_runs_.empty() ? 0.0f : row_h) + x_rows_h;
     const float dialog_h  = std::min(std::max(io.DisplaySize.y * 0.6f, 560.0f * ui_s) + options_h,
                                     std::max(360.0f, io.DisplaySize.y - 32.0f));
     const bool  appearing = csv_dialog_appearing_;
@@ -475,16 +511,23 @@ void ImGuiIntegration::draw_csv_dialog()
 
             // ── File line ──────────────────────────────────────────────
             {
-                std::string info = csv_file_path_ + "  ·  " + std::to_string(data->num_cols)
-                                   + " columns, " + std::to_string(data->num_rows) + " rows";
+                std::string info =
+                    (is_stdin_file(csv_file_path_) ? "Standard input" : csv_file_path_) + "  ·  "
+                    + std::to_string(data->num_cols) + " columns, " + std::to_string(data->num_rows)
+                    + " rows";
                 // Lines above the table were skipped: say where it begins.
                 const bool names_below = !data->first_lines.empty()
                                          && data->header_line > data->first_lines.front().first;
                 if (names_below)
-                    info += ", names in line " + std::to_string(data->header_line);
+                    info +=
+                        (data->source == CsvSource::Sheet ? ", names in row " : ", names in line ")
+                        + std::to_string(data->header_line);
                 ImGui::PushStyleColor(ImGuiCol_Text, text_secondary);
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextUnformatted(visual_order(info).c_str());
+                if (!data->left_out.empty())
+                    ImGui::TextUnformatted(
+                        visual_order("Also in the file: " + data->left_out).c_str());
                 ImGui::PopStyleColor();
                 if (const std::string problems = csv_problems(*data); !problems.empty())
                 {
@@ -512,7 +555,13 @@ void ImGuiIntegration::draw_csv_dialog()
                     ImGui::TextWrapped("plotted from this file, with the data it has now");
                     ImGui::PopStyleColor();
                 }
-                if (csv_import_options_)
+                if (data->tables.size() > 1)
+                    draw_csv_tables(*data);
+                if (data->source == CsvSource::Arrays)
+                {
+                    // Nothing about it is a guess.
+                }
+                else if (csv_import_options_)
                 {
                     draw_csv_import_options(*data);
                 }
@@ -694,7 +743,9 @@ void ImGuiIntegration::draw_csv_dialog()
             const float buttons_w = ImGui::CalcTextSize("All").x + ImGui::CalcTextSize("None").x
                                     + style.FramePadding.x * 4.0f + style.ItemSpacing.x * 2.0f;
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - buttons_w);
-            if (appearing)
+            // One frame later: in a window that just appeared it would be scrolled to the
+            // middle, and what stands above it, such as the sheets, out of a small one.
+            if (std::exchange(csv_focus_filter_, appearing))
                 ImGui::SetKeyboardFocusHere();
             bool filter_changed = false;
             if (ImGui::InputTextWithHint("##csv_filter",
@@ -760,7 +811,7 @@ void ImGuiIntegration::draw_csv_dialog()
                     {
                         const int         col       = listed[static_cast<size_t>(i)];
                         const size_t      c         = static_cast<size_t>(col);
-                        const bool        plottable = data->plottable(c);
+                        const bool        plottable = csv_picker_.can_select(col);
                         const bool        selected  = csv_picker_.is_selected(col);
                         const std::string name      = data->header(c);
                         ImGui::PushID(col);
@@ -773,28 +824,29 @@ void ImGuiIntegration::draw_csv_dialog()
                             csv_picker_.click(col, io.KeyShift);
                         ImGui::EndDisabled();
                         if (!plottable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                            ImGui::SetTooltip("Text column: most of its cells are not numbers");
+                            ImGui::SetTooltip("%s", data->blocked_reason(c).c_str());
 
                         // Checkbox, name, and a tag for datetime / text columns.
-                        const float  box = ui::widgets::check_box_size();
-                        const float  mid = pos.y + (ROW_H - spacing_y) * 0.5f;
-                        const ImVec2 b0(pos.x + 6.0f * ui_s, mid - box * 0.5f);
-                        const ImVec2 b1(b0.x + box, b0.y + box);
+                        const std::string tag = data->has_states(c)    ? "states"
+                                                : !plottable           ? "text"
+                                                : data->is_datetime(c) ? "date/time"
+                                                                       : "";
+                        const float       box = ui::widgets::check_box_size();
+                        const float       mid = pos.y + (ROW_H - spacing_y) * 0.5f;
+                        const ImVec2      b0(pos.x + 6.0f * ui_s, mid - box * 0.5f);
+                        const ImVec2      b1(b0.x + box, b0.y + box);
                         ui::widgets::draw_check_box(dl, b0, selected, plottable);
                         const ImU32 name_col =
                             ui::to_imu32(plottable ? colors.text_primary : colors.text_tertiary);
                         dl->AddText(ImVec2(b1.x + 8.0f * ui_s, mid - line_h * 0.5f),
                                     name_col,
                                     visual_order(name).c_str());
-                        const char* tag = !plottable             ? "text"
-                                          : data->is_datetime(c) ? "date/time"
-                                                                 : nullptr;
-                        if (tag)
+                        if (!tag.empty())
                         {
-                            const float tw = ImGui::CalcTextSize(tag).x;
+                            const float tw = ImGui::CalcTextSize(tag.c_str()).x;
                             dl->AddText(ImVec2(pos.x + w - tw - 8.0f, mid - line_h * 0.5f),
                                         ui::to_imu32(colors.text_tertiary),
-                                        tag);
+                                        tag.c_str());
                         }
                         ImGui::PopID();
                     }
@@ -1037,6 +1089,8 @@ void ImGuiIntegration::draw_csv_plot_as_combo(bool is_3d)
         hint = "Counts of each column's values";
     else if (current == PlotKind::Bar)
         hint = "One bar per row";
+    else if (current == PlotKind::States)
+        hint = "One coloured band per value";
     else
         hint = std::string(current == PlotKind::Scatter ? "Points" : "Lines") + " against "
                + (csv_picker_.x_source() == CsvXSource::Formula ? "the formula"
@@ -1059,11 +1113,24 @@ size_t ImGuiIntegration::reload_csv_curves()
             csv_sorted_by(*csv_picker_.plot_data(), static_cast<size_t>(csv_picker_.plot_x_col())));
     const CsvReload done =
         reload_csv(undo_manager_, inspector_.live_figures()(), csv_file_path_, std::move(data));
-    if (data_sidebar_ && data_sidebar_->csv_provider())
-        data_sidebar_->csv_provider()->curves_reloaded(csv_file_path_);
+    csv_reloaded(csv_file_path_, done);
+    return done.series;
+}
+
+void ImGuiIntegration::csv_reloaded(const std::string& path, const CsvReload& done)
+{
+    if (auto* csv = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr)
+    {
+        for (const auto& table : done.other_tables)
+            if (csv->file_id(path, &table->options.table) != 0)
+                csv->add_file(path, table);
+        csv->curves_reloaded(path);
+    }
+    if (csv_read_cb_)
+        csv_read_cb_(path);
     if (toasts_)
     {
-        const std::string name = std::filesystem::path(csv_file_path_).filename().string();
+        const std::string name = std::filesystem::path(path).filename().string();
         if (done.series > 0)
             toasts_->success("Reloaded " + name,
                              std::to_string(done.series)
@@ -1072,15 +1139,14 @@ size_t ImGuiIntegration::reload_csv_curves()
         if (!done.failed.empty())
             toasts_->warning("Not every curve of " + name + " could be reloaded", done.failed);
     }
-    return done.series;
 }
 
 void ImGuiIntegration::ask_csv_replacement(const std::string& path)
 {
     const std::filesystem::path file(path);
     ask_open_path_async("Replace " + file.filename().string(),
-                        {"*.csv", "*.tsv", "*.txt"},
-                        "CSV files",
+                        table_file_patterns(),
+                        "Tables",
                         file.parent_path().string(),
                         [this, path](const std::string& to) { replace_csv_file(path, to); });
 }
@@ -1117,6 +1183,18 @@ void ImGuiIntegration::finish_csv_replacement(std::shared_ptr<const CsvData> dat
     }
     const auto figures =
         inspector_.live_figures() ? inspector_.live_figures()() : std::vector<Figure*>{};
+    if (std::filesystem::path(from).lexically_normal() == std::filesystem::path(to))
+    {
+        const CsvReload done =
+            replace_csv(undo_manager_, figures, to, to, data, was.get(), &curves);
+        auto*       csv    = data_sidebar_ ? data_sidebar_->csv_provider() : nullptr;
+        const auto* listed = csv ? csv->file_at(to) : nullptr;
+        const auto  path   = listed ? listed->path : to;
+        if (listed)
+            csv->add_file(path, std::move(data));
+        csv_reloaded(path, done);
+        return;
+    }
     if (undo_manager_)
         undo_manager_->begin_group("Replace " + from_name + " with " + to_name);
     const CsvReload done = replace_csv(undo_manager_, figures, from, to, data, was.get(), &curves);
@@ -1125,10 +1203,12 @@ void ImGuiIntegration::finish_csv_replacement(std::shared_ptr<const CsvData> dat
     if (!useless)
     {
         if (data_sidebar_)
-            data_sidebar_->replace_csv_file(from,
-                                            to,
-                                            std::move(data),
-                                            count_csv_series(figures, from) > 0);
+        {
+            const bool keep = count_csv_series(figures, from) > 0;
+            data_sidebar_->replace_csv_file(from, to, std::move(data), keep);
+            for (const auto& table : done.other_tables)
+                data_sidebar_->replace_csv_file(from, to, table, keep);
+        }
         if (csv_replaced_cb_ && done.series > 0)
             csv_replaced_cb_(from, to);
     }
@@ -1142,20 +1222,139 @@ void ImGuiIntegration::finish_csv_replacement(std::shared_ptr<const CsvData> dat
             toasts_->error(to_name + " does not fit the curves of " + from_name, done.failed);
         return;
     }
-    if (settings_store_)
+    if (settings_store_ && !is_stdin_file(to))
         settings_store_->add_recent_file(to);
     if (!toasts_)
         return;
-    toasts_->success("Replaced " + from_name + " with " + to_name,
-                     done.series == 0 ? "No curve was plotted from it"
-                                      : std::to_string(done.series)
-                                            + (done.series == 1 ? " curve has" : " curves have")
-                                            + " the new data");
+    toasts_->success(
+        "Replaced " + from_name + " with " + to_name,
+        done.series == 0
+            ? "No curve was plotted from it"
+            : std::to_string(done.series) + (done.series == 1 ? " curve has" : " curves have")
+                  + " the new data"
+                  + (done.shift.empty()
+                         ? std::string()
+                         : ", without the time shift of " + from_name + " (" + done.shift + ")"));
     if (done.kept > 0)
         toasts_->warning(std::to_string(done.kept)
                              + (done.kept == 1 ? " curve still shows " : " curves still show ")
                              + from_name,
                          done.failed);
+}
+
+void ImGuiIntegration::ask_log_replacement(const std::string& path)
+{
+    const std::filesystem::path file(path);
+    // Another format has other fields.
+    ask_open_path_async("Replace " + file.filename().string(),
+                        {"*" + file.extension().string()},
+                        "Log files",
+                        file.parent_path().string(),
+                        [this, path](const std::string& to) { replace_log_file(path, to); });
+}
+
+void ImGuiIntegration::replace_log_file(const std::string& from, const std::string& to)
+{
+    using OpenState = ui::logs::LogBrowserPanel::OpenState;
+    if (!log_browser_panel_)
+        return;
+    std::error_code   ec;
+    const std::string full   = std::filesystem::absolute(to, ec).lexically_normal().string();
+    const std::string path   = ec ? to : full;
+    const std::string source = ui::logs::log_source(path);
+    const auto&       files  = log_browser_panel_->files();
+    if (std::ranges::find(files, source, &ui::logs::LogBrowserPanel::OpenFile::source)
+        != files.end())
+    {
+        finish_log_replacement(from, path, true);
+        return;
+    }
+    const auto done = [this, from, path](OpenState state)
+    {
+        if (state == OpenState::Opened)
+            finish_log_replacement(from, path, false);
+        else if (state == OpenState::Failed && toasts_)
+            toasts_->error("Could not open " + std::filesystem::path(path).filename().string(),
+                           log_browser_panel_->status());
+    };
+    const bool      shown = log_browser_panel_->is_visible();
+    const OpenState state = log_browser_panel_->open(path, done);
+    log_browser_panel_->set_visible(shown);
+    if (state != OpenState::Loading)
+        done(state);
+}
+
+void ImGuiIntegration::finish_log_replacement(const std::string& from,
+                                              const std::string& to,
+                                              bool               was_open)
+{
+    const std::string source = from.empty() ? from : ui::logs::log_source(from);
+    const std::string target = ui::logs::log_source(to);
+    const std::string from_name =
+        from.empty() ? "the log" : std::filesystem::path(from).filename().string();
+    const std::string to_name = std::filesystem::path(to).filename().string();
+    if (source == target)
+        return;
+    const auto also = [&]
+    {
+        if (csv_replaced_cb_)
+            csv_replaced_cb_(from, target);
+    };
+    const auto done =
+        ui::logs::replace_log(undo_manager_,
+                              *log_browser_panel_,
+                              layout_session_ ? layout_session_->ulog_provider() : nullptr,
+                              source,
+                              target,
+                              was_open,
+                              also);
+    const CsvReload& curves = done.curves;
+    // What is missing, in one message.
+    std::string missing;
+    if (!curves.missing.empty())
+        missing = "Not in " + to_name + ": " + first_names(curves.missing);
+    if (!curves.failed.empty())
+        missing += (missing.empty() ? "" : "\n") + curves.failed;
+    if (curves.series == 0 && curves.kept > 0)
+    {
+        if (!was_open)
+            for (const auto& file : log_browser_panel_->files())
+                if (file.source == target)
+                {
+                    log_browser_panel_->close_file(file.id);
+                    break;
+                }
+        if (toasts_)
+            toasts_->error(to_name + " does not fit the curves of " + from_name, missing);
+        return;
+    }
+    if (layout_session_)
+    {
+        layout_session_->log_replaced(source, target);
+        layout_session_->follow_figures();
+    }
+    if (settings_store_)
+        settings_store_->add_recent_file(to);
+    if (!toasts_)
+        return;
+    toasts_->success(
+        "Replaced " + from_name + " with " + to_name,
+        curves.series == 0
+            ? "No curve was plotted from it"
+            : std::to_string(curves.series) + (curves.series == 1 ? " curve has" : " curves have")
+                  + " the new data"
+                  + (curves.shift.empty()
+                         ? std::string()
+                         : ", without the time shift of " + from_name + " (" + curves.shift + ")"));
+    if (curves.kept > 0)
+        toasts_->warning(std::to_string(curves.kept)
+                             + (curves.kept == 1 ? " curve still shows " : " curves still show ")
+                             + from_name,
+                         missing);
+    if (done.computed)
+        toasts_->warning("Some plots still show " + from_name,
+                         "Formulas, trajectories and spectrograms stay with the log they were "
+                         "made from");
 }
 
 bool ImGuiIntegration::plot_csv_selection()
@@ -1181,7 +1380,8 @@ bool ImGuiIntegration::plot_csv_selection()
         {
             auto* csv = data_sidebar_->csv_provider();
             csv->replace_data(csv_file_path_, request.data);
-            csv->set_x_column(csv->file_id(csv_file_path_), request.x_col);
+            csv->set_x_column(csv->file_id(csv_file_path_, &request.data->options.table),
+                              request.x_col);
         }
         if (csv_more_files() == 0)
         {
@@ -2008,6 +2208,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         menu_state.is_3d             = (ax_3d != nullptr);
         menu_state.has_multiple_axes = axis_link_mgr_ && axes_count > 1;
         menu_state.is_linked         = axis_link_mgr_ && ax_2d && axis_link_mgr_->is_linked(ax_2d);
+        menu_state.shows_dates = ax_2d && (ax_2d->xaxis_datetime() || ax_2d->yaxis_datetime());
         menu_state.has_series_clipboard = (series_clipboard_ != nullptr);
         // The adapter apps have no inspector and unregister its command.
         menu_state.has_inspector =
@@ -2149,6 +2350,33 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             ImGui::Dummy(ImVec2(0, 2.0f * scale));
         };
         draw_separator();
+
+        // The marked events that the click is in.
+        if (ax_2d && !ax_2d->marked_ranges().empty())
+        {
+            const auto under = events::events_at(figure,
+                                                 *ax_2d,
+                                                 context_menu_press_x_,
+                                                 InputHandler::EVENT_EDGE_PX * scale);
+            for (size_t k = 0; k < under.size(); ++k)
+            {
+                const std::string label = std::format("Event: {}##event{}",
+                                                      visual_order(fit_name(under[k].range().name)),
+                                                      k);
+                if (!ui::begin_row_menu(label.c_str(), item_h))
+                    continue;
+                const auto action = events_panel_.draw_event_items(figure,
+                                                                   under[k],
+                                                                   ax_2d,
+                                                                   axis_link_mgr_,
+                                                                   undo_manager_);
+                ui::end_row_menu(item_h);
+                if (action)
+                    run_event_action(*action);
+            }
+            if (!under.empty())
+                draw_separator();
+        }
 
         // Width: widest label + shortcut column
         const float kShortcutGap = 32.0f * scale;
@@ -2397,7 +2625,9 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             ImGui::PushStyleColor(
                 ImGuiCol_Text,
                 ImVec4(colors.text_primary.r, colors.text_primary.g, colors.text_primary.b, 1.0f));
-            if (theme_mgr_ && ui::begin_row_menu("Color##series_ctx_color", item_h))
+            // (Each state has a color of its own.)
+            if (theme_mgr_ && !dynamic_cast<const StateSeries*>(target)
+                && ui::begin_row_menu("Color##series_ctx_color", item_h))
             {
                 const ui::DataPalette palette =
                     theme_mgr_->displayed_data_palette(figure.style().palette);
@@ -2466,6 +2696,16 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             {
                 ui::log_ui_action("axes_context_menu", "series_limits", "ok");
                 open_limits(target);
+            }
+            if (takes_limits(*target) && series_item("Fit...", "fit", false))
+            {
+                ui::log_ui_action("axes_context_menu", "series_fit", "ok");
+                open_fit(target);
+            }
+            if (can_shift_in_time(*target) && series_item("Shift in Time...", "shift", false))
+            {
+                ui::log_ui_action("axes_context_menu", "series_shift", "ok");
+                open_time_shift(target);
             }
             // Plot as > Line / Scatter / Bar / Histogram (S2-38).
             draw_series_plot_as_menu(figure, series_owner, target, item_h);

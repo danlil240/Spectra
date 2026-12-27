@@ -207,6 +207,8 @@ impl Sampled for AxesProp {
             (37, Self::LiveWindow(1.5)),
             (38, Self::LiveWindowEdge(Some(0.25))),
             (39, Self::AxesVisible(false)),
+            (40, Self::KeepYFitted(true)),
+            (41, Self::FittedYReversed(true)),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -251,6 +253,8 @@ impl Sampled for AxesProp {
             Self::LiveWindow(v) => v.same(s.live_window()),
             Self::LiveWindowEdge(v) => v.same(s.live_window_edge()),
             Self::AxesVisible(v) => v.same(s.axes_visible()),
+            Self::KeepYFitted(v) => v.same(s.keep_y_fitted()),
+            Self::FittedYReversed(v) => v.same(s.fitted_y_reversed()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {
@@ -413,6 +417,7 @@ impl Sampled for FigureProp {
             (21, Self::LegendFill(Some(Color::rgba(0.25, 0.5, 0.75, 1.0)))),
             (22, Self::LegendBorder(Some(Color::rgba(0.25, 0.5, 0.75, 1.0)))),
             (23, Self::Spectrum(Some(Spectrum { view: 1, window: 2, nperseg: 256, overlap: 0.25, linear: true, unit: 3, source: "source".into(), live: true, taken: "taken".into(), amplitude: true, detrend: 2 }))),
+            (24, Self::TimeZone("time_zone".into())),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -441,6 +446,7 @@ impl Sampled for FigureProp {
             Self::LegendFill(v) => v.same(s.legend_fill()),
             Self::LegendBorder(v) => v.same(s.legend_border()),
             Self::Spectrum(v) => v.same(s.spectrum()),
+            Self::TimeZone(v) => v.same(s.time_zone()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {
@@ -650,6 +656,7 @@ impl Sampled for SeriesProp {
             (13, Self::WarningHigh(Some(0.25))),
             (14, Self::AlarmLow(Some(0.25))),
             (15, Self::AlarmHigh(Some(0.25))),
+            (16, Self::TimeShift(1.5)),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -669,6 +676,7 @@ impl Sampled for SeriesProp {
             Self::WarningHigh(v) => v.same(s.warning_high()),
             Self::AlarmLow(v) => v.same(s.alarm_low()),
             Self::AlarmHigh(v) => v.same(s.alarm_high()),
+            Self::TimeShift(v) => v.same(s.time_shift()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {

@@ -139,3 +139,46 @@ TEST_F(CvdPreviewGpuTest, ColormappedImageAndColorbarAreSimulated)
     theme().set_cvd_preview(ui::CVDType::None);
     EXPECT_GT(chromatic(render()), 5000);
 }
+
+TEST_F(CvdPreviewGpuTest, MarkedRangesAreBandsBehindTheDataAndSimulated)
+{
+    auto& fig = app_->figure({.width = kW, .height = kH});
+    auto& ax  = fig.subplot(1, 1, 1);
+    ax.grid(false);
+    ax.xlim(0.0, 10.0);
+    ax.ylim(0.0, 1.0);
+    // Red data in the lower half, from side to side.
+    const std::vector<float> x = {0.0f, 10.0f}, base = {0.0f, 0.0f}, top = {0.5f, 0.5f};
+    ax.band(x, base, top).fill_opacity(1.0f).color(Color{1.0f, 0.0f, 0.0f, 1.0f});
+    MarkedRange band;
+    band.start = 4.0;
+    band.end   = 6.0;
+    band.color = Color{0.0f, 1.0f, 0.0f, 1.0f};
+    ax.marked_ranges({band});
+
+    std::vector<uint8_t> px    = render();
+    const Rect           vp    = ax.viewport();
+    const auto           pixel = [&](double fx, double fy)
+    {
+        return at(px,
+                  static_cast<uint32_t>(vp.x + vp.w * fx),
+                  static_cast<uint32_t>(vp.y + vp.h * (1.0 - fy)));
+    };
+    const Rgb inside = pixel(0.5, 0.75), outside = pixel(0.2, 0.75);
+    EXPECT_GT(inside.g, outside.g + 15) << "no band";
+    EXPECT_LE(std::abs(inside.r - outside.r), 12);
+    const Rgb data = pixel(0.5, 0.25), data_outside = pixel(0.2, 0.25);
+    EXPECT_LE(std::abs(data.g - data_outside.g), 2) << "the band is over the data";
+    // A line at each end.
+    EXPECT_GT(at(px, static_cast<uint32_t>(vp.x + vp.w * 0.4f), static_cast<uint32_t>(vp.y + 20)).g,
+              inside.g + 40);
+
+    theme().set_cvd_preview(ui::CVDType::Achromatopsia);
+    px = render();
+    EXPECT_TRUE(grey(pixel(0.5, 0.75), 12)) << "drawn without the preview";
+
+    theme().set_cvd_preview(ui::CVDType::None);
+    ax.marked_ranges({});
+    px = render();
+    EXPECT_EQ(pixel(0.5, 0.75).g, pixel(0.2, 0.75).g);
+}

@@ -8,6 +8,7 @@
 #include "core/axis_scale.hpp"
 #include "core/datetime_ticks.hpp"
 #include "core/series_columns.hpp"
+#include "core/x_unit.hpp"
 #include "data/sorted_x_query.hpp"
 
 namespace spectra::measure
@@ -42,15 +43,6 @@ SeriesSamples samples_of(const Series& series)
         s.sorted = sc->x_is_sorted();
     }
     return s;
-}
-
-std::string trim(std::string_view s)
-{
-    const auto b = s.find_first_not_of(" \t");
-    if (b == std::string_view::npos)
-        return {};
-    const auto e = s.find_last_not_of(" \t");
-    return std::string(s.substr(b, e - b + 1));
 }
 
 }   // namespace
@@ -269,31 +261,7 @@ SnapPoint snap_to_data(const Axes&        axes,
 
 std::string axis_unit(std::string_view label)
 {
-    const std::string t = trim(label);
-    if (t.size() < 3)
-        return {};
-    const char close = t.back();
-    char       open  = 0;
-    if (close == ')')
-        open = '(';
-    else if (close == ']')
-        open = '[';
-    else
-        return {};
-    // Match the bracket that opens the trailing group (allows "(m/s)").
-    int depth = 0;
-    for (size_t i = t.size(); i-- > 0;)
-    {
-        if (t[i] == close)
-            ++depth;
-        else if (t[i] == open && --depth == 0)
-        {
-            if (i == 0)
-                return {};   // the whole label is in brackets: not a unit
-            return trim(std::string_view(t).substr(i + 1, t.size() - i - 2));
-        }
-    }
-    return {};
+    return bracket_unit(label);
 }
 
 Measurement compute_measurement(double           x0,
@@ -416,6 +384,7 @@ MeasureFormat measure_format(const Axes& axes, double x_at, double y_at)
     f.y_resolution = pixel_resolution(f.yscale, axes.y_limits(), vp.h, y_at);
     f.x_datetime   = on_x.xaxis_datetime() && f.xscale == ScaleType::Linear;
     f.y_datetime   = axes.yaxis_datetime() && f.yscale == ScaleType::Linear;
+    f.zone         = axes.date_zone();
     return f;
 }
 
@@ -440,8 +409,8 @@ std::string ratio(double r)
 
 std::string point_text(double x, double y, const MeasureFormat& fmt)
 {
-    auto coord = [](double v, double res, bool datetime)
-    { return datetime ? format_datetime_readout(v, res) : format_value(v, res); };
+    auto coord = [&fmt](double v, double res, bool datetime)
+    { return datetime ? format_datetime_readout(v, res, fmt.zone) : format_value(v, res); };
     return coord(x, fmt.x_resolution, fmt.x_datetime) + ", "
            + coord(y, fmt.y_resolution, fmt.y_datetime);
 }
@@ -481,6 +450,12 @@ std::string x_difference_line(const Axes& axes, double from, double to, std::str
     std::vector<std::string> lines;
     add_dx_lines(m, fmt, lines);
     return lines.front();
+}
+
+std::string x_difference_text(const Axes& axes, double from, double to, std::string_view unit)
+{
+    const std::string line = x_difference_line(axes, from, to, unit);
+    return line.substr(line.find("  ") + 2);
 }
 
 std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFormat& fmt)

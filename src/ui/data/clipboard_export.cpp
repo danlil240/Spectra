@@ -11,12 +11,14 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "core/datetime_ticks.hpp"
+#include "core/time_zone.hpp"
 #include "core/mathtext.hpp"
 #include "core/series_columns.hpp"
 #include "core/data_binding.hpp"
@@ -129,12 +131,25 @@ double without_rounding(double offset, double stored)
     return v;
 }
 
+void append_date(std::string& out, double t, const ExportColumnFormat& format)
+{
+    if (!format.with_offset || !std::isfinite(t) || is_time_of_day(t))
+    {
+        out += format_datetime_readout(t, format.date_step, format.zone);
+        return;
+    }
+    const int offset  = format.zone->offset(t);
+    const int minutes = std::abs(offset) / 60;
+    out += format_datetime_readout(t + offset, format.date_step);
+    out += std::format("{}{:02}:{:02}", offset < 0 ? '-' : '+', minutes / 60, minutes % 60);
+}
+
 // Columns with a double origin print offset + value in double, so that e.g.
 // 1e7 + 0.123 or a Unix timestamp is not rounded away.
 void append_value(std::string& out, double stored, const ExportColumnFormat& format)
 {
     if (format.date_step > 0.0)
-        out += format_datetime_readout(format.offset + stored, format.date_step);
+        append_date(out, format.offset + stored, format);
     else if (format.doubles)
         append_shortest(out, without_rounding(format.offset, stored));
     else if (format.offset == 0.0)
@@ -177,6 +192,30 @@ double date_step_of(double offset, const data::SampleView& stored)
     return days && digits == 0 ? DAY : std::pow(10.0, -digits);
 }
 
+// Writes the dates of a column in @p zone.  Returns what the header says about it.
+std::string use_zone(ExportColumnFormat&     format,
+                     const TimeZone&         zone,
+                     const data::SampleView& stored,
+                     char                    sep)
+{
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -lo;
+    for (size_t i = 0; i < stored.size(); ++i)
+        if (const double t = format.offset + stored[i]; std::isfinite(t) && !is_time_of_day(t))
+        {
+            lo = std::min(lo, t);
+            hi = std::max(hi, t);
+        }
+    if (!(lo <= hi) || !(format.date_step > 0.0))
+        return {};
+    const bool utc     = zone.offset(lo) == 0 && zone.changes(lo, hi).empty();
+    format.zone        = &zone;
+    format.with_offset = !utc && sep != '\t';
+    if (!utc)   // midnight in UTC is another hour here
+        format.date_step = std::min(format.date_step, 1.0);
+    return sep == '\t' ? " (" + zone.label(lo, hi) + ")" : std::string();
+}
+
 }   // namespace
 
 ExportColumnFormat export_format_for_column(double offset, const data::SampleView& stored)
@@ -199,10 +238,7 @@ std::string series_to_tsv(const std::vector<const Series*>& series)
     return series_to_delimited(series, '\t');
 }
 
-namespace
-{
-// RFC 4180 quoting for a CSV header cell.
-std::string header_cell(const std::string& text, char sep)
+std::string delimited_cell(const std::string& text, char sep)
 {
     if (sep == '\t' || text.find_first_of(std::string(1, sep) + "\"\r\n") == std::string::npos)
         return text;
@@ -217,11 +253,13 @@ std::string header_cell(const std::string& text, char sep)
     return q;
 }
 
-// Series that go into the table: 2D lines and points.
+namespace
+{
+// Series that go into the table: 2D lines and points, and states by name.
 bool is_table_series(const Series* s)
 {
     return dynamic_cast<const LineSeries*>(s) || dynamic_cast<const ScatterSeries*>(s)
-           || dynamic_cast<const ChunkedLineSeries*>(s);
+           || dynamic_cast<const ChunkedLineSeries*>(s) || dynamic_cast<const StateSeries*>(s);
 }
 }   // namespace
 
@@ -258,8 +296,10 @@ std::string build_table(const std::vector<const Series*>& series,
         size_t                first = 0;   // first row kept
         size_t                count = 0;   // rows kept
         std::vector<uint32_t> rows;        // kept rows when not one contiguous run
+        std::string           zone;        // for the header, " (UTC+2)"
         ExportColumnFormat    x_format;
         ExportColumnFormat    y_format;
+        const StateSeries*    states = nullptr;   // its names are written, not y
 
         size_t index(size_t row) const { return rows.empty() ? first + row : rows[row]; }
     };
@@ -276,6 +316,12 @@ std::string build_table(const std::vector<const Series*>& series,
         {
             c.xs = detail::StoredSamples::x(*chunked);
             c.ys = detail::StoredSamples::y(*chunked);
+        }
+        else if (auto* states = dynamic_cast<const StateSeries*>(s))
+        {
+            c.xs     = states->columns().x();
+            c.ys     = states->columns().y();
+            c.states = states;
         }
         else
         {
@@ -314,7 +360,11 @@ std::string build_table(const std::vector<const Series*>& series,
 
         c.x_format = export_format_for_column(s->x_offset(), c.xs);
         if (options.x_is_date && options.x_is_date(*s))
+        {
             c.x_format.date_step = date_step_of(s->x_offset(), c.xs);
+            if (const TimeZone* zone = options.x_zone ? options.x_zone(*s) : nullptr)
+                c.zone = use_zone(c.x_format, *zone, c.xs, sep);
+        }
         c.y_format = export_format_for_column(s->y_offset(), c.ys);
         max_rows   = std::max(max_rows, c.count);
         cols.push_back(std::move(c));
@@ -369,15 +419,16 @@ std::string build_table(const std::vector<const Series*>& series,
         const std::string label = cols[group.front()].label;
         if (!first)
             result += sep;
+        const std::string& zone = cols[group.front()].zone;
         if (options.shared_x && first)
             result +=
-                header_cell(options.x_header.empty() ? std::string("x") : options.x_header, sep);
+                delimited_cell((options.x_header.empty() ? "x" : options.x_header) + zone, sep);
         else
-            result += header_cell(label + "_x", sep);
+            result += delimited_cell(label + "_x" + zone, sep);
         for (const size_t ci : group)
         {
             result += sep;
-            result += header_cell(options.shared_x ? cols[ci].label : label + "_y", sep);
+            result += delimited_cell(options.shared_x ? cols[ci].label : label + "_y", sep);
         }
     }
     result += '\n';
@@ -396,7 +447,11 @@ std::string build_table(const std::vector<const Series*>& series,
             {
                 const Col& col = cols[ci];
                 result += sep;
-                if (row < col.count)
+                if (row >= col.count)
+                    continue;
+                if (col.states)
+                    result += delimited_cell(col.states->name_at(col.index(row)), sep);
+                else
                     append_value(result, col.ys[col.index(row)], col.y_format);
             }
         }
@@ -426,6 +481,8 @@ bool series_x_extent(const Series& s, double& lo, double& hi)
         x = ss->columns().x_bounds(s.x_offset());
     else if (auto* cs = dynamic_cast<const ChunkedLineSeries*>(&s))
         x = detail::StoredSamples::x_bounds(*cs, 0, cs->point_count());
+    else if (auto* states = dynamic_cast<const StateSeries*>(&s))
+        x = states->columns().x_bounds(s.x_offset());
     if (x.has)
     {
         lo = s.x_offset() + x.min;
@@ -492,7 +549,9 @@ std::string build_figure_table(const Figure&           figure,
         figure,
         [&](const Series& s, const Axes& ax)
         {
-            if (options.only_axes && &ax != options.only_axes)
+            if (!options.only_axes.empty()
+                && std::find(options.only_axes.begin(), options.only_axes.end(), &ax)
+                       == options.only_axes.end())
                 return;
             if (!options.only_series.empty()
                 && std::find(options.only_series.begin(), options.only_series.end(), &s)
@@ -521,6 +580,11 @@ std::string build_figure_table(const Figure&           figure,
                                return owner.first == &s && owner.second->xaxis_datetime()
                                       && owner.second->xscale() == ScaleType::Linear;
                            });
+    };
+    table.x_zone = [&owners](const Series& s) -> const TimeZone*
+    {
+        const auto it = std::ranges::find(owners, &s, &decltype(owners)::value_type::first);
+        return it == owners.end() ? nullptr : it->second->date_zone();
     };
     if (options.x_range_set)
     {

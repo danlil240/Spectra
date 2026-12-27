@@ -1,5 +1,5 @@
 // render_to_file.cpp — spectra::render_to_file(): draw a copy of a figure with
-// a headless App and write it as PNG / SVG / PDF, without a window.
+// a headless App and write it as PNG / SVG / PDF / HTML, without a window.
 
 #include <spectra/app.hpp>
 #include <spectra/figure.hpp>
@@ -55,6 +55,8 @@ bool render_copy(const std::string&   figure_data,
         queued = fig->save_svg(path, options);
     else if (ext == "pdf")
         queued = fig->save_pdf(path, options);
+    else if (ext == "html")
+        queued = fig->save_html(path, options);
     else
         queued = fig->save_png(path, options);
     if (!queued)
@@ -107,10 +109,12 @@ bool render_to_file(const Figure& figure, const std::string& path, const ExportO
                    ext.end(),
                    ext.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (ext != "png" && ext != "svg" && ext != "pdf")
+    if (ext == "htm")
+        ext = "html";
+    if (ext != "png" && ext != "svg" && ext != "pdf" && ext != "html")
     {
         SPECTRA_LOG_ERROR("export",
-                          "cannot save '{}' files; use a .png, .svg or .pdf name ('{}')",
+                          "cannot save '{}' files; use a .png, .svg, .pdf or .html name ('{}')",
                           ext,
                           path);
         return false;

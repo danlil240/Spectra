@@ -21,12 +21,18 @@
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
 
+    #include "ui/app/csv_follow_host.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/dialogs/file_dialog.hpp"
+    #include "io/write_file.hpp"
     #include "ui/overlay/csv_export_dialog.hpp"
+    #include "ui/overlay/data_interaction.hpp"
+    #include "ui/overlay/marker_actions.hpp"
+    #include "ui/overlay/marker_table.hpp"
     #include "ui/theme/icons.hpp"
 #endif
 
+#include <algorithm>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -55,6 +61,14 @@ std::string clock_now()
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
     return buf;
+}
+
+bool follows_all(const WindowUIContext& ui, const std::vector<std::string>& files)
+{
+    return !files.empty()
+           && std::ranges::all_of(files,
+                                  [&](const std::string& path)
+                                  { return ui.csv_follow->follows(path); });
 }
 
 }   // namespace
@@ -99,6 +113,37 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                                                     { ImGui::SetClipboardText(text); });
                     }});
 
+    // The CSV files of the figure's curves, as "Follow" in the Data panel.
+    cmds.push_back({"data.follow_files",
+                    "Follow CSV Files",
+                    "",
+                    "Data",
+                    0,
+                    [&ui = ctx.ui_ctx, &active_figure]()
+                    {
+                        if (!active_figure || !ui.csv_follow)
+                            return;
+                        const auto files = ui.csv_follow->files_of(*active_figure);
+                        const bool all   = follows_all(ui, files);
+                        for (const std::string& path : files)
+                            ui.csv_follow->choose(path, !all);
+                        if (files.empty())
+                            return;
+                        const std::string name =
+                            files.size() == 1 ? std::filesystem::path(files[0]).filename().string()
+                                              : std::to_string(files.size()) + " files";
+                        if (all)
+                            ui.toasts.info("Following " + name + " ended");
+                        else
+                            ui.toasts.success("Following " + name,
+                                              "New rows show as they are written");
+                    },
+                    [&ui = ctx.ui_ctx, &active_figure]()
+                    {
+                        return active_figure && ui.csv_follow
+                               && follows_all(ui, ui.csv_follow->files_of(*active_figure));
+                    }});
+
     // A table of n, min, max, mean, median, std, RMS and percentiles per
     // series (S5-27).  "Statistics" so the palette finds it for "stats".
     cmds.push_back({"data.statistics",
@@ -110,6 +155,20 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                     {
                         if (imgui_ui)
                             imgui_ui->open_statistics();
+                    }});
+
+    cmds.push_back({"data.fit",
+                    "Fit Curve...",
+                    "",
+                    "Data",
+                    static_cast<uint16_t>(ui::Icon::Function),
+                    [&]()
+                    {
+                        if (!imgui_ui)
+                            return;
+                        const auto live = series_ops::live_selection(imgui_ui->series_ops_host(),
+                                                                     imgui_ui->selection_context());
+                        imgui_ui->open_fit(live.empty() ? nullptr : live.front().series);
                     }});
 
     // Spectrum / spectrogram of the selected series, in a new figure.
@@ -363,6 +422,60 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                      }
                  });
          }});
+
+    const auto data_tips = [&](char sep) -> std::string
+    {
+        const DataInteraction* di = ui_ctx.data_interaction.get();
+        if (!di || !active_figure)
+            return {};
+        return marker_table(di->markers(),
+                            figure_marker_indices(di->markers(), *active_figure),
+                            sep);
+    };
+    cmds.push_back({"data.copy_data_tips",
+                    "Copy Data Tips",
+                    "",
+                    "Data",
+                    static_cast<uint16_t>(ui::Icon::Copy),
+                    [&, data_tips]()
+                    {
+                        const std::string table = data_tips('\t');
+                        if (table.empty() || !ImGui::GetCurrentContext())
+                            return;
+                        ImGui::SetClipboardText(table.c_str());
+                        toasts.success("Copied the data tips");
+                    }});
+    cmds.push_back({"data.export_data_tips",
+                    "Export Data Tips...",
+                    "",
+                    "Data",
+                    static_cast<uint16_t>(ui::Icon::Export),
+                    [&, export_stem, data_tips]()
+                    {
+                        ask_save_path_async(
+                            "Export Data Tips",
+                            export_stem("spectra") + "_tips.csv",
+                            {"*.csv"},
+                            "CSV File",
+                            ui_ctx.export_start_dir(),
+                            // As they are now, whatever tab is open when it is answered.
+                            [&, table = data_tips(',')](const std::string& chosen)
+                            {
+                                std::string path = chosen;
+                                if (std::filesystem::path(path).extension().empty())
+                                    path += ".csv";
+                                if (!io::write_file(path, table))
+                                {
+                                    toasts.error("Could not export the data tips",
+                                                 io::write_error(path, table.size()));
+                                    return;
+                                }
+                                ui_ctx.remember_export_dir(path);
+                                toasts.success(
+                                    "Exported " + std::filesystem::path(path).filename().string(),
+                                    ui::ToastQueue::folder_detail(path));
+                            });
+                    }});
 
     cmds.push_back({"accessibility.copy_summary",
                     "Copy Accessible Figure Summary",

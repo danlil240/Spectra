@@ -25,6 +25,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "doc/doc_state.hpp"
@@ -303,6 +304,7 @@ TEST(DocDocument, CapturesEverySeriesType)
 {
     Figure fig;
     test::build_fixture_figure(fig);
+    test::add_later_types(fig);
     const fb::FigureDocT     doc = capture_document(fig);
     std::set<fb::SeriesKind> kinds;
     for (const auto& e : doc.series)
@@ -319,6 +321,7 @@ TEST(DocDocument, RoundTripsThroughBytesAndANewFigure)
 {
     Figure src;
     test::build_fixture_figure(src);
+    test::add_later_types(src);
     const fb::FigureDocT want = capture_document(src);
 
     std::optional<fb::FigureDocT> back = decode<fb::FigureDocT>(encode(want));
@@ -337,6 +340,7 @@ TEST(DocSamples, RoundTripEverySeriesType)
     Figure           src;
     test::build_fixture_figure(src);
     test::add_sample_variety(src);
+    test::add_later_types(src);
 
     const fb::FigureDocT                           doc = capture_document(src);
     std::vector<std::vector<std::vector<uint8_t>>> bytes;
@@ -362,6 +366,7 @@ TEST(DocSamples, WriteSamplesGivesTheSameBuffers)
     Figure           fig;
     test::build_fixture_figure(fig);
     test::add_sample_variety(fig);
+    test::add_later_types(fig);
     for (const Series* s : document_series(fig))
     {
         std::vector<std::vector<uint8_t>> written;
@@ -382,6 +387,7 @@ TEST(DocSamples, WriteSamplesGivesTheSameBuffers)
     std::vector<SamplesCopy>                       copies;
     test::build_fixture_figure(changing);
     test::add_sample_variety(changing);
+    test::add_later_types(changing);
     for (const Series* s : document_series(changing))
     {
         before.push_back(encode_samples(*s, BLOCK));
@@ -399,6 +405,8 @@ TEST(DocSamples, WriteSamplesGivesTheSameBuffers)
             dots->append(1e6f, 0.0f);
         else if (auto* chunked = dynamic_cast<ChunkedLineSeries*>(s))
             chunked->erase_before(1e30f);
+        else if (auto* states = dynamic_cast<StateSeries*>(s))
+            states->append_state(1e6, "another state");
         else if (auto* image = dynamic_cast<ImageSeries*>(s))
             image->set_data(other, 6, 6);
         else if (auto* contour = dynamic_cast<ContourSeries*>(s))
@@ -425,7 +433,7 @@ TEST(DocSamples, WriteSamplesGivesTheSameBuffers)
         const Series& series = *s;
         types.insert(typeid(series));
     }
-    EXPECT_EQ(types.size(), 9u);
+    EXPECT_EQ(types.size(), 10u);
     for (size_t i = 0; i < copies.size(); ++i)
     {
         std::vector<std::vector<uint8_t>> written;

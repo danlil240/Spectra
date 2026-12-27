@@ -4,11 +4,13 @@
 // canvas) when the "core.data" shell panel is visible.  Lists the sources and
 // fields of every registered DataProvider with a live search box; a field is
 // plotted by double-click, Enter, the "Plot" context-menu item, or by dragging
-// it onto a plot.  The floating panels (Log Browser, Topics) stay available
-// through each provider's context menu.
+// it onto a plot.  Ctrl+click, Shift+click, Shift+arrows and Ctrl+A select
+// several fields for the same actions.  The floating panels (Log Browser,
+// Topics) stay available through each provider's context menu.
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -39,9 +41,14 @@ enum class RowMenuItem
     Stop,
     Load,   // a file that is not read yet
     ExpandOrCollapse,
-    Open,      // the provider's open_label(), e.g. "Open CSV..."
-    Details,   // the provider's details_label()
-    Replace,   // another file in place of this one
+    Open,         // the provider's open_label(), e.g. "Open Table..."
+    Details,      // the provider's details_label()
+    Table,        // the rows of the file in the Data Table panel
+    Follow,       // show what is added to the file: a check mark
+    Reload,       // read the file again
+    Replace,      // another file in place of this one
+    AddToPlots,   // next to the curves of other files
+    Shift,        // move its curves along x
     Separator,
     Close,
 };
@@ -50,11 +57,16 @@ struct RowMenuState
     bool              source_row       = false;   // a Source row (Start/Stop/Close apply)
     DataSource::State state            = DataSource::State::Static;
     bool              can_close        = false;
+    bool              can_follow       = false;
+    bool              can_reload       = false;
     bool              can_replace      = false;
+    bool              can_add_to_plots = false;
+    bool              can_shift        = false;
     bool              can_expand       = false;   // a container row while not searching
     bool              provider_actions = false;   // a Provider or Source row
     bool              has_open         = false;
     bool              has_details      = false;
+    bool              can_show_table   = false;
 };
 std::vector<RowMenuItem> row_menu_items(const RowMenuState& s);
 
@@ -81,9 +93,14 @@ class DataSidebar
     // CSV provider installed by install_builtin_providers() (may be null).
     void         set_csv_provider(CsvProvider* p) { csv_ = p; }
     CsvProvider* csv_provider() const { return csv_; }
+    // Shows a file in the Data Table panel, `table` being one of several in it; without
+    // it the menu has no entry for that.
+    using TableOpener = std::function<void(const std::string& path, const std::string& table)>;
+    void set_table_opener(TableOpener open) { open_table_ = std::move(open); }
 
     // Window undo stack: closing a CSV file is one undo step.  Not owned.
-    void set_undo_manager(UndoManager* undo) { undo_ = undo; }
+    // Plotting several fields is one step too.
+    void set_undo_manager(UndoManager* undo);
 
     // Context menu > Close on a source row: close it, and for a CSV file
     // push an undo step that brings it back.  The series already plotted
@@ -99,6 +116,15 @@ class DataSidebar
                           std::shared_ptr<const CsvData> data,
                           bool                           keep);
 
+    // Context menu > Shift in Time... on the row of a file: @p shift gets its path;
+    // disabled unless @p plotted says that a curve of it is plotted.
+    void set_shift_file(std::function<void(const std::string&)> shift,
+                        std::function<bool(const std::string&)> plotted)
+    {
+        shift_file_   = std::move(shift);
+        plotted_file_ = std::move(plotted);
+    }
+
     // Give the search box keyboard focus on the next draw (on open).
     void focus_search() { focus_search_ = true; }
 
@@ -108,12 +134,18 @@ class DataSidebar
 
    private:
     void draw_rows(ImFont* icon_font);
+    void draw_selection_menu();
     void run_pending_actions();
+    void run_selection_action();
 
     DataSidebarModel model_;
     LayoutManager*   layout_ = nullptr;
     CsvProvider*     csv_    = nullptr;
-    UndoManager*     undo_   = nullptr;
+    TableOpener      open_table_;
+    UndoManager*     undo_ = nullptr;
+
+    std::function<void(const std::string&)> shift_file_;
+    std::function<bool(const std::string&)> plotted_file_;
 
     char   search_buf_[128]   = {};
     bool   focus_search_      = false;
@@ -133,17 +165,26 @@ class DataSidebar
         PlotAgain,   // context menu "Plot": always adds a series
         PlotAs,      // context menu "Plot as > <kind>" (pending_kind_)
         PlotInNewSubplot,
+        PlotApart,   // several fields: a new subplot for each
         PlotInNewFigure,
+        Remove,   // several fields
+        PlotSameFields,
+        AddToPlots,
         ToggleRow,
         StartSource,
         StopSource,
         CloseSource,
+        FollowSource,   // or no longer
+        ReloadSource,
         ReplaceSource,
+        ShowTable,
         OpenProvider,
         DetailsProvider,
     };
     Pending pending_     = Pending::None;
     size_t  pending_row_ = 0;
+    // The action is for all selected fields, not only for pending_row_.
+    bool pending_several_ = false;
 
     PlotKind pending_kind_ = PlotKind::Line;   // for Pending::PlotAs
 };

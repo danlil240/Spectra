@@ -184,6 +184,10 @@ SpectrumTimeUnit x_time_unit(const Axes* axes, SpectrumTimeUnit picked)
         axes = axes->twin_host();
     if (!axes || axes->xaxis_datetime())
         return SpectrumTimeUnit::Seconds;
+    if (axes->xlabel().empty())
+        for (const Axes* other : axes->shared_x_axes())
+            if (!other->xlabel().empty())
+                return guess_spectrum_time_unit(other->xlabel());
     return guess_spectrum_time_unit(axes->xlabel());
 }
 

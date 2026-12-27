@@ -3,7 +3,10 @@
 #ifdef SPECTRA_USE_GLFW
 
     #include <cstdint>
+    #include <optional>
     #include <string>
+
+    #include "ui/window/window_placement.hpp"
 
 struct GLFWwindow;
 
@@ -20,8 +23,15 @@ class GlfwAdapter
     GlfwAdapter& operator=(const GlfwAdapter&) = delete;
 
     // Initialize GLFW and create a window.  It is hidden until show_window(),
-    // or until WindowManager has its first frame.
-    bool init(uint32_t width, uint32_t height, const std::string& title);
+    // or until WindowManager has its first frame.  With @p was it opens as a
+    // window was left, beside @p others that did so before it.
+    bool init(uint32_t               width,
+              uint32_t               height,
+              const std::string&     title,
+              const WindowPlacement* was    = nullptr,
+              int                    others = 0);
+    // Where that was; nothing without it.
+    const std::optional<WindowPlacement>& placement() const { return placement_; }
 
     // Shutdown and destroy window
     void shutdown();
@@ -60,7 +70,8 @@ class GlfwAdapter
     void show_window();
 
    private:
-    GLFWwindow* window_ = nullptr;
+    GLFWwindow*                    window_ = nullptr;
+    std::optional<WindowPlacement> placement_;
 };
 
 }   // namespace spectra

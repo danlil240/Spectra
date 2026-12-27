@@ -14,24 +14,17 @@
 #include <vector>
 
 #include "core/value_limits.hpp"
+#include "ui/overlay/intervals.hpp"
 
 namespace spectra::limits
 {
 
 /// One time that a series was beyond a limit: from the first sample out there to the
 /// first one back.
-struct Violation
+struct Violation : Interval
 {
-    LimitLevel  level   = LimitLevel::Warning;   // the worst it reached
-    bool        high    = true;                  // above the limits, not below
-    bool        active  = false;                 // it has not come back yet
-    double      start   = 0.0;                   // x
-    double      end     = 0.0;                   // x; active: of the last sample
-    double      peak    = 0.0;                   // the value farthest out
-    double      peak_x  = 0.0;
-    std::size_t samples = 0;
-
-    [[nodiscard]] double duration() const { return end > start ? end - start : start - end; }
+    LimitLevel level = LimitLevel::Warning;   // the worst it reached
+    bool       high  = true;                  // above the limits, not below
 };
 
 /// What is known of one series.

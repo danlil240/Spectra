@@ -231,6 +231,7 @@ void hash_axes(Hasher& h, const AxesBase& ax)
         // when the wheel changes it.
         h.values(a2->autoscale_mode(), a2->presented_buffer_seconds());
         h.values(a2->xaxis_datetime(), a2->yaxis_datetime(), a2->xaxis_time_origin());
+        h.values(a2->keep_y_fitted(), a2->fitted_y_reversed());
         h.values(a2->minor_grid_enabled(), a2->minor_ticks_enabled(), a2->border_enabled());
         h.values(a2->despined(), a2->tick_direction(), a2->bar_mode());
         h.values(a2->x_tick_labels_enabled(), a2->y_tick_labels_enabled());
@@ -238,6 +239,9 @@ void hash_axes(Hasher& h, const AxesBase& ax)
         hash_ticks(h, a2->manual_yticks());
         h.values(a2->colorbar_visible(), a2->colorbar_label());
         h.values(a2->readout().x_name, a2->readout().y_name, a2->readout().slope);
+        h.value(a2->marked_ranges().size());
+        for (const MarkedRange& r : a2->marked_ranges())
+            h.values(r.start, r.end, r.name, r.note, r.color, r.id);
         h.value(a2->annotations().size());
         for (const auto& a : a2->annotations())
         {
@@ -265,7 +269,7 @@ uint64_t series_properties_fingerprint(const Series& s)
 {
     Hasher h;
     h.values(s.label(), s.visible(), s.excluded_from_autoscale(), s.show_in_legend());
-    h.values(s.is_reference_line(), s.data_binding());
+    h.values(s.is_reference_line(), s.data_binding(), s.time_shift());
     const ValueLimits& limits = s.value_limits();
     for (const auto& level :
          {limits.warning_low, limits.warning_high, limits.alarm_low, limits.alarm_high})
@@ -285,7 +289,7 @@ uint64_t figure_fingerprint(const Figure& figure)
     Hasher h;
     h.values(figure.grid_rows(), figure.grid_cols(), figure.tab_title(), figure.suptitle());
     // Its size is left out: it follows the window.
-    h.values(figure.share_x(), figure.share_y(), figure.style_name());
+    h.values(figure.share_x(), figure.share_y(), figure.style_name(), figure.time_zone());
     const FigureStyle& st = figure.style();
     h.values(st.palette, st.margin_top, st.margin_bottom, st.margin_left, st.margin_right);
     h.values(st.subplot_hgap, st.subplot_vgap, st.min_subplot_height, st.constrained_layout);

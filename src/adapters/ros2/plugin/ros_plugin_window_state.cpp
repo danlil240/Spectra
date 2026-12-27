@@ -471,7 +471,7 @@ void RosPluginWindow::reconnect_saved_plots()
                       before.y.reserve(count);
                       for (size_t i = 0; i < count; ++i)
                       {
-                          before.x.push_back(line.x_offset() + line.x_at(i));
+                          before.x.push_back(line.x_offset() - line.time_shift() + line.x_at(i));
                           before.y.push_back(line.y_offset() + line.y_at(i));
                       }
                       if (go_live(line, ax, *spec))

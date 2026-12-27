@@ -10,6 +10,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_stats.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cstddef>
@@ -172,6 +173,51 @@ TEST_F(Px4LogPlotsTest, DoublesAndLargeIntegersReachThePlotWithEveryDigit)
         EXPECT_DOUBLE_EQ(b->y_offset() + b->y_at(i), static_cast<double>(utc[i]));
         EXPECT_DOUBLE_EQ(c->y_offset() + c->y_at(i), 2.0 * lat[i]);
         EXPECT_DOUBLE_EQ(e7->y_offset() + e7->y_at(i), 1e7 * lat[i]);
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+// A mode, a flag or a count has no values in between; a text has no numbers at all.
+TEST_F(Px4LogPlotsTest, WholeNumberFieldsAreDrawnAsSteps)
+{
+    ULogBuilder builder;
+    builder.add_format(
+        "st:uint64_t timestamp;float a;uint8_t mode;bool on;char[4] word;uint8_t[2] n");
+    builder.add_subscription(0, 1, "st");
+    for (uint8_t i = 0; i < 3; ++i)
+    {
+        uint8_t row[12] = {0, 0, 0, 0, i, uint8_t(i % 2), 'a', 'b', 0, 0, i, 7};
+        builder.add_data(1, 1000000 + static_cast<uint64_t>(i) * 100000, row, sizeof(row));
+    }
+    const std::string path = builder.write_to_file(
+        (std::filesystem::temp_directory_path() / "spectra_px4_log_plots_steps.ulg").string());
+    {
+        logs::ULogLogReader reader;
+        ASSERT_TRUE(reader.open(path));
+        const Px4LogFields log(reader);
+        Figure             fig;
+        Axes&              ax    = fig.subplot(1, 1, 1);
+        const auto         style = [&](const char* field, const char* topic = "st")
+        {
+            std::string       error;
+            const LineSeries* line = plot_px4_field(ax, log, topic, field, 0, error);
+            EXPECT_NE(line, nullptr) << error;
+            return line ? line->draw_style() : DrawStyle::StepsMid;
+        };
+        EXPECT_EQ(style("mode"), DrawStyle::StepsPost);
+        EXPECT_EQ(style("on"), DrawStyle::StepsPost);
+        EXPECT_EQ(style("n[1]"), DrawStyle::StepsPost);
+        EXPECT_EQ(style("a"), DrawStyle::Default);
+        EXPECT_EQ(style("st.mode * 2", "formula"), DrawStyle::Default);
+
+        std::string error;
+        EXPECT_TRUE(reader.find_field("st", "word"));
+        EXPECT_EQ(plot_px4_field(ax, log, "st", "word", 0, error), nullptr);
+        EXPECT_FALSE(log.has_field("st", 0, "word"));
+        const auto fields = log.topic_fields("st");
+        EXPECT_EQ(std::count(fields.begin(), fields.end(), "word"), 0);
+        EXPECT_EQ(std::count(fields.begin(), fields.end(), "mode"), 1);
     }
     std::error_code ec;
     std::filesystem::remove(path, ec);

@@ -16,11 +16,13 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_states.hpp>
 
 #include "core/data_origin.hpp"
 #include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
 #include "core/mathtext.hpp"
+#include "core/time_zone.hpp"
 #include "ui/data/time_axis.hpp"
 #include "ui/figures/subplot_ops.hpp"
 
@@ -36,11 +38,11 @@ bool valid_column(const CsvData& data, int column)
            && static_cast<size_t>(column) < data.columns.size();
 }
 
-std::vector<double> row_index(size_t n)
+std::vector<double> row_index(const CsvData& data, size_t n)
 {
     std::vector<double> index(n);
     for (size_t i = 0; i < n; ++i)
-        index[i] = static_cast<double>(i);
+        index[i] = static_cast<double>(data.rows_before + i);
     return index;
 }
 
@@ -51,9 +53,11 @@ std::string axis_label(const CsvData& data, size_t column)
 }
 
 // The y label for `columns` on one axes: the header of a single column, the
-// common unit of several, "" when they do not share one.
-std::string shared_y_label(const CsvData& data, const std::vector<int>& columns)
+// common unit of several, "" when they do not share one.  Strips of states do
+// not use the y axis.
+std::string shared_y_label(const CsvData& data, std::vector<int> columns)
 {
+    std::erase_if(columns, [&](int c) { return data.has_states(static_cast<size_t>(c)); });
     if (columns.empty())
         return {};
     if (columns.size() == 1)
@@ -100,7 +104,7 @@ bool is_label_with_file(std::string_view label, std::string_view name, std::stri
 // named by their file ("alt (logA)", "alt (logB)"), else the legend shows
 // "alt" twice.  A series of another file is renamed only while it still
 // carries its column name.
-void name_by_file_on_clash(Axes& ax, LineSeries& line, const std::string& source)
+void name_by_file_on_clash(Axes& ax, Series& line, const std::string& source)
 {
     const std::string        name    = line.label();
     bool                     clashes = false;
@@ -133,6 +137,35 @@ void name_by_file_on_clash(Axes& ax, LineSeries& line, const std::string& source
         renamed[i]->label(label_with_file(name, sources[i], sources));
 }
 
+// Two sheets of one file with a column of the same name: "alt (Run 1)" and
+// "alt (Run 2)".
+void name_by_table_on_clash(Axes& ax, Series& line, const std::string& source)
+{
+    const auto table_of = [&](const Series& s) -> std::string
+    {
+        const auto binding = parse_data_binding(s.data_binding());
+        return binding && binding->scheme == BindingScheme::Csv
+                       && same_csv_source(binding->source, source)
+                   ? csv_options_from_text(binding->read).table
+                   : std::string();
+    };
+    const std::string name    = line.label();
+    const std::string table   = table_of(line);
+    bool              clashes = false;
+    for (const auto& s : ax.series_mut())
+    {
+        const std::string other = s && s.get() != &line ? table_of(*s) : std::string();
+        if (table.empty() || other.empty() || other == table)
+            continue;
+        const std::string named = name + " (" + other + ")";
+        clashes                 = clashes || s->label() == name || s->label() == named;
+        if (s->label() == name)
+            s->label(named);
+    }
+    if (clashes)
+        line.label(name + " (" + table + ")");
+}
+
 }   // namespace
 
 std::string file_label(const std::string&              name,
@@ -145,6 +178,12 @@ std::string file_label(const std::string&              name,
 bool is_file_label(std::string_view label, std::string_view name, std::string_view source)
 {
     return is_label_with_file(label, name, source);
+}
+
+std::string label_without_file(const std::string& label, std::string_view source)
+{
+    const std::string name = label.substr(0, label.rfind(" ("));
+    return is_label_with_file(label, name, source) ? name : label;
 }
 
 std::string csv_short_name(std::string_view source, const std::vector<std::string>& sources)
@@ -188,7 +227,7 @@ std::string csv_column_binding(const CsvData&     data,
                                int                x_col,
                                size_t             y_col)
 {
-    if (!data.plottable(y_col) || data.is_computed(y_col))
+    if (!data.blocked_reason(y_col).empty() || data.is_computed(y_col))
         return {};
     DataBinding b;
     b.scheme = BindingScheme::Csv;
@@ -207,6 +246,11 @@ std::string csv_column_binding(const CsvData&     data,
             b.x_dates = data.date_order(x) == CsvDateOrder::DayFirst ? "dmy" : "mdy";
     }
     return format_data_binding(b);
+}
+
+bool same_kind_of_column(const CsvData& first, const CsvData& other, size_t column)
+{
+    return first.has_states(column) ? other.has_states(column) : other.plottable(column);
 }
 
 bool view_differs_from_fit(const Axes& ax)
@@ -235,7 +279,10 @@ std::string csv_header_unit(std::string_view header)
     const size_t start = header.rfind(open);
     if (start == std::string_view::npos || start == 0 || start + 2 > header.size() - 1)
         return {};
-    return std::string(header.substr(start + 1, header.size() - start - 2));
+    const std::string_view unit = header.substr(start + 1, header.size() - start - 2);
+    // The place in an array: q[0], pos(:,1).
+    return unit.find_first_not_of("0123456789:, ") == std::string_view::npos ? std::string()
+                                                                             : std::string(unit);
 }
 
 bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi)
@@ -319,7 +366,8 @@ bool csv_ranges_differ(const CsvData& data, const std::vector<int>& columns)
     {
         double lo = 0.0;
         double hi = 0.0;
-        if (!valid_column(data, c) || !csv_column_range(data, static_cast<size_t>(c), lo, hi))
+        if (!valid_column(data, c) || data.has_states(static_cast<size_t>(c))
+            || !csv_column_range(data, static_cast<size_t>(c), lo, hi))
             continue;
         // A constant column still needs some room: use its magnitude.
         double span = hi - lo;
@@ -357,15 +405,15 @@ static bool has_same_x(const LineSeries& line, std::span<const double> x)
     return std::abs(there - *first) <= 1e-9 * std::abs(*first);
 }
 
-LineSeries* plot_csv_column(Axes&              ax,
-                            const CsvData&     data,
-                            const std::string& path,
-                            int                x_col,
-                            size_t             y_col,
-                            std::string*       error,
-                            const LineSeries*  same_x)
+Series* plot_csv_signal(Axes&              ax,
+                        const CsvData&     data,
+                        const std::string& path,
+                        int                x_col,
+                        size_t             y_col,
+                        std::string*       error,
+                        const LineSeries*  same_x)
 {
-    auto fail = [&](std::string message) -> LineSeries*
+    auto fail = [&](std::string message) -> Series*
     {
         if (error)
             *error = std::move(message);
@@ -375,15 +423,15 @@ LineSeries* plot_csv_column(Axes&              ax,
         return fail("Unknown column");
     if (data.num_rows == 0)
         return fail(std::string(csv_file_name(path)) + " has no rows");
-    if (!data.plottable(y_col))
-        return fail(data.header(y_col) + " is a text column and cannot be plotted");
+    if (const std::string why = data.blocked_reason(y_col); !why.empty())
+        return fail(data.header(y_col) + ": " + why);
 
     const std::vector<double>& y         = data.columns[y_col];
     const bool                 use_index = plots_against_row(data, x_col, y_col);
     const size_t               x_idx     = use_index ? 0 : static_cast<size_t>(x_col);
     std::vector<double>        index;
     if (use_index)
-        index = row_index(y.size());
+        index = row_index(data, y.size());
     std::span<const double> x = use_index ? index : data.columns[x_idx];
     const size_t            n = std::min(x.size(), y.size());
     std::vector<double>     on_axis;
@@ -397,18 +445,28 @@ LineSeries* plot_csv_column(Axes&              ax,
     const bool first_series = ax.series().empty();
     // A view the user zoomed or panned stays: only an axes still showing its
     // fitted (auto) view is fitted again to take in the new column.
-    const bool  keep_view = !first_series && view_differs_from_fit(ax);
-    LineSeries& line      = ax.line();
-    if (same_x && has_same_x(*same_x, x.first(n)))
-        detail::StoredSamples::share_x(line, *same_x);
+    const bool keep_view = !first_series && view_differs_from_fit(ax);
+    Series*    made      = nullptr;
+    if (data.has_states(y_col))
+    {
+        made = &ax.states().set_data(x.first(n), std::span(y).first(n), data.column_words[y_col]);
+    }
     else
-        line.set_x(std::span<const double>(x.data(), n));
-    line.set_y(std::span<const double>(y.data(), n));
-    line.label(data.header(y_col));
+    {
+        LineSeries& line = ax.line();
+        if (same_x && has_same_x(*same_x, x.first(n)))
+            detail::StoredSamples::share_x(line, *same_x);
+        else
+            line.set_x(x.first(n));
+        line.set_y(std::span(y).first(n));
+        made = &line;
+    }
+    made->label(data.header(y_col));
     // Saved by File > Save Layout.  The Data sidebar finds the column's series
     // by it too, also for columns plotted against the row number.
-    line.set_data_binding(csv_column_binding(data, path, x_col, y_col));
-    name_by_file_on_clash(ax, line, std::filesystem::path(path).generic_string());
+    made->set_data_binding(csv_column_binding(data, path, x_col, y_col));
+    name_by_file_on_clash(ax, *made, std::filesystem::path(path).generic_string());
+    name_by_table_on_clash(ax, *made, std::filesystem::path(path).generic_string());
     if (!use_index)
     {
         if (first_series)
@@ -424,7 +482,24 @@ LineSeries* plot_csv_column(Axes&              ax,
     }
     if (!keep_view)
         ax.auto_fit();
-    return &line;
+    return made;
+}
+
+LineSeries* plot_csv_column(Axes&              ax,
+                            const CsvData&     data,
+                            const std::string& path,
+                            int                x_col,
+                            size_t             y_col,
+                            std::string*       error,
+                            const LineSeries*  same_x)
+{
+    if (data.has_states(y_col))
+    {
+        if (error)
+            *error = data.header(y_col) + " is a text column";
+        return nullptr;
+    }
+    return dynamic_cast<LineSeries*>(plot_csv_signal(ax, data, path, x_col, y_col, error, same_x));
 }
 
 std::vector<Axes*> csv_axes_with_columns(Figure&                 fig,
@@ -481,7 +556,7 @@ std::vector<Axes*> csv_axes_with_columns(Figure& fig, const CsvPlotRequest& requ
 std::vector<Series*> csv_curves_of_file(const Figure& fig, const Series& series, std::string* name)
 {
     const auto of = parse_data_binding(series.data_binding());
-    if (!of || of->scheme != BindingScheme::Csv)
+    if (!of || binding_file(*of).empty())
         return {};
     std::vector<Series*>     out;
     std::vector<std::string> others;
@@ -492,18 +567,18 @@ std::vector<Series*> csv_curves_of_file(const Figure& fig, const Series& series,
             {
                 const auto binding =
                     s ? parse_data_binding(s->data_binding()) : std::optional<DataBinding>{};
-                if (!binding || binding->scheme != BindingScheme::Csv)
+                if (!binding || binding_file(*binding).empty())
                     continue;
-                if (same_csv_source(binding->source, of->source))
+                if (reads_file(*binding, binding_file(*of)))
                     out.push_back(s.get());
                 else
-                    others.push_back(binding->source);
+                    others.push_back(binding_file(*binding));
             }
         });
     if (others.empty())
         return {};
     if (name)
-        *name = csv_short_name(of->source, others);
+        *name = csv_short_name(binding_file(*of), others);
     return out;
 }
 
@@ -524,9 +599,9 @@ namespace
 {
 
 // The picker's "Plot as" choice for a column just plotted as `line` on `ax`.
-// A blocked conversion (too many rows for bars) keeps the line.  Returns the
+// A blocked conversion (too many rows for bars, words) keeps it.  Returns the
 // axes the result is on (a histogram may go to a new subplot).
-Axes* draw_as(Figure& fig, Axes& ax, LineSeries& line, PlotKind kind)
+Axes* draw_as(Figure& fig, Axes& ax, Series& line, PlotKind kind)
 {
     if (kind != PlotKind::Histogram)
     {
@@ -576,17 +651,22 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
     const CsvData&     data = !sorted.columns.empty() ? sorted : *request.data;
     const std::string& file = request.path;
 
+    const bool is_3d =
+        valid_column(data, request.z_col) && data.plottable(static_cast<size_t>(request.z_col));
+    const bool       takes_words = !is_3d && request.kind != PlotKind::Histogram;
     std::vector<int> y_cols;
     for (int c : request.y_cols)
     {
-        if (valid_column(data, c) && data.plottable(static_cast<size_t>(c)))
+        if (valid_column(data, c)
+            && (data.plottable(static_cast<size_t>(c))
+                || (takes_words && data.has_states(static_cast<size_t>(c)))))
             y_cols.push_back(c);
     }
     if (y_cols.empty() || data.num_rows == 0)
         return 0;
 
     // 3D: (x, y, z) lines or points on a 3D axes.
-    if (valid_column(data, request.z_col) && data.plottable(static_cast<size_t>(request.z_col)))
+    if (is_3d)
     {
         const size_t z_idx = static_cast<size_t>(request.z_col);
         const bool   has_x = valid_column(data, request.x_col);
@@ -602,8 +682,8 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
             fig.axes_mut().clear();
         Axes3D&                   ax    = fig.subplot3d(1, 1, 1);
         size_t                    added = 0;
-        const std::vector<double> x =
-            has_x ? data.columns[static_cast<size_t>(request.x_col)] : row_index(data.num_rows);
+        const std::vector<double> x     = has_x ? data.columns[static_cast<size_t>(request.x_col)]
+                                                : row_index(data, data.num_rows);
         for (int c : y_cols)
         {
             const size_t yc = static_cast<size_t>(c);
@@ -651,15 +731,20 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         Run&         run  = runs[r];
         const bool   is_x = column == request.x_col;
         const size_t y    = static_cast<size_t>(column);
-        LineSeries*  line = plot_csv_column(ax,
-                                           *run.data,
-                                           *run.path,
-                                           request.x_col,
-                                           y,
-                                           nullptr,
-                                           is_x ? nullptr : run.same_x);
-        if (line && !is_x && request.kind == PlotKind::Line)
-            run.same_x = line;
+        if (!same_kind_of_column(data, *run.data, y))
+            return static_cast<Series*>(nullptr);
+        if (request.x_col >= 0 && run.data->has_zone(static_cast<size_t>(request.x_col)))
+            use_default_time_zone(fig);
+        Series* line = plot_csv_signal(ax,
+                                       *run.data,
+                                       *run.path,
+                                       request.x_col,
+                                       y,
+                                       nullptr,
+                                       is_x ? nullptr : run.same_x);
+        if (const auto* with_x = dynamic_cast<const LineSeries*>(line);
+            with_x && !is_x && request.kind == PlotKind::Line)
+            run.same_x = with_x;
         // Named after its file from the start: a bar or a histogram does not
         // remember which one it is from, for the next one to rename it.
         if (line && several && line->label() == run.data->header(y))
@@ -684,7 +769,7 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         {
             for (size_t r = 0; r < runs.size(); ++r)
             {
-                if (LineSeries* line = plot(*on[k], y_cols[k], r))
+                if (Series* line = plot(*on[k], y_cols[k], r))
                 {
                     line->set_auto_color_index(slots[r]);
                     draw_as(fig, *on[k], *line, request.kind);
@@ -718,7 +803,7 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
             bool              any    = false;
             for (size_t r = 0; r < runs.size(); ++r)
             {
-                LineSeries* line = plot(ax, y_cols[k], r);
+                Series* line = plot(ax, y_cols[k], r);
                 if (!line)
                     continue;
                 if (ax.ylabel().empty())
@@ -770,7 +855,7 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
     {
         for (size_t r = 0; r < runs.size(); ++r)
         {
-            if (LineSeries* line = plot(*col_ax, c, r))
+            if (Series* line = plot(*col_ax, c, r))
             {
                 Axes* on = draw_as(fig, *col_ax, *line, request.kind);
                 if (request.kind == PlotKind::Histogram)

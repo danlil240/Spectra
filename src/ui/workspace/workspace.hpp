@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <spectra/fwd.hpp>
+#include <spectra/marked_range.hpp>
 #include <spectra/series.hpp>
 #include <map>
 #include <string>
@@ -42,6 +43,7 @@ struct WorkspaceData
         int  y_scale    = 0;
         bool x_datetime = false;
         bool y_datetime = false;
+        bool keep_y     = false;   // Axes::keep_y_fitted()
         // Optional plot-style keys (absent: the defaults below).
         bool minor_grid  = true;
         bool minor_ticks = false;
@@ -110,6 +112,8 @@ struct WorkspaceData
         int dense_mode = 0;
         // Series::value_limits() (optional keys "warning_low", ...).
         ValueLimits limits;
+        // Series::time_shift() (optional key).
+        double time_shift = 0.0;
     };
 
     // 2D text annotation (Axes::text / Axes::annotate).  Stored in the
@@ -134,6 +138,14 @@ struct WorkspaceData
         std::vector<float> style;
     };
 
+    // An event (Axes::marked_ranges()), in the optional figure-level "marked_ranges"
+    // array; without the key apply() leaves the axes' own.
+    struct MarkedRangeState
+    {
+        size_t      axes_index = 0;
+        MarkedRange range;
+    };
+
     struct FigureState
     {
         std::string                      title;
@@ -148,6 +160,8 @@ struct WorkspaceData
         std::vector<Axes3DState>         axes_3d;   // v4: 3D axes state
         std::vector<TextAnnotationState> text_annotations;
         bool                             has_text_annotations = false;   // key present in file
+        std::vector<MarkedRangeState>    marked_ranges;
+        bool                             has_marked_ranges = false;   // key present in file
         // LegendPosition (optional "legend_position" key); -1 = not in the
         // file, so apply() keeps the figure's current position.
         int legend_position = -1;
@@ -168,6 +182,8 @@ struct WorkspaceData
         std::string suptitle;
         // Built-in plot style (StyleSheet) name; empty = none (optional key).
         std::string plot_style;
+        // Figure::time_zone(); empty = none (optional key).
+        std::string time_zone;
     };
 
     struct PanelState
@@ -206,6 +222,9 @@ struct WorkspaceData
     // their paths from the layout's folder (absolute ones on another drive).
     // Optional key "data_logs".
     std::vector<std::string> data_logs;
+    // The CSV files that are followed while they grow: absolute, in layouts as the
+    // bindings call them.  Optional key.
+    std::vector<std::string> followed_files;
 
     // Undo history metadata (not the actual actions — just count for UI display)
     size_t undo_count = 0;

@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "core/time_zone.hpp"
 #include "ui/app/commands/command_context.hpp"
 #include "ui/app/commands/command_descriptor.hpp"
 #include "ui/app/commands/command_groups.hpp"
@@ -268,6 +269,34 @@ TEST_F(ViewCommandsUndo, DateTimeToggleUndoRestoresTheSeriesOffset)
     registry_.unregister_figure(active_id_);
     active_fig_ = nullptr;
     ui_.undo_mgr.undo();   // must not crash
+}
+
+// Numbers that are Unix times get the default time zone with the date axis, and the
+// undo takes both back.  The zone itself is one step too.
+TEST_F(ViewCommandsUndo, DateTimeToggleGivesUnixTimesAZone)
+{
+    auto  f  = std::make_unique<Figure>(FigureConfig{900, 700});
+    Axes& ax = f->subplot(1, 1, 1);
+    ax.line(std::vector<double>{1766750000.0, 1766750060.0}, std::vector<double>{1.0, 2.0});
+    Figure& fig = add(std::move(f));
+    set_default_time_zone("+02:00");
+    run("axes.toggle_x_datetime");
+    set_default_time_zone("UTC");
+    EXPECT_TRUE(ax.xaxis_datetime());
+    EXPECT_EQ(fig.time_zone(), "+02:00");
+    ui_.undo_mgr.undo();
+    EXPECT_FALSE(ax.xaxis_datetime());
+    EXPECT_EQ(fig.time_zone(), "");
+    ui_.undo_mgr.redo();
+    EXPECT_EQ(fig.time_zone(), "+02:00");
+
+    run("axes.time_zone_utc");
+    EXPECT_EQ(fig.time_zone(), "UTC");
+    run("axes.time_zone_data");
+    EXPECT_EQ(fig.time_zone(), "");
+    ui_.undo_mgr.undo();
+    ui_.undo_mgr.undo();
+    EXPECT_EQ(fig.time_zone(), "+02:00");
 }
 
 // figure.add_subplot_below / _right each add one subplot in one undo step:

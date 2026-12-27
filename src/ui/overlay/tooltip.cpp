@@ -11,6 +11,7 @@
     #include <string_view>
     #include <spectra/axes3d.hpp>
     #include <spectra/series_image.hpp>
+    #include <spectra/series_states.hpp>
     #include <spectra/series_stats.hpp>
 
     #include "axis_readout.hpp"
@@ -20,6 +21,7 @@
     #include "measure_math.hpp"
     #include "overlay_text_fit.hpp"
     #include "readout_format.hpp"
+    #include "time_cursors.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/overlay/overlay_scale.hpp"
@@ -186,6 +188,21 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
             rows.push_back({"Upper", y_str(nearest.range_hi)});
             rows.push_back({"Lower", y_str(nearest.range_lo)});
             break;
+        case HoverHitKind::State:
+        {
+            const auto* states = dynamic_cast<const StateSeries*>(nearest.series.get());
+            if (states && nearest.point_index < states->state_names().size())
+                rows.push_back({"State", states->state_names()[nearest.point_index]});
+            rows.push_back({"From", x_str(nearest.range_lo)});
+            rows.push_back({"To", x_str(nearest.range_hi)});
+            if (ax)
+                rows.push_back({"Lasts",
+                                measure::x_difference_text(*ax,
+                                                           nearest.range_lo,
+                                                           nearest.range_hi,
+                                                           cursors::x_unit(*ax))});
+            break;
+        }
         case HoverHitKind::Contour:
             rows.push_back({"Level", ui::format_readout_value(nearest.value, 6)});
             rows.push_back({"X", x_str(nearest.data_x)});
@@ -278,6 +295,9 @@ void Tooltip::draw(const NearestPointResult& nearest,
     Color             series_color    = colors::gray;
     if (nearest.series)
         series_color = nearest.series->color();
+    if (const auto* states = dynamic_cast<const StateSeries*>(nearest.series.get());
+        states && nearest.kind == HoverHitKind::State)
+        series_color = states->state_color(nearest.point_index);
 
     // Tooltip layout constants
     const float scale     = ui::overlay_scale();
@@ -489,8 +509,10 @@ void Tooltip::draw(const NearestPointResult& nearest,
         }
     }
 
-    // Draw snap indicator dot at the data point and connection line
-    if (nearest.found && nearest.distance_px <= snap_radius())
+    // Draw snap indicator dot at the data point and connection line (a band of a strip
+    // is no point)
+    if (nearest.found && nearest.kind != HoverHitKind::State
+        && nearest.distance_px <= snap_radius())
     {
         ImDrawList* fg        = dl ? dl : ImGui::GetForegroundDrawList();
         ImU32       dot_color = ImGui::ColorConvertFloat4ToU32(

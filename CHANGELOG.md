@@ -36,6 +36,49 @@ summarise the main changes rather than listing every commit.
   its plots back, with their flight modes and time origin.
 - `get_figure_info` of the automation server marks event lines and flight-mode bands with
   `"reference_line": true`.
+- Columns of words (OK, WARN, FAULT) in CSV, ULog and MCAP files are drawn as strips of coloured bands over
+  the time axis. **Plot as > States** does this for whole numbers and booleans, formulas can compare words
+  (`state == "FAULT" ? speed : 0`), and C++ has `Axes::states()`.
+- **Find Events** (Ctrl+F) lists every place where a condition such as `current_a > 8 && speed < 1400` holds,
+  or where a curve crosses a value, peaks or has a gap. F3 and Shift+F3 go through them.
+- Marked events: a range of the ROI tool, two cursors, a hit of Find Events or a limit violation can be kept
+  with a name, a note and a color, as a band in every plot over the same x axis. In Python:
+  `ax.set(marked_ranges=[...])`. The ROI tool also exports the samples of its range.
+- **Shift in Time...** lines up recordings that started at different times: type a shift, or let Spectra find
+  it from a value, the shapes of the curves, the cursors or two data tips. All curves of the file move.
+- Flight logs (ULog) and MCAP recordings can be replaced and compared like CSV files: **Replace File...**,
+  **Add to These Plots**, **Plot of All Files in New Subplot**, and `spectra --layout flight.spectra
+  today.ulg`.
+- Spectra says when a plotted CSV file grew or was written again. **Follow** shows new rows about once a
+  second, **Reload** reads the file again. `my_program | spectra -` plots CSV from standard input.
+- Excel workbooks (.xlsx), NumPy files (.npy, .npz) and MATLAB files (.mat, version 5 to 7) open in the column
+  picker. Text with columns opens whatever its name is, also in UTF-16 and with a header written as a comment.
+- A Data Table panel lists the samples of the figure or of a file: sort, filter with a condition, go to a time
+  (Ctrl+G), see sum, mean, minimum and maximum of the selected cells, and copy them.
+- Several signals can be selected in the Data panel (Ctrl or Shift+click, Ctrl+A) and plotted at once.
+- **Transforms > Filter**: moving average, median, Gaussian, exponential, low-pass, high-pass and band-stop
+  with a live preview, and Detrend. They work with uneven times and gaps.
+- Formulas can look back in time: `mean(y, 2)`, `median`, `rmin`, `rmax`, `rstd`, `delay`, `cummax`, `cummin`,
+  `hold`, `since`, `highpass`, `bandstop`, and combine conditions with `&&` and `||`.
+- **Fit Curve...**: line, polynomial, exponential, power, sine or an own formula, with standard errors, R² and
+  RMSE, and a subplot of the residuals.
+- **Fit Y to Visible** (Shift+A) fits the y axes to the samples in view; **Keep Y Fitted** does it after every
+  zoom and pan (`ax.keep_y_fitted`).
+- Date axes can show UTC, local time or another time zone: Axes > Time Zone, or `fig.time_zone =
+  "Europe/Berlin"`.
+- Data tips can be copied as a table or exported as CSV.
+- Spectra opens with the window and panels as they were left. View > Reset Layout goes back, and Settings > UI
+  Defaults > Remember window and panels turns it off.
+- PX4: the events of a log are in the Messages tab and on the plots, a failsafe names its reason, *Failsafe /
+  Arming* is a new preset, and *GPS / EKF Health* shows jamming, spoofing and EKF resets. In preset files a
+  `field` that ends in `*` stands for the fields that change, and `"steps": true` draws steps.
+- **Interactive HTML export.** File > Export > Interactive HTML..., or `savefig("plot.html")` in Python and
+  C++, writes a figure as one page that opens in any browser, also offline: zoom, pan, values at the pointer,
+  linked plots, legend clicks, touch. The page holds the data of all curves, hidden ones too. 3D plots are
+  pictures in it.
+- **Reports without a window.** `spectra --layout dash.spectra --export report.pdf today.csv` (or `today.ulg`)
+  writes the figures of a layout as PNG, SVG, PDF or interactive HTML with new data. `--size`, `--dpi` and
+  `--theme` go with it; what is missing is an error with exit code 1. There is a man page for `spectra`.
 
 ### Changed
 
@@ -49,6 +92,15 @@ summarise the main changes rather than listing every commit.
 - Legends beside a plot show longer names where there is room, and in narrow plots shorten the names instead
   of moving onto the curves.
 - `Spectrum` in the Rust client has the new fields `amplitude` and `detrend`.
+- **Transforms > Low-pass...** no longer delays the curve. The first-order `lowpass(y, 5)` is still in Custom
+  Formula.
+- The PX4 add-on's **Time > Shift left (s)** is now **Shift in Time...**.
+- The Data panel's "CSV files" are now "Table files".
+- ULog fields of whole numbers or booleans are drawn as steps, and a y axis with only whole numbers has
+  whole-number ticks.
+- Date axes made from Unix times or from dates with a time zone say "UTC", and a live topic with Unix time
+  starts with a date axis.
+- `Figure::save_png("plot.html")` is refused with a message; it wrote a PNG under that name.
 - An animation that sets no rate runs as fast as the display its window is on, for example at 120 fps
   instead of 60, so its callback is called more often: use the time it gets, not the number of calls.
   `fps()` and `on_update(fps, callback)` set another rate. Recordings without a rate stay at 60 fps, and so
@@ -72,6 +124,7 @@ summarise the main changes rather than listing every commit.
 - Topic Echo gets every message of a bag that is played while the panel is behind another tab.
 - Alt+Left returns to the 3D view before **Original View** or **Fit All Axes**.
 - The Log Browser says when a log is not there, with its full path.
+- A plot with automatic limits is fitted again when its file is opened in a window of another size.
 - The frame rate at the top of the window counts the frames of the last half second. It showed up to
   999 fps on a display of 120 Hz, because it averaged the times between frames, and two of them often come
   right after each other.

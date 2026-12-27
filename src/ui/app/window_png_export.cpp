@@ -16,6 +16,7 @@
 #include "platform/clipboard_image.hpp"
 #include "render/vulkan/vk_backend.hpp"
 #include "render/vulkan/window_context.hpp"
+#include "io/html_export.hpp"
 #include "io/pdf_export_internal.hpp"
 #include "io/svg_export_internal.hpp"
 #include "ui/theme/svg_style.hpp"
@@ -542,6 +543,33 @@ bool write_pending_pdf(Figure& f, ui::ThemeManager* theme_mgr, const SvgExportHo
     return ok;
 }
 
+bool write_pending_html(Figure& f, ui::ThemeManager* theme_mgr, const SvgExportHost* svg_host)
+{
+    if (f.export_req_.html_path.empty())
+        return true;
+    const std::string path   = std::exchange(f.export_req_.html_path, {});
+    const std::string theme  = std::exchange(f.export_req_.html_theme, {});
+    const auto        extras = std::exchange(f.export_req_.html_extras, nullptr);
+
+    const bool ok =
+        write_vector_export(f,
+                            theme_mgr,
+                            theme,
+                            /*transparent=*/false,
+                            /*vectors_only=*/false,
+                            [&](const SvgStyle& style)
+                            {
+                                return html_export_write(path,
+                                                         f,
+                                                         style,
+                                                         svg_host ? *svg_host : SvgExportHost{},
+                                                         extras ? *extras : HtmlExtras{});
+                            });
+    if (!ok)
+        SPECTRA_LOG_ERROR("app", "Failed to write HTML: {}", path);
+    return ok;
+}
+
 // Says in the window with @p active_id (else in the first one) which files could
 // not be written.  False without a window.
 static bool show_failed_saves(const std::vector<std::string>& files,
@@ -620,18 +648,21 @@ bool service_window_exports(WindowPngExport&     png_export,
         scheduled = png_export.schedule(*active, vk, target_wctx);
     }
 
-    // SVG / PDF are CPU exports of the figure model: write them now, not at shutdown.
+    // SVG / PDF / HTML are CPU exports of the figure model: write them now, not at shutdown.
     for (auto id : registry.all_ids())
     {
         Figure* fig = registry.get(id);
         if (!fig)
             continue;
-        const std::string svg = fig->export_req_.svg_path;
-        const std::string pdf = fig->export_req_.pdf_path;
+        const std::string svg  = fig->export_req_.svg_path;
+        const std::string pdf  = fig->export_req_.pdf_path;
+        const std::string html = fig->export_req_.html_path;
         if (!svg.empty() && !write_pending_svg(*fig, theme_mgr, svg_host))
             png_export.failed_saves_.push_back(svg);
         if (!pdf.empty() && !write_pending_pdf(*fig, theme_mgr, svg_host))
             png_export.failed_saves_.push_back(pdf);
+        if (!html.empty() && !write_pending_html(*fig, theme_mgr, svg_host))
+            png_export.failed_saves_.push_back(html);
     }
     const bool shown = show_failed_saves(png_export.failed_saves_, window_mgr, active_id);
     return scheduled || shown;

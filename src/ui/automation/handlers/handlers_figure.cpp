@@ -17,6 +17,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "ui/app/window_ui_context.hpp"
@@ -78,6 +79,8 @@ std::pair<std::string, size_t> kind_and_count(const Series& s)
         return {"line", p->point_count()};
     if (const auto* p = dynamic_cast<const ScatterSeries*>(&s))
         return {"scatter", p->point_count()};
+    if (const auto* p = dynamic_cast<const StateSeries*>(&s))
+        return {"states", p->point_count()};
     if (const auto* p = dynamic_cast<const BarSeries*>(&s))
         return {"bar", p->bar_positions().size()};
     if (const auto* p = dynamic_cast<const HistogramSeries*>(&s))

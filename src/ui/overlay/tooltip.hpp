@@ -37,6 +37,7 @@ enum class HoverHitKind : uint8_t
     Violin,    // inside a violin: data_x = its position
     Band,      // inside a band: [range_lo, range_hi] = its edges at the cursor
     Gap,       // over a NaN / inf sample of a line (a gap): data_y is that value
+    State,     // in a band of a state strip: point_index = state, [range_lo, range_hi] = band
 };
 
 // Result of nearest-point spatial query
@@ -63,8 +64,8 @@ struct NearestPointResult
     LivePtr<const Axes>   axes        = nullptr;   // Owning 2D axes (date-time readouts)
     HoverHitKind          kind        = HoverHitKind::Vertex;
     double                value       = 0.0;     // Bar / Bin / Pixel / Contour value
-    double                range_lo    = 0.0;     // Bin: left edge, Band: lower edge
-    double                range_hi    = 0.0;     // Bin: right edge, Band: upper edge
+    double                range_lo    = 0.0;     // Bin / State: left edge, Band: lower edge
+    double                range_hi    = 0.0;     // Bin / State: right edge, Band: upper edge
     size_t                cell_col    = 0;       // Pixel: image column
     size_t                cell_row    = 0;       // Pixel: image row
     bool                  has_value   = false;   // value is meaningful (false for RGBA cells)

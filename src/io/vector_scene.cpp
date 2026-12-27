@@ -38,6 +38,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <string>
 #include <string_view>
@@ -64,9 +65,11 @@
 #include "draw/draw_list.hpp"
 #include "draw/image_labels.hpp"
 #include "draw/legend.hpp"
+#include "draw/marked_ranges.hpp"
 #include "draw/scatter_marker.hpp"
 #include "draw/series3d_module.hpp"
 #include "draw/series_module.hpp"
+#include "draw/state_bands.hpp"
 #include <limits>
 
 #include "data/line_decimation.hpp"
@@ -2095,22 +2098,60 @@ void emit_fitted_label(VectorWriter&      w,
         w.end_group();
 }
 
+// ─── Strips of states ───────────────────────────────────────────────────────
+
+void emit_state_strips(SceneContext& c, const Axes& axes, const DataToSvg& m)
+{
+    const float font_px = axis_text_metrics(axes).tick_px;
+    for (const StateStrip& strip : state_strips(axes))
+    {
+        const StateSeries& s     = *strip.series;
+        const auto         bands = state_bands(strip, m, false);
+        VectorGroup        g     = named_group(4, "states");
+        g.tooltip                = s.label();
+        c.w.begin_group(g);
+        for (const StateBand& band : bands)
+        {
+            const Color fill =
+                state_fill(s.state_color(static_cast<size_t>(band.state)), c.style.background);
+            VectorStyle box = fill_style(fill, series_alpha(s));
+            box.crisp_edges = true;   // no seams between two bands
+            c.w.rect(6, band.box.x, band.box.y, band.box.w, band.box.h, 0.0, box);
+            const std::string& name = s.state_names()[static_cast<size_t>(band.state)];
+            if (!state_name_fits(band, measure_text_width(name, font_px), font_px))
+                continue;
+            emit_text(c.w,
+                      name,
+                      band.box.x + band.box.w * 0.5f,
+                      band.box.y + band.box.h * 0.5f,
+                      font_px,
+                      state_ink(fill, c.style.text_primary),
+                      "middle",
+                      VAlign::Middle);
+        }
+        c.w.end_group();
+    }
+}
+
 // ─── Legend ─────────────────────────────────────────────────────────────────
 
 struct LegendEntry
 {
-    std::string  label;
-    LegendSwatch swatch;
-    Color        color;
-    float        alpha;
+    std::string        label;
+    LegendSwatch       swatch;
+    Color              color;
+    float              alpha;
+    std::vector<Color> bands;   // of SwatchKind::States
 };
 
 LegendEntry legend_entry_for(const AxesBase& axes, const Series& s, const SvgStyle& st)
 {
+    const auto* states = dynamic_cast<const StateSeries*>(&s);
     return {legend_text(axes, s),
             legend_swatch(s),
             legend_layout::swatch_colormap_color(s).value_or(theme_series_color(s, st)),
-            series_alpha(s)};
+            series_alpha(s),
+            states ? state_sample(*states, st.background) : std::vector<Color>{}};
 }
 
 // Longest UTF-8 prefix of `text` (cut on codepoint boundaries, trailing
@@ -2257,6 +2298,17 @@ void emit_legend(SceneContext& c, const AxesBase& axes, const LegendConfig& cfg)
                 c.w.rect(6, cx - FILL * 0.5f, ey - FILL * 0.5f, FILL, FILL, FILL_RADIUS, s);
                 break;
             }
+            case SwatchKind::States:
+            {
+                const float w    = STATES_WIDTH / static_cast<float>(e.bands.size());
+                float       left = cx - STATES_WIDTH * 0.5f;
+                for (const Color& band : e.bands)
+                {
+                    c.w.rect(6, left, ey - FILL * 0.5f, w, FILL, 0.0, fill_style(band, e.alpha));
+                    left += w;
+                }
+                break;
+            }
         }
         bool        truncated = false;
         std::string label;
@@ -2368,6 +2420,57 @@ void emit_grid_2d(SceneContext& c, const Axes& axes, const DataToSvg& m, const A
     emit_lines(grid.major,
                as.grid_color.a > 0.0f ? as.grid_color : c.style.grid_major,
                as.grid_width);
+    c.w.end_group();
+}
+
+// The bands of the marked ranges, below the grid and the data.
+void emit_marked_bands(SceneContext& c, const Axes& axes, const std::vector<MarkedBand>& bands)
+{
+    if (bands.empty())
+        return;
+    const Rect  vp     = axes.viewport();
+    const float bottom = vp.y + vp.h;
+    c.w.begin_group(named_group(4, "marked-ranges"));
+    for (const MarkedBand& band : bands)
+    {
+        const VectorPoint area[4] = {{band.x0, vp.y},
+                                     {band.x1, vp.y},
+                                     {band.x1, bottom},
+                                     {band.x0, bottom}};
+        if (band.x1 > band.x0)
+            c.w.polygon(6, area, fill_style(band.color, band.color.a * MarkedBand::FILL_OPACITY));
+        const VectorStyle edge =
+            stroke_style(band.color, 1.0f, band.color.a * MarkedBand::EDGE_OPACITY);
+        if (band.starts)
+            c.w.line(6, band.x0, vp.y, band.x0, bottom, edge);
+        if (band.ends && band.x1 > band.x0)
+            c.w.line(6, band.x1, vp.y, band.x1, bottom, edge);
+    }
+    c.w.end_group();
+}
+
+// Their names, above the data.
+void emit_marked_names(SceneContext& c, const std::vector<MarkedBand>& bands, float font_px)
+{
+    if (std::ranges::all_of(bands, [](const MarkedBand& b) { return b.name.text.empty(); }))
+        return;
+    c.w.begin_group(named_group(4, "marked-range-names"));
+    for (const MarkedBand& band : bands)
+    {
+        if (band.name.text.empty())
+            continue;
+        VectorText t;
+        t.indent     = 6;
+        t.text       = band.name.text;
+        t.x          = band.name.x;
+        t.y          = band.name.y + baseline_offset(VAlign::Top, font_px);
+        t.font_px    = font_px;
+        t.color      = c.style.text_primary;
+        t.halo       = true;
+        t.halo_color = c.style.background;
+        t.halo_width = 2.0f;
+        c.w.text(t);
+    }
     c.w.end_group();
 }
 
@@ -2521,8 +2624,16 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     const DataToSvg m  = axes_data_map(axes);
 
     c.w.begin_group(named_group(2, "axes"));
-    const AxesTicks ticks = axes_ticks(axes);
+    const AxesTicks ticks    = axes_ticks(axes);
+    const float     names_px = axis_text_metrics(axes).tick_px;
+    const auto      bands    = marked_bands(
+        axes,
+        m,
+        st.marked_range,
+        {[names_px](const std::string& t) { return measure_text_width(t, names_px); }, names_px});
+    emit_marked_bands(c, axes, bands);
     emit_grid_2d(c, axes, m, ticks);
+    emit_state_strips(c, axes, m);
 
     // Series data, clipped to the plot area.
     const int   clip = clip_rect(c, vp);
@@ -2540,6 +2651,7 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     c.w.end_group();
 
     // Text annotations (above the series, clipped to the plot area).
+    emit_marked_names(c, bands, names_px);
     emit_annotations(c, axes, m, clip);
     emit_shape_texts(c, axes, m, clip);
 
@@ -3645,6 +3757,7 @@ SvgStyle default_svg_style_for(const Figure& figure)
     s.legend_border  = {0.25f, 0.32f, 0.38f, 0.38f};
     s.warning        = hexc(0xD7A439);
     s.alarm          = hexc(0xFF8A8A);
+    s.marked_range   = hexc(0x9FD3E6);
     return s;
 }
 
@@ -3658,7 +3771,7 @@ void draw_vector_scene(const Figure&        figure,
 
     // Figure suptitle, centred above the subplot grid (rect from the layout,
     // drawn like the renderer: Title tier at SUPTITLE_SCALE).
-    if (!figure.suptitle().empty() && figure.suptitle_rect().w > 0.0f)
+    if (!host.only && !figure.suptitle().empty() && figure.suptitle_rect().w > 0.0f)
     {
         const Rect& r = figure.suptitle_rect();
         emit_text(c.w,
@@ -3676,19 +3789,46 @@ void draw_vector_scene(const Figure&        figure,
     // each axes' viewport is used as-is.
     for (const auto& axes_ptr : figure.axes())
     {
-        if (!axes_ptr)
+        if (!axes_ptr || (host.only && host.only != axes_ptr.get()))
             continue;
         emit_axes_2d(c, *axes_ptr, figure.legend());
         emit_colorbar(c, *axes_ptr);
     }
     for (const auto& base : figure.all_axes())
     {
+        if (host.only && host.only != base.get())
+            continue;
         if (auto* a3 = dynamic_cast<const Axes3D*>(base.get()))
         {
             emit_axes_3d(c, *a3, figure);
             emit_colorbar(c, *a3);
         }
     }
+}
+
+std::vector<MarkerPart> vector_marker_parts(MarkerStyle style, float size, float edge_mix)
+{
+    return marker_parts(style, size, edge_mix);
+}
+
+std::vector<float> vector_dash_array(LineStyle style, float width)
+{
+    return dash_array(style, width);
+}
+
+std::vector<float> vector_dash_array(const DashPattern& pattern, float width)
+{
+    return dash_array(pattern, width);
+}
+
+Color vector_series_color(const Series& series, const SvgStyle& style)
+{
+    return theme_series_color(series, style);
+}
+
+float vector_scatter_edge(MarkerStyle marker, bool has_colormap, const SvgStyle& style)
+{
+    return scatter_marker(marker, has_colormap, style).edge_mix;
 }
 
 float svg_plot_label_width(const std::string& text, LabelFont font)

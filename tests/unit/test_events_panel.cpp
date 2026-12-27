@@ -1,0 +1,330 @@
+// The Events window: typing a condition, going from hit to hit, and naming an event.
+// Real ImGui frames, no window.
+
+#include <gtest/gtest.h>
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <optional>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <string>
+#include <vector>
+
+#include "ui/commands/undo_manager.hpp"
+#include "ui/imgui/widgets.hpp"
+#include "ui/overlay/events_panel.hpp"
+#include "ui/theme/theme.hpp"
+
+using namespace spectra;
+using ui::EventsPanel;
+using Action = EventsPanel::Action;
+
+namespace
+{
+
+class EventsPanelTest : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        ui::ThemeManager::set_current(&theme_);
+        ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 900.0f);
+        io.DeltaTime   = 1.0f / 60.0f;
+        io.IniFilename = nullptr;
+        io.Fonts->AddFontDefault();
+        unsigned char* px = nullptr;
+        int            w = 0, h = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+        // The clipboard of this process, not the desktop's.
+        ImGuiPlatformIO& platform            = ImGui::GetPlatformIO();
+        platform.Platform_ClipboardUserData  = &clipboard_;
+        platform.Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text)
+        { *static_cast<std::string*>(ImGui::GetPlatformIO().Platform_ClipboardUserData) = text; };
+
+        // Above 8 from 2 to 4, from 6 to 7 and at 9.
+        std::vector<float> x, y{0, 0, 9, 10, 0, 0, 12, 0, 0, 9, 0};
+        for (std::size_t i = 0; i < y.size(); ++i)
+            x.push_back(static_cast<float>(i));
+        axes_.line(x, y).label("current_a");
+        axes_.xlabel("Time (s)");
+        axes_.xlim(0.0, 10.0);
+        axes_.set_viewport({0.0f, 0.0f, 100.0f, 100.0f});
+    }
+
+    void TearDown() override
+    {
+        ImGui::DestroyContext();
+        ui::ThemeManager::set_current(nullptr);
+    }
+
+    // The last thing that the window asked for.
+    std::optional<Action> frame(int count = 2)
+    {
+        std::optional<Action> asked;
+        for (; count > 0; --count)
+        {
+            ImGui::NewFrame();
+            if (auto action = panel_.draw(shown_, nullptr, &undo_, &theme_))
+                asked = action;
+            panel_.draw_marks(figure_, nullptr, *ImGui::GetForegroundDrawList());
+            ImGui::Render();
+        }
+        return asked;
+    }
+
+    void type(const char* text)
+    {
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        frame(3);
+    }
+
+    std::optional<Action> press(ImGuiKey key, bool shift = false)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiMod_Shift, shift);
+        io.AddKeyEvent(key, true);
+        auto asked = frame(3);
+        io.AddKeyEvent(key, false);
+        io.AddKeyEvent(ImGuiMod_Shift, false);
+        if (auto later = frame(2))
+            asked = later;
+        return asked;
+    }
+
+    std::optional<Action> step(int by)
+    {
+        panel_.step(by);
+        return frame(2);
+    }
+
+    ui::ThemeManager theme_;
+    std::string      clipboard_;
+    Figure           figure_;
+    Axes&            axes_  = figure_.subplot(1, 1, 1);
+    Figure*          shown_ = &figure_;
+    UndoManager      undo_;
+    EventsPanel      panel_;
+};
+
+}   // namespace
+
+TEST_F(EventsPanelTest, IsTypedIntoRightAwayAndEnterGoesToTheFirstHit)
+{
+    EXPECT_FALSE(panel_.can_step(&figure_));
+    panel_.open(EventsPanel::Tab::Find);
+    frame(4);
+    type("current_a > 8");
+    EXPECT_TRUE(panel_.can_step(&figure_));
+    auto go = press(ImGuiKey_Enter);
+    ASSERT_TRUE(go.has_value());
+    EXPECT_EQ(go->kind, Action::Kind::Show);
+    EXPECT_EQ(go->axes, &axes_);
+    EXPECT_EQ(go->start, 2.0);
+    EXPECT_EQ(go->end, 4.0);
+    // Enter stays in the field: the next one goes on, with Shift back.
+    go = press(ImGuiKey_Enter);
+    ASSERT_TRUE(go.has_value());
+    EXPECT_EQ(go->start, 6.0);
+    go = press(ImGuiKey_Enter, true);
+    ASSERT_TRUE(go.has_value());
+    EXPECT_EQ(go->start, 2.0);
+}
+
+TEST_F(EventsPanelTest, StepsGoRoundAndStartInTheView)
+{
+    panel_.open(EventsPanel::Tab::Find);
+    frame(4);
+    type("current_a > 8");
+    axes_.xlim(5.0, 8.0);
+    auto go = step(1);
+    ASSERT_TRUE(go.has_value());
+    EXPECT_EQ(go->start, 6.0);
+    EXPECT_EQ(step(1)->start, 9.0);
+    EXPECT_EQ(step(1)->start, 2.0);
+    EXPECT_EQ(step(-1)->start, 9.0);
+    EXPECT_EQ(step(-1)->start, 6.0);
+}
+
+TEST_F(EventsPanelTest, AStepOpensTheWindowAgain)
+{
+    panel_.open(EventsPanel::Tab::Find);
+    frame(4);
+    type("current_a > 8");
+    panel_.set_open(false);
+    frame();
+    EXPECT_FALSE(panel_.wants_frame());
+    const auto go = step(1);
+    EXPECT_TRUE(panel_.is_open());
+    ASSERT_TRUE(go.has_value());
+    EXPECT_EQ(go->start, 2.0);
+}
+
+TEST_F(EventsPanelTest, AStepWithoutHitsIsForgotten)
+{
+    panel_.open(EventsPanel::Tab::Find);
+    frame(4);
+    type("current_a > 100");
+    EXPECT_FALSE(step(1).has_value());
+    EXPECT_FALSE(panel_.wants_frame());
+    type("0");   // still no hit
+    EXPECT_FALSE(frame().has_value());
+}
+
+TEST_F(EventsPanelTest, KeepingAnEventAsksForItsNameAndIsOneUndoStep)
+{
+    panel_.ask_to_keep(axes_, 4.0, 2.0);
+    frame(4);
+    type("Take-off");   // over the proposed name
+    press(ImGuiKey_Enter);
+    ASSERT_EQ(axes_.marked_ranges().size(), 1u);
+    EXPECT_EQ(axes_.marked_ranges()[0].name, "Take-off");
+    EXPECT_EQ(axes_.marked_ranges()[0].start, 2.0);
+    EXPECT_EQ(axes_.marked_ranges()[0].end, 4.0);
+    EXPECT_TRUE(panel_.take_kept());
+    EXPECT_FALSE(panel_.take_kept());
+    EXPECT_EQ(undo_.undo_count(), 1u);
+
+    // The proposed name stays when nothing is typed, and Escape keeps nothing.
+    panel_.ask_to_keep(axes_, 5.0, 6.0);
+    frame(4);
+    press(ImGuiKey_Escape);
+    EXPECT_EQ(axes_.marked_ranges().size(), 1u);
+    panel_.ask_to_keep(axes_, 5.0, 6.0);
+    frame(4);
+    press(ImGuiKey_Enter);
+    ASSERT_EQ(axes_.marked_ranges().size(), 2u);
+    EXPECT_EQ(axes_.marked_ranges()[1].name, "Event 2");
+
+    // In the list of events F3 goes through those.
+    panel_.open(EventsPanel::Tab::Marked);
+    frame(4);
+    const auto go = step(-1);
+    ASSERT_TRUE(go.has_value());
+    EXPECT_EQ(go->kind, Action::Kind::Show);
+}
+
+TEST_F(EventsPanelTest, TheWindowComesToTheFrontOnceWhenItOpens)
+{
+    // Again and again, it closed every menu and dialog of the app.
+    const auto menu_stays = [&]()
+    {
+        bool open = false;
+        for (int i = 0; i < 4; ++i)
+        {
+            ImGui::NewFrame();
+            panel_.draw(shown_, nullptr, &undo_, &theme_);
+            if (i == 0)
+                ImGui::OpenPopup("menu");
+            open = ImGui::BeginPopup("menu");
+            if (open)
+                ImGui::EndPopup();
+            ImGui::Render();
+        }
+        return open;
+    };
+    MarkedRange range;
+    range.start = 2.0;
+    range.end   = 4.0;
+    axes_.marked_ranges({range});
+    for (const auto tab : {EventsPanel::Tab::Marked, EventsPanel::Tab::Find})
+    {
+        panel_.open(tab);
+        frame(4);
+        EXPECT_TRUE(menu_stays());
+    }
+    Figure empty;
+    empty.subplot(1, 1, 1);
+    shown_ = &empty;
+    panel_.open(EventsPanel::Tab::Find);
+    frame(4);
+    EXPECT_TRUE(menu_stays());
+}
+
+TEST_F(EventsPanelTest, EditingTheNameLeavesALongNoteWhole)
+{
+    MarkedRange range;
+    range.end  = 1.0;
+    range.name = "Test";
+    range.note = std::string(2000, 'n');   // more than the dialog can show, from a script
+    axes_.marked_ranges({range});
+    panel_.ask_to_edit(events::marked_events(figure_).front());
+    frame(4);
+    type("Take-off");
+    press(ImGuiKey_Enter);
+    EXPECT_EQ(axes_.marked_ranges()[0].name, "Take-off");
+    EXPECT_EQ(axes_.marked_ranges()[0].note, range.note);
+    EXPECT_EQ(undo_.undo_count(), 1u);
+}
+
+TEST_F(EventsPanelTest, TheDialogClosesWhenItsEventOrFigureIsGone)
+{
+    panel_.ask_to_keep(axes_, 1.0, 2.0);
+    frame(4);
+    ASSERT_FALSE(ImGui::GetCurrentContext()->OpenPopupStack.empty());
+    Figure other;
+    shown_ = &other;
+    frame(4);
+    EXPECT_TRUE(ImGui::GetCurrentContext()->OpenPopupStack.empty());
+    shown_ = nullptr;
+    panel_.ask_to_keep(axes_, 1.0, 2.0);
+    EXPECT_FALSE(frame(4).has_value());
+
+    shown_ = &figure_;
+    MarkedRange range;
+    range.end = 1.0;
+    events::keep_event(nullptr, figure_, axes_, range, nullptr);
+    panel_.ask_to_edit(events::marked_events(figure_).front());
+    frame(4);
+    ASSERT_FALSE(ImGui::GetCurrentContext()->OpenPopupStack.empty());
+    axes_.marked_ranges({});
+    frame(4);
+    EXPECT_TRUE(ImGui::GetCurrentContext()->OpenPopupStack.empty());
+}
+
+TEST_F(EventsPanelTest, FocusSelectsWhatIsTypedToTypeAnew)
+{
+    panel_.open(EventsPanel::Tab::Find);
+    frame(4);
+    type("current_a > 100");
+    // Also while the field has the keyboard.
+    panel_.open(EventsPanel::Tab::Find);
+    frame(4);
+    type("current_a > 11");
+    const auto go = step(1);
+    ASSERT_TRUE(go.has_value());
+    EXPECT_EQ(go->start, 6.0);
+}
+
+// Names with Hebrew letters are turned round to be drawn.
+TEST_F(EventsPanelTest, NamesAreDrawnFromTheRight)
+{
+    axes_.marked_ranges(
+        {{.start = 2.0, .end = 4.0, .name = "המראה", .note = "רוח חזקה", .color = {}}});
+    panel_.open(EventsPanel::Tab::Marked);
+    frame(4);
+    ImGui::NewFrame();
+    ImGui::LogToBuffer();
+    panel_.draw(shown_, nullptr, &undo_, &theme_);
+    const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::Render();
+    EXPECT_NE(text.find("הארמה"), std::string::npos) << text;
+    EXPECT_NE(text.find("הקזח חור"), std::string::npos) << text;
+
+    // Of a curve, in the lists: "##" would end it.
+    EXPECT_EQ(ui::widgets::name_label("מתח"), "חתמ");
+    EXPECT_EQ(ui::widgets::name_label("a##b###c"), "a# #b# # #c");
+}
+
+TEST_F(EventsPanelTest, AFigureWithoutCurvesHasNothingToFind)
+{
+    Figure empty;
+    empty.subplot(1, 1, 1);
+    shown_ = &empty;
+    panel_.open(EventsPanel::Tab::Find);
+    EXPECT_FALSE(frame(4).has_value());
+    EXPECT_FALSE(panel_.can_step(nullptr));
+}

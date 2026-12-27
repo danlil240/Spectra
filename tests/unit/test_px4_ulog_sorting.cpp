@@ -12,6 +12,7 @@
 #include "ui/theme/theme.hpp"
 #include "adapters/px4/ui/ulog_file_panel.hpp"
 #include "io/logs/ulog_log_reader.hpp"
+#include "px4_event_log.hpp"
 #include "ulog_builder.hpp"
 
 #include <imgui.h>
@@ -486,6 +487,42 @@ TEST_F(Px4UlogSortingTest, MessagesWrapInANarrowPanel)
     EXPECT_NE(text.find("[commander]"), std::string::npos) << text;
     EXPECT_GT(list->ContentSize.y, line * 12.0f);
     EXPECT_LE(list->ContentSize.x, list->Size.x);
+    fs::remove(path);
+}
+
+// PX4 events are in the list like the texts.  When they cannot be read the tab says why.
+TEST_F(Px4UlogSortingTest, MessagesTabListsTheEventsOfTheLog)
+{
+    using namespace px4_test;
+    const std::string path  = (fs::temp_directory_path() / "spectra_px4_event_tab.ulg").string();
+    const std::string whole = xz_stored(kEvents);
+    for (const std::string& dictionary : {whole, whole.substr(0, whole.size() / 2)})
+    {
+        ULogBuilder builder;
+        define_events(builder, dictionary);
+        builder.add_log_message('4', 2'000'100, "[failsafe] Failsafe activated\t");
+        add_event(builder, 2'000'000, kLowBatteryLevel, event_levels(6, 4));
+        builder.add_log_message('6', 3'000'000, "[logger] closed");
+        builder.write_to_file(path);
+        spectra::logs::ULogLogReader log;
+        ASSERT_TRUE(log.open(path)) << log.last_error();
+        const Px4LogFields fields(log);
+        for (const float width : {880.0f, 340.0f})
+        {
+            ULogFilePanel panel(log.ulog(), fields);
+            PanelDriver   ui(panel, width);
+            ui.click(ui.tab_center("Messages"));
+            std::string text;
+            ui.frame(ImVec2(-1.0f, -1.0f), false, &text);
+            const auto shows     = [&](const char* what) { return text.find(what) != text.npos; };
+            const bool whole_one = dictionary == whole;
+            EXPECT_EQ(shows("Low battery level, return advised"), whole_one) << text;
+            EXPECT_EQ(shows("Failsafe activated"), !whole_one) << text;
+            // Why the events are missing.
+            EXPECT_EQ(shows("events in this log are damaged"), !whole_one) << text;
+            EXPECT_TRUE(shows("[failsafe]") && shows("closed")) << text;
+        }
+    }
     fs::remove(path);
 }
 

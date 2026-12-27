@@ -72,7 +72,8 @@ struct AppConfig
     /// window (`spectra data.csv flight.ulg`): CSV/TSV open the column picker,
     /// ULog/MCAP the log browser, .spectra layouts like open_layout.  With
     /// open_layout, a CSV/TSV that has the columns of one of the layout's files
-    /// takes its place instead.
+    /// takes its place instead.  "-" is standard input: a CSV that is plotted while
+    /// it is written.
     std::vector<std::string> open_files{};
     /// Add-on to start for and its arguments (`spectra --addon NAME ARGS...`):
     /// the first element is the add-on's name.  Empty = none.
@@ -87,6 +88,11 @@ struct AppConfig
     /// panel.  The standalone `spectra` executable turns it on; the program must
     /// export Spectra's C functions to its plugins.
     bool load_plugins = false;
+
+    /// Open the first window, and its panels, as the last one was left, also when
+    /// that is not the size of the figure.  The user can switch it off in the
+    /// settings.  The standalone `spectra` executable turns it on.
+    bool remember_window = false;
 };
 
 class SessionRuntime;

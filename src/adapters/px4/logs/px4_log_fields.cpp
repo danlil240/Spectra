@@ -82,7 +82,8 @@ std::vector<Px4TopicInstance> Px4LogFields::topic_instances(const std::string& t
         if (topic == "battery_status" && in.messages > 0)
         {
             logs::LogSeries connected;
-            const auto idx = index_->find_field(topic_key(topic, series.multi_id), "connected");
+            const auto      idx =
+                index_->find_number_field(topic_key(topic, series.multi_id), "connected");
             if (idx && index_->read(*idx, connected) && !connected.values.empty())
             {
                 size_t on = 0;
@@ -97,7 +98,8 @@ std::vector<Px4TopicInstance> Px4LogFields::topic_instances(const std::string& t
     // With several EKF2 instances the instance number of an estimator topic is that of its EKF.
     logs::LogSeries used;
     if (result.size() > 1 && topic.starts_with("estimator_"))
-        if (const auto idx = index_->find_field("estimator_selector_status", "primary_instance");
+        if (const auto idx =
+                index_->find_number_field("estimator_selector_status", "primary_instance");
             idx && index_->read(*idx, used))
             for (Px4TopicInstance& in : result)
                 in.selected = static_cast<size_t>(
@@ -123,7 +125,7 @@ std::vector<std::string> Px4LogFields::topic_fields(const std::string& topic,
         return result;
     const std::string key = topic_key(topic, multi_id);
     for (const auto& f : index_->fields())
-        if (f.topic == key)
+        if (f.topic == key && !f.text)
             result.push_back(f.path);
     // Derived signals the log can supply (a real field of the same name wins).
     if (!result.empty())
@@ -173,7 +175,8 @@ bool Px4LogFields::read(const std::string&   topic,
         return evaluate_formula_text(field, times, values, error);
     }
 
-    const auto idx = index_->find_field(topic_key(topic, multi_id), field_path(field, array_idx));
+    const auto idx =
+        index_->find_number_field(topic_key(topic, multi_id), field_path(field, array_idx));
     if (!idx)
     {
         // Not logged: a derived signal of this topic, computed from logged fields.
@@ -227,7 +230,7 @@ bool Px4LogFields::has_field(const std::string& topic,
                            });
     }
 
-    if (index_->find_field(topic_key(topic, multi_id), path))
+    if (index_->find_number_field(topic_key(topic, multi_id), path))
         return true;
     const DerivedSignalDef* def = find_derived_signal(topic, path);
     if (!def)
@@ -236,8 +239,9 @@ bool Px4LogFields::has_field(const std::string& topic,
     return std::all_of(
         inputs.begin(),
         inputs.end(),
-        [this](const DerivedInput& in)
-        { return index_->find_field(topic_key(in.topic, in.multi_id), in.path).has_value(); });
+        [this](const DerivedInput& in) {
+            return index_->find_number_field(topic_key(in.topic, in.multi_id), in.path).has_value();
+        });
 }
 
 bool Px4LogFields::evaluate_formula_text(const std::string&   text,

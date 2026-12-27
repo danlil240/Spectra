@@ -109,6 +109,7 @@ MenuAction figure_export_menu(RegistrySource                             registr
     exp.submenu.push_back(item("PNG Image...", "file.export_png"));
     exp.submenu.push_back(item("SVG Image...", "file.export_svg"));
     exp.submenu.push_back(item("PDF Document...", "file.export_pdf"));
+    exp.submenu.push_back(item("Interactive HTML...", "file.export_html"));
     exp.submenu.push_back(item("CSV Data...", csv_command));
     exp.submenu.push_back(item("Accessible HTML Table...", "data.export_html_table"));
     exp.submenu.push_back({.separator = true});

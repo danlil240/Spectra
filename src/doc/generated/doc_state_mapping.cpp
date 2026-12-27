@@ -160,6 +160,8 @@ void capture_generated(const spectra::Axes& obj, spectra::doc::fb::AxesStateT& s
     s.grid_width = obj.axis_style().grid_width;
     s.tick_size = obj.axis_style().tick_size;
     s.axes_visible = obj.axes_visible();
+    s.keep_y_fitted = obj.keep_y_fitted();
+    s.fitted_y_reversed = obj.fitted_y_reversed();
 }
 
 void apply_generated(const spectra::doc::fb::AxesStateT& s, spectra::Axes& obj)
@@ -190,6 +192,8 @@ void apply_generated(const spectra::doc::fb::AxesStateT& s, spectra::Axes& obj)
     obj.axis_style().grid_width = s.grid_width;
     obj.axis_style().tick_size = s.tick_size;
     obj.show_axes(s.axes_visible);
+    obj.keep_y_fitted(s.keep_y_fitted);
+    obj.fitted_y_reversed(s.fitted_y_reversed);
 }
 
 // ─── BandState (spectra::BandSeries) ────────────────────────────────
@@ -330,6 +334,7 @@ void capture_generated(const spectra::Figure& obj, spectra::doc::fb::FigureState
     s.legend_visible = obj.legend().visible;
     s.legend_font_size = obj.legend().font_size;
     s.legend_padding = obj.legend().padding;
+    s.time_zone = obj.time_zone();
 }
 
 void apply_generated(const spectra::doc::fb::FigureStateT& s, spectra::Figure& obj)
@@ -349,6 +354,7 @@ void apply_generated(const spectra::doc::fb::FigureStateT& s, spectra::Figure& o
     obj.legend().visible = s.legend_visible;
     obj.legend().font_size = s.legend_font_size;
     obj.legend().padding = s.legend_padding;
+    obj.time_zone(s.time_zone);
 }
 
 // ─── HistogramState (spectra::HistogramSeries) ──────────────────────
@@ -506,6 +512,7 @@ void capture_generated(const spectra::Series& obj, spectra::doc::fb::SeriesState
     s.show_in_legend = obj.show_in_legend();
     s.reference_line = obj.is_reference_line();
     s.data_binding = obj.data_binding();
+    s.time_shift = obj.time_shift();
 }
 
 void apply_generated(const spectra::doc::fb::SeriesStateT& s, spectra::Series& obj)
@@ -520,6 +527,7 @@ void apply_generated(const spectra::doc::fb::SeriesStateT& s, spectra::Series& o
     obj.set_show_in_legend(s.show_in_legend);
     obj.set_reference_line(s.reference_line);
     obj.set_data_binding(s.data_binding);
+    obj.time_shift(s.time_shift);
 }
 
 // ─── Shapes3DState (spectra::ShapeSeries3D) ─────────────────────────
@@ -537,6 +545,15 @@ void apply_generated(const spectra::doc::fb::Shapes3DStateT& s, spectra::ShapeSe
     obj.specular(s.specular);
     obj.shininess(s.shininess);
 }
+
+// ─── StatesState (spectra::StateSeries) ─────────────────────────────
+
+spectra::doc::fb::StatesStateT capture(const spectra::StateSeries&)
+{
+    return {};
+}
+
+void apply(const spectra::doc::fb::StatesStateT&, spectra::StateSeries&) {}
 
 // ─── StemState (spectra::StemSeries) ────────────────────────────────
 

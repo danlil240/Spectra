@@ -53,15 +53,11 @@ void take(SeriesLog& log, double x, double y, LimitLevel level, bool high)
     log.now = level;
     Violation* open =
         !log.violations.empty() && log.violations.back().active ? &log.violations.back() : nullptr;
-    if (open)
+    // From one side to the other: another violation.
+    if (open && (level == LimitLevel::Normal || open->high != high))
     {
-        open->end = x;
-        // From one side to the other: another violation.
-        if (level == LimitLevel::Normal || open->high != high)
-        {
-            open->active = false;
-            open         = nullptr;
-        }
+        open->close(x);
+        open = nullptr;
     }
     if (level == LimitLevel::Normal)
         return;
@@ -69,14 +65,10 @@ void take(SeriesLog& log, double x, double y, LimitLevel level, bool high)
     {
         if (log.violations.size() == SeriesLog::KEPT)
             log.violations.pop_front();
-        open         = &log.violations.emplace_back();
-        open->level  = level;
-        open->high   = high;
-        open->active = true;
-        open->start  = x;
-        open->end    = x;
-        open->peak   = y;
-        open->peak_x = x;
+        open        = &log.violations.emplace_back();
+        open->level = level;
+        open->high  = high;
+        open->open(x, y);
         count(log, level, 1);
     }
     else if (level > open->level)
@@ -85,12 +77,7 @@ void take(SeriesLog& log, double x, double y, LimitLevel level, bool high)
         count(log, level, 1);
         open->level = level;
     }
-    ++open->samples;
-    if (high ? y > open->peak : y < open->peak)
-    {
-        open->peak   = y;
-        open->peak_x = x;
-    }
+    open->add(x, y, high);
     log.worst = std::max(log.worst, level);
 }
 

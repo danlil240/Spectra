@@ -311,6 +311,36 @@ TEST_F(InputHandlerTest, ScrollAdjustsPresentedBufferWithoutPausingFollow)
     EXPECT_LT(axes().presented_buffer_seconds(), before_seconds);
 }
 
+// A file that is followed: its x may be rows, days or microseconds.
+TEST_F(InputHandlerTest, ScrollKeepsToTheXOfAFollowedFile)
+{
+    auto& line = axes().line();
+    line.set_data_binding("csv://log.csv#v");
+    line.append(0.0f, 0.0f);
+    line.append(1000000.0f, 1.0f);
+    const auto& vp     = axes().viewport();
+    const auto  scroll = [&](double steps)
+    {
+        handler_.on_scroll(0.0, steps, vp.x + vp.w * 0.5f, vp.y + vp.h * 0.5f);
+        for (int i = 0; i < 60; ++i)
+            handler_.update(1.0f / 60.0f);
+        return axes().presented_buffer_seconds();
+    };
+    axes().presented_buffer(1000000.0f);
+    const float in = scroll(1.0);
+    EXPECT_LT(in, 1000000.0f);
+    EXPECT_GT(in, 500000.0f) << "more than a day, if x were seconds";
+    EXPECT_GT(scroll(-1.0), in);
+    EXPECT_GE(scroll(-20.0), 1000000.0f);
+    EXPECT_LT(scroll(-20.0), 2000000.0f);
+
+    line.set_x(std::vector<float>{0.0f, 0.02f}).set_y(std::vector<float>{0.0f, 1.0f});
+    axes().presented_buffer(0.02f);
+    const float small = scroll(1.0);
+    EXPECT_LT(small, 0.02f);
+    EXPECT_GT(small, 0.005f) << "less than a tenth of a second";
+}
+
 TEST_F(InputHandlerTest, PresentedBufferCanFollowExplicitClock)
 {
     axes().presented_buffer(5.0f);

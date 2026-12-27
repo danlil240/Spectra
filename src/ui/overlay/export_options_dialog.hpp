@@ -2,11 +2,11 @@
 
 // export_options_dialog.hpp — the Export options dialog (command file.export_dialog).
 //
-// Format (PNG / SVG / PDF), theme, plot style, size in pixels or inches + DPI,
+// Format (PNG / SVG / PDF / interactive HTML), theme, plot style, size in pixels or inches + DPI,
 // PNG scale, transparent background, and a live preview of the result.  The
 // choices are remembered in settings.json (SettingsData::export_dialog).  The
 // file is written by a headless copy of the figure (ui/app/offscreen_export),
-// so every option applies to all three formats the same way.
+// so every option applies to all formats the same way.
 
 #ifdef SPECTRA_USE_IMGUI
 
@@ -157,6 +157,7 @@ class ExportOptionsDialog
 
    private:
     void draw_options(const Figure& figure);
+    void draw_html_options(const Figure& figure);
     void draw_preview(Figure& figure);
     void request_preview(Figure& figure);
     void poll_preview();

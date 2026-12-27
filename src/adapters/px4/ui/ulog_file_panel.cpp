@@ -1010,7 +1010,7 @@ void ULogFilePanel::draw_message_actions(const ULogLogMessage& log, const char* 
 void ULogFilePanel::draw_wrapped_messages()
 {
 #ifdef SPECTRA_USE_IMGUI
-    const auto&       logs  = reader_.log_messages();
+    const auto&       logs  = messages().lines;
     const ImGuiStyle& style = ImGui::GetStyle();
     const float       font  = ImGui::GetFontSize();
     const float       line  = ImGui::GetTextLineHeight();
@@ -1084,10 +1084,20 @@ void ULogFilePanel::draw_wrapped_messages()
 #endif
 }
 
+const Px4Messages& ULogFilePanel::messages()
+{
+    if (messages_of_ != reader_.generation())
+    {
+        messages_of_ = reader_.generation();
+        messages_    = px4_messages(reader_);
+    }
+    return messages_;
+}
+
 void ULogFilePanel::draw_log_messages()
 {
 #ifdef SPECTRA_USE_IMGUI
-    const auto&  logs  = reader_.log_messages();
+    const auto&  logs  = messages().lines;
     const auto&  theme = spectra::ui::theme();
     const ImVec4 muted = spectra::ui::to_imvec4(theme.text_secondary);
 
@@ -1113,6 +1123,12 @@ void ULogFilePanel::draw_log_messages()
         log_rows_text_       = log_text_buf_;
         log_rows_            = visible_log_messages(logs, log_severity_, log_rows_text_);
         log_row_ends_.clear();
+    }
+    if (!messages_.problem.empty())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(theme.warning));
+        ImGui::TextWrapped("%s", messages_.problem.c_str());
+        ImGui::PopStyleColor();
     }
     if (log_rows_.size() != logs.size())
     {

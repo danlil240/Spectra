@@ -25,9 +25,11 @@
     #endif
 
     #include "core/data_binding.hpp"
+    #include "ui/app/csv_follow_host.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/ops_undo.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/data/axis_link_state.hpp"
     #include "ui/data/csv_plot.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
     #include "ui/data_sidebar/palette_signals.hpp"
@@ -38,6 +40,7 @@
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/imgui/platform_windows.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
+    #include "ui/logs/log_plots.hpp"
     #include "ui/workspace/binding_resolver.hpp"
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         #include "ui/window/window_manager.hpp"
@@ -648,15 +651,13 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 const Figure* fig = registry ? registry->get(figure_id) : nullptr;
                 if (!fig || axes_index >= fig->axes().size() || !fig->axes()[axes_index])
                     return BindingResult{BindingStatus::Unresolved, "the plot is gone"};
-                const std::string why =
-                    logs->fill_series(binding, *fig->axes()[axes_index], series);
-                if (!why.empty())
-                    return BindingResult{BindingStatus::Unresolved, why};
-                return BindingResult{BindingStatus::Bound,
-                                     "read from " + logs->file_with(binding)->path};
+                return ui::logs::read_log_field(*logs, binding, *fig->axes()[axes_index], series);
             });
         ui->layout_session.set_replace_handler([imgui = ui->imgui_ui.get()](const std::string& path)
                                                { imgui->ask_csv_replacement(path); });
+        ui->layout_session.set_replace_log_handler(
+            [imgui = ui->imgui_ui.get()](const std::string& path)
+            { imgui->ask_log_replacement(path); });
         ui->layout_session.set_spare_file_handler(
             [imgui = ui->imgui_ui.get()](const std::string& path) { imgui->open_path(path); });
         ui->layout_session.set_log_picker(
@@ -675,21 +676,56 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             { imgui->open_path(path); };
             hooks.replace_csv_file = [imgui = ui->imgui_ui.get()](const std::string& path)
             { imgui->ask_csv_replacement(path); };
+            hooks.reload_csv_file = [imgui = ui->imgui_ui.get()](const std::string& path)
+            { imgui->reload_csv_file(path); };
+            hooks.follow_csv_file = {
+                .available   = [ui = ui.get()] { return ui->csv_follow != nullptr; },
+                .is_followed = [ui = ui.get()](const std::string& path)
+                { return ui->csv_follow && ui->csv_follow->follows(path); },
+                .follow =
+                    [ui = ui.get()](const std::string& path, bool follow)
+                {
+                    if (ui->csv_follow)
+                        ui->csv_follow->choose(path, follow);
+                }};
+            ui->imgui_ui->set_csv_read_callback(
+                [ui = ui.get()](const std::string& path)
+                {
+                    if (ui->csv_follow)
+                        ui->csv_follow->read_again(path);
+                });
+            hooks.replace_log_file = [imgui = ui->imgui_ui.get()](const std::string& path)
+            { imgui->ask_log_replacement(path); };
+            hooks.shown_figure = [fm = ui->fig_mgr]
+            { return fm->registry().get(fm->active_index()); };
+            hooks.ulog_provider = [session = &ui->layout_session]
+            { return session->ulog_provider(); };
             ui->data_sidebar.set_csv_provider(
                 ui::data_sidebar::install_builtin_providers(ui->data_sidebar.model(), hooks));
+            ui->data_sidebar.set_table_opener(
+                [context = ui.get()](const std::string& path, const std::string& table)
+                {
+                    context->imgui_ui->table_panel().show_file(path, table);
+                    if (context->app_shell)
+                        context->app_shell->set_panel_visible("core.table", true);
+                    else
+                        context->imgui_ui->table_panel().set_visible(true);
+                });
             // Every window (inproc, detached, multiproc agent) plots into its
             // own active figure.
             ui->data_sidebar.model().set_target_provider(
                 [fm = ui->fig_mgr, undo = &ui->undo_mgr]()
                 { return ui::data_sidebar::active_figure_target(*fm, undo); });
             // "Plot in New Subplot / New Figure" (S2-16).  A new subplot
-            // goes below the last one of the active figure and is taken away
-            // again by the plot's undo step.
+            // goes below the last one of the active figure (or of the one the
+            // field was dropped on) and is taken away again by the plot's
+            // undo step.
             ui->data_sidebar.model().set_placer(
                 [fm    = ui->fig_mgr,
                  imgui = ui->imgui_ui.get(),
                  undo  = &ui->undo_mgr,
-                 logs  = &ui->log_browser_panel](
+                 logs  = &ui->log_browser_panel,
+                 model = &ui->data_sidebar.model()](
                     ui::data_sidebar::DataSidebarModel::PlotPlace     place,
                     const ui::data_sidebar::DataSidebarModel::PlotFn& plot)
                 {
@@ -706,7 +742,9 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                         return plot(t);
                     }
                     const ui::data_sidebar::PlotTarget cur =
-                        ui::data_sidebar::active_figure_target(*fm, undo);
+                        model->place_near().axes
+                            ? model->place_near()
+                            : ui::data_sidebar::active_figure_target(*fm, undo);
                     Figure* fig = fm->registry().get(cur.figure_id);
                     if (!fig || !cur.axes)
                         return ui::data_sidebar::PlotResult{false, "No figure to plot in"};
@@ -733,7 +771,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                                                      ui::data_sidebar::PlotTarget t;
                                                      t.axes      = &made;
                                                      t.figure_id = cur.figure_id;
-                                                     result      = plot(t);
+                                                     // A topic is told the plot by its number.
+                                                     for (size_t i = 0; i < fig->axes().size(); ++i)
+                                                         if (fig->axes()[i].get() == &made)
+                                                             t.axes_index =
+                                                                 static_cast<uint32_t>(i);
+                                                     result = plot(t);
                                                      // Only when the series is in it.
                                                      return result.ok && !made.series().empty();
                                                  });
@@ -821,13 +864,14 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     }
                     return {nullptr, nullptr};
                 });
-            // Field menu "Plot as": the plotted CSV line becomes a
-            // scatter / bar in its place, or a histogram (on axes of its own).
+            // Field menu "Plot as": the plotted line becomes a scatter, a bar chart
+            // or states in its place, or a histogram (on axes of its own).
             // Counts before a Data panel plot (the plot observer below).
             auto counts = std::make_shared<series_ops::SeriesCounts>();
             ui->data_sidebar.model().set_plot_as_converter(
                 [fm    = ui->fig_mgr,
                  imgui = ui->imgui_ui.get(),
+                 logs  = &ui->log_browser_panel,
                  counts](Axes* target, Series* line, PlotKind kind, std::string* why) -> Series*
                 {
                     if (!target || !line)
@@ -836,7 +880,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     if (!why->empty())
                         return nullptr;
                     if (kind != PlotKind::Histogram)
-                        return convert_series_now(*target, *line, kind);
+                        return convert_series_now(
+                            *target,
+                            *line,
+                            kind,
+                            [&](SeriesSnapshot& made)
+                            { logs->name_states(line->data_binding(), made.state_names); });
                     FigureId fig_id = INVALID_FIGURE_ID;
                     for (FigureId id : fm->figure_ids())
                     {
@@ -872,6 +921,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
             ui->data_sidebar.set_undo_manager(&ui->undo_mgr);
+            const auto shift_file = [imgui = ui->imgui_ui.get()](const std::string& path)
+            { imgui->open_time_shift_of_file(path); };
+            const auto can_shift = [imgui = ui->imgui_ui.get()](const std::string& path)
+            { return imgui->curve_of_file(path) != nullptr; };
+            ui->data_sidebar.set_shift_file(shift_file, can_shift);
+            ui->log_browser_panel.set_shift_file(shift_file, can_shift);
             // Plotting a field (double-click, Enter, drop) is one undo step.
             ui->data_sidebar.model().set_plot_observer(
                 [imgui = ui->imgui_ui.get(), counts]()
@@ -902,7 +957,14 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->data_interaction->set_undo_manager(&ui->undo_mgr);
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     if (options.window_manager && !options.headless)
+    {
         ui->data_interaction->set_background_search(options.window_manager->waker());
+        if (ui->imgui_ui)
+        {
+            ui->imgui_ui->events_panel().set_background_search(options.window_manager->waker());
+            ui->imgui_ui->table_panel().set_background(options.window_manager->waker());
+        }
+    }
     #endif
     ui->data_interaction->set_fit_key(
         [keys = &ui->shortcut_mgr]()
@@ -924,10 +986,11 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     if (ui->imgui_ui)
     {
         ui->imgui_ui->set_data_interaction(ui->data_interaction.get());
-        // ROI mini-toolbar: Copy / Export CSV of the selected x-range.
+        // ROI mini-toolbar: Copy / Export CSV of the selected x-range, or keep it.
         ui->data_interaction->set_region_action_callback(
-            [imgui = ui->imgui_ui.get()](bool export_csv, const Axes* axes, double lo, double hi)
-            { imgui->region_csv_action(export_csv, axes, lo, hi); });
+            [imgui = ui->imgui_ui.get()](RegionSelect::Action                action,
+                                         const DataInteraction::RegionRange& range)
+            { imgui->region_action(action, *range.axes, range.x_min, range.x_max); });
     }
     ui->input_handler.set_data_interaction(ui->data_interaction.get());
 
@@ -1212,9 +1275,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->export_dialog.set_overlay_fn(
         [ui_raw = ui.get()](const Figure& figure)
         {
-            return ui_raw->data_interaction
-                       ? ui_raw->data_interaction->capture_overlay_snapshot(figure)
-                       : OverlaySnapshot{};
+            OverlaySnapshot snapshot =
+                ui_raw->data_interaction
+                    ? ui_raw->data_interaction->capture_overlay_snapshot(figure)
+                    : OverlaySnapshot{};
+            snapshot.linked_x = linked_x_plots(ui_raw->axis_link_mgr, figure);
+            return snapshot;
         });
     if (ui->imgui_ui)
     {

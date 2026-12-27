@@ -10,6 +10,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/chunked_series.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <vector>
 
 #include "core/series_columns.hpp"
@@ -492,4 +493,25 @@ TEST(OffViewSearch, PointsAtTheNearestOneSoFarWhenNothingCanBeInView)
         EXPECT_NEAR(r.targets[0].fx, want.targets[0].fx, 0.05);
         EXPECT_NEAR(r.targets[0].fy, want.targets[0].fy, 0.05);
     }
+}
+
+// Strips have no y: only their time can be out of the view.
+TEST(OffViewSearch, StripsOfStatesPointAlongX)
+{
+    Axes ax;
+    ax.set_viewport({0.0f, 0.0f, 400.0f, 300.0f});
+    ax.states(std::vector<double>{0, 1, 2}, std::vector<std::string>{"OK", "WARN", "OK"});
+    ax.xlim(0.5, 0.6);
+    ax.ylim(100.0, 200.0);
+    EXPECT_FALSE(offview::find(ax).show()) << "inside a band";
+    ax.xlim(10.0, 11.0);
+    const auto left = offview::find(ax);
+    ASSERT_TRUE(left.show());
+    ASSERT_EQ(left.targets.size(), 1u);
+    EXPECT_LT(left.targets[0].fx, 0.0);
+    EXPECT_EQ(left.targets[0].x, 2.0);
+    ax.xlim(-5.0, -4.0);
+    const auto right = offview::find(ax);
+    ASSERT_TRUE(right.show());
+    EXPECT_GT(right.targets[0].fx, 1.0);
 }

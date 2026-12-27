@@ -37,7 +37,7 @@ inline AutoFitState capture_auto_fit_state(const Axes& ax)
     AxisLimits fy;
     ax.fitted_limits(fx, fy);
     st.x = !ax.is_presented_buffer_following() && limits_nearly_equal(ax.x_limits(), fx);
-    st.y = limits_nearly_equal(ax.y_limits(), fy);
+    st.y = !ax.keep_y_fitted() && limits_nearly_equal(ax.y_limits(), fy);
     return st;
 }
 

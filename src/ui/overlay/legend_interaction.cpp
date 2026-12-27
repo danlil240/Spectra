@@ -18,6 +18,7 @@
     #include <spectra/chunked_series.hpp>
     #include <spectra/series.hpp>
     #include <spectra/series3d.hpp>
+    #include <spectra/series_states.hpp>
     #include <spectra/series_stats.hpp>
     #include <string>
 
@@ -30,6 +31,7 @@
     #include "core/legend_layout.hpp"
     #include "draw/legend.hpp"
     #include "draw/scatter_marker.hpp"
+    #include "draw/state_bands.hpp"
     #include "render/text_fit.hpp"
 
 namespace spectra
@@ -241,6 +243,24 @@ void draw_series_swatch(ImDrawList* dl, const Series& s, float x, float cy, ImU3
                               ImVec2(sx + fill, cy + fill * 0.5f),
                               col,
                               legend_swatch_size::FILL_RADIUS);
+            break;
+        }
+        case SwatchKind::States:
+        {
+            const auto& canvas = ui::theme().bg_canvas;
+            const auto  bands  = state_sample(static_cast<const StateSeries&>(s),
+                                            Color{canvas.r, canvas.g, canvas.b});
+            const float half   = FILL_SWATCH * scale * 0.5f;
+            const float width  = legend_swatch_size::STATES_WIDTH * scale;
+            float       left   = cx - width * 0.5f;
+            for (const Color& band : bands)
+            {
+                const float right = left + width / static_cast<float>(bands.size());
+                const ImU32 fill  = ImGui::ColorConvertFloat4ToU32(
+                    ImVec4(band.r, band.g, band.b, ImGui::ColorConvertU32ToFloat4(col).w));
+                dl->AddRectFilled(ImVec2(left, cy - half), ImVec2(right, cy + half), fill);
+                left = right;
+            }
             break;
         }
     }

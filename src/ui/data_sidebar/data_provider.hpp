@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "ui/theme/icons.hpp"
@@ -33,6 +34,9 @@ class Series;
 namespace spectra::ui::data_sidebar
 {
 
+// DataField::detail of a field that its log reader leaves out.
+inline constexpr const char* NOT_LISTED = "not listed";
+
 // One plottable signal.
 struct DataField
 {
@@ -43,6 +47,7 @@ struct DataField
     bool        disabled = false;   // listed but not plottable (e.g. a text column)
     std::string reason{};           // why it is disabled ("" = it is not numeric)
     std::string unit{};             // "rad", "" when the source does not say
+    bool        words = false;      // holds words: plotted as states, cannot be an x
 
     bool operator==(const DataField&) const = default;
 };
@@ -120,6 +125,11 @@ class DataProvider
                                   uint64_t          field_key,
                                   const PlotTarget& target) = 0;
 
+    // False when the curve comes only after plot_field() returned (a topic that
+    // another process draws).  It cannot be plotted in a new subplot then, which
+    // goes away again when nothing is in it.
+    virtual bool plots_at_once() const { return true; }
+
     // Data binding URI (core/data_binding.hpp) a series plotted from
     // this field carries, "" when fields are not bound.  The sidebar uses it to
     // find a field's series that was plotted some other way (e.g. by the CSV
@@ -138,6 +148,8 @@ class DataProvider
     // Start / stop a live source.  Returns false if unsupported.
     virtual bool set_source_running(uint64_t /*source_key*/, bool /*run*/) { return false; }
 
+    // The file behind a source that is read, "" when it is none.
+    virtual std::string source_path(uint64_t /*source_key*/) const { return {}; }
     // Files behind the sources, NotLoaded ones too: a workspace keeps them.
     virtual void list_files(std::vector<std::string>& /*out*/) const {}
     // List @p path as NotLoaded; set_source_running(key, true) opens it.
@@ -155,6 +167,26 @@ class DataProvider
     // Asks for another file that takes the place of a source in every plot.
     virtual bool supports_replace() const { return false; }
     virtual void replace_source(uint64_t /*source_key*/) {}
+    // Reads a file again, for its curves too.
+    virtual bool supports_reload(uint64_t /*source_key*/) const { return false; }
+    virtual void reload_source(uint64_t /*source_key*/) {}
+    // Shows what is added to a file as it is written.
+    virtual bool supports_follow(uint64_t /*source_key*/) const { return false; }
+    virtual bool is_followed(uint64_t /*source_key*/) const { return false; }
+    virtual void follow_source(uint64_t /*source_key*/, bool /*on*/) {}
+
+    // Draws the fields of a source next to those of the same names of other sources, in the
+    // plots on screen.  can_...: whether they show any that it has too.
+    virtual bool        supports_add_to_plots() const { return false; }
+    virtual bool        can_add_to_plots(uint64_t /*source_key*/) const { return false; }
+    virtual std::string add_to_plots(uint64_t /*source_key*/) { return {}; }   // what it did
+
+    // The field and those of the same name of the other sources, as (source key, field key).
+    virtual std::vector<std::pair<uint64_t, uint64_t>> same_fields(uint64_t source_key,
+                                                                   uint64_t field_key) const
+    {
+        return {{source_key, field_key}};
+    }
 
     // Optional "open more" action shown on the provider row and in its empty
     // state (e.g. "Open Log..."), and the floating window with more detail.

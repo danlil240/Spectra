@@ -22,6 +22,7 @@ file(CONFIGURE OUTPUT ${_px4_plugin_manifest}
   \"version\": \"@SPECTRA_VERSION@\",
   \"build_id\": \"@SPECTRA_BUILD_ID@\",
   \"window_agent\": true,
+  \"log_fields\": true,
   \"description\": \"PX4 flight logs (modes, events, parameters, presets) and live MAVLink\"
 }
 "

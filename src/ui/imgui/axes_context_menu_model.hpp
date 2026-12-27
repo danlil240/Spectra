@@ -61,6 +61,7 @@ struct AxesContextMenuState
     bool   has_inspector        = true;    // The app shows the inspector (its Axes section)
     bool   x_log                = false;   // 2D: the x axis has a log scale
     bool   y_log                = false;   // 2D: the y axis has a log scale
+    bool   shows_dates          = false;   // 2D: the x or the y axis shows dates
     bool   legend_visible       = true;    // Figure legend shown
     int    legend_position      = -1;      // LegendPosition as int, -1 = unknown
     // One line or scatter series is selected and the app shows new figures:

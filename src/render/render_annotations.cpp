@@ -19,12 +19,14 @@
 #include <spectra/plot_style.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "core/colorbar_layout.hpp"
 #include "core/label_layout.hpp"
 #include "renderer.hpp"
 #include "draw/legend.hpp"
+#include "draw/state_bands.hpp"
 #include "core/legend_layout.hpp"
 #include "core/mathtext.hpp"
 #include "draw/plot_colors.hpp"
@@ -454,6 +456,23 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& config)
                 const uint32_t first = b.vertex_count();
                 b.rounded_fill(Rect{cx - FILL * 0.5f, cy - FILL * 0.5f, FILL, FILL}, FILL_RADIUS);
                 add(AnnotationDraw::Kind::Triangles, first, b.vertex_count() - first, pc);
+                break;
+            }
+            case SwatchKind::States:
+            {
+                const auto  bands = state_sample(static_cast<const StateSeries&>(s), bg);
+                const float w     = STATES_WIDTH / static_cast<float>(bands.size());
+                float       left  = cx - STATES_WIDTH * 0.5f;
+                for (const Color& band : bands)
+                {
+                    Color fill = series_view_color(band);
+                    fill.a     = sc.a;
+                    set_color(pc, fill);
+                    const uint32_t first = b.vertex_count();
+                    b.rounded_fill(Rect{left, cy - FILL * 0.5f, w, FILL}, 0.0f);
+                    add(AnnotationDraw::Kind::Triangles, first, b.vertex_count() - first, pc);
+                    left += w;
+                }
                 break;
             }
         }

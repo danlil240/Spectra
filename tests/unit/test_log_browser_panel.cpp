@@ -9,9 +9,11 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -27,6 +29,7 @@
 #include "io/logs/log_reader_registry.hpp"
 #include "io/logs/mcap_log_reader.hpp"
 #include "io/logs/ulog_log_reader.hpp"
+#include "ui/commands/plot_kind.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data_sidebar/builtin_providers.hpp"
 #include "ui/data_sidebar/data_sidebar.hpp"
@@ -104,7 +107,7 @@ TEST(LogBrowserPanel, DroppedULogOpensAndPlotsIntoAxes)
 
     // A drag payload dropped on the axes.
     LogFieldDragPayload payload{file.id, static_cast<uint32_t>(*idx)};
-    LineSeries*         line = panel.plot_payload(payload, &ax);
+    auto*               line = dynamic_cast<LineSeries*>(panel.plot_payload(payload, &ax));
     ASSERT_NE(line, nullptr) << panel.status();
     ASSERT_EQ(field_count(ax), 1u);
     EXPECT_EQ(line->label(), "sensor_combined/gyro_rad[2]");
@@ -119,6 +122,67 @@ TEST(LogBrowserPanel, DroppedULogOpensAndPlotsIntoAxes)
     // A second field adds a second series to the same axes.
     ASSERT_NE(panel.plot_field(file.id, 0, &ax), nullptr);
     EXPECT_EQ(field_count(ax), 2u);
+}
+
+// A text of a log is a strip of states; a mode number is drawn as steps.
+TEST(LogBrowserPanel, ATextFieldIsPlottedAsStates)
+{
+    ULogBuilder b;
+    b.add_format("st:uint64_t timestamp;char[8] word;uint8_t mode;float v;");
+    b.add_subscription(0, 1, "st");
+    const std::array<const char*, 4> words = {"IDLE", "RUN", "", "IDLE"};
+    for (size_t i = 0; i < words.size(); ++i)
+    {
+        std::vector<uint8_t> row(13, 0);
+        const std::string    word = words[i];
+        std::copy(word.begin(), word.end(), row.begin());
+        row[8] = static_cast<uint8_t>(i / 2);
+        b.add_data(1, 1'000'000 + i * 500'000, row.data(), row.size());
+    }
+    const std::string path = b.write_to_file(temp_path("words.ulg"));
+    {
+        LogBrowserPanel panel;
+        ASSERT_TRUE(panel.open_file(path)) << panel.status();
+        const auto& file  = panel.files()[0];
+        const auto  field = [&](const char* name)
+        { return static_cast<uint32_t>(file.reader->find_field("st", name).value()); };
+        Figure fig({.width = 640, .height = 480});
+        Axes&  ax = fig.subplot(1, 1, 1);
+
+        auto* states =
+            dynamic_cast<spectra::StateSeries*>(panel.plot_payload({file.id, field("word")}, &ax));
+        ASSERT_NE(states, nullptr) << panel.status();
+        ASSERT_EQ(states->point_count(), 4u);
+        EXPECT_EQ(states->name_at(1), "RUN");
+        EXPECT_EQ(states->name_at(2), "");
+        EXPECT_NEAR(states->x_offset() + states->x_at(1), 1.5, 1e-9);
+        EXPECT_EQ(states->label(), "st/word");
+
+        // As a layout has it: filled later, a strip but not a line.
+        const auto source = *spectra::parse_data_binding(states->data_binding());
+        Figure     layout({.width = 640, .height = 480});
+        Axes&      later = layout.subplot(1, 1, 1);
+        auto&      strip = later.states();
+        EXPECT_EQ(panel.fill_series(source, later, strip), "");
+        EXPECT_EQ(strip.name_at(3), "IDLE");
+        EXPECT_NE(panel.fill_series(source, later, later.line()).find("holds text"),
+                  std::string::npos);
+        // Numbers in a strip.
+        const auto* mode = panel.plot_field(file.id, field("mode"), &ax);
+        ASSERT_NE(mode, nullptr);
+        EXPECT_EQ(mode->draw_style(), spectra::DrawStyle::StepsPost);
+        const auto number = *spectra::parse_data_binding(mode->data_binding());
+        EXPECT_EQ(panel.fill_series(number, later, strip), "");
+        EXPECT_EQ(strip.name_at(3), "1");
+        const auto* v = panel.plot_field(file.id, field("v"), &ax);
+        ASSERT_NE(v, nullptr);
+        EXPECT_EQ(v->draw_style(), spectra::DrawStyle::Default);
+
+        // The table of numbers has no words.
+        EXPECT_EQ(panel.plot_field(file.id, field("word"), &ax), nullptr);
+        EXPECT_NE(panel.status().find("is a text field"), std::string::npos) << panel.status();
+    }
+    std::filesystem::remove(path);
 }
 
 // What a layout stores of a plotted field, and how it finds that again.
@@ -143,14 +207,15 @@ TEST(LogBrowserPanel, APlottedFieldNamesItsSource)
     const auto& reader = *panel.files()[0].reader;
     Figure      fig({.width = 640, .height = 480});
     Axes&       ax = fig.subplot(1, 1, 1);
-    for (const auto& [topic, binding] :
-         {std::pair{"gps", "ulog://gps.alt"}, std::pair{"gps[1]", "ulog://gps/1.alt"}})
+    for (const auto& [topic, binding] : {std::pair{"gps", std::string("ulog://gps.alt")},
+                                         std::pair{"gps[1]", std::string("ulog://gps/1.alt")}})
     {
         const auto field = reader.find_field(topic, "alt");
         ASSERT_TRUE(field) << topic;
         const LineSeries* line = panel.plot_field(panel.files()[0].id, *field, &ax);
         ASSERT_NE(line, nullptr) << panel.status();
-        EXPECT_EQ(line->data_binding(), binding);
+        const std::string named = binding + "?file=" + spectra::ui::logs::log_source(path);
+        EXPECT_EQ(line->data_binding(), named);
 
         const auto parsed = spectra::parse_data_binding(binding);
         ASSERT_TRUE(parsed);
@@ -159,6 +224,14 @@ TEST(LogBrowserPanel, APlottedFieldNamesItsSource)
         EXPECT_TRUE(std::ranges::equal(again.y_data(), line->y_data())) << topic;
         ASSERT_NE(panel.file_with(*parsed), nullptr);
         EXPECT_EQ(panel.file_with(*parsed)->path, path);
+
+        // Which of the open logs it is counts, when it is named.
+        auto from = spectra::parse_data_binding(named);
+        ASSERT_TRUE(from);
+        EXPECT_EQ(panel.fill_series(*from, ax, again), "");
+        from->file = "/elsewhere/other.ulg";
+        EXPECT_EQ(panel.fill_series(*from, ax, again), "other.ulg is not open");
+        EXPECT_EQ(again.point_count(), line->point_count());
     }
 
     LineSeries none;
@@ -681,6 +754,63 @@ TEST(LogFileProvider, SaysWhatIsMissing)
 }
 
 #ifdef SPECTRA_HAS_MCAP
+// The constants of a ROS message are the names of its states.
+TEST(LogBrowserPanel, EnumNumbersGetTheirNamesAsStates)
+{
+    const std::string path = temp_path("enum.mcap");
+    {
+        mcap::McapWriter        writer;
+        mcap::McapWriterOptions opts("spectra-test");
+        opts.compression = mcap::Compression::None;
+        ASSERT_TRUE(writer.open(path, opts).ok());
+        mcap::Schema schema("a/Status",
+                            "ros2msg",
+                            "byte OK=0\nbyte WARN=1\nbyte ERROR=2\nbyte level\n");
+        writer.addSchema(schema);
+        mcap::Channel ch("/status", "cdr", schema.id);
+        writer.addChannel(ch);
+        for (int i = 0; i < 4; ++i)
+        {
+            // Little endian, then the level: 0, 1, 2, 7.
+            const std::array<std::byte, 5> cdr = {std::byte{0},
+                                                  std::byte{1},
+                                                  std::byte{0},
+                                                  std::byte{0},
+                                                  std::byte(i == 3 ? 7 : i)};
+            mcap::Message                  m;
+            m.channelId   = ch.id;
+            m.logTime     = 1'000'000'000ull * static_cast<uint64_t>(i + 1);
+            m.publishTime = m.logTime;
+            m.data        = cdr.data();
+            m.dataSize    = cdr.size();
+            ASSERT_TRUE(writer.write(m).ok());
+        }
+        writer.close();
+    }
+    LogBrowserPanel panel;
+    ASSERT_TRUE(panel.open_file(path)) << panel.status();
+    Figure fig({.width = 640, .height = 480});
+    Axes&  ax   = fig.subplot(1, 1, 1);
+    auto*  line = panel.plot_field(panel.files()[0].id, 0, &ax);
+    ASSERT_NE(line, nullptr) << panel.status();
+    const std::string binding = line->data_binding();
+    auto*             strip   = dynamic_cast<spectra::StateSeries*>(spectra::convert_series_now(
+        ax,
+        *line,
+        spectra::PlotKind::States,
+        [&](spectra::SeriesSnapshot& snap) { panel.name_states(binding, snap.state_names); }));
+    ASSERT_NE(strip, nullptr);
+    EXPECT_EQ(strip->state_names(), (std::vector<std::string>{"OK", "WARN", "ERROR", "7"}));
+
+    // A layout that has the strip gets the names too.
+    Figure layout({.width = 640, .height = 480});
+    Axes&  later = layout.subplot(1, 1, 1);
+    auto&  again = later.states();
+    EXPECT_EQ(panel.fill_series(*spectra::parse_data_binding(binding), later, again), "");
+    EXPECT_EQ(again.name_at(2), "ERROR");
+    std::filesystem::remove(path);
+}
+
 TEST(LogBrowserPanel, McapEpochTimestampsKeepPrecision)
 {
     const std::string path = temp_path("epoch.mcap");
@@ -733,7 +863,7 @@ TEST(LogBrowserPanel, McapEpochTimestampsKeepPrecision)
     EXPECT_NEAR(x_at(*line, 0), 0.0, 1e-9);
     EXPECT_LT(ax.x_limits().max, 1.0);
     // As a layout has it: the axes hold empty series that are filled later.
-    EXPECT_EQ(line->data_binding(), "log:///value.v");
+    EXPECT_EQ(line->data_binding(), "log:///value.v?file=" + spectra::ui::logs::log_source(path));
     Figure      layout({.width = 640, .height = 480});
     Axes&       filled = layout.subplot(1, 1, 1);
     LineSeries& first  = filled.line();

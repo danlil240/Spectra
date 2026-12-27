@@ -24,6 +24,8 @@
 #include "adapters/px4/ui/px4_layout_loader.hpp"
 #include "adapters/px4/ui/ulog_file_panel.hpp"
 #include "core/data_binding.hpp"
+#include "core/live_objects.hpp"
+#include "core/stored_samples.hpp"
 
 namespace spectra::px4
 {
@@ -90,9 +92,10 @@ std::vector<Series*> series_with(const Axes& ax, const std::vector<std::uint64_t
     return out;
 }
 
-// Names the source of a line of the first log, so that a layout finds it again.  A formula
+// Names the source of a line of the log `file`, so that a layout finds it again.  A formula
 // has no such name.
 void bind_to_log(Series&            line,
+                 const std::string& file,
                  const std::string& topic,
                  const std::string& path,
                  uint8_t            multi_id,
@@ -104,6 +107,7 @@ void bind_to_log(Series&            line,
     b.scheme = BindingScheme::Ulog;
     b.source = multi_id == 0 ? topic : topic + "/" + std::to_string(multi_id);
     b.field  = path;
+    b.file   = file;
     if (scale != 1.0)
         b.steps = std::format("Scale:{}", scale);
     line.set_data_binding(format_data_binding(b));
@@ -125,6 +129,33 @@ std::pair<AxisLimits, AxisLimits> fit_of(const Axes& ax)
     AxisLimits y;
     ax.fitted_limits(x, y);
     return {x, y};
+}
+
+// The file of the first line of a log on `ax`; "" when none names one.
+std::string first_log_on(const Axes& ax)
+{
+    for (const Axes* holder : std::initializer_list<const Axes*>{&ax, ax.twin()})
+        for (size_t i = 0; holder && i < holder->series().size(); ++i)
+            if (const auto b = parse_data_binding(holder->series()[i]->data_binding());
+                b && b->scheme == BindingScheme::Ulog && !b->file.empty())
+                return b->file;
+    return {};
+}
+
+// A label that a view gave the time axis, whatever its origin was then.
+bool is_time_label(const std::string& label)
+{
+    for (const TimeOrigin origin :
+         {TimeOrigin::Boot, TimeOrigin::LogStart, TimeOrigin::Arming, TimeOrigin::Utc})
+        if (label == time_origin_axis_label(origin))
+            return true;
+    return label == "Time (s)";
+}
+
+bool shows_spectrum(const Series& line)
+{
+    const auto b = parse_data_binding(line.data_binding());
+    return b && b->steps.find("FFT") != std::string::npos;
 }
 
 // The factor of a field that bind_to_log() named; 1 for one that was changed otherwise.
@@ -183,9 +214,9 @@ LineSeries* Px4LogView::plot_field(Axes&              ax,
         return nullptr;
     if (!style.decorate)
         draw_as_second_log(*line, style.pair);
-    remember(*line, {topic, path, multi_id, style.scale, 0.0, style.decorate});
-    if (style.decorate)   // not the second log of a comparison
-        bind_to_log(*line, topic, path, multi_id, style.scale);
+    remember(*line, {topic, path, multi_id, style.scale, 0.0, 0.0, style.decorate});
+    if (style.decorate || !file_.empty())   // the second log of a comparison only by its name
+        bind_to_log(*line, file_, topic, path, multi_id, style.scale);
     shift_series(ax);
     if (first && ax.xlabel().empty())
         ax.xlabel(time_label_);
@@ -242,9 +273,9 @@ void Px4LogView::take(const Px4PresetPlot& out, uint8_t log_id)
     for (const auto& f : out.fields)
         if (f.log_id == log_id)
         {
-            remember(*f.series, {f.topic, f.path, f.multi_id, f.scale, 0.0, log_id == 0});
-            if (log_id == 0)
-                bind_to_log(*f.series, f.topic, f.path, f.multi_id, f.scale);
+            remember(*f.series, {f.topic, f.path, f.multi_id, f.scale, 0.0, 0.0, log_id == 0});
+            if (log_id == 0 || !file_.empty())
+                bind_to_log(*f.series, file_, f.topic, f.path, f.multi_id, f.scale);
         }
     for (const auto& s : out.spectrograms)
         if (s.log_id == log_id)
@@ -375,6 +406,7 @@ struct Px4LogView::Plots
 {
     decltype(Px4LogView::decor_)        decor;
     decltype(Px4LogView::plotted_)      plotted;
+    decltype(Px4LogView::gone_)         gone;
     decltype(Px4LogView::images_)       images;
     decltype(Px4LogView::derived_)      derived;
     decltype(Px4LogView::derived_seen_) derived_seen;
@@ -389,6 +421,7 @@ std::shared_ptr<Px4LogView::Plots> Px4LogView::take_plots()
 {
     return std::make_shared<Plots>(Plots{std::exchange(decor_, {}),
                                          std::exchange(plotted_, {}),
+                                         std::exchange(gone_, {}),
                                          std::exchange(images_, {}),
                                          std::exchange(derived_, {}),
                                          std::exchange(derived_seen_, {}),
@@ -403,6 +436,7 @@ void Px4LogView::give_plots(Plots& plots)
 {
     decor_        = std::move(plots.decor);
     plotted_      = std::move(plots.plotted);
+    gone_         = std::move(plots.gone);
     images_       = std::move(plots.images);
     derived_      = std::move(plots.derived);
     derived_seen_ = std::move(plots.derived_seen);
@@ -418,28 +452,41 @@ void Px4LogView::adopt(Axes&         ax,
                        std::string   topic,
                        std::string   path,
                        uint8_t       multi_id,
-                       double        scale)
+                       double        scale,
+                       double        origin)
 {
-    remember(s, {std::move(topic), std::move(path), multi_id, scale, 0.0, true});
+    const bool decorates = !marks_of_other(ax);
+    remember(s, {std::move(topic), std::move(path), multi_id, scale, origin, 0.0, decorates});
+    // One that a layout filled has the shift that was saved.
+    if (s.time_shift() != 0.0)
+    {
+        plotted_[s.instance_id()].shift = s.time_shift();
+        set_time_shift(s.time_shift());
+    }
     shift_series(ax);
-    if (offset_ != 0.0)
+    if (origin_ != 0.0)
         ax.xlabel(time_label_);
-    unmarked_.insert(ax.instance_id());   // see hold_marks()
+    if (decorates)
+        unmarked_.insert(ax.instance_id());   // see hold_marks()
 }
 
 namespace
 {
+// Without the time shift.
 double first_x_of(const Series& s)
 {
     const auto* line = dynamic_cast<const LineSeries*>(&s);
-    return line && !line->x_data().empty() ? line->x_offset() + line->x_data().front() : 0.0;
+    return line && !line->x_data().empty()
+               ? spectra::detail::StoredSamples::source_x_offset(s) + line->x_data().front()
+               : 0.0;
 }
 }   // namespace
 
-// `field.offset` is that of the line as it is.
+// `field.origin` is that of the line as it is.
 void Px4LogView::remember(const Series& line, PlottedField field)
 {
-    field.first_t                = first_x_of(line) + field.offset;
+    field.first_t                = first_x_of(line) + field.origin;
+    field.binding                = line.data_binding();
     plotted_[line.instance_id()] = std::move(field);
 }
 
@@ -449,7 +496,30 @@ void Px4LogView::filled(const Series& s,
                         std::string   path,
                         uint8_t       multi_id)
 {
-    filled_[s.instance_id()] = {mine, std::move(topic), std::move(path), multi_id};
+    double origin = 0.0;
+    // At once: who filled it fits the plot to it.
+    if (Series* line = mine && origin_ != 0.0 ? live_series(s.instance_id()) : nullptr)
+    {
+        origin = origin_;
+        spectra::detail::StoredSamples::source_x_offset(
+            *line,
+            spectra::detail::StoredSamples::source_x_offset(*line) - origin);
+    }
+    filled_[s.instance_id()] = {mine, std::move(topic), std::move(path), multi_id, origin};
+}
+
+bool Px4LogView::marks_of_other(const Axes& ax) const
+{
+    const std::string first = file_.empty() ? std::string() : first_log_on(ax);
+    return !first.empty() && first != file_;
+}
+
+std::optional<bool> Px4LogView::is_named(const Series& s) const
+{
+    const auto b = file_.empty() ? std::nullopt : parse_data_binding(s.data_binding());
+    if (!b || b->scheme != BindingScheme::Ulog || b->file.empty())
+        return std::nullopt;
+    return b->file == file_;
 }
 
 bool Px4LogView::shows_line(const Axes& ax) const
@@ -471,20 +541,40 @@ void Px4LogView::undecorate(Axes& ax)
 
 void Px4LogView::track_lines(Figure& figure)
 {
-    bool       lost  = false;   // a line of `ax` shows another log now
+    bool lost = false;   // a line of `ax` shows another log now
+    // What a line got otherwise than from this view.
+    std::optional<double> shift;
+    // The lines known by these entries: undo and redo made one of them anew, or gave one
+    // its earlier samples.
+    const auto known_again = [&](Axes& ax, const Series& s, auto& entries, auto entry)
+    {
+        PlottedField field = std::move(entry->second);
+        entries.erase(entry);
+        field.origin = field.first_t - first_x_of(s);
+        if (field.decorates)
+            unmarked_.insert(ax.instance_id());
+        foreign_.erase(s.instance_id());
+        remember(s, std::move(field));
+    };
     const auto visit = [&](Axes& ax, Axes& holder)
     {
         for (const auto& sp : holder.series())
         {
             const std::uint64_t id = sp->instance_id();
-            if (auto given = filled_.extract(id))
+            // Not when it was undone since.
+            if (auto given = filled_.extract(id);
+                given && is_named(*sp).value_or(given.mapped().mine) == given.mapped().mine)
             {
                 Filled& line = given.mapped();
-                lost |= plotted_.erase(id) > 0;
+                if (auto was = plotted_.extract(id))
+                {
+                    lost = true;
+                    gone_.insert_or_assign(id, std::move(was.mapped()));
+                }
                 foreign_.insert(id);
                 // The spectrum of a field has no flight modes.
                 const auto b = parse_data_binding(sp->data_binding());
-                if (line.mine && b && b->steps.find("FFT") == std::string::npos)
+                if (line.mine && b && !shows_spectrum(*sp))
                 {
                     foreign_.erase(id);
                     adopt(ax,
@@ -492,13 +582,31 @@ void Px4LogView::track_lines(Figure& figure)
                           std::move(line.topic),
                           std::move(line.path),
                           line.multi_id,
-                          scale_of(*b));
+                          scale_of(*b),
+                          line.origin);
                 }
+            }
+            if (const auto f = plotted_.find(id); f != plotted_.end()
+                                                  && f->second.binding != sp->data_binding()
+                                                  && is_named(*sp) == false)
+            {
+                lost = true;
+                foreign_.insert(id);
+                gone_.insert_or_assign(id, std::move(f->second));
+                plotted_.erase(f);
             }
             if (const auto f = plotted_.find(id); f != plotted_.end())
             {
                 f->second.node   = sp->node_id();
                 f->second.figure = &figure;
+                if (sp->time_shift() != f->second.shift && !sp->data_binding().empty()
+                    && !shows_spectrum(*sp))
+                    shift = f->second.shift = sp->time_shift();
+                continue;
+            }
+            if (const auto was = gone_.find(id); was != gone_.end() && is_named(*sp) == true)
+            {
+                known_again(ax, *sp, gone_, was);
                 continue;
             }
             if (sp->is_reference_line() || sp->node_id() == 0 || foreign_.contains(id))
@@ -509,16 +617,9 @@ void Px4LogView::track_lines(Figure& figure)
                 [&](const auto& p)
                 { return p.second.node == sp->node_id() && p.second.figure == &figure; });
             if (old == plotted_.end())
-            {
                 foreign_.insert(id);
-                continue;
-            }
-            PlottedField field = std::move(old->second);
-            plotted_.erase(old);
-            field.offset = field.first_t - first_x_of(*sp);
-            if (field.decorates)
-                unmarked_.insert(ax.instance_id());
-            remember(*sp, std::move(field));
+            else
+                known_again(ax, *sp, plotted_, old);
         }
     };
     const auto find_group = [&](const Axes& ax)
@@ -548,7 +649,7 @@ void Px4LogView::track_lines(Figure& figure)
                       visit(ax, ax);
                       if (Axes* twin = ax.twin())
                           visit(ax, *twin);
-                      if (lost && !shows_line(ax))
+                      if (lost && (!shows_line(ax) || marks_of_other(ax)))
                           undecorate(ax);
                       if (unmarked_.contains(ax.instance_id()))
                       {
@@ -561,6 +662,8 @@ void Px4LogView::track_lines(Figure& figure)
                               decorate(ax);
                       }
                   });
+    if (shift)
+        set_time_shift(*shift);
 }
 
 const Px4LogView::PlottedField* Px4LogView::plotted_field(const Series* s) const
@@ -577,11 +680,34 @@ const SubplotGroup* Px4LogView::derived_group(const Axes& ax) const
 
 // ─── Time origin ─────────────────────────────────────────────────────────
 
-void Px4LogView::set_time_offset(double offset, std::string label, bool time_of_day)
+void Px4LogView::set_time_origin(double origin, std::string label, bool time_of_day)
 {
-    offset_      = offset;
+    origin_      = origin;
+    offset_      = origin_ - shift_;
     time_label_  = std::move(label);
     time_of_day_ = time_of_day;
+}
+
+void Px4LogView::set_time_shift(double shift)
+{
+    shift_  = shift;
+    offset_ = origin_ - shift_;
+    // All of them now: those of a figure that is not on screen are read by others too.
+    for (auto& [id, field] : plotted_)
+        if (Series* s = live_series(id))
+            shift_line(*s, field);
+}
+
+bool Px4LogView::shift_line(Series& s, PlottedField& field) const
+{
+    if (field.shift == shift_)
+        return false;
+    // A formula has no binding: it can have a shift of its own as well.
+    const bool all_ours = s.time_shift() == field.shift || !s.data_binding().empty();
+    if (!shows_spectrum(s))
+        s.time_shift(all_ours ? shift_ : s.time_shift() + (shift_ - field.shift));
+    field.shift = shift_;
+    return true;
 }
 
 // The time axis of a Spectrogram.
@@ -600,10 +726,14 @@ bool Px4LogView::shift_series(Axes& ax)
         {
             if (const auto f = plotted_.find(sp->instance_id()); f != plotted_.end())
             {
-                if (f->second.offset == offset_)
+                moved |= shift_line(*sp, f->second);
+                if (f->second.origin == origin_)
                     continue;
-                sp->x_offset(sp->x_offset() + (f->second.offset - offset_));
-                f->second.offset = offset_;
+                spectra::detail::StoredSamples::source_x_offset(
+                    *sp,
+                    spectra::detail::StoredSamples::source_x_offset(*sp)
+                        + (f->second.origin - origin_));
+                f->second.origin = origin_;
                 moved            = true;
             }
             else if (const auto m = images_.find(sp->instance_id()); m != images_.end())
@@ -613,6 +743,7 @@ bool Px4LogView::shift_series(Axes& ax)
                 if (!s || img.offset == offset_)
                     continue;
                 s->extent(img.t0 - offset_, img.t1 - offset_, img.f0, img.f1);
+                img.origin = origin_;
                 img.offset = offset_;
                 moved      = true;
             }
@@ -624,17 +755,17 @@ bool Px4LogView::shift_series(Axes& ax)
     return moved;
 }
 
-double Px4LogView::image_offset(const Axes& ax) const
+double Px4LogView::image_origin(const Axes& ax) const
 {
     for (const auto& sp : ax.series())
         if (const auto m = images_.find(sp->instance_id()); m != images_.end())
-            return m->second.offset;
-    return offset_;
+            return m->second.origin;
+    return origin_;
 }
 
 void Px4LogView::apply_time_offset(Figure& figure)
 {
-    // The view moves with the data.  The limits are read before any is set:
+    // The view moves with the time origin.  The limits are read before any is set:
     // linked axes take each other's.
     struct View
     {
@@ -649,17 +780,17 @@ void Px4LogView::apply_time_offset(Figure& figure)
                       const bool   mine  = decor != decor_.end();
                       const bool   image = derived_group(ax) != nullptr;
                       const double before =
-                          mine ? decor->second.offset : (image ? image_offset(ax) : offset_);
+                          mine ? decor->second.origin : (image ? image_origin(ax) : origin_);
                       const bool moved = shift_series(ax);
                       if (!mine && !(image && moved))
                           return;
-                      if (before == offset_)
+                      if (before == origin_)
                           return;
                       if (!mine)
                           label_image(ax);
                       if (const auto xl = ax.explicit_xlim(); xl && !ax.has_presented_buffer())
                           views.push_back(
-                              {&ax, {xl->min + (before - offset_), xl->max + (before - offset_)}});
+                              {&ax, {xl->min + (before - origin_), xl->max + (before - origin_)}});
                   });
     for (const View& v : views)
         v.ax->xlim(v.xl.min, v.xl.max);
@@ -684,6 +815,7 @@ void Px4LogView::redecorate(Axes& ax, AxesDecor& d)
     }
     d.modes = d.has_modes = show_modes_;
     d.events = d.has_events = show_events_;
+    d.origin                = origin_;
     d.offset                = offset_;
     put_time_mark(ax, d);
 }
@@ -735,6 +867,7 @@ void Px4LogView::restyle(Axes& ax, AxesDecor& d)
     }
     d.modes  = show_modes_;
     d.events = show_events_;
+    d.origin = origin_;
     d.offset = offset_;
     put_time_mark(ax, d);
 }
@@ -763,8 +896,12 @@ void Px4LogView::decorate(Axes& ax)
     }
     unmarked_.erase(ax.instance_id());
     AxesDecor& d = decor_[ax.instance_id()];
-    if (!d.xlabel && ax.xlabel() == time_label_)
-        d.xlabel = time_label_;
+    // That of a log whose place this one took, too: label_time_axes() brings it up to date.
+    if (!d.xlabel && (ax.xlabel() == time_label_ || is_time_label(ax.xlabel())))
+    {
+        d.xlabel      = ax.xlabel();
+        d.time_of_day = d.time_of_day || *d.xlabel == time_origin_axis_label(TimeOrigin::Utc);
+    }
     // Already there (a second field on the same axes): leave them.
     if (!d.series.empty() && holds_any(ax, d.series))
         restyle(ax, d);
@@ -1091,6 +1228,8 @@ std::vector<SubplotGroup> capture_px4_layout(const Figure&         figure,
                     continue;
                 f.label      = sp->label();
                 f.right_axis = right;
+                if (const auto* line = dynamic_cast<const LineSeries*>(sp.get()))
+                    f.steps = line->draw_style() == DrawStyle::StepsPost;
                 group.fields.push_back(std::move(f));
             }
         };

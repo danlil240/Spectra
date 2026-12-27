@@ -4,6 +4,7 @@
 
     #include <SDL3/SDL.h>
 
+    #include <algorithm>
     #include <tuple>
 
     #include "event_wait.hpp"
@@ -28,16 +29,44 @@ void scale_new_window_to_display(SDL_Window* window, int& width, int& height)
     SDL_SetWindowSize(window, width, height);
 }
 
+std::vector<DisplayArea> sdl3_displays(float scale)
+{
+    std::vector<DisplayArea> out;
+    const SDL_DisplayID      primary = SDL_GetPrimaryDisplay();
+    int                      count   = 0;
+    SDL_DisplayID*           ids     = SDL_GetDisplays(&count);
+    for (int i = 0; ids && i < count; ++i)
+    {
+        SDL_Rect r{};
+        if (!SDL_GetDisplayUsableBounds(ids[i], &r))
+            continue;
+        const DisplayArea d{{r.x, r.y, r.w, r.h}, scale};
+        out.insert(ids[i] == primary ? out.begin() : out.end(), d);
+    }
+    SDL_free(ids);
+    return out;
+}
+
 Sdl3Adapter::~Sdl3Adapter()
 {
     shutdown();
 }
 
-bool Sdl3Adapter::init(uint32_t width, uint32_t height, const std::string& title)
+bool Sdl3Adapter::init(uint32_t               width,
+                       uint32_t               height,
+                       const std::string&     title,
+                       const WindowPlacement* was,
+                       int                    others)
 {
     if (!SDL_Init(SDL_INIT_VIDEO))
         return false;
     sdl_owned_ = true;
+    if (was)
+    {
+        placement_ = place_window_again(*was, sdl3_displays(was->scale), others);
+        width      = static_cast<uint32_t>(std::max(1, placement_->rect.w));
+        height     = static_cast<uint32_t>(std::max(1, placement_->rect.h));
+    }
 
     window_ = SDL_CreateWindow(title.c_str(),
                                static_cast<int>(width),
@@ -45,6 +74,14 @@ bool Sdl3Adapter::init(uint32_t width, uint32_t height, const std::string& title
                                SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
     if (!window_)
         return false;
+    if (placement_)
+    {
+        if (placement_->positioned)
+            SDL_SetWindowPosition(window_, placement_->rect.x, placement_->rect.y);
+        if (placement_->maximized)
+            SDL_MaximizeWindow(window_);
+        return true;
+    }
     int w = static_cast<int>(width);
     int h = static_cast<int>(height);
     scale_new_window_to_display(static_cast<SDL_Window*>(window_), w, h);

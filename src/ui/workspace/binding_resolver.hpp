@@ -143,8 +143,9 @@ enum class BindingStatus
 struct BindingResult
 {
     BindingStatus status = BindingStatus::Unresolved;
-    std::string   message;   // reason when unresolved, details otherwise
-    std::string   file{};    // csv: path of the file the binding was found in
+    std::string   message;            // reason when unresolved, details otherwise
+    std::string   file{};             // csv, logs: path of the file the binding was found in
+    bool          no_field = false;   // logs: the log is open, but has no such field
 };
 
 // Fills a series from a field of the log a window has open.  Implemented by
@@ -161,6 +162,15 @@ class UlogBindingProvider
     virtual BindingResult bind_ulog(const std::string& topic,
                                     const std::string& field,
                                     Series&            series) = 0;
+    // The same for the open log that the binding names: DataBinding::file, "" for the one
+    // that bind_ulog() reads.  BindingResult::file says which it was.
+    virtual BindingResult bind_ulog_of(const std::string& /*file*/,
+                                       const std::string& topic,
+                                       const std::string& field,
+                                       Series&            series)
+    {
+        return bind_ulog(topic, field, series);
+    }
 };
 
 // Fills @p series on axes @p axes_index of @p figure_id from a field of an open
@@ -209,6 +219,23 @@ class BindingResolver
     LogBindingFn          logs_;
 };
 
+// Of a line or scatter series; others have none to set.
+void set_samples(Series& series, std::span<const double> x, std::span<const double> y);
+
+// The samples that the csv:// binding @p binding names in @p data, x on the time
+// base of @p axes (if given).  Its steps are not applied.  "", or why there are none.
+// A column of words only has them for a state series (@p states): see
+// csv_binding_words().
+std::string csv_binding_samples(const CsvData&       data,
+                                const DataBinding&   binding,
+                                const Axes*          axes,
+                                std::vector<double>& x,
+                                std::vector<double>& y,
+                                bool                 states = false);
+
+// The words that the y of those samples are indices of; null when they are numbers.
+const std::vector<std::string>* csv_binding_words(const CsvData& data, const DataBinding& binding);
+
 // Applies saved transform steps (DataTransform types; disabled steps and
 // unknown / custom types are skipped) to (x, y).  The step parameter is the
 // Scale factor, Offset value, Clamp bound (clamps to [-|param|, |param|]) or
@@ -225,7 +252,7 @@ void show_data(Axes& axes, bool fit_view);
 // that were plotted from the CSV file at @p path read it.
 std::string csv_read_options(std::span<Figure* const> figures, const std::string& path);
 
-// How many series of @p figures were plotted from the CSV file at @p path.
+// How many series of @p figures were plotted from the CSV file or the log at @p path.
 size_t count_csv_series(std::span<Figure* const> figures, const std::string& path);
 
 // Which ones: their Series::instance_id().
@@ -237,19 +264,31 @@ struct CsvReload
     size_t      series = 0;   // that have new samples
     size_t      kept   = 0;   // that kept their own
     std::string failed{};     // why the first of those did, if any
+    // The other tables of the file that some of them are from (CsvOptions::table).
+    std::vector<std::shared_ptr<const CsvData>> other_tables{};
+    // logs: the fields that the new one does not have ("battery_status.current_a").
+    std::vector<std::string> missing{};
+    std::string              shift{};   // the time shift ("+1.70 s") that another file does not get
 };
+
+// "a, b, c and 4 more"
+std::string first_names(const std::vector<std::string>& names);
 
 // Gives those series the samples of @p data, the file read again, as one undo
 // step.  They keep their style, and an axes the user zoomed keeps its view while
 // that shows some of the data.
-CsvReload reload_csv(UndoManager*                   undo,
-                     std::span<Figure* const>       figures,
-                     const std::string&             path,
-                     std::shared_ptr<const CsvData> data);
+// @p only: the series with these IDs instead, whatever their bindings call the file
+// ("../day2/run.csv" in a layout).
+CsvReload reload_csv(UndoManager*                      undo,
+                     std::span<Figure* const>          figures,
+                     const std::string&                path,
+                     std::shared_ptr<const CsvData>    data,
+                     const std::vector<std::uint64_t>* only = nullptr);
 
 // The same with another file: the series of @p from get the columns of the same
 // names of @p data, the contents of the file @p to.  Their bindings name @p to
-// from then on, and so do labels that tell files apart ("alt (run1)").  A series
+// from then on, and so do labels that tell files apart ("alt (run1)").  The time shift
+// of @p from (Series::time_shift()) goes: another run starts at another time.  A series
 // whose columns @p to does not have stays one of @p from, as it is.
 // @p was: the contents of @p from, if at hand, which say how its dates were read.
 // @p only: of the series of @p from those with these IDs (csv_series_ids()), when
@@ -261,6 +300,20 @@ CsvReload replace_csv(UndoManager*                      undo,
                       std::shared_ptr<const CsvData>    data,
                       const CsvData*                    was  = nullptr,
                       const std::vector<std::uint64_t>* only = nullptr);
+
+// Fills a series on @p axes with what the binding @p uri names; one that it cannot fill
+// stays as it is.
+using ReadSeriesFn =
+    std::function<BindingResult(const std::string& uri, Series& series, Axes& axes)>;
+
+// The same for the log @p from: its series get the fields of the same names of the log
+// @p to, which @p read reads.  @p from "": those that name no log.  Plots without other
+// curves that count from the start of the recording count from that of @p to.
+CsvReload replace_log_curves(UndoManager*             undo,
+                             std::span<Figure* const> figures,
+                             const std::string&       from,
+                             const std::string&       to,
+                             const ReadSeriesFn&      read);
 
 // What the csv:// binding @p binding reads and @p data does not have ("no column
 // 'alt'"); "" when nothing is missing.

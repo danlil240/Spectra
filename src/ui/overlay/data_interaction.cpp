@@ -20,6 +20,7 @@
     #include "core/axis_scale.hpp"
     #include "core/figure_layout.hpp"
     #include "core/series_columns.hpp"
+    #include "core/state_strips.hpp"
     #include "nearest_search.hpp"
     #include "axes3d_pick.hpp"
     #include "canvas_overlay_layer.hpp"
@@ -27,10 +28,12 @@
     #include "doc/doc_state.hpp"
     #include "series_probe.hpp"
     #include "marker_actions.hpp"
+    #include "marked_events.hpp"
     #include "measure_math.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data/axis_link.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -433,6 +436,7 @@ void DataInteraction::draw_pinned_overlays(Figure& figure, ImDrawList* dl)
 
     if (const CursorPair* pair = cursors_of(figure))
         cursor_overlay_.draw(figure, *pair, axis_link_mgr_, compare_.mode(), cursors_editing_, dl);
+    draw_mark(figure, dl);
 
     // Draw markers (data tips) — always visible, even when cursor is outside the figure.
     // Each marker is drawn using its owning axes' viewport and limits so that
@@ -459,6 +463,8 @@ void DataInteraction::draw_pinned_overlays(Figure& figure, ImDrawList* dl)
         {
             const PaneClip roi_clip(ui::canvas_overlay_draw_list(), &figure);
             const ImVec2   size = ImGui::GetIO().DisplaySize;
+            region_.set_several_plots(
+                events::plots_with_x_of(figure, *axes_ptr, axis_link_mgr_).size() > 1);
             region_.draw(AxisMapping(*axes_ptr), size.x, size.y);
         }
     }
@@ -1177,8 +1183,8 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
 {
     if (!nearest_.found || nearest_.distance_px > select_radius())
         return false;
-    if (nearest_.kind == HoverHitKind::Gap)
-        return false;   // nothing drawn there to pin a tip on
+    if (nearest_.kind == HoverHitKind::Gap || nearest_.kind == HoverHitKind::State)
+        return false;   // nothing drawn there to pin a tip on, or no y value
 
     auto push_toggle_undo = [&](bool added, size_t idx, DataMarker snap)
     {
@@ -1845,6 +1851,69 @@ std::optional<CursorId> DataInteraction::cursor_at(const Figure& figure,
     return hit;
 }
 
+// A plot with another x axis than the cursors have takes those of its figure over.
+DataInteraction::FigureCursors& DataInteraction::cursors_for(const Figure& figure, const Axes& axes)
+{
+    if (const CursorPair* pair = cursors_of(figure); pair && fits(figure, *pair, axes))
+        for (FigureCursors& c : cursors_)
+            if (&c.pair == pair)
+                return c;
+    if (FigureCursors* own = cursors_owned_by(&figure))
+        return *own;
+    return cursors_.emplace_back(FigureCursors{&figure, {}});
+}
+
+bool DataInteraction::fits(const Figure& figure, const CursorPair& pair, const Axes& axes) const
+{
+    const Axes* ref = cursors::reference_axes(figure, pair, axis_link_mgr_);
+    return pair.any() && ref && cursors::same_x(*ref, axes, axis_link_mgr_);
+}
+
+void DataInteraction::put_cursor_a(const Figure& figure,
+                                   const Axes&   axes,
+                                   double        x,
+                                   const Series* series)
+{
+    drop_dead_targets();
+    CursorPair& pair = cursors_for(figure, axes).pair;
+    if (!fits(figure, pair, axes))
+    {
+        pair      = {};
+        pair.home = &axes;
+    }
+    pair.a      = TimeCursor{x, series};
+    pair.active = CursorId::A;
+}
+
+void DataInteraction::mark_x(const Axes* axes, double x)
+{
+    mark_ = {};
+    if (!axes)
+        return;
+    mark_.home = axes;
+    mark_.a    = TimeCursor{x, {}};
+}
+
+void DataInteraction::draw_mark(const Figure& figure, ImDrawList* dl) const
+{
+    if (!mark_.a || !dl)
+        return;
+    const float scale = ui::overlay_scale();
+    for (const Axes* axes : cursors::crossed_axes(figure, mark_, axis_link_mgr_))
+    {
+        const Rect&       vp = axes->viewport();
+        const AxisMapping map(*axes);
+        if (!map.x_drawable(mark_.a->x))
+            continue;
+        const auto x = static_cast<float>(map.to_screen_x(mark_.a->x));
+        if (x >= vp.x && x <= vp.x + vp.w)
+            dl->AddLine(ImVec2(x, vp.y),
+                        ImVec2(x, vp.y + vp.h),
+                        ui::to_imu32(ui::theme().accent),
+                        1.5f * scale);
+    }
+}
+
 void DataInteraction::press_cursor(const Figure& figure,
                                    const Axes&   axes,
                                    double        screen_x,
@@ -1853,25 +1922,10 @@ void DataInteraction::press_cursor(const Figure& figure,
                                    bool          free)
 {
     drop_dead_targets();
-    // The cursors that cross this plot, else new ones: a plot with another x axis
-    // than theirs takes the cursors of its figure over.
-    FigureCursors* own = nullptr;
-    if (const CursorPair* pair = cursors_of(figure))
-    {
-        const Axes* ref = cursors::reference_axes(figure, *pair, axis_link_mgr_);
-        if (ref && cursors::same_x(*ref, axes, axis_link_mgr_))
-            for (FigureCursors& c : cursors_)
-                if (&c.pair == pair)
-                    own = &c;
-    }
-    if (!own)
-        own = cursors_owned_by(&figure);
-    if (!own)
-        own = &cursors_.emplace_back(FigureCursors{&figure, {}});
-    CursorDrag  drag{.owner = own->figure, .axes = &axes, .before = own->pair};
-    CursorPair& pair = own->pair;
-    const Axes* ref  = cursors::reference_axes(figure, pair, axis_link_mgr_);
-    if (!pair.any() || !ref || !cursors::same_x(*ref, axes, axis_link_mgr_))
+    FigureCursors& own = cursors_for(figure, axes);
+    CursorDrag     drag{.owner = own.figure, .axes = &axes, .before = own.pair};
+    CursorPair&    pair = own.pair;
+    if (!fits(figure, pair, axes))
     {
         pair      = {};
         pair.home = &axes;
@@ -2165,13 +2219,17 @@ void DataInteraction::set_region_action_callback(RegionActionCallback cb)
     region_.set_action_callback(
         [this](RegionSelect::Action action)
         {
-            const Axes* axes = region_axes_ ? region_axes_ : active_axes_;
-            if (axes && region_action_)
-                region_action_(action == RegionSelect::Action::ExportCsv,
-                               axes,
-                               region_.data_x_min(),
-                               region_.data_x_max());
+            if (const auto range = region_range(); range && region_action_)
+                region_action_(action, *range);
         });
+}
+
+std::optional<DataInteraction::RegionRange> DataInteraction::region_range() const
+{
+    const Axes* axes = region_axes_ ? region_axes_.get() : active_axes_.get();
+    if (!axes || !region_.has_selection())
+        return std::nullopt;
+    return RegionRange{axes, region_.data_x_min(), region_.data_x_max()};
 }
 
 void DataInteraction::dismiss_region_select()
@@ -2227,7 +2285,8 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
     for (Axes* axes_ptr : axes_with_twins(figure))
     {
         const Axes* subplot = axes_ptr->is_twin() ? axes_ptr->twin_host() : axes_ptr;
-        int         ax_idx  = 0;
+        const std::vector<StateStrip> strips = state_strips(*subplot);
+        int                           ax_idx = 0;
         for (size_t i = 0; i < figure.axes().size(); ++i)
             if (figure.axes()[i].get() == subplot)
                 ax_idx = static_cast<int>(i);
@@ -2276,6 +2335,11 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
             };
             if (!hit && has_points)
                 probe::visit_samples(series, box_x_lo, box_x_hi, touches);
+            for (const StateStrip& strip : strips)
+                hit = hit
+                      || (strip.series == &series && rx0 <= strip.row.x + strip.row.w
+                          && rx1 >= strip.row.x && ry0 <= strip.row.y + strip.row.h
+                          && ry1 >= strip.row.y);
 
             if (hit)
             {
@@ -2429,6 +2493,17 @@ void DataInteraction::find_nearest(const CursorReadout& cursor, Figure& figure, 
     nearest_y_ = cy;
 }
 
+namespace
+{
+// Its place among the series of `axes`; -1 when it is not one of them.
+int series_index_on(const Axes& axes, const Series& series)
+{
+    const auto& all = axes.series();
+    const auto  at  = std::ranges::find_if(all, [&](const auto& s) { return s.get() == &series; });
+    return at == all.end() ? -1 : static_cast<int>(at - all.begin());
+}
+}   // namespace
+
 NearestPointResult DataInteraction::nearest_of(const NearestFound&  found,
                                                const CursorReadout& cursor,
                                                Figure&              figure) const
@@ -2578,6 +2653,39 @@ NearestPointResult DataInteraction::nearest_of(const NearestFound&  found,
         }
     }
 
+    // A state strip under the cursor: drawn over the areas, below the lines.
+    for (const Axes* axes : all)
+    {
+        if (axes->is_twin())
+            continue;   // its strips come with those of its host
+        for (const StateStrip& strip : state_strips(*axes))
+        {
+            const Rect& row = strip.row;
+            if (cx < row.x || cx > row.x + row.w || cy < row.y || cy > row.y + row.h)
+                continue;
+            const Axes* const owner =
+                axes->twin() && series_index_on(*axes, *strip.series) < 0 ? axes->twin() : axes;
+            const AxisMapping map(*owner);
+            const double      x   = map.to_data_x(cx);
+            const StateRun*   run = strip.series->run_at(x);
+            // A band shorter than a pixel is drawn two wide: the first of the pixel.
+            if (!run)
+                run = strip.series->run_at(map.to_data_x(cx - 1.0f));
+            if (!run)
+                continue;
+            const double offset   = strip.series->x_offset();
+            area_best             = make_hit(owner,
+                                 strip.series,
+                                 series_index_on(*owner, *strip.series),
+                                 HoverHitKind::State);
+            area_best.point_index = static_cast<size_t>(run->state);
+            area_best.range_lo    = run->begin + offset;
+            area_best.range_hi    = run->end + offset;
+            area_best.data_x      = x;
+            area_best.data_y      = map.to_data_y(cy);
+        }
+    }
+
     // Pick between the vertex, segment and area candidates.
     if (found.segment.found)
     {
@@ -2628,8 +2736,8 @@ NearestPointResult DataInteraction::nearest_of(const NearestFound&  found,
         best.screen_x = static_cast<float>(amap.to_screen_x(best.data_x));
         best.screen_y = static_cast<float>(amap.to_screen_y(best.data_y));
         // Image cells can be large: keep the readout at the cursor.
-        if (best.kind == HoverHitKind::Pixel || !std::isfinite(best.screen_x)
-            || !std::isfinite(best.screen_y))
+        if (best.kind == HoverHitKind::Pixel || best.kind == HoverHitKind::State
+            || !std::isfinite(best.screen_x) || !std::isfinite(best.screen_y))
         {
             best.screen_x = cx;
             best.screen_y = cy;

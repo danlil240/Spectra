@@ -65,28 +65,6 @@ bool same_samples(const data::SampleView& a, const data::SampleView& b, bool sam
     return true;
 }
 
-// The median distance between the samples of a time axis, repeated times left
-// out; of evenly spread samples when there are many.  0 when there is none.
-double usual_spacing(const data::SampleView& x)
-{
-    constexpr size_t    kMost = 100000;
-    std::vector<double> steps;
-    const size_t        intervals = x.empty() ? 0 : x.size() - 1;
-    const size_t        used      = std::min(intervals, kMost);
-    steps.reserve(used);
-    for (size_t k = 0; k < used; ++k)
-    {
-        const size_t j = used == intervals ? k : k * intervals / used;
-        if (x[j + 1] > x[j])
-            steps.push_back(x[j + 1] - x[j]);
-    }
-    if (steps.empty())
-        return 0.0;
-    const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
-    std::nth_element(steps.begin(), mid, steps.end());
-    return *mid;
-}
-
 // "s12_y" -> series 12, component 'y'.  False for any other name.
 bool parse_series_name(const std::string& name, size_t& series, char& component)
 {
@@ -185,7 +163,65 @@ ExpressionPoints::ExpressionPoints(ExpressionEngine&                 engine,
         if (slot.source == Source::Unknown)
             unknown_.push_back(name);
     }
+    state_error_ =
+        bind_states(engine,
+                    [this](size_t v) -> const std::vector<std::string>*
+                    {
+                        const Slot& slot = slots_[v];
+                        if (slot.source != Source::SeriesY || series_[slot.series].states.empty())
+                            return nullptr;
+                        return &series_[slot.series].states;
+                    });
     engine.reset_state();
+}
+
+std::string bind_states(ExpressionEngine&                                               engine,
+                        const std::function<const std::vector<std::string>*(size_t v)>& states_of)
+{
+    std::string error;
+    const auto  say = [&](std::string text)
+    {
+        if (error.empty())
+            error = std::move(text);
+    };
+    const std::vector<std::string>& names = engine.variables();
+    const std::vector<StateTest>&   tests = engine.state_tests();
+    for (size_t i = 0; i < tests.size(); ++i)
+    {
+        const auto v =
+            static_cast<size_t>(std::ranges::find(names, tests[i].variable) - names.begin());
+        engine.set_state_value(i, kNaN);
+        const auto* states = v < names.size() ? states_of(v) : nullptr;
+        if (!states)
+        {
+            say(tests[i].variable + " holds numbers, it cannot be compared with \"" + tests[i].state
+                + "\"");
+            continue;
+        }
+        const auto at = std::ranges::find(*states, tests[i].state);
+        if (at != states->end())
+        {
+            engine.set_state_value(i, static_cast<double>(at - states->begin()));
+            continue;
+        }
+        constexpr size_t kMostNamed = 8;
+        std::string      text       = tests[i].variable + " is never \"" + tests[i].state + "\"";
+        for (size_t k = 0; k < states->size() && k < kMostNamed; ++k)
+            text += (k > 0 ? ", " : ". It has ") + (*states)[k];
+        if (states->size() > kMostNamed)
+            text += " and " + std::to_string(states->size() - kMostNamed) + " more";
+        say(std::move(text));
+    }
+    for (size_t v = 0; v < names.size(); ++v)
+        if (const auto* states = states_of(v); states && engine.read_as_number(v))
+            say(names[v] + " holds states: compare it with one, as in " + names[v] + " == \""
+                + (states->empty() ? "OK" : states->front()) + "\"");
+    return error;
+}
+
+std::string ExpressionPoints::errors() const
+{
+    return unknown_.empty() ? state_error_ : unknown_names_error();
 }
 
 std::vector<double> values_at_times(const ExpressionSeriesData& series,
@@ -200,6 +236,27 @@ std::vector<double> values_at_times(const ExpressionSeriesData& series,
     for (size_t i = 0; i < x.size(); ++i)
         out[i] = points.evaluate(x[i], kNaN, i, x.size());
     return out;
+}
+
+double usual_spacing(const data::SampleView& x)
+{
+    // Of evenly spread samples when there are many.
+    constexpr size_t    kMost = 100000;
+    std::vector<double> steps;
+    const size_t        intervals = x.empty() ? 0 : x.size() - 1;
+    const size_t        used      = std::min(intervals, kMost);
+    steps.reserve(used);
+    for (size_t k = 0; k < used; ++k)
+    {
+        const size_t j = used == intervals ? k : k * intervals / used;
+        if (x[j + 1] > x[j])
+            steps.push_back(x[j + 1] - x[j]);
+    }
+    if (steps.empty())
+        return 0.0;
+    const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
+    std::nth_element(steps.begin(), mid, steps.end());
+    return *mid;
 }
 
 std::optional<std::vector<double>> merged_times(std::span<const ExpressionSeriesData> series,
@@ -377,6 +434,8 @@ double ExpressionPoints::at_time(size_t                  k,
     if (rel == x0 || j + 1 >= n)
         return values[j];
     const double x1 = s.x[j + 1];
+    if (!s.states.empty())
+        return x1 - rel <= resolution + sample_step(s, rel) ? values[j + 1] : values[j];
     if (hole_[k] > 0.0 && x1 - x0 > hole_[k])
     {
         const double slack = resolution + sample_step(s, rel);

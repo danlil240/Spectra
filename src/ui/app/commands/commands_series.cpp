@@ -35,6 +35,8 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
     auto&  imgui_ui      = ui_ctx.imgui_ui;
     auto&  fig_mgr       = *ui_ctx.fig_mgr;
 
+    auto& data_interaction = ui_ctx.data_interaction;
+
     // Tab and Shift+Tab: the next and the previous series of the figure, from the
     // selected one, else from the plot under the pointer or pressed last.
     const auto select_next = [&](bool back)
@@ -274,6 +276,78 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                         const auto live = series_ops::live_selection(imgui_ui->series_ops_host(),
                                                                      imgui_ui->selection_context());
                         imgui_ui->open_limits(live.empty() ? nullptr : live.front().series);
+                    }});
+
+    cmds.push_back({"events.find",
+                    "Find Events...",
+                    "Ctrl+F",
+                    "Tools",
+                    static_cast<uint16_t>(ui::Icon::Search),
+                    [&]()
+                    {
+                        if (imgui_ui)
+                            imgui_ui->events_panel().open(ui::EventsPanel::Tab::Find);
+                    }});
+    cmds.push_back({"events.next",
+                    "Next Event",
+                    "F3",
+                    "Tools",
+                    0,
+                    [&]()
+                    {
+                        if (imgui_ui)
+                            imgui_ui->events_panel().step(1);
+                    }});
+    cmds.push_back({"events.previous",
+                    "Previous Event",
+                    "Shift+F3",
+                    "Tools",
+                    0,
+                    [&]()
+                    {
+                        if (imgui_ui)
+                            imgui_ui->events_panel().step(-1);
+                    }});
+    cmds.push_back({"events.marked",
+                    "Marked Events",
+                    "",
+                    "Tools",
+                    0,
+                    [&]()
+                    {
+                        if (imgui_ui)
+                            imgui_ui->events_panel().open(ui::EventsPanel::Tab::Marked);
+                    }});
+    cmds.push_back(
+        {"events.keep_range",
+         "Keep Range as Event...",
+         "",
+         "Tools",
+         0,
+         [&]()
+         {
+             if (!imgui_ui || !data_interaction || !active_figure)
+                 return;
+             if (const auto roi = data_interaction->region_range())
+                 imgui_ui->events_panel().ask_to_keep(*roi->axes, roi->x_min, roi->x_max);
+             else if (const auto range = data_interaction->cursor_range(*active_figure);
+                      range && !range->axes.empty())
+                 imgui_ui->events_panel().ask_to_keep(*range->axes.front(),
+                                                      range->x.lo,
+                                                      range->x.hi);
+         }});
+    cmds.push_back({"series.shift_in_time",
+                    "Shift in Time...",
+                    "",
+                    "Series",
+                    0,
+                    [&]()
+                    {
+                        if (!imgui_ui || !imgui_ui->is_initialized())
+                            return;
+                        const auto live = series_ops::live_selection(imgui_ui->series_ops_host(),
+                                                                     imgui_ui->selection_context());
+                        imgui_ui->open_time_shift(live.empty() ? nullptr : live.front().series);
                     }});
 
     cmds.push_back({"axes.edit_properties",

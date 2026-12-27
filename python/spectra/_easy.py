@@ -2980,7 +2980,7 @@ def loglog(*args, **kwargs):
 def savefig(path, width: int = 0, height: int = 0, format: Optional[str] = None,
             theme: Optional[str] = None, dpi=None, transparent: bool = False,
             vectors_only: bool = False):
-    """Save the current figure to a PNG, SVG or PDF file; returns the absolute path.
+    """Save the current figure to a PNG, SVG, PDF or HTML file; returns the absolute path.
 
     The backend renders it offscreen (works before or without a window).
     ``width`` / ``height`` set the PNG size in pixels (0 = figure size); the

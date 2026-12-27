@@ -305,13 +305,13 @@ In the Spectra app the **File** menu works on the window's `.spectra` file:
 
 | Action | Shortcut | What it does |
 |--------|----------|--------------|
-| Open... | Ctrl+O | Opens a `.spectra` workspace, figure or layout, or a data file (CSV/TSV, ULog, MCAP). Dropping a file on the window does the same. |
-| Open Recent | | Recently opened or saved files: `.spectra` workspaces and data files (CSV/TSV, ULog, MCAP). |
+| Open... | Ctrl+O | Opens a `.spectra` workspace, figure or layout, or a data file (CSV and other text, Excel, NumPy, MATLAB, ULog, MCAP). Dropping a file on the window does the same. |
+| Open Recent | | Recently opened or saved files: `.spectra` workspaces and data files. |
 | Save | Ctrl+S | Saves every figure tab of the window, with its data, to the window's `.spectra` file (asks for a name the first time). |
 | Save As... | Ctrl+Shift+S | Saves under a new name. |
-| Export > Export Figure... | Ctrl+Shift+E | PNG, SVG or PDF of the active figure, with size, DPI, theme and a preview. |
+| Export > Export Figure... | Ctrl+Shift+E | PNG, SVG, PDF or an interactive HTML page of the active figure, with size, DPI, theme and a preview. |
 | Export > Export Again | Ctrl+E | Repeats the last export; the first time it opens the dialog. |
-| Export > CSV Data... | | The active figure's 2D line and scatter series as CSV. |
+| Export > CSV Data... | | The active figure's 2D line and scatter series and its states as CSV. |
 | Export > Layout | | Data bindings only (topics, CSV columns), no data. |
 | Close Figure | Ctrl+W | Closes the active figure; the last one returns to the start page. |
 | Exit | Ctrl+Q | Quits. |
@@ -346,7 +346,7 @@ same colour in every subplot. A single column goes on one plot. The X axis, sort
 choose are used for all files, and one Ctrl+Z takes the whole plot back.
 
 - Clear the box to be asked for each file on its own. Files with other columns always are.
-- A file that cannot be read, or in which a column is text, is named in a message. The others are plotted.
+- A file that cannot be read, or in which a column of numbers is text, is named in a message. The others are plotted.
 - To add a file to a comparison later, open it and choose **Plot into > Plots with the same columns**.
 - To hide a file, right-click one of its curves or its legend entry and choose **Hide run2.csv in all plots**.
   This is not offered for bars and histograms. A click on the legend entry hides only that curve.

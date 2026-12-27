@@ -1,6 +1,6 @@
 #pragma once
 
-// csv_match.hpp — which of the CSV files given with a layout takes the place of
+// csv_match.hpp — which of the CSV files and logs given with a layout takes the place of
 // which of its own files (`spectra --layout dash.spectra today.csv`).
 
 #include <string>
@@ -28,8 +28,16 @@ struct CsvMatch
 std::vector<CsvMatch> match_csv_files(const std::vector<std::string>& bindings,
                                       const std::vector<std::string>& files);
 
+// The same for the logs among @p files, which are not read: one takes the place of the log of
+// its name, the others go to those that are left in their order, ULogs to ULogs and
+// recordings to recordings.  CsvMatch::source is "" for bindings that name no log.  A log
+// that is one of the layout itself has no match.
+std::vector<CsvMatch> match_log_files(const std::vector<std::string>& bindings,
+                                      const std::vector<std::string>& files);
+
 // The bindings of @p data name the files of @p matches from now on, and so do
-// the labels and tab titles that were made from the names of the old ones.
+// the labels and tab titles that were made from the names of the old ones.  A file of
+// another name does not get the time shift of the old one.
 void use_csv_matches(WorkspaceData& data, const std::vector<CsvMatch>& matches);
 
 }   // namespace spectra

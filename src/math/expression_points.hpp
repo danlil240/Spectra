@@ -5,8 +5,8 @@
 // The main app's formulas (custom transforms, function overlays) are evaluated
 // once per data point and read these names (compile them with
 // CompileOptions::plain_names):
-//   x, t    the point's x value (t is a synonym).  deriv, integ and lowpass
-//           take it as their time, in seconds after set_seconds_per_x().
+//   x, t    the point's x value (t is a synonym).  deriv, mean and the others
+//           that look back take it as their time, in seconds after set_seconds_per_x().
 //   y       the point's y value
 //   i, n    the point's index and the number of points
 //   s<k>_x, s<k>_y   x and y of series k of `series` at the point's time
@@ -17,6 +17,10 @@
 //           ("$vehicle/xyz[0]").  The first series wins when two labels give
 //           the same name; the built-in names above always win.
 // Any other name is NaN; unknown_names() lists them.
+//
+// A series of states (ExpressionSeriesData::states) is only compared with the names
+// it has: state == "FAULT" (compile with CompileOptions::state_names).  Between two
+// samples it holds the state of the first one.  errors() says what does not fit.
 //
 // Series are combined by time, not by index: s<k>_y is series k linearly
 // interpolated at the point's x (NaN outside series k's x range, and in a hole
@@ -37,11 +41,12 @@
 //   }
 //
 // The binding keeps a pointer to the engine and spans of the series: both must
-// outlive it.  Make a new binding before the next run of points, so deriv / integ / lowpass start
-// over.
+// outlive it.  Make a new binding before the next run of points, so that functions
+// that look back (deriv, mean ...) start over.
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -61,6 +66,8 @@ struct ExpressionSeriesData
     data::SampleView y;
     double           x_offset = 0.0;   // time of sample k = x_offset + x[k]
     std::string      label{};          // the series' name (may be empty)
+    // A series of states: their names.  y is an index into them, NaN for none.
+    std::vector<std::string> states{};
 };
 
 // The name a formula uses for a series labelled `label`: every run of
@@ -74,6 +81,10 @@ std::vector<double> values_at_times(const ExpressionSeriesData& series,
                                     const data::SampleView&     x,
                                     double                      x_offset);
 
+// The median distance between the samples of a time axis; repeated times do not
+// count.  0 when there is none.
+double usual_spacing(const data::SampleView& x);
+
 // The times of every series in one list, each once: where a result made from
 // all of them has its samples.  Relative to `x_offset`; increasing.  Times of
 // two series that are closer than their samples are exact (a float's steps, for
@@ -82,6 +93,12 @@ std::vector<double> values_at_times(const ExpressionSeriesData& series,
 // decreases, or holds NaN) and differs from the others'.
 std::optional<std::vector<double>> merged_times(std::span<const ExpressionSeriesData> series,
                                                 double                                x_offset);
+
+// Tells `engine` which numbers the names in quotes of its formula are: their places
+// among the states that `states_of(v)` gives for variables()[v], null for a variable
+// with numbers.  Returns what does not fit, "" when all does.
+std::string bind_states(ExpressionEngine&                                               engine,
+                        const std::function<const std::vector<std::string>*(size_t v)>& states_of);
 
 class ExpressionPoints
 {
@@ -102,6 +119,9 @@ class ExpressionPoints
     // "Unknown name 'yy'. Use x, t, y, i, n, s0_y ... s2_y" or "" when every
     // name is known.
     std::string unknown_names_error() const;
+    // unknown_names_error(), or what is wrong with a comparison with a state:
+    // "state is never FAULTY. It has OK, WARN, FAULT".
+    std::string errors() const;
 
     // The points evaluate() will be called with: point i is at time
     // x_offset + x[i].  The samples must outlive the binding.
@@ -158,6 +178,7 @@ class ExpressionPoints
     std::vector<Slot>                 slots_;
     std::vector<double>               values_;
     std::vector<std::string>          unknown_;
+    std::string                       state_error_;
 };
 
 }   // namespace spectra

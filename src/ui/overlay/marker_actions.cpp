@@ -319,7 +319,8 @@ bool center_view_on_marker(const DataMarker&   m,
          [&]()
          {
              axes->xlim(new_x.min, new_x.max);
-             axes->ylim(new_y.min, new_y.max);
+             if (!axes->keep_y_fitted())   // the tip is in it
+                 axes->ylim(new_y.min, new_y.max);
          });
     return true;
 }

@@ -5,6 +5,8 @@
 
 #include "math/expression_engine.hpp"
 
+#include "math/expression_memory.hpp"
+
 #include <algorithm>
 #include <cassert>
 #include <cctype>
@@ -29,13 +31,16 @@ enum class NodeKind
     Number,       // literal double
     Variable,     // $topic.field, or a plain name
     Constant,     // named constant: pi, e, inf, nan
-    BinOp,        // + - * / % ^ and the comparisons
+    BinOp,        // + - * / % ^, the comparisons, && and ||
     UnaryMinus,   // -expr
     Function1,    // f(arg)
     Function2,    // f(arg, arg)
     FunctionN,    // f(arg, ...) — norm, clamp and the quaternion angles
-    Stateful,     // deriv / integ / lowpass: remember earlier samples
+    Stateful,     // deriv / integ / lowpass / highpass: remember the last sample
+    Memory,       // delay, mean, ...: look further back (expression_memory.hpp)
     Ternary,      // args: condition, value if true, value if false
+    StateName,    // "FAULT", only while parsing
+    StateTest,    // left == "FAULT" or left != "FAULT"
 };
 
 enum class BinOpKind
@@ -52,6 +57,8 @@ enum class BinOpKind
     Ge,
     Eq,
     Ne,
+    And,
+    Or,
 };
 enum class Func1Kind
 {
@@ -96,9 +103,10 @@ enum class FuncNKind
 };
 enum class StatefulKind
 {
-    Deriv,     // deriv(x)             per second, from the sample times
-    Integ,     // integ(x)             trapezoid rule, starts at 0
-    Lowpass,   // lowpass(x, cutoff)   first order, cutoff in Hz
+    Deriv,      // deriv(x)             per second, from the sample times
+    Integ,      // integ(x)             trapezoid rule, starts at 0
+    Lowpass,    // lowpass(x, cutoff)   first order, cutoff in Hz
+    Highpass,   // highpass(x, cutoff)  what lowpass takes out
 };
 
 // What a stateful node remembers about the previous sample.
@@ -123,7 +131,10 @@ struct ExpressionEngine::AstNode
     // Variable: position in ExpressionEngine::variables() (set after parsing).
     int var_index{-1};
 
-    // BinOp
+    // StateTest: the name is `name`, and its position in state_tests().
+    int state_test{-1};
+
+    // BinOp, StateTest
     BinOpKind binop{BinOpKind::Add};
 
     // Function
@@ -141,6 +152,10 @@ struct ExpressionEngine::AstNode
 
     // Stateful: history.  Evaluation is const, the history is not.
     mutable NodeState state;
+
+    // Memory: the function with its constant arguments; args has the first one.
+    MemoryKind                        memory_kind{MemoryKind::Delay};
+    std::unique_ptr<ExpressionMemory> memory;
 };
 
 // Values one evaluation reads.
@@ -378,6 +393,9 @@ CompileResult ExpressionEngine::compile(const std::string&    expression,
     expression_ = expression;
     root_.reset();
     variables_.clear();
+    read_as_number_.clear();
+    state_tests_.clear();
+    state_values_.clear();
     var_values_.clear();
 
     if (expression.empty())
@@ -393,6 +411,7 @@ CompileResult ExpressionEngine::compile(const std::string&    expression,
     ps.len         = expression.size();
     ps.pos         = 0;
     ps.plain_names = options.plain_names;
+    ps.state_names = options.state_names;
 
     AstNodePtr node = parse_expr(ps);
 
@@ -426,6 +445,7 @@ CompileResult ExpressionEngine::compile(const std::string&    expression,
             vars_dedup.push_back(v);
     }
     variables_ = std::move(vars_dedup);
+    read_as_number_.assign(variables_.size(), false);
     assign_variable_indices(*node);
     root_ = std::move(node);
 
@@ -437,6 +457,12 @@ CompileResult ExpressionEngine::compile(const std::string&    expression,
 // ---------------------------------------------------------------------------
 // Variable management
 // ---------------------------------------------------------------------------
+
+void ExpressionEngine::set_state_value(size_t test, double value)
+{
+    if (test < state_values_.size())
+        state_values_[test] = value;
+}
 
 void ExpressionEngine::set_variable(const std::string& key, double value)
 {
@@ -533,9 +559,27 @@ bool ExpressionEngine::is_stateful() const
     return root_ && node_is_stateful(*root_);
 }
 
+bool ExpressionEngine::uses_time() const
+{
+    return root_ && node_uses_time(*root_);
+}
+
+bool ExpressionEngine::node_uses_time(const AstNode& n) const
+{
+    const bool any_time = n.memory_kind == MemoryKind::CumMax || n.memory_kind == MemoryKind::CumMin
+                          || n.memory_kind == MemoryKind::Hold;
+    return n.kind == NodeKind::Stateful || (n.kind == NodeKind::Memory && !any_time)
+           || (n.left && node_uses_time(*n.left)) || (n.right && node_uses_time(*n.right))
+           || std::any_of(n.args.begin(),
+                          n.args.end(),
+                          [this](const AstNodePtr& a) { return node_uses_time(*a); });
+}
+
 void ExpressionEngine::reset_node_state(const AstNode& n) const
 {
     n.state = NodeState{};
+    if (n.memory)
+        n.memory->reset();
     if (n.left)
         reset_node_state(*n.left);
     if (n.right)
@@ -546,7 +590,7 @@ void ExpressionEngine::reset_node_state(const AstNode& n) const
 
 bool ExpressionEngine::node_is_stateful(const AstNode& n) const
 {
-    if (n.kind == NodeKind::Stateful)
+    if (n.kind == NodeKind::Stateful || n.kind == NodeKind::Memory)
         return true;
     if (n.left && node_is_stateful(*n.left))
         return true;
@@ -560,12 +604,26 @@ bool ExpressionEngine::node_is_stateful(const AstNode& n) const
     return false;
 }
 
-void ExpressionEngine::assign_variable_indices(AstNode& n) const
+void ExpressionEngine::assign_variable_indices(AstNode& n)
 {
+    const auto index_of = [this](const std::string& name)
+    {
+        const auto it = std::find(variables_.begin(), variables_.end(), name);
+        return it == variables_.end() ? -1 : static_cast<int>(it - variables_.begin());
+    };
+    if (n.kind == NodeKind::StateTest)
+    {
+        n.left->var_index = index_of(n.left->name);
+        n.state_test      = static_cast<int>(state_tests_.size());
+        state_tests_.push_back({n.left->name, n.name});
+        state_values_.push_back(std::numeric_limits<double>::quiet_NaN());
+        return;
+    }
     if (n.kind == NodeKind::Variable)
     {
-        const auto it = std::find(variables_.begin(), variables_.end(), n.name);
-        n.var_index   = it == variables_.end() ? -1 : static_cast<int>(it - variables_.begin());
+        n.var_index = index_of(n.name);
+        if (n.var_index >= 0)
+            read_as_number_[static_cast<size_t>(n.var_index)] = true;
         return;
     }
     if (n.left)
@@ -580,6 +638,11 @@ namespace
 {
 
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+
+bool is_true(double v)
+{
+    return v != 0.0 && !std::isnan(v);
+}
 
 // A sample earlier than the previous one means time went backwards (a
 // restarted clock, a bag seek): the history no longer applies.  Nor does it
@@ -681,6 +744,18 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
             return kNaN;
         }
 
+        case NodeKind::StateTest:
+        {
+            const double state = eval_node(*n.left, ctx);
+            if (std::isnan(state) || n.state_test < 0)
+                return kNaN;
+            const bool same = state == state_values_[static_cast<size_t>(n.state_test)];
+            return same == (n.binop == BinOpKind::Eq) ? 1.0 : 0.0;
+        }
+
+        case NodeKind::StateName:
+            return kNaN;
+
         case NodeKind::UnaryMinus:
             return -eval_node(*n.left, ctx);
 
@@ -718,6 +793,10 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
                     return lv == rv ? 1.0 : 0.0;
                 case BinOpKind::Ne:
                     return lv != rv ? 1.0 : 0.0;
+                case BinOpKind::And:
+                    return is_true(lv) && is_true(rv) ? 1.0 : 0.0;
+                case BinOpKind::Or:
+                    return is_true(lv) || is_true(rv) ? 1.0 : 0.0;
             }
             break;
         }
@@ -726,8 +805,7 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
         {
             if (n.args.size() != 3)
                 return kNaN;
-            const double cond = eval_node(*n.args[0], ctx);
-            const bool   take = cond != 0.0 && !std::isnan(cond);
+            const bool take = is_true(eval_node(*n.args[0], ctx));
             return eval_node(*n.args[take ? 1 : 2], ctx);
         }
 
@@ -876,8 +954,24 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
                     const double cutoff = eval_node(*n.args[1], ctx);
                     return stateful_lowpass(n.state, ctx.t, x, cutoff);
                 }
+                case StatefulKind::Highpass:
+                {
+                    if (n.args.size() < 2)
+                        return kNaN;
+                    const double cutoff = eval_node(*n.args[1], ctx);
+                    return x - stateful_lowpass(n.state, ctx.t, x, cutoff);
+                }
             }
             break;
+        }
+
+        case NodeKind::Memory:
+        {
+            const double x = eval_node(*n.args[0], ctx);
+            // A condition is true when it is not zero and not NaN.
+            if (n.memory_kind == MemoryKind::Since)
+                return n.memory->next(ctx.t, x != 0.0 && !std::isnan(x) ? 1.0 : 0.0);
+            return n.memory->next(ctx.t, x);
         }
     }
     return kNaN;
@@ -1061,6 +1155,12 @@ std::vector<std::string> ExpressionEngine::extract_variables(const std::string& 
             if (v.size() > 1)
                 out.push_back(v);
         }
+        else if (expression[i] == '"' || expression[i] == '\'')
+        {
+            // The name of a state.
+            const size_t close = expression.find(expression[i], i + 1);
+            i                  = close == std::string::npos ? len : close + 1;
+        }
         else
         {
             ++i;
@@ -1095,7 +1195,7 @@ bool ExpressionEngine::is_valid_variable(const std::string& name)
 
 const char* ExpressionEngine::syntax_help()
 {
-    return "Operators:  + - * / % ^ (power)   < <= > >= == !=   cond ? a : b\n"
+    return "Operators:  + - * / % ^ (power)   < <= > >= == !=   && ||   cond ? a : b\n"
            "Constants:  pi  e  inf  nan\n"
            "Functions:  sqrt  cbrt  abs  sign  exp  log (=ln)  log2  log10\n"
            "            sin  cos  tan  asin  acos  atan  sinh  cosh  tanh  deg  rad\n"
@@ -1103,6 +1203,9 @@ const char* ExpressionEngine::syntax_help()
            "            atan2(y,x)  clamp(x,lo,hi)  norm(a,b,...)\n"
            "            roll(qx,qy,qz,qw)  pitch(...)  yaw(...)  [radians]\n"
            "            deriv(x)  integ(x)  lowpass(x, cutoff_hz)  [use the sample time]\n"
+           "            highpass(x, cutoff_hz)  bandstop(x, hz, width_hz)\n"
+           "            mean(x, s)  median(x, s)  rmin(x, s)  rmax(x, s)  rstd(x, s)\n"
+           "            delay(x, s)  since(cond)  hold(x)  cummax(x)  cummin(x)\n"
            "Grouping:   ( expr )";
 }
 
@@ -1114,6 +1217,18 @@ std::span<const ExpressionEngine::FunctionRef> ExpressionEngine::function_refere
          "integ(y)",
          "running integral over time (trapezoid), starts at 0; a straight line over gaps"},
         {"Signal", "lowpass(y, 5)", "first-order low-pass, cutoff in Hz"},
+        {"Signal", "highpass(y, 5)", "what lowpass takes out"},
+        {"Signal", "bandstop(y, 50, 5)", "takes out 50 Hz, in a band 5 Hz wide"},
+        {"Over time", "mean(y, 2)", "mean of the last 2 seconds"},
+        {"Over time", "median(y, 2)", ""},
+        {"Over time", "rmin(y, 2)", "lowest value of the last 2 seconds; rmax the highest"},
+        {"Over time", "rmax(y, 2)", ""},
+        {"Over time", "rstd(y, 2)", "standard deviation (n - 1) of the last 2 seconds"},
+        {"Over time", "delay(y, 0.5)", "y as it was 0.5 seconds before"},
+        {"Over time", "cummax(y)", "highest value so far; cummin the lowest"},
+        {"Over time", "cummin(y)", ""},
+        {"Over time", "hold(y)", "the last value goes on over gaps"},
+        {"Over time", "since(y > 0)", "seconds since the condition became true"},
         {"Trigonometric", "sin(x)", "sine (radians); also cos, tan"},
         {"Trigonometric", "cos(x)", ""},
         {"Trigonometric", "tan(x)", ""},
@@ -1157,8 +1272,12 @@ std::span<const ExpressionEngine::FunctionRef> ExpressionEngine::function_refere
 // ---------------------------------------------------------------------------
 // Grammar (standard math precedence; unary minus binds looser than '^'):
 //   expr         → ternary
-//   ternary      → comparison ('?' ternary ':' ternary)?   (right-associative)
+//   ternary      → or ('?' ternary ':' ternary)?   (right-associative)
+//   or           → and ('||' and)*
+//   and          → comparison ('&&' comparison)*
 //   comparison   → additive (('<' | '<=' | '>' | '>=' | '==' | '!=') additive)*
+//                | variable ('==' | '!=') state     (CompileOptions::state_names only)
+//   state        → '"' any '"' | "'" any "'"        (on either side of the variable)
 //   additive     → multiplicative (('+' | '-') multiplicative)*
 //   multiplicative → unary (('*' | '/' | '%') unary)*
 //   unary        → ('-' | '+') unary | power
@@ -1212,7 +1331,7 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_ternary(ParseState& ps)
     const DepthGuard guard(ps.depth);
     if (!ps.room_for_depth())
         return nullptr;
-    auto cond = parse_comparison(ps);
+    auto cond = parse_or(ps);
     if (!cond)
         return nullptr;
 
@@ -1244,9 +1363,89 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_ternary(ParseState& ps)
     return node;
 }
 
+ExpressionEngine::AstNodePtr ExpressionEngine::parse_or(ParseState& ps)
+{
+    auto lhs = parse_and(ps);
+    if (!lhs)
+        return nullptr;
+
+    ps.skip_whitespace();
+    for (size_t terms = 1; ps.peek() == '|' && ps.peek_at(1) == '|'; ++terms)
+    {
+        ps.advance();
+        ps.advance();
+        auto rhs = ps.room_for_terms(terms) ? parse_and(ps) : nullptr;
+        if (!rhs)
+            return nullptr;
+
+        auto node   = std::make_unique<AstNode>();
+        node->kind  = NodeKind::BinOp;
+        node->binop = BinOpKind::Or;
+        node->left  = std::move(lhs);
+        node->right = std::move(rhs);
+        lhs         = std::move(node);
+        ps.skip_whitespace();
+    }
+    return lhs;
+}
+
+ExpressionEngine::AstNodePtr ExpressionEngine::parse_and(ParseState& ps)
+{
+    auto lhs = parse_comparison(ps);
+    if (!lhs)
+        return nullptr;
+
+    ps.skip_whitespace();
+    for (size_t terms = 1; ps.peek() == '&' && ps.peek_at(1) == '&'; ++terms)
+    {
+        ps.advance();
+        ps.advance();
+        auto rhs = ps.room_for_terms(terms) ? parse_comparison(ps) : nullptr;
+        if (!rhs)
+            return nullptr;
+
+        auto node   = std::make_unique<AstNode>();
+        node->kind  = NodeKind::BinOp;
+        node->binop = BinOpKind::And;
+        node->left  = std::move(lhs);
+        node->right = std::move(rhs);
+        lhs         = std::move(node);
+        ps.skip_whitespace();
+    }
+    return lhs;
+}
+
+ExpressionEngine::AstNodePtr ExpressionEngine::parse_state_name(ParseState& ps)
+{
+    const size_t start = ps.pos;
+    const char   quote = ps.peek();
+    ps.advance();
+    while (!ps.at_end() && ps.peek() != quote)
+        ps.advance();
+    if (ps.at_end() || !ps.state_names)
+    {
+        ps.error     = ps.state_names ? std::string("A closing ") + quote + " is missing"
+                                      : "Names in quotes are not supported here";
+        ps.error_col = static_cast<int>(start);
+        return nullptr;
+    }
+    auto node  = std::make_unique<AstNode>();
+    node->kind = NodeKind::StateName;
+    node->name.assign(ps.src + start + 1, ps.pos - start - 1);
+    ps.advance();
+    return node;
+}
+
 ExpressionEngine::AstNodePtr ExpressionEngine::parse_comparison(ParseState& ps)
 {
-    auto lhs = parse_additive(ps);
+    const auto parse_side = [&]
+    {
+        ps.skip_whitespace();
+        return ps.peek() == '"' || ps.peek() == '\'' ? parse_state_name(ps) : parse_additive(ps);
+    };
+    ps.skip_whitespace();
+    const size_t start = ps.pos;
+    auto         lhs   = parse_side();
     if (!lhs)
         return nullptr;
 
@@ -1284,15 +1483,41 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_comparison(ParseState& ps)
         if (found->second != '\0')
             ps.advance();
 
-        auto rhs = ps.room_for_terms(terms) ? parse_additive(ps) : nullptr;
+        auto rhs = ps.room_for_terms(terms) ? parse_side() : nullptr;
         if (!rhs)
             return nullptr;
+        if (lhs->kind == NodeKind::StateName)
+            std::swap(lhs, rhs);
+        if (rhs->kind == NodeKind::StateName)
+        {
+            const bool equality = found->op == BinOpKind::Eq || found->op == BinOpKind::Ne;
+            if (!equality || lhs->kind != NodeKind::Variable)
+            {
+                ps.error = equality ? "Only a series of states can be compared with \"" + rhs->name
+                                          + "\", as in state == \"" + rhs->name + "\""
+                                    : "States can only be compared with == and !=";
+                ps.error_col = static_cast<int>(start);
+                return nullptr;
+            }
+            rhs->kind  = NodeKind::StateTest;
+            rhs->binop = found->op;
+            rhs->left  = std::move(lhs);
+            lhs        = std::move(rhs);
+            continue;
+        }
         auto node   = std::make_unique<AstNode>();
         node->kind  = NodeKind::BinOp;
         node->binop = found->op;
         node->left  = std::move(lhs);
         node->right = std::move(rhs);
         lhs         = std::move(node);
+    }
+    if (lhs->kind == NodeKind::StateName)
+    {
+        ps.error =
+            "Compare \"" + lhs->name + "\" with a series, as in state == \"" + lhs->name + "\"";
+        ps.error_col = static_cast<int>(start);
+        return nullptr;
     }
     return lhs;
 }
@@ -1410,10 +1635,12 @@ namespace
 {
 // Every function name compile() knows.
 constexpr const char* kFunctionNames[] = {
-    "sqrt",  "cbrt", "abs",   "sign",  "sin",   "cos",   "tan",     "asin", "acos",  "atan",
-    "sinh",  "cosh", "tanh",  "log",   "ln",    "log2",  "log10",   "exp",  "floor", "ceil",
-    "round", "deg",  "rad",   "atan2", "pow",   "mod",   "fmod",    "min",  "max",   "clamp",
-    "norm",  "roll", "pitch", "yaw",   "deriv", "integ", "lowpass",
+    "sqrt",    "cbrt",     "abs",      "sign",  "sin",  "cos",    "tan",  "asin",  "acos",
+    "atan",    "sinh",     "cosh",     "tanh",  "log",  "ln",     "log2", "log10", "exp",
+    "floor",   "ceil",     "round",    "deg",   "rad",  "atan2",  "pow",  "mod",   "fmod",
+    "min",     "max",      "clamp",    "norm",  "roll", "pitch",  "yaw",  "deriv", "integ",
+    "lowpass", "highpass", "bandstop", "delay", "mean", "median", "rmin", "rmax",  "rstd",
+    "cummax",  "cummin",   "hold",     "since",
 };
 
 size_t edit_distance(std::string_view a, std::string_view b)
@@ -1542,7 +1769,8 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_primary(ParseState& ps)
         return nullptr;
     }
 
-    ps.error     = std::string("Unexpected character '") + c + "'";
+    ps.error     = c == '"' || c == '\'' ? "A name in quotes can only stand next to == or !="
+                                         : std::string("Unexpected character '") + c + "'";
     ps.error_col = static_cast<int>(ps.pos);
     return nullptr;
 }
@@ -1745,14 +1973,67 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_function_call(ParseState&  
         node->args     = std::move(args);
         return node;
     }
-    if (name == "lowpass")
+    if (name == "lowpass" || name == "highpass")
     {
         if (args.size() != 2)
             return arity_error("two arguments (x, cutoff_hz)");
         auto node      = std::make_unique<AstNode>();
         node->kind     = NodeKind::Stateful;
-        node->stateful = StatefulKind::Lowpass;
+        node->stateful = name == "lowpass" ? StatefulKind::Lowpass : StatefulKind::Highpass;
         node->args     = std::move(args);
+        return node;
+    }
+
+    // Functions that look further back.  A window is worth its memory only when
+    // it is one length: the arguments after the first are numbers.
+    struct MemoryName
+    {
+        const char* name;
+        MemoryKind  kind;
+        size_t      numbers;
+    };
+    static constexpr MemoryName kMemory[] = {
+        {"delay", MemoryKind::Delay, 1},
+        {"mean", MemoryKind::Mean, 1},
+        {"rstd", MemoryKind::Deviation, 1},
+        {"rmin", MemoryKind::Min, 1},
+        {"rmax", MemoryKind::Max, 1},
+        {"median", MemoryKind::Median, 1},
+        {"cummax", MemoryKind::CumMax, 0},
+        {"cummin", MemoryKind::CumMin, 0},
+        {"hold", MemoryKind::Hold, 0},
+        {"since", MemoryKind::Since, 0},
+        {"bandstop", MemoryKind::BandStop, 2},
+    };
+    for (const MemoryName& f : kMemory)
+    {
+        if (name != f.name)
+            continue;
+        if (args.size() != f.numbers + 1)
+            return arity_error(f.numbers == 0   ? "one argument"
+                               : f.numbers == 1 ? "two arguments (x, seconds)"
+                                                : "three arguments (x, hz, width_hz)");
+        double numbers[2] = {0.0, 0.0};
+        for (size_t k = 0; k < f.numbers; ++k)
+        {
+            std::vector<std::string> variables;
+            collect_variables(*args[k + 1], variables);
+            const bool fixed = variables.empty() && !node_is_stateful(*args[k + 1]);
+            numbers[k]       = fixed ? eval_node(*args[k + 1], EvalContext{}) : 0.0;
+            if (std::isfinite(numbers[k]) && numbers[k] > 0.0)
+                continue;
+            ps.error     = f.numbers == 1
+                               ? name + " needs a number of seconds above 0, such as " + name + "(y, 2)"
+                               : name + " needs numbers above 0, such as " + name + "(y, 50, 5)";
+            ps.error_col = call_col;
+            return nullptr;
+        }
+        args.resize(1);
+        auto node         = std::make_unique<AstNode>();
+        node->kind        = NodeKind::Memory;
+        node->memory_kind = f.kind;
+        node->memory      = ExpressionMemory::make(f.kind, numbers[0], numbers[1]);
+        node->args        = std::move(args);
         return node;
     }
 

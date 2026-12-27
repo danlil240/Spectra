@@ -4,6 +4,7 @@
 
     #include <algorithm>
     #include <cctype>
+    #include <cfloat>
     #include <cmath>
     #include <cstdio>
     #include <cstdlib>
@@ -16,6 +17,8 @@
     #include <unordered_map>
     #include <vector>
 
+    #include "core/bidi.hpp"
+    #include "core/time_zone.hpp"
     #include "field_layout.hpp"
     #include "popup_keys.hpp"
     #include "ui/overlay/overlay_scale.hpp"
@@ -27,6 +30,14 @@
 
 namespace spectra::ui::widgets
 {
+
+std::string name_label(std::string_view name)
+{
+    std::string text = visual_order(name);
+    for (std::size_t at = 0; (at = text.find("##", at)) != std::string::npos; at += 2)
+        text.insert(at + 1, 1, ' ');
+    return text;
+}
 
 // ─── Section Animation State ─────────────────────────────────────────────────
 
@@ -1317,6 +1328,106 @@ bool combo_field_with_samples(const char*          label,
 
     ImGui::PopItemWidth();
     ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
+    ImGui::PopID();
+    return changed;
+}
+
+static bool draw_search_combo(const char*                     label,
+                              std::string&                    value,
+                              std::span<const NamedChoice>    first,
+                              const std::vector<std::string>& names,
+                              bool                            outlined)
+{
+    // A value that is a name too is shown as that: it is shorter.
+    const auto        shown   = std::ranges::find(first, value, &NamedChoice::value);
+    const bool        named   = std::ranges::find(names, value) != names.end();
+    const std::string preview = shown != first.end() && !named ? shown->label : value;
+    const ImGuiStyle& st      = ImGui::GetStyle();
+    // At most 14 rows high with the search box, then the list scrolls.
+    const float list_h = ImGui::GetTextLineHeightWithSpacing() * 14.0f + st.WindowPadding.y * 2.0f;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(ImGui::CalcItemWidth(), 0.0f),
+                                        ImVec2(FLT_MAX, list_h));
+    if (outlined)
+        push_input_outline();
+    const bool open = ImGui::BeginCombo(label, preview.c_str());
+    if (outlined)
+        pop_input_outline();
+    if (!open)
+        return false;
+
+    // One list is open at a time.
+    static ImGuiTextFilter filter;
+    if (ImGui::IsWindowAppearing())
+    {
+        filter.Clear();
+        ImGui::SetKeyboardFocusHere();
+    }
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::InputTextWithHint("##search", "Search", filter.InputBuf, sizeof(filter.InputBuf)))
+        filter.Build();
+
+    bool       changed = false;
+    bool       any     = false;
+    const auto row     = [&](const std::string& name, const std::string& row_value)
+    {
+        // "new york" finds America/New_York.
+        std::string spaced = name;
+        std::ranges::replace(spaced, '_', ' ');
+        if (!filter.PassFilter(name.c_str()) && !filter.PassFilter(spaced.c_str()))
+            return;
+        any                 = true;
+        const bool selected = row_value == value;
+        if (ImGui::Selectable(name.c_str(), selected) && !selected)
+        {
+            value   = row_value;
+            changed = true;
+        }
+        if (selected && ImGui::IsWindowAppearing())
+            ImGui::SetScrollHereY();
+    };
+    for (const NamedChoice& c : first)
+        row(c.label, c.value);
+    if (!filter.IsActive())
+        ImGui::Separator();
+    for (const std::string& name : names)
+        row(name, name);
+    if (!any)
+        ImGui::TextDisabled("Nothing found");
+    ImGui::EndCombo();
+    return changed;
+}
+
+bool search_combo(const char*                     label,
+                  std::string&                    value,
+                  std::span<const NamedChoice>    first,
+                  const std::vector<std::string>& names)
+{
+    return draw_search_combo(label, value, first, names, false);
+}
+
+NamedChoice local_time_choice(std::string value)
+{
+    return {"Local time (" + TimeZone::local_name() + ")", std::move(value)};
+}
+
+bool search_combo_field(const char*                     label,
+                        std::string&                    value,
+                        std::span<const NamedChoice>    first,
+                        const std::vector<std::string>& names)
+{
+    const auto& c = theme();
+    ImGui::PushID(label);
+    field_label(label);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD * overlay_scale());
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, tokens::RADIUS_LG * overlay_scale());
+    ImGui::PushStyleColor(ImGuiCol_FrameBg,
+                          ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 1.0f));
+    ImGui::PushItemWidth(-1);
+    const bool changed = draw_search_combo("##combo", value, first, names, true);
+    draw_focus_ring_if_needed();
+    ImGui::PopItemWidth();
+    ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
     ImGui::PopID();
     return changed;

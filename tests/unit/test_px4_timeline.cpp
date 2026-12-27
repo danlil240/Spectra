@@ -5,6 +5,9 @@
 #include "adapters/px4/logs/px4_timeline.hpp"
 #include "io/logs/ulog_reader.hpp"
 
+#include "px4_event_log.hpp"
+#include "ulog_builder.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -728,4 +731,203 @@ TEST(Px4Dropouts, NeighboursAreMergedAndTheLongestKept)
     ASSERT_EQ(two.size(), 2u);
     EXPECT_DOUBLE_EQ(two[0].t0, 5.0);
     EXPECT_DOUBLE_EQ(two[1].t0, 9.0);
+}
+
+// ─── The reason of a failsafe ────────────────────────────────────────────
+
+namespace
+{
+
+// vehicle_status.failsafe and some of failsafe_flags, at the times given.
+class FailsafeLog
+{
+   public:
+    explicit FailsafeLog(bool with_events = false)
+    {
+        log.add_format("vehicle_status:uint64_t timestamp;uint8_t nav_state;bool failsafe;");
+        log.add_format(
+            "failsafe_flags:uint64_t timestamp;uint32_t mode_req_mission;uint8_t battery_warning;"
+            "bool gcs_connection_lost;bool fd_esc_arming_failure;bool wind_limit_exceeded;"
+            "bool home_position_invalid;");
+        if (with_events)
+            px4_test::define_events(log, px4_test::xz_stored(px4_test::kEvents));
+        log.add_subscription(0, 1, "vehicle_status");
+        log.add_subscription(0, 2, "failsafe_flags");
+    }
+
+    void status(uint64_t t_ms, bool failsafe)
+    {
+        const uint8_t f[2] = {4, failsafe ? uint8_t{1} : uint8_t{0}};
+        log.add_data(1, t_ms * 1000, f, sizeof(f));
+    }
+
+    struct Flags
+    {
+        uint8_t  battery{0};
+        bool     gcs{false}, esc{false}, wind{false}, home{false};
+        uint32_t mission{0};
+    };
+    void flags(uint64_t t_ms, const Flags& flags)
+    {
+        std::string f;
+        px4_test::append(f, flags.mission);
+        px4_test::append(f, flags.battery);
+        for (const bool b : {flags.gcs, flags.esc, flags.wind, flags.home})
+            f.push_back(b ? '\1' : '\0');
+        log.add_data(2, t_ms * 1000, reinterpret_cast<const uint8_t*>(f.data()), f.size());
+    }
+
+    Px4Timeline timeline() const
+    {
+        const auto path =
+            std::filesystem::temp_directory_path()
+            / (std::string("spectra_px4_failsafe_")
+               + testing::UnitTest::GetInstance()->current_test_info()->name() + ".ulg");
+        log.write_to_file(path.string());
+        Px4Timeline tl;
+        {
+            ULogReader reader;
+            EXPECT_TRUE(reader.open(path.string())) << reader.last_error();
+            tl = build_px4_timeline(reader);
+        }
+        std::filesystem::remove(path);
+        return tl;
+    }
+
+    std::string failsafe_text() const
+    {
+        const Px4Timeline tl = timeline();
+        const Px4Event*   ev = find_event(tl, Px4EventKind::FailsafeOn);
+        return ev ? ev->text : "none";
+    }
+
+    ULogBuilder log;
+};
+
+}   // namespace
+
+TEST(Px4TimelineTest, AFailsafeNamesTheFlagsThatRoseBeforeIt)
+{
+    FailsafeLog log;
+    log.status(1000, false);
+    log.flags(1000, {.battery = 1, .home = true});                 // so from the start: not news
+    log.flags(3500, {.battery = 1, .wind = true, .home = true});   // too early
+    log.flags(4995, {.battery = 2, .wind = true, .mission = 7});   // home fell
+    log.status(5000, true);
+    log.flags(5100, {.battery = 2, .gcs = true, .wind = true});   // after it
+    log.status(9000, false);
+    EXPECT_EQ(log.failsafe_text(), "Failsafe on: battery critical");
+}
+
+TEST(Px4TimelineTest, AFailsafeWithManyFlagsNamesTheNearestThree)
+{
+    FailsafeLog log;
+    log.status(1000, false);
+    log.flags(1000, {});
+    log.flags(4100, {.battery = 1});
+    log.flags(4200, {.battery = 3});
+    log.flags(4300, {.battery = 3, .home = true});
+    log.flags(4400, {.battery = 3, .wind = true, .home = true});
+    log.flags(5000, {.battery = 3, .gcs = true, .esc = true, .wind = true, .home = true});
+    log.status(5000, true);
+    EXPECT_EQ(
+        log.failsafe_text(),
+        "Failsafe on: ESC arming failure, GCS connection lost, wind limit exceeded and 2 more");
+}
+
+TEST(Px4TimelineTest, AFailsafeWithoutAReasonInTheLogSaysOnlyThat)
+{
+    FailsafeLog none;   // no failsafe_flags at all: an older PX4
+    none.status(1000, false);
+    none.status(5000, true);
+    EXPECT_EQ(none.failsafe_text(), "Failsafe on");
+
+    FailsafeLog one;   // one sample: nothing rose
+    one.status(1000, false);
+    one.flags(4900, {.gcs = true});
+    one.status(5000, true);
+    EXPECT_EQ(one.failsafe_text(), "Failsafe on");
+}
+
+// vehicle_status.failsafe stays 0 when the action is only a warning.
+TEST(Px4TimelineTest, ATextAboutAFailsafeNamesTheReasonToo)
+{
+    FailsafeLog log;
+    log.status(1000, false);
+    log.flags(1000, {});
+    log.flags(4995, {.battery = 1});
+    log.log.add_log_message('4', 5'000'000, "[failsafe] Failsafe activated\t");
+    log.log.add_log_message('4', 8'000'000, "[failsafe] Failsafe activated: Hold\t");
+    log.status(9000, false);
+    const Px4Timeline        tl = log.timeline();
+    std::vector<std::string> texts;
+    for (const Px4Event& e : tl.events)
+        texts.push_back(e.text);
+    EXPECT_EQ(texts,
+              (std::vector<std::string>{"WARN: [failsafe] Failsafe activated (battery low)",
+                                        "WARN: [failsafe] Failsafe activated: Hold"}));
+}
+
+TEST(Px4TimelineTest, TheEventsOfTheLogAreLines)
+{
+    using namespace px4_test;
+    FailsafeLog log(true);
+    // From before the log (it starts at 100 s): not on its plots.
+    add_event(log.log, 60'000'000, kLowBatteryLevel, event_levels(6, 4));
+    log.status(100'000, false);
+    add_event(log.log, 101'000'000, kReturn, event_levels(6, 6), event_arguments(int32_t{1}, 2.0f));
+    add_event(log.log,
+              102'000'000,
+              kFailsafe,
+              event_levels(6, 2),
+              event_arguments(uint8_t{3}, uint8_t{2}, uint16_t{5}));
+    log.log.add_log_message('4', 102'000'300, "[failsafe] Failsafe activated\t");
+    log.status(110'000, false);
+    // The header of the test log says that it starts at 1 ms; PX4 writes the true time.
+    const uint64_t start = 100'000'000;
+    std::memcpy(log.log.buffer().data() + 8, &start, sizeof(start));
+    const Px4Timeline tl = log.timeline();
+    ASSERT_EQ(tl.events.size(), 1u) << tl.events.front().text;
+    EXPECT_EQ(tl.events[0].text,
+              "CRIT: [failsafe] Critical battery level: switching to RTL in 5 seconds");
+    EXPECT_NEAR(tl.events[0].t, 102.0, 1e-9);
+    EXPECT_EQ(tl.events[0].level, 2);
+}
+
+// Two problems at once: PX4 says which one it acts on.
+TEST(Px4TimelineTest, AFailsafeNamesTheCauseThatPx4Gives)
+{
+    using namespace px4_test;
+    const std::string to_rtl = event_arguments(uint8_t{3}, uint8_t{2}, uint16_t{5});
+    FailsafeLog       log(true);
+    log.status(1000, false);
+    log.flags(1000, {.battery = 2});
+    log.flags(4995, {.battery = 2, .gcs = true});
+    add_event(log.log, 4'999'000, kFailsafe, event_levels(6, 2), to_rtl);
+    log.status(5000, true);
+    // Of the next failsafe.
+    log.log.add_log_message('2', 5'900'000, "[failsafe] Wind limit: switching to Land\t");
+    EXPECT_EQ(log.failsafe_text(), "Failsafe on: Critical battery level");
+
+    // A message without a cause, one about something else, and one from long before.
+    FailsafeLog flags(true);
+    flags.status(1000, false);
+    flags.flags(1000, {});
+    add_event(flags.log, 3'900'000, kFailsafe, event_levels(6, 2), to_rtl);
+    flags.flags(4995, {.gcs = true});
+    flags.log.add_log_message('4', 4'998'000, "[navigator] RTL: start return at 30 m\t");
+    flags.log.add_log_message('4', 4'999'000, "[failsafe] Failsafe activated: switching to Hold\t");
+    flags.status(5000, true);
+    EXPECT_EQ(flags.failsafe_text(), "Failsafe on: GCS connection lost");
+}
+
+TEST(Px4TimelineTest, NamesOfFlags)
+{
+    EXPECT_EQ(px4_flag_name("battery_warning", 1), "battery low");
+    EXPECT_EQ(px4_flag_name("battery_warning", 3), "battery emergency");
+    EXPECT_EQ(px4_flag_name("battery_warning"), "battery warning");
+    EXPECT_EQ(px4_flag_name("gcs_connection_lost"), "GCS connection lost");
+    EXPECT_EQ(px4_flag_name("fd_motor_failure"), "motor failure");
+    EXPECT_EQ(px4_flag_name("max_pdop"), "max PDOP");
+    EXPECT_EQ(px4_flag_name(""), "");
 }

@@ -113,7 +113,7 @@ void App::run()
             {
                 const auto& req = f->export_req_;
                 if (!req.png_path.empty() || !req.svg_path.empty() || !req.pdf_path.empty()
-                    || !req.video_path.empty())
+                    || !req.html_path.empty() || !req.video_path.empty())
                     ++pending_exports;
             }
         }

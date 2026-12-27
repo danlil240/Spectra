@@ -7,6 +7,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <utility>
 
 #include <spectra/color.hpp>
@@ -20,6 +21,7 @@
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
 
+    #include "ui/imgui/popup_keys.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
@@ -45,8 +47,18 @@ std::vector<RowMenuItem> row_menu_items(const RowMenuState& s)
         items.push_back(RowMenuItem::Open);
     if (s.provider_actions && s.has_details)
         items.push_back(RowMenuItem::Details);
+    if (s.source_row && s.can_show_table && s.state != DataSource::State::NotLoaded)
+        items.push_back(RowMenuItem::Table);
+    if (s.source_row && s.can_follow)
+        items.push_back(RowMenuItem::Follow);
+    if (s.source_row && s.can_reload)
+        items.push_back(RowMenuItem::Reload);
     if (s.source_row && s.can_replace)
         items.push_back(RowMenuItem::Replace);
+    if (s.source_row && s.can_add_to_plots)
+        items.push_back(RowMenuItem::AddToPlots);
+    if (s.source_row && s.can_shift)
+        items.push_back(RowMenuItem::Shift);
     if (s.source_row && s.can_close)
     {
         if (!items.empty())
@@ -54,6 +66,21 @@ std::vector<RowMenuItem> row_menu_items(const RowMenuState& s)
         items.push_back(RowMenuItem::Close);
     }
     return items;
+}
+
+void DataSidebar::set_undo_manager(UndoManager* undo)
+{
+    undo_ = undo;
+    if (undo)
+        model_.set_undo_group(
+            [undo](const std::string& label, const std::function<void()>& change)
+            {
+                undo->begin_group(label);
+                change();
+                undo->end_group();
+            });
+    else
+        model_.set_undo_group({});
 }
 
 std::vector<std::string> DataSidebar::files() const
@@ -79,7 +106,9 @@ void DataSidebar::replace_csv_file(const std::string&             from,
 {
     if (!csv_)
         return;
-    const uint64_t old_id   = csv_->file_id(from);
+    // The table that was read like this one, else any of the file.
+    const uint64_t same     = data ? csv_->file_id(from, &data->options.table) : 0;
+    const uint64_t old_id   = same != 0 ? same : csv_->file_id(from);
     const bool     was_open = csv_->file_id(to) != 0;
     const uint64_t new_id   = csv_->add_file_like(old_id, to, std::move(data));
     // Curves that it had before may still be of an earlier version.
@@ -164,7 +193,9 @@ bool DataSidebar::close_source_row(size_t row)
 
 void DataSidebar::draw(ImFont*, ImFont*) {}
 void DataSidebar::draw_rows(ImFont*) {}
+void DataSidebar::draw_selection_menu() {}
 void DataSidebar::run_pending_actions() {}
+void DataSidebar::run_selection_action() {}
 
 #else
 
@@ -189,6 +220,11 @@ float draw_icon(ImDrawList* dl, Icon icon, float size, ImVec2 pos, float row_h, 
     const ImVec2 sz    = font->CalcTextSizeA(size, FLT_MAX, 0.0f, glyph);
     dl->AddText(font, size, ImVec2(pos.x, pos.y + std::floor((row_h - sz.y) * 0.5f)), col, glyph);
     return sz.x;
+}
+
+std::string signals_text(size_t n)
+{
+    return std::to_string(n) + (n == 1 ? " Signal" : " Signals");
 }
 
 }   // namespace
@@ -350,7 +386,7 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
 
         // ── Summary + status ──
         {
-            char summary[96];
+            char summary[128];
             if (model_.filtering())
                 std::snprintf(summary,
                               sizeof(summary),
@@ -365,6 +401,11 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
                               model_.field_count() == 1 ? "field" : "fields",
                               model_.source_count(),
                               model_.source_count() == 1 ? "source" : "sources");
+            if (const size_t n = model_.selected_field_count(); n > 1)
+            {
+                const size_t len = std::strlen(summary);
+                std::snprintf(summary + len, sizeof(summary) - len, ", %zu selected", n);
+            }
             ImGui::PushStyleColor(
                 ImGuiCol_Text,
                 ui::to_imvec4(model_.filtering() && model_.match_count() == 0 ? th.warning
@@ -389,15 +430,16 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
                 status_alpha(ImGui::GetTime() - status_shown_at_, model_.status_is_error());
             if (!model_.status().empty() && status_a > 0.0f)
             {
-                ImDrawList* sdl = ImGui::GetWindowDrawList();
+                const std::string message = visual_order(model_.status());
+                ImDrawList*       sdl     = ImGui::GetWindowDrawList();
                 sdl->PushClipRect(sp, ImVec2(sp.x + sw, sp.y + line_h), true);
                 sdl->AddText(
                     sp,
                     ui::to_imu32(model_.status_is_error() ? th.error : th.text_secondary, status_a),
-                    model_.status().c_str());
+                    message.c_str());
                 sdl->PopClipRect();
-                if (ImGui::IsItemHovered() && ImGui::CalcTextSize(model_.status().c_str()).x > sw)
-                    ImGui::SetTooltip("%s", model_.status().c_str());
+                if (ImGui::IsItemHovered() && ImGui::CalcTextSize(message.c_str()).x > sw)
+                    ImGui::SetTooltip("%s", message.c_str());
             }
             ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_1 * s));
         }
@@ -408,15 +450,32 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
         {
             // Arrows and Enter belong to the list, not the plot behind it.
             ImGui::SetNextFrameWantCaptureKeyboard(true);
-            const int before = model_.selected();
+            const int  before = model_.selected();
+            const auto move   = [this](int delta)
+            {
+                if (ImGui::GetIO().KeyShift)
+                    model_.extend_selection(delta);
+                else
+                    model_.move_selection(delta);
+            };
             if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))
-                model_.move_selection(1);
+                move(1);
             if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))
-                model_.move_selection(-1);
+                move(-1);
             if (ImGui::IsKeyPressed(ImGuiKey_PageDown))
-                model_.move_selection(10);
+                move(10);
             if (ImGui::IsKeyPressed(ImGuiKey_PageUp))
-                model_.move_selection(-10);
+                move(-10);
+            // In a search text Ctrl+A and Escape are for the text.
+            if (!search_active || search_buf_[0] == '\0')
+            {
+                if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_A)
+                    && !model_.select_file_fields())
+                    model_.set_status("No fields are shown here. Expand a topic first", false);
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ui::list_had_keys()
+                    && model_.selected_field_count() > 1)
+                    model_.select(static_cast<size_t>(model_.selected()));
+            }
             if (!search_active)
             {
                 if (ImGui::IsKeyPressed(ImGuiKey_RightArrow))
@@ -427,8 +486,9 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
             if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))
                 && model_.selected() >= 0)
             {
-                pending_     = Pending::PlotRow;   // PlotRow toggles containers
-                pending_row_ = static_cast<size_t>(model_.selected());
+                pending_         = Pending::PlotRow;   // PlotRow toggles containers
+                pending_row_     = static_cast<size_t>(model_.selected());
+                pending_several_ = model_.selected_field_count() > 1;
             }
             if (model_.selected() != before)
                 scroll_to_sel_ = true;
@@ -461,7 +521,8 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
     // The user may have deleted a series the sidebar plotted.
     model_.drop_dead_series();
-    const int sel = model_.selected();
+    const int    sel     = model_.selected();
+    const size_t several = model_.selected_field_count();
     // A provider without sources shows its hint, wrapped over as many lines
     // as it needs: those rows are taller, so the clipper (which needs one row
     // height) is only used when there is none.
@@ -522,25 +583,37 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             r.kind == RowKind::Source && src && src->state == DataSource::State::NotLoaded;
         const Series* plotted = field ? model_.plotted_series(static_cast<size_t>(i)) : nullptr;
 
-        const bool selected = sel == i;
+        const bool lead     = sel == i;
+        const bool selected = model_.is_selected(static_cast<size_t>(i));
         if (ImGui::Selectable("##row",
                               selected,
                               ImGuiSelectableFlags_AllowDoubleClick,
                               ImVec2(avail, row_h)))
         {
-            model_.select(static_cast<size_t>(i));
+            const ImGuiIO& io = ImGui::GetIO();
+            // Ctrl and Shift select more fields; a file or a topic unfolds as ever.
+            if (io.KeyCtrl || io.KeyShift)
+            {
+                if (io.KeyShift && r.kind == RowKind::Field)
+                    model_.extend_selection_to(static_cast<size_t>(i), io.KeyCtrl);
+                else if (r.kind == RowKind::Field)
+                    model_.toggle_field(static_cast<size_t>(i));
+            }
+            else
+                model_.select(static_cast<size_t>(i));
             if (is_container(r.kind))
             {
                 pending_     = Pending::ToggleRow;
                 pending_row_ = static_cast<size_t>(i);
             }
-            else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+            else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !io.KeyCtrl
+                     && !io.KeyShift)
             {
                 pending_     = Pending::PlotRow;
                 pending_row_ = static_cast<size_t>(i);
             }
         }
-        if (scroll_to_sel_ && selected)
+        if (scroll_to_sel_ && lead)
         {
             if (!ImGui::IsItemVisible())
                 ImGui::SetScrollHereY(0.5f);
@@ -554,18 +627,39 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                               ImVec2(p.x + avail, p.y + row_h),
                               ui::to_imu32(th.accent_muted, 0.55f),
                               ui::tokens::RADIUS_SM * s);
-            dl->AddRectFilled(p, ImVec2(p.x + 2.0f * s, p.y + row_h), ui::to_imu32(th.accent));
+            if (lead)
+                dl->AddRectFilled(p, ImVec2(p.x + 2.0f * s, p.y + row_h), ui::to_imu32(th.accent));
         }
 
-        // Drag a field onto a plot.
+        // Drag a field onto a plot, with the others that are selected.
         if (r.kind == RowKind::Field && !disabled && ImGui::BeginDragDropSource())
         {
-            const DragPayload payload = model_.drag_payload(static_cast<size_t>(i));
+            const auto fields = model_.fields_of(
+                selected ? model_.selected_fields() : std::vector<size_t>{static_cast<size_t>(i)});
+            // The drop target for one field knows no new subplots.
+            const bool        can_apart = model_.can_plot_in_new_subplot(fields);
+            const bool        apart     = can_apart && ImGui::GetIO().KeyShift;
+            const DragPayload payload   = fields.size() > 1 || apart
+                                              ? DataSidebarModel::drag_payload(fields)
+                                              : model_.drag_payload(static_cast<size_t>(i));
             if (!payload.empty())
                 ImGui::SetDragDropPayload(payload.type.c_str(),
                                           payload.data.data(),
                                           payload.data.size());
-            ImGui::TextUnformatted(r.label.c_str());
+            if (fields.size() > 1)
+                ImGui::Text("%zu signals", fields.size());
+            else
+                ImGui::TextUnformatted(visual_order(r.label).c_str());
+            if (can_apart)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(th.text_secondary));
+                if (fields.size() > 1)
+                    ImGui::TextUnformatted(apart ? "A new subplot for each"
+                                                 : "Shift: a new subplot for each");
+                else
+                    ImGui::TextUnformatted(apart ? "In a new subplot" : "Shift: in a new subplot");
+                ImGui::PopStyleColor();
+            }
             ImGui::EndDragDropSource();
         }
 
@@ -573,9 +667,19 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             ImGui::SetItemTooltip("%s\nNot loaded. Click to load it", src->name.c_str());
         if (r.kind == RowKind::Field && hovered && src)
         {
-            const DataField&  f = src->fields[r.field];
-            const std::string why_not =
-                f.reason.empty() ? "Not numeric: cannot be plotted" : "Not listed: " + f.reason;
+            const DataField&  f       = src->fields[r.field];
+            const std::string why_not = f.reason.empty()         ? "Not numeric: cannot be plotted"
+                                        : f.detail == NOT_LISTED ? "Not listed: " + f.reason
+                                                                 : f.reason;
+            const size_t      several = selected ? model_.selected_field_count() : 1;
+            std::string how = plotted ? "Plotted. Double-click or Enter to remove it from the plot"
+                                      : "Double-click or Enter to plot, or drag onto a plot";
+            if (several > 1)
+                how = model_.plotted_count(model_.fields_of(model_.selected_fields())) == several
+                          ? "Enter to remove the " + std::to_string(several)
+                                + " selected signals from the plot"
+                          : "Enter to plot the " + std::to_string(several)
+                                + " selected signals, or drag them onto a plot";
             ImGui::SetItemTooltip("%s / %s%s%s%s%s\n%s",
                                   src->name.c_str(),
                                   f.group.c_str(),
@@ -583,11 +687,7 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                                   f.name.c_str(),
                                   f.detail.empty() ? "" : "  ",
                                   f.detail.c_str(),
-                                  disabled  ? why_not.c_str()
-                                  : plotted ? "Plotted. Double-click or Enter to remove it "
-                                              "from the plot"
-                                            : "Double-click or Enter to plot, or drag onto a "
-                                              "plot");
+                                  disabled ? why_not.c_str() : how.c_str());
         }
 
         // Context menu, styled like the app's other menus (S2-16): the
@@ -606,20 +706,28 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                                             ImVec2(FLT_MAX, FLT_MAX));
         if (ImGui::BeginPopupContextItem("##ctx"))
         {
-            model_.select(static_cast<size_t>(i));
+            // The menu of one of several selected fields is for them all.
+            if (!selected)
+                model_.select(static_cast<size_t>(i));
             auto pick = [&](Pending what)
             {
                 pending_     = what;
                 pending_row_ = static_cast<size_t>(i);
             };
-            if (r.kind == RowKind::Field)
+            if (r.kind == RowKind::Field && selected && several > 1)
+            {
+                draw_selection_menu();
+            }
+            else if (r.kind == RowKind::Field)
             {
                 if (ImGui::MenuItem("Plot", plotted ? nullptr : "Enter", false, !disabled))
                     pick(Pending::PlotAgain);
-                // Plot as > Line / Scatter / Bar / Histogram (S2-38): CSV
-                // columns, whose plotted line nothing else holds on to.
-                if (src && csv_ && prov == csv_ && model_.can_plot_as()
-                    && ImGui::BeginMenu("Plot as", !disabled))
+                // Plot as > Line / Scatter / Bar / Histogram / States (S2-38): the
+                // columns of files, whose plotted line nothing else holds on to.
+                const bool words = src && src->fields[r.field].words;
+                const bool file  = prov && ((csv_ && prov == csv_) || prov->id() == "logs");
+                if (src && file && model_.can_plot_as()
+                    && ImGui::BeginMenu("Plot as", !disabled && !words))
                 {
                     for (PlotKind kind : ALL_PLOT_KINDS)
                         if (ImGui::MenuItem(plot_kind_name(kind)))
@@ -631,13 +739,15 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                 }
                 if (model_.has_placer())
                 {
-                    // Live topics subscribe through the topic monitor,
-                    // which picks the subplot itself.
-                    const bool live = prov && prov->id() == "topics";
-                    if (!live && ImGui::MenuItem("Plot in New Subplot", nullptr, false, !disabled))
+                    if (prov && prov->plots_at_once()
+                        && ImGui::MenuItem("Plot in New Subplot", nullptr, false, !disabled))
                         pick(Pending::PlotInNewSubplot);
                     if (ImGui::MenuItem("Plot in New Figure", nullptr, false, !disabled))
                         pick(Pending::PlotInNewFigure);
+                    if (src && prov && !disabled
+                        && prov->same_fields(src->key, src->fields[r.field].key).size() > 1
+                        && ImGui::MenuItem("Plot of All Files in New Subplot"))
+                        pick(Pending::PlotSameFields);
                 }
                 if (plotted && ImGui::MenuItem("Remove from Plot", "Enter"))
                     pick(Pending::PlotRow);
@@ -654,7 +764,7 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                 {
                     const int  col  = static_cast<int>(src->fields[r.field].key);
                     const bool is_x = csv_->file_x_column(src->key) == col;
-                    if (!is_x && ImGui::MenuItem("Use as X", nullptr, false, !disabled))
+                    if (!is_x && ImGui::MenuItem("Use as X", nullptr, false, !disabled && !words))
                     {
                         csv_->set_x_column(src->key, col);
                         last_refresh_time_ = -1.0;
@@ -667,11 +777,19 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                 }
             }
             RowMenuState ms;
-            ms.source_row  = r.kind == RowKind::Source && src;
-            ms.state       = src ? src->state : DataSource::State::Static;
-            ms.can_close   = prov && prov->supports_close();
-            ms.can_replace = prov && prov->supports_replace();
-            ms.can_expand  = is_container(r.kind) && !model_.filtering()
+            ms.source_row     = r.kind == RowKind::Source && src;
+            ms.state          = src ? src->state : DataSource::State::Static;
+            ms.can_close      = prov && prov->supports_close();
+            ms.can_follow     = ms.source_row && prov && prov->supports_follow(src->key);
+            ms.can_reload     = ms.source_row && prov && prov->supports_reload(src->key);
+            ms.can_replace    = prov && prov->supports_replace();
+            ms.can_show_table = prov && prov == csv_ && open_table_;
+            ms.can_add_to_plots =
+                prov && prov->supports_add_to_plots() && ms.state != DataSource::State::NotLoaded;
+            const std::string path =
+                ms.source_row && prov && shift_file_ ? prov->source_path(src->key) : std::string();
+            ms.can_shift  = !path.empty();
+            ms.can_expand = is_container(r.kind) && !model_.filtering()
                             && ms.state != DataSource::State::NotLoaded;
             ms.provider_actions =
                 prov && (r.kind == RowKind::Provider || r.kind == RowKind::Source);
@@ -707,9 +825,44 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                         if (ImGui::MenuItem(details_label.c_str()))
                             pick(Pending::DetailsProvider);
                         break;
+                    case RowMenuItem::Table:
+                        if (ImGui::MenuItem("Show as Table"))
+                            pick(Pending::ShowTable);
+                        break;
+                    case RowMenuItem::Follow:
+                        if (ImGui::MenuItem("Follow", nullptr, prov->is_followed(src->key)))
+                            pick(Pending::FollowSource);
+                        ImGui::SetItemTooltip("Show new rows as they are written to the file.\n"
+                                              "At most the newest 5 million are kept.");
+                        break;
+                    case RowMenuItem::Reload:
+                        if (ImGui::MenuItem("Reload"))
+                            pick(Pending::ReloadSource);
+                        break;
                     case RowMenuItem::Replace:
                         if (ImGui::MenuItem("Replace File..."))
                             pick(Pending::ReplaceSource);
+                        break;
+                    case RowMenuItem::AddToPlots:
+                    {
+                        const bool can = prov->can_add_to_plots(src->key);
+                        if (ImGui::MenuItem("Add to These Plots", nullptr, false, can))
+                            pick(Pending::AddToPlots);
+                        ImGui::SetItemTooltip("%s",
+                                              can ? "Draws the fields that the plots show of "
+                                                    "another file, from this one too"
+                                                  : "The plots on screen show no field of another "
+                                                    "file that this one has too");
+                        break;
+                    }
+                    case RowMenuItem::Shift:
+                        if (ImGui::MenuItem("Shift in Time...",
+                                            nullptr,
+                                            false,
+                                            plotted_file_(path)))
+                            shift_file_(path);
+                        if (!plotted_file_(path))
+                            ImGui::SetItemTooltip("No curve of this file is plotted");
                         break;
                     case RowMenuItem::Separator:
                         ImGui::Separator();
@@ -865,8 +1018,107 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
     }
 }
 
+// The context menu of several selected fields.
+void DataSidebar::draw_selection_menu()
+{
+    const std::vector<size_t> rows   = model_.selected_fields();
+    const auto                fields = model_.fields_of(rows);
+    const std::string         what   = signals_text(fields.size());
+    const auto                pick   = [this](Pending action)
+    {
+        pending_         = action;
+        pending_several_ = true;
+    };
+    const size_t plotted = model_.plotted_count(fields);
+    if (ImGui::MenuItem(("Plot " + what).c_str(), plotted == 0 ? "Enter" : nullptr))
+        pick(Pending::PlotAgain);
+    const bool all_csv = std::ranges::all_of(
+        rows,
+        [this](size_t row)
+        { return csv_ && model_.provider(model_.rows()[row].provider) == csv_; });
+    if (all_csv && model_.can_plot_as() && ImGui::BeginMenu("Plot as"))
+    {
+        for (PlotKind kind : ALL_PLOT_KINDS)
+            if (ImGui::MenuItem(plot_kind_name(kind)))
+            {
+                pick(Pending::PlotAs);
+                pending_kind_ = kind;
+            }
+        ImGui::EndMenu();
+    }
+    if (model_.can_plot_in_new_subplot(fields))
+    {
+        if (ImGui::MenuItem("Plot in New Subplot"))
+            pick(Pending::PlotInNewSubplot);
+        const bool few = fields.size() <= DataSidebarModel::MAX_NEW_SUBPLOTS;
+        if (ImGui::MenuItem(("Plot in " + std::to_string(fields.size()) + " New Subplots").c_str(),
+                            nullptr,
+                            false,
+                            few))
+            pick(Pending::PlotApart);
+        if (!few && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("At most %zu new subplots at a time",
+                              DataSidebarModel::MAX_NEW_SUBPLOTS);
+    }
+    if (model_.has_placer() && ImGui::MenuItem("Plot in New Figure"))
+        pick(Pending::PlotInNewFigure);
+    if (plotted > 0
+        && ImGui::MenuItem(("Remove " + signals_text(plotted) + " from Plot").c_str(),
+                           plotted == fields.size() ? "Enter" : nullptr))
+        pick(Pending::Remove);
+    ImGui::Separator();
+    if (ImGui::MenuItem("Copy Names"))
+    {
+        std::string names;
+        for (const size_t row : rows)
+        {
+            const DataRow&   r = model_.rows()[row];
+            const DataField& f = model_.sources(r.provider)[r.source].fields[r.field];
+            names += (names.empty() ? "" : "\n") + (f.group.empty() ? "" : f.group + "/") + f.name;
+        }
+        ImGui::SetClipboardText(names.c_str());
+    }
+}
+
+void DataSidebar::run_selection_action()
+{
+    using Place       = DataSidebarModel::PlotPlace;
+    const auto fields = model_.fields_of(model_.selected_fields());
+    switch (std::exchange(pending_, Pending::None))
+    {
+        case Pending::PlotRow:
+            model_.toggle_fields(fields);
+            break;
+        case Pending::PlotAgain:
+            model_.plot_fields(fields, model_.current_target());
+            break;
+        case Pending::PlotAs:
+            model_.plot_fields_as(fields, model_.current_target(), pending_kind_);
+            break;
+        case Pending::PlotInNewSubplot:
+            model_.plot_fields_in(fields, Place::NewSubplot);
+            break;
+        case Pending::PlotApart:
+            model_.plot_fields_apart(fields);
+            break;
+        case Pending::PlotInNewFigure:
+            model_.plot_fields_in(fields, Place::NewFigure);
+            break;
+        case Pending::Remove:
+            model_.remove_fields(fields);
+            break;
+        default:
+            break;
+    }
+}
+
 void DataSidebar::run_pending_actions()
 {
+    if (std::exchange(pending_several_, false))
+    {
+        run_selection_action();
+        return;
+    }
     const Pending what = pending_;
     pending_           = Pending::None;
     if (what == Pending::None)
@@ -915,6 +1167,13 @@ void DataSidebar::run_pending_actions()
                                        ? DataSidebarModel::PlotPlace::NewFigure
                                        : DataSidebarModel::PlotPlace::NewSubplot);
             break;
+        case Pending::PlotSameFields:
+            if (r.kind == RowKind::Field)
+                model_.plot_same_fields(pending_row_, DataSidebarModel::PlotPlace::NewSubplot);
+            break;
+        case Pending::AddToPlots:
+            model_.set_status(prov->add_to_plots(src_key), false);
+            break;
         case Pending::ToggleRow:
             model_.toggle_expanded(pending_row_);
             break;
@@ -926,8 +1185,23 @@ void DataSidebar::run_pending_actions()
         case Pending::CloseSource:
             close_source_row(pending_row_);
             break;
+        case Pending::FollowSource:
+            prov->follow_source(src_key, !prov->is_followed(src_key));
+            last_refresh_time_ = -1.0;
+            break;
+        case Pending::ReloadSource:
+            prov->reload_source(src_key);
+            break;
         case Pending::ReplaceSource:
             prov->replace_source(src_key);
+            break;
+        case Pending::ShowTable:
+            for (const CsvProvider::File& f : csv_->files())
+                if (f.id == src_key)
+                {
+                    open_table_(f.path, f.data->options.table);
+                    break;
+                }
             break;
         case Pending::OpenProvider:
             prov->open();
@@ -936,6 +1210,8 @@ void DataSidebar::run_pending_actions()
         case Pending::DetailsProvider:
             prov->open_details();
             break;
+        case Pending::PlotApart:
+        case Pending::Remove:
         case Pending::None:
             break;
     }

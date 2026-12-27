@@ -47,6 +47,7 @@ ax.properties()    # {name: type}, for the object at hand
 | `legend_fill` | colour or None | `None` | Absent = the theme's. |
 | `legend_border` | colour or None | `None` | Absent = the theme's. |
 | `spectrum` | dict of view, window, nperseg, overlap, linear, unit, source, live, taken, amplitude, detrend or None | `None` | How a spectrum figure was made. Absent = not a spectrum figure. |
+| `time_zone` | string | `""` | The clock of the date axes: "UTC", "+02:00" or "Europe/Berlin". Empty = times as they are in the data. |
 
 ## 2D axes
 
@@ -92,6 +93,9 @@ ax.properties()    # {name: type}, for the object at hand
 | `live_window` | number | `0.0` | 0 to 1e+30. Show the latest seconds of x data and follow new data; 0 = none. |
 | `live_window_edge` | number or None | `None` | The live window's pinned right edge. Absent = the latest sample. |
 | `axes_visible` | bool | `True` | The grid, border or box, ticks, labels and arrows; not the title or the data. |
+| `keep_y_fitted` | bool | `False` | The automatic y range fits the samples inside the x range, not all; drops y_limits. |
+| `fitted_y_reversed` | bool | `False` | The range of keep_y_fitted runs from high to low. |
+| `marked_ranges` | list of dict of start, end, name, note, color, id or None | `[]` | Named ranges of x (events), drawn as bands behind the data. |
 
 ## 3D axes
 
@@ -174,6 +178,7 @@ These, and the ones of the series' type below.
 | `warning_high` | number or None | `None` | Absent = no level. |
 | `alarm_low` | number or None | `None` | Absent = no level.  Parts of a line or scatter beyond it are drawn as an alarm. |
 | `alarm_high` | number or None | `None` | Absent = no level. |
+| `time_shift` | number | `0.0` | How far the data is moved along x, in x units, to line it up with other data.  0 shows it where it was. |
 
 ## `line` series
 

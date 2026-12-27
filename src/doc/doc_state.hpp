@@ -34,6 +34,7 @@ class BoxPlotSeries;
 class ViolinSeries;
 class HistogramSeries;
 class BarSeries;
+class StateSeries;
 class StemSeries;
 class ShapeSeries;
 class CustomSeries;

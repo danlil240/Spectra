@@ -21,6 +21,10 @@ Axes3D::minor_grid  not drawn for 3D axes
 Axes3D::minor_ticks  not drawn for 3D axes
 Axes3D::tick_direction  not drawn for 3D axes
 
+# ─── Set by the figure or a view that moves ──────────────────────────────────
+Axes::date_zone  given by the layout from Figure::time_zone(), which is saved
+Axes::hold_fitted_y  for the time of a gesture; keep_y_fitted() is saved
+
 # ─── Aliases of mapped setters ───────────────────────────────────────────────
 AxesBase::set_grid_enabled  deprecated alias of grid()
 AxesBase::set_border_enabled  deprecated alias of show_border()
@@ -31,6 +35,7 @@ Axes3D::show_bounding_box  shorthand for box_style(), which is saved
 SurfaceSeries::set_colormap_range  deprecated alias of colormap_range()
 SurfaceSeries::set_colormap_alpha_range  deprecated alias of colormap_alpha_range()
 TextAnnotation::position  the anchor; apply() rebuilds the annotation from the saved x and y
+Series::x_offset  saved with the samples (src/doc/series_data.cpp), without time_shift(), which is saved too
 Series::plot_style  sets the line style, marker, size, colour and opacity setters at once, which are saved
 LineSeries::format  MATLAB format string: sets colour, line style and marker, which are saved
 ScatterSeries::format  MATLAB format string: sets colour and marker, which are saved

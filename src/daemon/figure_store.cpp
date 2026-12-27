@@ -17,6 +17,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <spectra/style.hpp>
 #include <string_view>
@@ -97,6 +98,8 @@ std::unique_ptr<Series> new_series_of_type(const std::string& type)
         return std::make_unique<BandSeries>();
     if (type == "stem")
         return std::make_unique<StemSeries>();
+    if (type == "states")
+        return std::make_unique<StateSeries>();
     if (type == "box")
         return std::make_unique<BoxPlotSeries>();
     if (type == "violin")
@@ -772,6 +775,17 @@ std::vector<uint32_t> FigureStore::axes_sharing_x(uint64_t figure_id, uint32_t a
     return out;
 }
 
+bool FigureStore::start_date_axis(uint64_t figure_id, uint32_t axes_index, double first_x)
+{
+    std::lock_guard lock(mu_);
+    FigureData*     fd = owned(figure_id);
+    auto*           ax = fd ? dynamic_cast<Axes*>(axes_at(*fd, axes_index)) : nullptr;
+    if (!ax || !daemon::start_date_axis(*fd->live, *ax, first_x))
+        return false;
+    bump_revision();
+    return true;
+}
+
 bool FigureStore::keep_newest_in_view(uint64_t figure_id, uint32_t axes_index, double newest_x)
 {
     std::lock_guard lock(mu_);
@@ -1040,6 +1054,8 @@ std::string FigureStore::series_kind(const Series& s)
         return "band";
     if (dynamic_cast<const StemSeries*>(&s))
         return "stem";
+    if (dynamic_cast<const StateSeries*>(&s))
+        return "states";
     if (dynamic_cast<const LineSeries3D*>(&s))
         return "line3d";
     if (dynamic_cast<const ScatterSeries3D*>(&s))
@@ -1241,7 +1257,7 @@ ipc::DiffOp FigureStore::set_series_points(uint64_t                   figure_id,
     }
     else
         return op;
-    s->x_offset(0.0);
+    s->x_offset(s->time_shift());
     s->y_offset(0.0);
     note_samples(*fd, s);
     bump_revision();

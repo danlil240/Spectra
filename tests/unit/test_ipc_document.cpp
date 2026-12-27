@@ -16,6 +16,7 @@
 #include <spectra/series_image.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 #include <thread>
 
@@ -246,6 +247,7 @@ void build_full_fixture(Figure& fig)
 {
     test::build_fixture_figure(fig);
     test::add_sample_variety(fig);
+    test::add_later_types(fig);
 }
 
 }   // namespace

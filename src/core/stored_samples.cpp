@@ -6,6 +6,7 @@
 #include <spectra/series_stats.hpp>
 #include <tuple>
 #include <type_traits>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -48,6 +49,8 @@ StreamPosition StoredSamples::position(const Series& s)
         at = stream_position(*line);
     else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
         at = stream_position(*scatter);
+    else if (const auto* states = dynamic_cast<const StateSeries*>(&s))
+        at = {states->columns_->edition(), states->columns_->x().first_index()};
     else if (const auto* line3d = dynamic_cast<const LineSeries3D*>(&s))
         at = of_3d(*line3d);
     else if (const auto* cloud = dynamic_cast<const ScatterSeries3D*>(&s))
@@ -56,6 +59,20 @@ StreamPosition StoredSamples::position(const Series& s)
         return position(*chunked);
     // The top bit keeps the two counters apart.
     return at.edition != 0 ? at : StreamPosition{s.change_generation() | (1ULL << 63), 0};
+}
+
+static void replace_columns(SeriesColumns&               columns,
+                            const StoredSamples::Values& x,
+                            const StoredSamples::Values& y)
+{
+    if (x.doubles.empty())
+        columns.set_x(x.floats);
+    else
+        columns.set_x(x.doubles);
+    if (y.doubles.empty())
+        columns.set_y(y.floats);
+    else
+        columns.set_y(y.doubles);
 }
 
 template <typename S>
@@ -73,14 +90,7 @@ void StoredSamples::set_columns(S& s, const Values& x, const Values& y)
         s.pending_->replace_stored(queue(x), queue(y));
         return;
     }
-    if (x.doubles.empty())
-        s.columns_->set_x(x.floats);
-    else
-        s.columns_->set_x(x.doubles);
-    if (y.doubles.empty())
-        s.columns_->set_y(y.floats);
-    else
-        s.columns_->set_y(y.doubles);
+    replace_columns(*s.columns_, x, y);
     s.dirty_ = true;
 }
 
@@ -123,11 +133,28 @@ void StoredSamples::set(ScatterSeries& s, const Values& x, const Values& y)
     set_columns(s, x, y);
 }
 
+void StoredSamples::set(StateSeries&                   s,
+                        const Values&                  x,
+                        const Values&                  y,
+                        std::vector<std::string>       names,
+                        std::span<const std::uint32_t> slots)
+{
+    replace_columns(*s.columns_, x, y);
+    s.set_names(std::move(names), slots);
+    s.dirty_ = true;
+}
+
 void StoredSamples::share_x(LineSeries& s, const LineSeries& from)
 {
     s.columns_->share_x(*from.columns_);
     s.x_offset_ = from.x_offset_;
     s.mark_dirty();
+}
+
+void StoredSamples::source_x_offset(Series& s, double offset)
+{
+    s.x_offset_ = offset;
+    s.dirty_    = true;
 }
 
 void StoredSamples::append(LineSeries& s, const Values& x, const Values& y)
@@ -138,6 +165,28 @@ void StoredSamples::append(LineSeries& s, const Values& x, const Values& y)
 void StoredSamples::append(ScatterSeries& s, const Values& x, const Values& y)
 {
     append_columns(s, x, y);
+}
+
+void StoredSamples::append(StateSeries&                    s,
+                           std::span<const double>         x,
+                           std::span<const double>         states,
+                           const std::vector<std::string>& names)
+{
+    static constexpr double UNSEEN = -1.0;
+    std::vector<double>     index(names.size(), UNSEEN);   // of the names, in `s`
+    for (std::size_t i = 0; i < std::min(x.size(), states.size()); ++i)
+    {
+        double state = std::numeric_limits<double>::quiet_NaN();
+        if (states[i] >= 0.0 && states[i] < static_cast<double>(names.size()))
+        {
+            const auto n = static_cast<std::size_t>(states[i]);
+            if (index[n] == UNSEEN)
+                index[n] = s.index_of(names[n]);
+            state = index[n];
+        }
+        s.columns_->append_absolute_x(x[i], state, s.x_offset_);
+    }
+    s.dirty_ = true;
 }
 
 bool StoredSamples::set_point(LineSeries& s, std::size_t index, double x, double y)
@@ -156,6 +205,11 @@ StoredSamples::Columns StoredSamples::columns(const LineSeries& s)
 }
 
 StoredSamples::Columns StoredSamples::columns(const ScatterSeries& s)
+{
+    return {s.columns_->x(), s.columns_->y()};
+}
+
+StoredSamples::Columns StoredSamples::columns(const StateSeries& s)
 {
     return {s.columns_->x(), s.columns_->y()};
 }

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
+#include <string_view>
 #include <utility>
 
 #include "core/fine_clock.hpp"
@@ -532,22 +533,101 @@ std::string WindowManager::os_title(const WindowUIContext& ui)
 #endif
 }
 
+// Scale of the display that a window's own units do not have.  Where a window has
+// more pixels than units (macOS, Wayland) the picture is scaled by that already.
+[[maybe_unused]] static float unit_scale(void* window)
+{
+    float scale = 1.0f;
+#ifdef SPECTRA_USE_GLFW
+    glfwGetWindowContentScale(static_cast<GLFWwindow*>(window), &scale, nullptr);
+#elif defined(SPECTRA_USE_SDL3)
+    scale = SDL_GetWindowDisplayScale(static_cast<SDL_Window*>(window));
+#endif
+    return scale / pixels_per_window_unit(window);
+}
+
 void WindowManager::update_display_scale([[maybe_unused]] WindowContext& wctx)
 {
 #ifdef SPECTRA_USE_IMGUI
-    if (!wctx.ui_ctx || !wctx.ui_ctx->imgui_ui || !wctx.glfw_window)
-        return;
-    // Where a window has more pixels than units (macOS, Wayland) the picture is
-    // scaled by that already.
-    float scale = 1.0f;
-    #ifdef SPECTRA_USE_GLFW
-    glfwGetWindowContentScale(static_cast<GLFWwindow*>(wctx.glfw_window), &scale, nullptr);
-    #elif defined(SPECTRA_USE_SDL3)
-    scale = SDL_GetWindowDisplayScale(static_cast<SDL_Window*>(wctx.glfw_window));
-    #endif
-    scale /= pixels_per_window_unit(wctx.glfw_window);
-    wctx.ui_ctx->imgui_ui->set_display_scale(scale);
+    if (wctx.ui_ctx && wctx.ui_ctx->imgui_ui && wctx.glfw_window)
+        wctx.ui_ctx->imgui_ui->set_display_scale(unit_scale(wctx.glfw_window));
 #endif
+}
+
+// ── Where a window is ───────────────────────────────────────────────────────
+
+namespace
+{
+struct PlaceNow
+{
+    WindowRect rect;
+    bool       hidden     = true;
+    bool       positioned = false;
+    bool       maximized  = false;
+    bool       minimized  = false;
+};
+
+PlaceNow place_now([[maybe_unused]] void* window)
+{
+    PlaceNow p;
+    if (!window)
+        return p;
+#ifdef SPECTRA_USE_GLFW
+    auto* w     = static_cast<GLFWwindow*>(window);
+    p.maximized = glfwGetWindowAttrib(w, GLFW_MAXIMIZED) == GLFW_TRUE;
+    p.minimized = glfwGetWindowAttrib(w, GLFW_ICONIFIED) == GLFW_TRUE;
+    p.hidden    = glfwGetWindowAttrib(w, GLFW_VISIBLE) == GLFW_FALSE && !p.minimized;
+    glfwGetWindowSize(w, &p.rect.w, &p.rect.h);
+    p.positioned = glfw_places_windows();
+    if (p.positioned)
+        glfwGetWindowPos(w, &p.rect.x, &p.rect.y);
+#elif defined(SPECTRA_USE_SDL3)
+    auto*                 w     = static_cast<SDL_Window*>(window);
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(w);
+    p.maximized                 = (flags & SDL_WINDOW_MAXIMIZED) != 0;
+    p.minimized                 = (flags & SDL_WINDOW_MINIMIZED) != 0;
+    p.hidden                    = (flags & SDL_WINDOW_HIDDEN) != 0;
+    SDL_GetWindowSize(w, &p.rect.w, &p.rect.h);
+    const char* driver = SDL_GetCurrentVideoDriver();
+    p.positioned       = !driver || std::string_view(driver) != "wayland";
+    if (p.positioned)
+        SDL_GetWindowPosition(w, &p.rect.x, &p.rect.y);
+#endif
+    return p;
+}
+}   // namespace
+
+void WindowManager::placed_at(WindowContext& wctx, const WindowPlacement& at)
+{
+    wctx.positioned = at.positioned || at.maximized;
+    normal_rects_[wctx.id].set(at.rect);
+}
+
+void WindowManager::note_place(const WindowContext& wctx)
+{
+    if (wctx.is_preview || wctx.is_panel || wctx.awaiting_first_frame)
+        return;
+    const PlaceNow p = place_now(wctx.glfw_window);
+    if (!p.hidden && !p.minimized && p.rect.w > 0 && p.rect.h > 0)
+        normal_rects_[wctx.id].seen(p.rect, p.maximized, NormalWindowRect::Clock::now());
+}
+
+std::optional<WindowPlacement> WindowManager::placement_of(const WindowContext& wctx)
+{
+    const PlaceNow p = place_now(wctx.glfw_window);
+    if (p.hidden)
+        return std::nullopt;
+    WindowPlacement at{p.rect, unit_scale(wctx.glfw_window), p.positioned, p.maximized};
+    if (p.maximized || p.minimized)
+    {
+        const auto normal = normal_rects_[wctx.id].get(NormalWindowRect::Clock::now());
+        if (!normal && p.minimized)
+            return std::nullopt;
+        at.rect = normal.value_or(p.rect);
+    }
+    if (at.rect.w <= 0 || at.rect.h <= 0 || !(at.scale > 0.0f))
+        return std::nullopt;
+    return at;
 }
 
 std::pair<uint32_t, uint32_t> WindowManager::new_window_size(

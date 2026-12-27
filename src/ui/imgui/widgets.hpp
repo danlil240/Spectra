@@ -6,6 +6,8 @@
     #include <span>
     #include <spectra/color.hpp>
     #include <string>
+    #include <string_view>
+    #include <vector>
 
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
@@ -49,6 +51,10 @@ bool section_header(const char* label, bool* open, ImFont* font = nullptr, bool 
 // begin returned true.
 bool begin_animated_section(const char* id);
 void end_animated_section();
+
+// A name of the user's as the label of a widget, or any other text of Dear ImGui, which
+// draws the letters from left to right, and not what follows "##".
+std::string name_label(std::string_view name);
 
 // Horizontal separator with theme-aware color
 void separator();
@@ -112,6 +118,26 @@ bool combo_field_with_samples(const char*          label,
                               const char* const*   items,
                               int                  count,
                               const ComboSampleFn& draw_sample);
+
+// Combo dropdown for one of many names, with a box to search them.  @p first
+// are listed before @p names, each with the value it stands for.
+struct NamedChoice
+{
+    std::string label;
+    std::string value;
+};
+bool search_combo(const char*                     label,
+                  std::string&                    value,
+                  std::span<const NamedChoice>    first,
+                  const std::vector<std::string>& names);
+// The same as a field of the inspector.
+bool search_combo_field(const char*                     label,
+                        std::string&                    value,
+                        std::span<const NamedChoice>    first,
+                        const std::vector<std::string>& names);
+
+// "Local time (Europe/Berlin)", for a list of time zones.
+NamedChoice local_time_choice(std::string value);
 
 // ImGui::SetTooltip() with the padding, corners and border of the theme, also in
 // a window that has pushed its own (a flat bar without padding).

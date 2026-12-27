@@ -189,6 +189,10 @@ std::optional<Px4TimeSpan> px4_log_time_span(const ULogReader& reader);
 // Name of a PX4 vehicle_status.nav_state; "mode N" for an unknown value.
 std::string px4_nav_state_name(int nav_state);
 
+// A flag of failsafe_flags or a GPS check in plain words: "gcs_connection_lost" is "GCS connection
+// lost", and battery_warning at 2 is "battery critical".
+std::string px4_flag_name(std::string_view field, double value = 0.0);
+
 // Slot of the data palette (Series::set_auto_color_index) for a mode / event.
 // The renderer resolves it against the active theme, so no colour is stored.
 int px4_mode_color_slot(int nav_state);
@@ -202,9 +206,10 @@ std::string px4_message_event_text(std::string_view level, std::string_view mess
 
 // Modes from vehicle_status.nav_state (the last span ends at the log end),
 // arming and failsafe changes from vehicle_status, parameter changes and a
-// few logged warnings, and the longest dropouts.  A log without
-// vehicle_status has no spans and no arming / failsafe events.  Never fails: a missing piece is
-// just absent.
+// few logged warnings and events (px4_messages()), and the longest dropouts.  A failsafe names the
+// cause PX4 gives in its message, or else the failsafe_flags that went up in the second before it.
+// A log without vehicle_status has no spans and no arming / failsafe events.  Never fails: a
+// missing piece is just absent.
 Px4Timeline build_px4_timeline(const ULogReader& reader);
 
 // ---------------------------------------------------------------------------

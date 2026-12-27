@@ -402,6 +402,7 @@ TEST(ShellMenuBar, SpectraPanelCommandIds)
     EXPECT_EQ(SpectraAppShell::panel_command_id("core.timeline"), "panel.toggle_timeline");
     EXPECT_EQ(SpectraAppShell::panel_command_id("core.topics"), "panel.toggle_topics");
     EXPECT_EQ(SpectraAppShell::panel_command_id("core.plugins"), "panel.toggle_plugins");
+    EXPECT_EQ(SpectraAppShell::panel_command_id("core.table"), "panel.toggle_table");
     EXPECT_EQ(SpectraAppShell::panel_command_id("core.settings"), "panel.open_settings");
     EXPECT_TRUE(SpectraAppShell::panel_command_id("ros.scene").empty());
 }
@@ -574,6 +575,7 @@ TEST(ShellMenuSkeleton, ExportCascadeIsTheSameInEveryApp)
                                         "file.export_png",
                                         "file.export_svg",
                                         "file.export_pdf",
+                                        "file.export_html",
                                         "px4.file.export_csv",
                                         "data.export_html_table",
                                         "file.save_layout"}));

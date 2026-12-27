@@ -9,6 +9,7 @@
 namespace spectra
 {
 
+class AxesBase;
 class CustomSeries;
 class Figure;
 
@@ -26,6 +27,9 @@ struct SvgExportHost
                               float               opacity,
                               CustomVectorSink&   sink)>
         custom_series;
+
+    // Draw these axes only, without the figure's title.  Null: the whole figure.
+    const AxesBase* only = nullptr;
 };
 
 std::string svg_export_to_string(const Figure&        figure,

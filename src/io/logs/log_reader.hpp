@@ -2,7 +2,8 @@
 
 // LogReader — format-neutral access to recorded log files (ULog, MCAP, ...).
 //
-// A reader opens one file and exposes every plottable scalar it contains as a
+// A reader opens one file and exposes every plottable scalar and every text with
+// few different values (a state) it contains as a
 // LogField: a topic (message / channel name) plus a field path inside it,
 // using "." for nested messages and "[i]" for array elements, e.g.
 //   topic "vehicle_attitude", path "q[0]"
@@ -29,11 +30,14 @@ namespace spectra::logs
 
 struct LogField
 {
-    std::string topic;              // message / channel name (first tree level)
-    std::string path;               // field inside the topic: "a.b", "arr[2]"
-    std::string type;               // source type name, e.g. "float", "uint32_t", "float64"
-    std::string unit;               // empty when the format carries no units
-    size_t      sample_count = 0;   // number of samples read() returns
+    std::string topic;                  // message / channel name (first tree level)
+    std::string path;                   // field inside the topic: "a.b", "arr[2]"
+    std::string type;                   // source type name, e.g. "float", "uint32_t", "float64"
+    std::string unit;                   // empty when the format carries no units
+    size_t      sample_count = 0;       // number of samples read() returns
+    bool        text         = false;   // words: LogSeries::names
+    // What the numbers of an enum are called, where the format says so.
+    std::vector<std::pair<double, std::string>> value_names{};
 
     // "topic/path" — used as the default series label.
     std::string full_name() const;
@@ -51,6 +55,9 @@ struct LogSeries
 {
     std::vector<double> time;     // seconds; non-decreasing per field
     std::vector<double> values;   // same length as time
+    // Of a text field: the different texts.  A value is an index into them, NaN where the
+    // text is empty.
+    std::vector<std::string> names;
 };
 
 // For an open() that runs on a worker thread; either pointer may be null, and
@@ -105,6 +112,8 @@ class LogReader
 
     // Index of the field with this topic and path, if any.
     std::optional<size_t> find_field(std::string_view topic, std::string_view path) const;
+    // The same, when it holds numbers (not LogField::text).
+    std::optional<size_t> find_number_field(std::string_view topic, std::string_view path) const;
 
    protected:
     bool fail(std::string message) const
@@ -119,6 +128,9 @@ class LogReader
     mutable std::string       error_;
     LoadHooks                 hooks_;
 };
+
+// Whether LogField::type is an integer or bool type of a ULog ("uint8_t", "bool").
+bool is_whole_number_type(std::string_view type);
 
 // ─── Field tree (for browsers) ──────────────────────────────────────────────
 

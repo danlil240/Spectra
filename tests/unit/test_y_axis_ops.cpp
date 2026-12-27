@@ -5,6 +5,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/style.hpp>
 
 #include <map>
@@ -264,6 +265,18 @@ TEST(YAxisOps, RightAxisSeriesWorkWithOtherSeriesOperations)
     ASSERT_EQ(f.ax().series().size(), 2u);
     EXPECT_EQ(f.ax().series()[1]->node_id(), back);
     EXPECT_EQ(f.ax().series()[1]->label(), "b");
+}
+
+// A strip of states is read on no y axis.
+TEST(YAxisOps, StatesStayWhereTheyAre)
+{
+    Fixture                        f;
+    const std::vector<double>      x{0.0, 1.0, 2.0};
+    const std::vector<std::string> words{"OK", "FAULT", "OK"};
+    auto&                          states = f.ax().states(x, words);
+    EXPECT_FALSE(y_axis_ops::can_move(f.host, f.ref(states, &f.ax())));
+    EXPECT_EQ(y_axis_ops::move_to_side(f.host, {f.ref(states, &f.ax())}, Side::Right, "Right"), 0u);
+    EXPECT_EQ(f.ax().twin(), nullptr);
 }
 
 TEST(YAxisOps, StaleReferencesAreSkipped)

@@ -12,8 +12,9 @@ their own live system.
 | Open a layout (adds its figures as tabs) | **File > Open...** (or drop the file on the window) |
 | Reopen a recent layout | **File > Open Recent** |
 | Open a layout at startup | `spectra --layout dashboard.spectra` |
-| Open a layout with new data | `spectra --layout dashboard.spectra today.csv` |
-| Put another CSV file in place of one | right-click it in the Data panel > **Replace File...** |
+| Open a layout with new data | `spectra --layout dashboard.spectra today.csv`, or `today.ulg`, `today.mcap` |
+| Write its figures to files, without a window | `spectra --layout dashboard.spectra --export report.pdf today.csv` |
+| Put another file in place of one | right-click it in the Data panel > **Replace File...** |
 | See / fix bindings | **File > Data Bindings** |
 
 ## File format
@@ -41,7 +42,8 @@ extra top-level keys:
 ```
 
 A series with [limits](using_the_app.md#limits-and-alarms) also has the ones that are set: `"warning_low"`,
-`"warning_high"`, `"alarm_low"` and `"alarm_high"`, as numbers.
+`"warning_high"`, `"alarm_low"` and `"alarm_high"`, as numbers. One that is
+[shifted in time](using_the_app.md#line-up-two-recordings) has `"time_shift"`, in the unit of its x axis.
 
 The keys are optional, so older builds open a layout as an ordinary
 workspace, and existing v1–v4 workspaces still load. Layouts leave out
@@ -61,23 +63,36 @@ panes refer to figures by position in the file, not by this session's ids.
 | `ulog://<topic>.<field>` | Field of the PX4 ULog that is open, e.g. `ulog://vehicle_attitude.q[0]`; another instance of a topic: `ulog://sensor_gps/1.alt` |
 | `log://<topic>.<field>` | Field of another recording that is open (MCAP, ROS 2 bag), e.g. `log:///imu.angular_velocity.x` |
 
+When the plots show several logs, each `ulog://` and `log://` binding also names its own,
+relative to the layout file: `ulog://sensor_gps.alt?file=flights/monday.ulg`. Without
+`?file=` the field is read from the log that is open.
+
 A series that was changed with the **Transforms** menu, or made by it, has the
 transforms in its binding, and the layout applies them again to the data it
 loads: `csv://flight.csv?x=time&steps=Scale:2;Abs#alt`,
 `ulog://sensor_gps.alt?steps=Offset:-120`. Steps are the transforms' names with
 their parameters: `Scale:<factor>`, `Offset:<value>`, `Clamp:<min>:<max>`,
 `FFT:<sample rate, 0 = automatic>` followed by `:db`, `:hann` and `:dc` for the
-options that are on. The result of a custom formula or of a combination of
+options that are on. A filter is `Filter:<name>` with its window in seconds or samples or its
+frequency in Hz, and the seconds that one unit of x is: `Filter:Median:0.5:0.001`,
+`Filter:MovingAverage:11:samples`, `Filter:LowPass:5:1:both`, `Filter:BandStop:50:2:1:forward`,
+`Filter:Detrend` (`both`: without delay). The result of a custom formula or of a combination of
 several series has no binding, and neither has an x computed with `xformula` when
 it is drawn as a curve itself.
 
 `xformula` is new in Spectra 0.9.0: older versions draw such a curve against the
-row number.
+row number. Filters came after Spectra 0.9.0: that version lists such
+a curve as unresolved.
 
 Import options chosen when the CSV file was opened are in the binding too:
 `csv://scope.csv?x=TIME&read=header:6;separator:tab;decimal:comma#CH1`. The
 column names stand in line 6 (`header:0`: the file has none), and the separator is
 `comma`, `semicolon`, `tab`, `pipe` or `space`.
+
+Excel, NumPy and MATLAB files have `csv://` bindings too, with the names that the
+column picker shows: `csv://run.npz?x=t#pos[:,0]`. The sheet of a workbook with
+several, or the table of a file with arrays of several lengths, is one of these options:
+`csv://tests.xlsx?x=time&read=table:Run 2#speed`.
 
 A layout is not a saved document: **File > Save** (`Ctrl+S`) writes a
 workspace that contains the data; a layout only says where the data comes
@@ -104,6 +119,10 @@ A layout whose curves come from a log records which one that was
 itself: the curves are drawn from the log that is open, so one dashboard serves
 every flight. Event lines, flight modes and other reference lines are not
 stored; those of a flight log are drawn from the open log.
+
+The CSV files that were followed while they grow are in `followed_files`, as the
+bindings call them, and are followed again when the layout is opened. Spectra
+0.9.0 and older ignore it.
 
 Bindings are recorded when a series is created: dropping a topic on a plot or
 pressing **Plot** in the Topics panel records `topic://<name>`, plotting
@@ -154,14 +173,45 @@ the others stay empty and are listed in **Data Bindings**. A file that has none 
 opens in the column picker, as it does without a layout. A saved workspace after
 `--layout` gets the new data in the same way.
 
-**Replace File...** does this for plots that are open, with or without a layout:
-right-click a CSV file in the Data panel. Every curve of that file, in all open
-figures, then shows the column of the same name of the new file, and keeps its style and
-transforms. An x computed with a formula is computed again. Curves whose column the new
-file does not have keep their data, and a message names the first of them. It is one undo
-step. **Replace file...** in the **Data Bindings** window does the same.
+Logs work the same way: `spectra --layout flight.spectra today.ulg`. A ULog takes the
+place of a ULog and an MCAP recording that of a recording: the one of the same name
+first, then in order. Fields are matched by topic and field name.
 
-Both are for CSV files. The curves of a log follow **Replace log...** instead.
+**Replace File...** does this for plots that are open, with or without a layout:
+right-click a CSV file or a log in the Data panel. Every curve of that file, in all open
+figures, then shows the column or field of the same name of the new file, and keeps its
+style and transforms. An x computed with a formula is computed again. Curves whose column
+or field the new file does not have keep their data, and a message names them. A log that
+no curve shows any more is closed. It is one undo step. **Replace file...** and
+**Replace log...** in the **Data Bindings** window do the same.
+
+Curves that the PX4 add-on computes from a log, such as formulas and spectrograms, stay with
+the log they were made from, and a message says so.
+
+### Reports without a window
+
+```bash
+spectra --layout dashboard.spectra --export report.pdf --export report.html today.csv
+```
+
+writes the figures of the layout to files and exits. No window opens and no display is needed, so it
+runs in a script, a cron job or CI. Like the rest of Spectra it needs a Vulkan driver. On a computer without
+a GPU a software driver will do (`mesa-vulkan-drivers` on Ubuntu).
+
+- The end of the name says what the file is: `.png`, `.svg`, `.pdf`, or `.html` for an interactive page that
+  opens in any browser. `--export` can be given more than once. If the layout has several figures,
+  `report.pdf` becomes `report-1.pdf`, `report-2.pdf` and so on.
+- `--size 3.5x2.5in` sets the size of the figure (in `px`, `in`, `cm` or `mm`), `--dpi 600` the resolution of a PNG
+  (300 for a size in inches, cm or mm, else 96), and `--theme dark` the theme (light without it).
+- CSV, Excel, NumPy or MATLAB files, ULogs and MCAP recordings after the layout take the place of its own, as
+  above. Without them the layout finds its own files. With the PX4 add-on, the curves that it computes, such as
+  the roll in degrees, are in these files too; the flight modes and events that it draws are not.
+- A curve without data is an error here, not an empty plot: the command says on stderr what is missing, for example
+  `no column 'alt' in today.csv`, returns 1 and leaves files from earlier runs as they are. It returns 0 when
+  every file is written, and 2 for a mistake in the command line.
+- Curves of live topics have no data here, so a layout with them is refused.
+- A workspace or figure that was saved with its data works in place of the layout. Curves in it that no file is
+  given for, such as a fit, keep the data that they were saved with; the command names them on stderr.
 
 When a layout is opened in an empty window it also restores the data palette,
 whether the Inspector is open, and how the window was split between figures.

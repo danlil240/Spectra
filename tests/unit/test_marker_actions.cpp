@@ -15,6 +15,7 @@
 #include "ui/commands/undo_manager.hpp"
 #include "ui/overlay/data_interaction.hpp"
 #include "ui/overlay/marker_actions.hpp"
+#include "ui/overlay/marker_table.hpp"
 
 using namespace spectra;
 
@@ -67,6 +68,64 @@ TEST_F(MarkerActions, ListsOnlyTipsOfTheFigure)
     EXPECT_EQ(figure_marker_indices(di_.markers(), other_), (std::vector<size_t>{1}));
     EXPECT_EQ(marker_series_name(di_.markers()[0]), "alpha");
     EXPECT_EQ(marker_series_name(di_.markers()[2]), "Series");   // unnamed
+}
+
+// Copy as TSV and Export CSV... of the Data Tips list.
+TEST_F(MarkerActions, TheTableHasTheDifferencesToOneTip)
+{
+    const std::vector<size_t> rows = figure_marker_indices(di_.markers(), fig_);
+    EXPECT_EQ(marker_table(di_.markers(), rows, '\t'),
+              "series\tx\ty\tdx\tdy\n"
+              "alpha\t1\t10\t0\t0\n"
+              "Series\t2\t20\t1\t10\n"
+              "alpha\t4\t40\t3\t30\n");
+    EXPECT_EQ(marker_reference(di_.markers(), rows), 0u);
+
+    // From the one chosen, until it is removed.
+    di_.set_reference_marker(rows, rows[2]);
+    di_.set_reference_marker(rows, rows[1]);
+    EXPECT_EQ(marker_reference(di_.markers(), rows), 1u);
+    s1_->label("a, \"b\"");
+    di_.clear_markers();
+    di_.add_marker(1.0, 10.0, s1_, 1, ax1_);
+    di_.add_marker(2.0, 20.0, s2_, 2, ax2_);
+    di_.set_reference_marker({0, 1}, 1);
+    EXPECT_EQ(marker_table(di_.markers(), {0, 1}, ','),
+              "series,x,y,dx,dy\n"
+              "\"a, \"\"b\"\"\",1,10,-1,-10\n"
+              "Series,2,20,0,0\n");
+    di_.remove_marker(1);
+    EXPECT_EQ(marker_reference(di_.markers(), {0}), 0u);
+    EXPECT_EQ(marker_table(di_.markers(), {}, ','), "");
+}
+
+TEST_F(MarkerActions, TheTableKeepsEveryDigitAndShowsDates)
+{
+    constexpr double T = 1766750000.0;   // 2025-12-26 11:53:20
+    Figure           fig;
+    Axes&            ax = fig.subplot(1, 2, 1);
+    ax.xaxis_datetime(true);
+    LineSeries& s =
+        ax.line(std::vector<double>{T, T + 0.25}, std::vector<double>{2700754.125, 2700755.0});
+    s.label("p");
+    fig.time_zone("+02:00");
+    fig.compute_layout();
+    di_.clear_markers();
+    di_.add_marker(T, 2700754.125, &s, 0, &ax);
+    di_.add_marker(T + 0.25, 2700755.0, &s, 1, &ax);
+    EXPECT_EQ(marker_table(di_.markers(), {0, 1}, ','),
+              "series,x (UTC+2),y,dx (s),dy\n"
+              "p,2025-12-26 13:53:20,2700754.125,0,0\n"
+              "p,2025-12-26 13:53:20.250000,2700755,0.25,0.875\n");
+
+    // A date and a number have no difference.
+    Axes&   plain = fig.subplot(1, 2, 2);
+    Series& n     = plain.line(std::vector<double>{5.0}, std::vector<double>{1.0}).label("n");
+    di_.add_marker(5.0, 1.0, &n, 0, &plain);
+    EXPECT_EQ(marker_table(di_.markers(), {0, 2}, ','),
+              "series,x,y,dx,dy\n"
+              "p,2025-12-26 13:53:20,2700754.125,0,0\n"
+              "n,5,1,,-2700753.125\n");
 }
 
 TEST_F(MarkerActions, ClearAllIsUndoableAndKeepsOtherFigures)

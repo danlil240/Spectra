@@ -131,7 +131,7 @@ embed_binary_file(
 # Built-in plot presets of PX4 logs (src/adapters/px4/logs/presets/*.json).  Editing
 # one re-runs the configure step, which embeds it again.
 foreach(_preset flight_overview attitude_tracking rate_tracking position_tracking
-                vibration power gps_ekf_health)
+                vibration power gps_ekf_health failsafe_arming)
     set(_preset_json ${CMAKE_CURRENT_SOURCE_DIR}/src/adapters/px4/logs/presets/${_preset}.json)
     string(REPLACE "_" ";" _words ${_preset})
     set(_var "Px4Preset")
@@ -148,6 +148,26 @@ foreach(_preset flight_overview attitude_tracking rate_tracking position_trackin
     )
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_preset_json})
 endforeach()
+
+# The viewer of interactive HTML exports.  Browsers run it only when it has the
+# hash that the page names, which they take of the text with Unix line ends.
+set(_viewer_hashes "")
+foreach(_part js css)
+    set(_viewer ${CMAKE_CURRENT_BINARY_DIR}/generated/html_viewer.${_part})
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/io/html_viewer.${_part} ${_viewer}
+                   @ONLY NEWLINE_STYLE UNIX)
+    embed_binary_file(
+        INPUT    ${_viewer}
+        OUTPUT   ${CMAKE_CURRENT_BINARY_DIR}/generated/html_viewer_${_part}.hpp
+        VARIABLE HtmlViewer_${_part}
+    )
+    file(SHA256 ${_viewer} _hash)
+    string(APPEND _viewer_hashes
+           "#include \"html_viewer_${_part}.hpp\"\n"
+           "inline constexpr char HtmlViewer_${_part}_sha256[] = \"${_hash}\";\n")
+endforeach()
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/html_viewer_embedded.hpp
+     CONTENT "#pragma once\n\n${_viewer_hashes}" @ONLY)
 
 # Static by default.  Declared here because ROS2 Lyrical's ament_cmake_ros_core
 # otherwise defaults it to ON, and spectra-core does not link as a shared library.
@@ -367,6 +387,7 @@ foreach(_ui_src
     src/ui/app/file_open_handlers.cpp
     src/ui/app/app_native_plugin_host.cpp
     src/ui/app/launch_files.cpp
+    src/ui/app/stdin_spool.cpp
     src/ui/app/window_ui_context_builder.cpp
     src/ui/app/window_manager_bootstrap.cpp
     src/ui/app/window_ui_context_runtime.cpp
@@ -378,6 +399,7 @@ foreach(_ui_src
     src/ui/input/input_select.cpp
     src/ui/input/input_measure.cpp
     src/ui/input/input_annotate.cpp
+    src/ui/input/input_fit_y.cpp
     src/ui/input/view_history.cpp
     src/ui/layout/layout_manager.cpp
     src/ui/figures/tab_bar.cpp
@@ -397,6 +419,7 @@ foreach(_ui_src
     src/ui/shell/panel.cpp
     src/ui/shell/dock_slot.cpp
     src/ui/shell/panel_docking.cpp
+    src/ui/shell/docking_text.cpp
     src/ui/shell/panel_registry.cpp
     src/ui/shell/menu_bar.cpp
     src/ui/shell/app_menu_skeleton.cpp
@@ -417,12 +440,20 @@ foreach(_ui_src
     src/ui/app/window_runtime.cpp
     src/ui/app/session_runtime.cpp
     src/ui/figures/figure_registry.cpp
+    src/ui/data/array_table.cpp
     src/ui/data/csv_loader.cpp
     src/ui/data/csv_plot.cpp
     src/ui/data/csv_runs.cpp
+    src/ui/data/csv_watch.cpp
     src/ui/data/csv_x_formula.cpp
     src/ui/data/csv_picker_model.cpp
+    src/ui/data/mat_reader.cpp
+    src/ui/data/npy_reader.cpp
+    src/ui/data/table_file.cpp
+    src/ui/data/xlsx_reader.cpp
+    src/ui/data/data_table.cpp
     src/ui/data/series_statistics.cpp
+    src/ui/data/time_align.cpp
     src/ui/data/time_axis.cpp
     src/ui/figures/subplot_ops.cpp
     src/ui/data/clipboard_export.cpp
@@ -434,9 +465,13 @@ foreach(_ui_src
     src/ui/ui_interaction_log.cpp
     src/ui/workspace/figure_serializer.cpp
     src/ui/workspace/binding_resolver.cpp
+    src/ui/workspace/csv_follow.cpp
     src/ui/commands/transform_steps.cpp
+    src/ui/commands/filter_transform.cpp
+    src/ui/commands/series_fit.cpp
     src/ui/commands/series_clipboard.cpp
     src/ui/commands/series_ops.cpp
+    src/ui/commands/time_shift.cpp
     src/ui/commands/y_axis_ops.cpp
     src/ui/commands/plot_kind.cpp
     src/ui/overlay/data_editor.cpp
@@ -450,6 +485,9 @@ foreach(_ui_src
     src/ui/overlay/measure_math.cpp
     src/ui/overlay/time_cursors.cpp
     src/ui/overlay/limit_monitor.cpp
+    src/ui/overlay/formula_series.cpp
+    src/ui/overlay/event_search.cpp
+    src/ui/overlay/marked_events.cpp
     src/ui/overlay/offview_hint.cpp
     src/adapters/data_source_registry.cpp
     src/adapters/data_source_topics.cpp
@@ -913,8 +951,16 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/cursor_overlay.cpp
         src/ui/overlay/cursor_panel.cpp
         src/ui/overlay/limits_panel.cpp
+        src/ui/overlay/preview_plot.cpp
+        src/ui/overlay/filter_dialog.cpp
+        src/ui/overlay/fit_dialog.cpp
+        src/ui/overlay/events_panel.cpp
+        src/ui/overlay/table_panel.cpp
+        src/ui/overlay/time_shift_finder.cpp
+        src/ui/overlay/time_shift_panel.cpp
         src/ui/overlay/data_marker.cpp
         src/ui/overlay/marker_actions.cpp
+        src/ui/overlay/marker_table.cpp
         src/ui/overlay/annotation.cpp
         src/ui/overlay/data_interaction.cpp
         src/ui/input/region_select.cpp
@@ -954,6 +1000,8 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/workspace/native_plugin_loader.cpp
         src/ui/workspace/builtin_native_plugins.cpp
         src/ui/app/window_host.cpp
+        src/ui/app/csv_follow_host.cpp
+        src/ui/app/window_memory.cpp
         src/ui/figures/tab_drag_controller.cpp
         src/ui/app/register_commands.cpp
         src/ui/app/commands/command_descriptor.cpp
@@ -975,11 +1023,13 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/app/commands/commands_axes_style.cpp
         src/ui/app/commands/commands_axes.cpp
         src/ui/app/offscreen_export.cpp
+        src/ui/app/export_layout.cpp
         src/ui/overlay/export_options_dialog.cpp
         src/ui/overlay/csv_export_dialog.cpp
         src/ui/topics/topics_panel.cpp
         src/ui/topics/topic_window.cpp
         src/ui/logs/log_browser_panel.cpp
+        src/ui/logs/log_plots.cpp
         src/ui/data_sidebar/data_sidebar_model.cpp
         src/ui/data_sidebar/builtin_providers.cpp
         src/ui/data_sidebar/palette_signals.cpp
@@ -1573,8 +1623,8 @@ install(FILES packaging/linux/spectra-mime.xml
     RENAME spectra.xml
 )
 
-# Man page
-install(FILES docs/man/spectra-backend.1
+# Man pages
+install(FILES docs/man/spectra.1 docs/man/spectra-backend.1
     DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
 )
 

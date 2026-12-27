@@ -256,15 +256,19 @@ class Figure:
         transparent: bool = False,
         vectors_only: bool = False,
     ) -> str:
-        """Write this figure to a PNG, SVG or PDF file and return its absolute path.
+        """Write this figure to a PNG, SVG, PDF or HTML file and return its absolute path.
+
+        An HTML file is an interactive page for any browser: zoom, pan, read
+        values.  It needs no network connection and holds the figure's data
+        (hidden curves too), so whoever has the file has the data.
 
         ``path`` may also be a binary file object (``io.BytesIO()``, an open
         file): the image bytes are written to it (PNG unless ``format`` is
         given) and ``""`` is returned.
 
         The backend renders the figure offscreen (no window has to be open)
-        and replies once the file is written.  ``format`` is "png", "svg" or
-        "pdf"; by default it follows the file extension (.png, .svg or .pdf).
+        and replies once the file is written.  ``format`` is "png", "svg",
+        "pdf" or "html"; by default it follows the file extension.
         ``width`` / ``height`` set the PNG size in pixels (0 = figure size);
         Files use the light theme unless ``theme`` names another one
         ("dark", a registered theme name, or "" for the theme saved in the
@@ -287,8 +291,10 @@ class Figure:
             import tempfile
 
             fmt = (format or "png").lower()
-            if fmt not in ("png", "svg", "pdf"):
-                raise ValueError(f"unsupported format {format!r}; use 'png', 'svg' or 'pdf'")
+            if fmt not in ("png", "svg", "pdf", "html"):
+                raise ValueError(
+                    f"unsupported format {format!r}; use 'png', 'svg', 'pdf' or 'html'"
+                )
             with tempfile.TemporaryDirectory(prefix="spectra-savefig-") as tmp:
                 tmp_path = os.path.join(tmp, "figure." + fmt)
                 self.savefig(tmp_path, width=width, height=height, format=fmt, theme=theme, dpi=dpi,
@@ -301,14 +307,16 @@ class Figure:
         fmt = (format or "").lower()
         if not fmt:
             ext = os.path.splitext(target)[1].lower().lstrip(".")
-            if ext and ext not in ("png", "svg", "pdf"):
+            if ext and ext not in ("png", "svg", "pdf", "html", "htm"):
                 # Never write PNG bytes under a .jpg/.eps/... name.
                 raise ValueError(
-                    f"cannot save {ext!r} files; use a .png, .svg or .pdf name "
-                    "or pass format='png'|'svg'|'pdf'"
+                    f"cannot save {ext!r} files; use a .png, .svg, .pdf or .html name "
+                    "or pass format='png'|'svg'|'pdf'|'html'"
                 )
-        if fmt not in ("", "png", "svg", "pdf"):
-            raise ValueError(f"unsupported format {format!r}; use 'png', 'svg' or 'pdf'")
+        if fmt not in ("", "png", "svg", "pdf", "html"):
+            raise ValueError(
+                f"unsupported format {format!r}; use 'png', 'svg', 'pdf' or 'html'"
+            )
         w = int(width)
         h = int(height)
         if w < 0 or h < 0:

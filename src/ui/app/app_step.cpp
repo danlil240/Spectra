@@ -48,6 +48,7 @@
 #include "ui/window/app_identity.hpp"
 #include "ui/app/app_native_plugin_host.hpp"
 #include "ui/app/launch_files.hpp"
+#include "ui/app/window_memory.hpp"
 #include "core/config_paths.hpp"
 #include "ui/settings/settings_store.hpp"
 
@@ -85,6 +86,9 @@
 #include "ui/automation/automation_server.hpp"
 #include "ui/automation/mcp_server.hpp"
 #include "ui/native_dialog_policy.hpp"
+
+#include "ui/app/csv_follow_host.hpp"
+#include "ui/app/stdin_spool.hpp"
 
 #include "../../app/inproc_topic_server.hpp"
 #include "daemon/bridges/udp_json_bridge.hpp"
@@ -319,6 +323,10 @@ struct App::AppRuntime
     std::unique_ptr<WindowManager> window_mgr;
 #endif
 
+#ifdef SPECTRA_USE_IMGUI
+    std::unique_ptr<WindowMemory> window_memory;   // AppConfig::remember_window
+#endif
+
     // Native plugins (after window_mgr: destroyed before the windows).  The
     // loader is declared last so it detaches from window_hosts first.
     std::unique_ptr<AppNativePluginHost>            native_host;
@@ -337,6 +345,8 @@ struct App::AppRuntime
 
     std::unique_ptr<AutomationServer> auto_server;
     std::unique_ptr<McpServer>        mcp_server;
+
+    std::unique_ptr<CsvFollowHost> csv_follow;
 
     std::unique_ptr<InprocTopicServer> topic_server;
     // Optional UDP JSON/CSV bridge publishing into topic_server
@@ -785,6 +795,17 @@ void App::init_runtime()
                              theme_mgr_->current_data_palette_name());
     }
 
+    [[maybe_unused]] const WindowPlacement* left_at = nullptr;
+    [[maybe_unused]] int                    others  = 0;
+#ifdef SPECTRA_USE_IMGUI
+    if (config_.remember_window && read_user && !config_.headless)
+    {
+        rt.window_memory = std::make_unique<WindowMemory>(*rt.settings_store);
+        left_at          = rt.window_memory->left_at();
+        others           = rt.window_memory->others();
+    }
+#endif
+
     rt.frame_state.active_figure_id = init_active_id;
     rt.frame_state.active_figure    = init_active;
     rt.active_figure                = init_active;
@@ -859,7 +880,7 @@ void App::init_runtime()
     if (!config_.headless)
     {
         rt.glfw = std::make_unique<GlfwAdapter>();
-        if (!rt.glfw->init(init_w, init_h, "Spectra"))
+        if (!rt.glfw->init(init_w, init_h, "Spectra", left_at, others))
         {
             // No display (or no window system): there is nothing to show and
             // no event loop to run.  Fall back to one offscreen frame so the
@@ -921,6 +942,11 @@ void App::init_runtime()
                     rt.ui_ctx_ptr->glfw_window = initial_wctx->glfw_window;
                 }
 
+    #ifdef SPECTRA_USE_IMGUI
+                if (rt.window_memory && initial_wctx && rt.glfw->placement())
+                    rt.window_memory->opened(*rt.window_mgr, *initial_wctx, *rt.glfw->placement());
+    #endif
+
                 // Pre-create a hidden preview window so tab tearoff is instant.
                 rt.window_mgr->request_preview_warmup();
 
@@ -960,7 +986,7 @@ void App::init_runtime()
     if (!config_.headless)
     {
         rt.sdl3 = std::make_unique<Sdl3Adapter>();
-        if (!rt.sdl3->init(init_w, init_h, "Spectra"))
+        if (!rt.sdl3->init(init_w, init_h, "Spectra", left_at, others))
         {
             SPECTRA_LOG_ERROR("app", "Failed to create SDL3 window");
             rt.sdl3.reset();
@@ -997,6 +1023,10 @@ void App::init_runtime()
                     rt.ui_ctx_ptr              = initial_wctx->ui_ctx.get();
                     rt.ui_ctx_ptr->glfw_window = initial_wctx->glfw_window;
                 }
+    #ifdef SPECTRA_USE_IMGUI
+                if (rt.window_memory && initial_wctx && rt.sdl3->placement())
+                    rt.window_memory->opened(*rt.window_mgr, *initial_wctx, *rt.sdl3->placement());
+    #endif
 
                 for (size_t gi = 1; gi < window_groups.size(); ++gi)
                 {
@@ -1056,6 +1086,10 @@ void App::init_runtime()
         rt.window_mgr->set_window_ui_destroying_handler(
             [&rt](WindowContext& wctx)
             {
+    #ifdef SPECTRA_USE_IMGUI
+                if (rt.window_memory)
+                    rt.window_memory->remember(*rt.window_mgr, wctx);
+    #endif
                 if (auto it = rt.window_hosts.find(wctx.id); it != rt.window_hosts.end())
                 {
                     if (rt.native_plugins)
@@ -1195,18 +1229,81 @@ void App::init_runtime()
         }
     }
 
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // With the panels of every add-on; what is opened below may show more.
+    if (rt.window_memory && rt.window_mgr)
+    {
+        if (WindowContext* first = rt.window_mgr->find_window_for(rt.ui_ctx_ptr))
+            rt.window_memory->restore_panels(*first);
+    }
+    #endif
+    // CSV files that grow, or are written again.
+    if (!config_.headless)
+    {
+        std::function<void()> wake;
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (rt.window_mgr)
+            wake = rt.window_mgr->waker();
+    #endif
+        rt.csv_follow = std::make_unique<CsvFollowHost>(
+            registry_,
+            [this, &rt]
+            {
+                std::vector<WindowUIContext*> out;
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+                if (rt.window_mgr)
+                    for (const auto* window : rt.window_mgr->windows())
+                        if (window && window->ui_ctx && window->ui_ctx->fig_mgr)
+                            out.push_back(window->ui_ctx.get());
+    #endif
+                if (WindowUIContext* ui = ui_context(); out.empty() && ui && ui->fig_mgr)
+                    out.push_back(ui);
+                return out;
+            },
+            wake);
+    }
+
     // `spectra --layout file.spectra`: opened on the first frame, once the
-    // topic server is up so topic bindings can subscribe.  The CSV files given with
-    // it (`--layout file.spectra today.csv`) are its data.
-    std::vector<std::string> open_files = config_.open_files;
+    // topic server is up so topic bindings can subscribe.  The CSV files and logs given
+    // with it (`--layout file.spectra today.csv`) are its data.
+    std::vector<std::string>                     open_files = config_.open_files;
+    std::shared_ptr<StdinSpool>                  input;   // `tail -f log.csv | spectra -`
+    std::function<void(const std::string& path)> open_input = [this](const std::string& path)
+    {
+        if (WindowUIContext* ui = ui_context(); ui && ui->imgui_ui)
+            ui->imgui_ui->open_path(path);
+    };
+    if (std::erase(open_files, "-") > 0 && rt.csv_follow && rt.ui_ctx_ptr)
+    {
+        std::string error;
+        input = StdinSpool::start(error);
+        if (!input)
+            rt.ui_ctx_ptr->toasts.error("Standard input cannot be read", error);
+    }
     if (!config_.open_layout.empty() && rt.ui_ctx_ptr)
     {
-        const auto csv = std::ranges::stable_partition(
+        const auto data = std::ranges::stable_partition(
             open_files,
-            [](const std::string& f) { return classify_open_file(f) != OpenFileKind::Csv; });
-        rt.ui_ctx_ptr->layout_session.request_open(config_.open_layout, {csv.begin(), csv.end()});
-        open_files.erase(csv.begin(), csv.end());
+            [](const std::string& f)
+            {
+                const OpenFileKind kind = classify_open_file(f);
+                return kind != OpenFileKind::Csv && kind != OpenFileKind::Log;
+            });
+        std::vector<std::string> given(data.begin(), data.end());
+        open_files.erase(data.begin(), data.end());
+        if (input)
+            open_input = [this, given](const std::string& path)
+            {
+                std::vector<std::string> files = given;
+                files.push_back(path);
+                if (WindowUIContext* ui = ui_context())
+                    ui->layout_session.request_open(config_.open_layout, files);
+            };
+        else
+            rt.ui_ctx_ptr->layout_session.request_open(config_.open_layout, std::move(given));
     }
+    if (input)
+        rt.csv_follow->read_input(std::move(input), std::move(open_input));
 
     if (!config_.headless && rt.ui_ctx_ptr && rt.ui_ctx_ptr->imgui_ui)
     {
@@ -1444,6 +1541,11 @@ void App::write_pending_exports_offscreen()
                 o.vectors_only = req.pdf_vectors_only;
                 render_figure_copy(*fig, req.pdf_path, "pdf", o);
             }
+            if (!req.html_path.empty())
+                render_figure_copy(*fig,
+                                   req.html_path,
+                                   "html",
+                                   ExportOptions{.theme = theme(req.html_theme)});
             if (!req.video_path.empty())
             {
                 recording_failed_ = true;
@@ -1453,12 +1555,17 @@ void App::write_pending_exports_offscreen()
     }
 }
 
-// Deliver topic samples queued by the topic server's worker thread.  Must run on
+// Deliver topic samples queued by the topic server's worker thread, and the new
+// rows of CSV files that are followed.  Must run on
 // the main thread before the session commits pending series data, so that the
 // samples show up in this frame.
 void App::deliver_topic_samples()
 {
     auto& rt = *runtime_;
+#ifdef SPECTRA_USE_IMGUI
+    if (rt.csv_follow && rt.csv_follow->update())
+        rt.session.redraw_tracker().mark_dirty("CSV rows");
+#endif
     if (!rt.topic_server)
         return;
     // Plugin data sources publish as topics "<source>/<series label>";
@@ -1741,6 +1848,8 @@ size_t App::flush_exports()
             ++written;
         if (!fig->export_req_.pdf_path.empty() && write_pending_pdf(*fig, theme_mgr_.get()))
             ++written;
+        if (!fig->export_req_.html_path.empty() && write_pending_html(*fig, theme_mgr_.get()))
+            ++written;
     }
     return written;
 }
@@ -1760,6 +1869,19 @@ void App::shutdown_runtime()
         // Ended by a signal: nobody was asked whether to save.
         if (s_exit_requested_.load(std::memory_order_relaxed))
             rt.window_mgr->flush_autosaves();
+    #ifdef SPECTRA_USE_IMGUI
+        if (rt.window_memory)
+        {
+            // Open windows were not closed by the user: the one used last counts.
+            WindowContext* last = nullptr;
+            for (WindowContext* w : rt.window_mgr->windows())
+                if (w && w->ui_ctx && !w->is_preview && !w->is_panel
+                    && (!last || w->z_order > last->z_order))
+                    last = w;
+            if (last)
+                rt.window_memory->remember(*rt.window_mgr, *last);
+        }
+    #endif
         // Images still being rendered are waited for: not with a frozen window.
         rt.window_mgr->hide_all();
     }
@@ -1773,6 +1895,9 @@ void App::shutdown_runtime()
         rt.udp_bridge->stop();
         rt.udp_bridge.reset();
     }
+#ifdef SPECTRA_USE_IMGUI
+    rt.csv_follow.reset();
+#endif
     if (rt.topic_server)
     {
         rt.topic_server->stop();
@@ -1940,6 +2065,7 @@ void App::shutdown_runtime()
 
         write_pending_svg(f, theme_mgr_.get(), &svg_host);
         write_pending_pdf(f, theme_mgr_.get(), &svg_host);
+        write_pending_html(f, theme_mgr_.get(), &svg_host);
     }
 
     // Unload plugins while everything they registered into is still alive:

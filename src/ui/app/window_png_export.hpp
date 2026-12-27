@@ -156,6 +156,11 @@ bool write_pending_pdf(Figure&              fig,
                        ui::ThemeManager*    theme_mgr,
                        const SvgExportHost* svg_host = nullptr);
 
+// Same for the pending HTML request, with its FigureExportRequest::html_extras.
+bool write_pending_html(Figure&              fig,
+                        ui::ThemeManager*    theme_mgr,
+                        const SvgExportHost* svg_host = nullptr);
+
 // One frame of windowed export servicing, shared by App::step() (inproc) and
 // the multiproc window agent, called after the frame has been rendered:
 //  - writes a finished PNG / clipboard capture,

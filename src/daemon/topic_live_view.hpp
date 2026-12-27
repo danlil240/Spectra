@@ -9,7 +9,14 @@
 #include <cmath>
 #include <optional>
 
+#include <vector>
+
 #include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+
+#include "core/datetime_ticks.hpp"
+#include "core/stored_samples.hpp"
+#include "core/time_zone.hpp"
 
 namespace spectra::daemon
 {
@@ -47,6 +54,32 @@ inline LiveView start_live_view(Axes& ax, float seconds, const TopicShape& topic
     if (!y_shows)
         ax.clear_ylim();
     return LiveView::Started;
+}
+
+// To call before the first sample of a topic, at @p x, goes on @p ax.  A plot without
+// data whose x is Unix time in seconds becomes one of dates, and with it those that
+// share its x axis.  True if it did.
+inline bool start_date_axis(Figure& fig, Axes& ax, double x)
+{
+    constexpr double MILLISECONDS_MIN = 1.0e11;   // the year 5138 in seconds
+    if (!(x >= EPOCH_SECONDS_MIN && x < MILLISECONDS_MIN) || ax.is_twin())
+        return false;
+    std::vector<Axes*> plots = ax.shared_x_axes();
+    plots.push_back(&ax);
+    const auto taken = [](const Axes* a)
+    {
+        return a->xaxis_datetime() || a->xaxis_time_origin() != 0.0
+               || a->xscale() != ScaleType::Linear
+               || std::ranges::any_of(a->series(),
+                                      [](const auto& s)
+                                      { return s && !spectra::detail::stored_x(*s).empty(); });
+    };
+    if (std::ranges::any_of(plots, taken))
+        return false;
+    use_default_time_zone(fig);
+    for (Axes* a : plots)
+        a->xaxis_datetime(true);
+    return true;
 }
 
 // Let the live window of @p ax end at @p newest_x, the newest x its topics

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,7 +31,8 @@ class CsvPickerModel
 
     // Load a file's data and apply the defaults: x is the first numeric
     // column (the row index for a one-column file), every other numeric
-    // column is selected when there are at most PRESELECT_LIMIT of them.
+    // column is selected when there are at most PRESELECT_LIMIT of them.  Text
+    // columns are selected only when there is no numeric one.
     void reset(std::shared_ptr<const CsvData> data);
 
     const CsvData*                        data() const { return data_.get(); }
@@ -84,8 +86,10 @@ class CsvPickerModel
 
     // Y selection, in the order the user picked the columns.
     const std::vector<int>& selected() const { return selected_; }
-    bool                    is_selected(int column) const;
-    void                    toggle(int column);
+    // A column of numbers, or one of words that can be plotted as states.
+    bool can_select(int column) const;
+    bool is_selected(int column) const;
+    void toggle(int column);
     // Click on a row.  With `range` (Shift) every listed column between the
     // previously clicked one and this one takes the clicked row's new state.
     void click(int column, bool range);
@@ -98,7 +102,7 @@ class CsvPickerModel
     void               set_filter(std::string filter);
     const std::string& filter() const { return filter_; }
     // Columns shown in the Y list: all but the X and Z columns that match the
-    // filter (text columns included; they are drawn disabled).
+    // filter (columns that cannot be plotted included; they are drawn disabled).
     std::vector<int> listed() const;
     size_t           plottable_count() const;
 
@@ -110,7 +114,8 @@ class CsvPickerModel
 
     // "Plot as" (S2-38): Line (default), Scatter (an XY scatter of each
     // column against the x column), Bar (one bar per row, at most
-    // BAR_MAX_POINTS rows) or Histogram (of each column's values).
+    // BAR_MAX_POINTS rows), Histogram (of each column's values) or States (a
+    // band per value).  Text columns are always states.
     PlotKind kind() const { return kind_; }
     void     set_kind(PlotKind kind) { kind_ = kind; }
 
@@ -130,6 +135,7 @@ class CsvPickerModel
     CsvPlotRequest make_request(const std::string& path, bool figure_has_other_data) const;
 
    private:
+    std::string         kind_blocked_reason() const;
     void                compute_x();
     std::vector<size_t> ambiguous_x_dates() const;   // the columns of x that read both ways
 
@@ -155,8 +161,10 @@ class CsvPickerModel
     PlotKind     kind_                = PlotKind::Line;
     // x_in_order() scans the x column: cached per column.  A computed x is
     // scanned when its formula is complete.
-    mutable int  x_order_col_ = -2;
-    mutable bool x_in_order_  = true;
+    mutable int x_order_col_ = -2;
+    // Whether a column has few enough values to be states, per column once asked.
+    mutable std::vector<std::optional<bool>> few_values_;
+    mutable bool                             x_in_order_ = true;
 };
 
 }   // namespace spectra

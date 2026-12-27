@@ -1,5 +1,7 @@
 #include "adapters/px4/logs/px4_timeline.hpp"
 
+#include "adapters/px4/logs/px4_events.hpp"
+#include "adapters/px4/logs/px4_log_helpers.hpp"
 #include "io/logs/log_reader.hpp"
 #include "io/logs/ulog_log_reader.hpp"
 
@@ -53,14 +55,97 @@ void add_parameter_events(const ULogReader& reader, Px4Timeline& tl)
     }
 }
 
-void add_message_events(const ULogReader& reader, Px4Timeline& tl)
+// A flag of failsafe_flags that went up: from no to yes, or to a worse battery warning.
+struct FlagRise
 {
+    double      t{0.0};
+    std::string field;
+    std::string name;   // "battery critical"
+};
+
+std::vector<FlagRise> failsafe_flag_rises(const logs::ULogLogReader& index)
+{
+    std::vector<FlagRise> out;
+    logs::LogSeries       flag;
+    for (const auto& f : index.fields())
+    {
+        // mode_req_...: which modes need what, not what is wrong.
+        if (f.topic != "failsafe_flags" || f.path.starts_with("mode_req_")
+            || !read_field(index, "failsafe_flags", f.path.c_str(), flag))
+            continue;
+        for (size_t i = 1; i < flag.values.size(); ++i)
+            if (flag.values[i] > flag.values[i - 1])
+                out.push_back({flag.time[i], f.path, px4_flag_name(f.path, flag.values[i])});
+    }
+    std::stable_sort(out.begin(),
+                     out.end(),
+                     [](const FlagRise& a, const FlagRise& b) { return a.t < b.t; });
+    return out;
+}
+
+// What a failsafe at `t` was for: the flags that went up in the second before it, the last one
+// first.  "battery critical, GCS connection lost"; empty when there is none.
+std::string failsafe_reason(const std::vector<FlagRise>& rises, double t)
+{
+    constexpr double kBefore = 1.0;   // seconds
+    constexpr size_t kNames  = 3;
+
+    std::vector<const FlagRise*> found;
+    for (auto it = rises.rbegin(); it != rises.rend() && it->t >= t - kBefore; ++it)
+        if (it->t <= t
+            && std::none_of(found.begin(),
+                            found.end(),
+                            [&](const FlagRise* f) { return f->field == it->field; }))
+            found.push_back(&*it);
+    std::string out;
+    for (size_t i = 0; i < std::min(found.size(), kNames); ++i)
+        out += (i > 0 ? ", " : "") + found[i]->name;
+    if (found.size() > kNames)
+        out += " and " + std::to_string(found.size() - kNames) + " more";
+    return out;
+}
+
+// The cause PX4 itself gives for a failsafe at `t`: "Critical battery level" of the message
+// "[failsafe] Critical battery level: switching to RTL in 5 seconds".  Empty when it gives none.
+std::string stated_failsafe_cause(const std::vector<ULogLogMessage>& messages, double t)
+{
+    constexpr double kBefore = 1.0;   // seconds; the status may be logged later than the message
+    constexpr double kAfter  = 0.1;
+
+    std::string out;
+    double      best = -1.0;
+    for (const ULogLogMessage& m : messages)
+    {
+        const double at = static_cast<double>(m.timestamp_us) * 1e-6;
+        if (at < t - kBefore || at > t + kAfter || at < best)
+            continue;
+        const std::string_view text  = split_log_module(m.message).second;
+        const size_t           colon = text.find(": ");
+        // "Failsafe activated: switching to Hold" has no cause.
+        if (colon == text.npos || text.starts_with("Failsafe")
+            || text.substr(colon).find("switching to ") == text.npos)
+            continue;
+        out  = text.substr(0, colon);
+        best = at;
+    }
+    return out;
+}
+
+void add_message_events(const ULogReader&                  reader,
+                        const std::vector<ULogLogMessage>& messages,
+                        const std::vector<FlagRise>&       flags,
+                        Px4Timeline&                       tl)
+{
+    // PX4 logs events from before the log too: they are not on its plots.
+    constexpr uint64_t kBeforeStartUs = 1'000'000;
+    const uint64_t     start          = reader.metadata().start_time_us;
+
     std::vector<Px4Event> all;
-    for (const ULogLogMessage& m : reader.log_messages())
+    for (const ULogLogMessage& m : messages)
     {
         // The level is the ASCII digit '0' (emergency) .. '7' (debug).
         const int level = m.log_level >= '0' ? m.log_level - '0' : m.log_level;
-        if (level > kPx4MessageMaxLevel)
+        if (level > kPx4MessageMaxLevel || m.timestamp_us + kBeforeStartUs < start)
             continue;
         Px4Event ev;
         ev.t     = static_cast<double>(m.timestamp_us) * 1e-6;
@@ -68,6 +153,9 @@ void add_message_events(const ULogReader& reader, Px4Timeline& tl)
         ev.kind  = Px4EventKind::Message;
         ev.text  = px4_message_event_text(m.level_name(), m.message);
         ev.level = level;
+        if (m.message.find("Failsafe activated") != std::string::npos)
+            if (const std::string why = failsafe_reason(flags, ev.t); !why.empty())
+                ev.text += " (" + why + ")";
         all.push_back(std::move(ev));
     }
     for (Px4Event& ev : px4_select_message_events(all))
@@ -187,6 +275,38 @@ std::string px4_nav_state_name(int nav_state)
         default:
             return "mode " + std::to_string(nav_state);
     }
+}
+
+std::string px4_flag_name(std::string_view field, double value)
+{
+    if (field == "battery_warning")
+        switch (static_cast<int>(value))
+        {
+            case 1:
+                return "battery low";
+            case 2:
+                return "battery critical";
+            case 3:
+                return "battery emergency";
+            default:
+                return "battery warning";
+        }
+    if (field.starts_with("fd_"))   // of the failure detector
+        field.remove_prefix(3);
+    // "gcs_connection_lost" is "GCS connection lost".
+    std::string out;
+    while (!field.empty())
+    {
+        const size_t end = std::min(field.find('_'), field.size());
+        std::string  word(field.substr(0, end));
+        field.remove_prefix(std::min(end + 1, field.size()));
+        for (const std::string_view name : {"gcs", "esc", "vtol", "gps", "pdop", "rc", "imu"})
+            if (word == name)
+                for (char& c : word)
+                    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        out += (out.empty() || word.empty() ? "" : " ") + word;
+    }
+    return out;
 }
 
 int px4_mode_color_slot(int nav_state)
@@ -583,8 +703,22 @@ Px4Timeline build_px4_timeline(const ULogReader& reader)
                         "Failsafe off",
                         tl);
 
+    // What PX4 says is sure; a flag that went up just before is only likely.
+    const std::vector<ULogLogMessage> messages = px4_messages(reader).lines;
+    const std::vector<FlagRise>       flags    = failsafe_flag_rises(index);
+    for (Px4Event& ev : tl.events)
+    {
+        if (ev.kind != Px4EventKind::FailsafeOn)
+            continue;
+        std::string why = stated_failsafe_cause(messages, ev.t);
+        if (why.empty())
+            why = failsafe_reason(flags, ev.t);
+        if (!why.empty())
+            ev.text += ": " + why;
+    }
+
     add_parameter_events(reader, tl);
-    add_message_events(reader, tl);
+    add_message_events(reader, messages, flags, tl);
     tl.dropouts = px4_select_dropouts(px4_dropouts(reader));
 
     std::stable_sort(tl.events.begin(),

@@ -34,7 +34,9 @@
     #include "ui/overlay/toast_queue.hpp"
     #include "io/logs/log_reader_registry.hpp"
 
+    #include "ui/app/csv_follow_host.hpp"
     #include "ui/app/launch_files.hpp"
+    #include "ui/app/stdin_spool.hpp"
     #include "ui/app/window_png_export.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -126,6 +128,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     return recent;
         return found;
     };
+    ui_ctx.locate_csv_file = locate_csv;
     ui_ctx.is_plotted_file = [&registry, locate_csv](const std::string& path)
     {
         bool plotted = false;
@@ -205,7 +208,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     //   file.export_dialog        Export Figure...   Ctrl+Shift+E
     //   file.export_again         Export Again       Ctrl+E  (same file and
     //                             settings; opens the dialog the first time)
-    //   file.export_png/svg/pdf   the dialog with that format selected
+    //   file.export_png/svg/pdf/html  the dialog with that format selected
     // A screenshot of the whole window is Tools > Screenshot (Window).
     // Last export target per figure (this session), for Export Again.
     auto last_targets = std::make_shared<std::unordered_map<FigureId, std::string>>();
@@ -239,6 +242,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         {"file.export_png", "Export PNG...", "", ui::settings::ExportFormat::Png},
         {"file.export_svg", "Export SVG...", "", ui::settings::ExportFormat::Svg},
         {"file.export_pdf", "Export PDF...", "Ctrl+Alt+E", ui::settings::ExportFormat::Pdf},
+        {"file.export_html", "Export Interactive HTML...", "", ui::settings::ExportFormat::Html},
     };
     for (const ImageExport& ex : image_exports)
     {
@@ -378,7 +382,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     }});
 
     // File > Open... (Ctrl+O): .spectra workspaces / figures / layouts and
-    // data files (CSV/TSV, ULog, MCAP).
+    // data files (tables, ULog, MCAP).
     auto open_any = [&, file_name_of](const std::string& path) -> bool
     {
         // File types (and bag folders) that plugins open come first.
@@ -395,8 +399,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         if (std::filesystem::is_directory(path, ec))
         {
             toasts.error("Cannot open " + file_name_of(path),
-                         "It is a folder. Supported: .spectra, CSV/TSV, ULog, MCAP files (a ROS 2 "
-                         "bag folder needs the ROS 2 plugin)");
+                         "It is a folder. Open the files in it (a ROS 2 bag folder needs the "
+                         "ROS 2 plugin)");
             return false;
         }
         if (!std::filesystem::is_regular_file(path, ec))
@@ -409,15 +413,17 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 ui_ctx.log_browser_panel.report_missing(path);
             return false;
         }
-        const std::string ext = logs::lowercase_extension(path);
-        if (ext == "csv" || ext == "tsv" || ext == "txt")
+        const OpenFileKind kind = classify_open_file(
+            path,
+            [&](const std::string& f) { return ui_ctx.log_browser_panel.can_open(f); });
+        if (kind == OpenFileKind::Csv)
         {
             if (!imgui_ui)
                 return false;
             imgui_ui->request_csv_load(path);
             return true;
         }
-        if (ext != "spectra" && ext != "json" && ui_ctx.log_browser_panel.can_open(path))
+        if (kind == OpenFileKind::Log)
         {
             // open_log_file() also shows the panel and records a recent file.
             if (imgui_ui ? imgui_ui->open_log_file(path) : ui_ctx.log_browser_panel.open_file(path))
@@ -428,13 +434,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                          why.empty() ? std::string("The file could not be read") : why);
             return false;
         }
-        // .spectra / .json, or anything whose contents say it is one.
-        const SpectraFileKind kind = WorkspaceDocument::sniff_file(path);
-        if (ext == "spectra" || ext == "json" || kind == SpectraFileKind::WorkspaceDocument
-            || kind == SpectraFileKind::Figure)
+        if (kind == OpenFileKind::Layout)
             return ui_ctx.layout_session.open(path);
-        toasts.error("Cannot open " + file_name_of(path),
-                     "Supported: .spectra, CSV/TSV, ULog, MCAP");
+        toasts.error("Cannot open " + file_name_of(path), why_not_opened(path));
         return false;
     };
 
@@ -638,9 +640,12 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     // ─── File > Save / Save As: the whole window, data included ──────────
     auto capture_document = [&, capture_workspace]() -> std::optional<WorkspaceDocument::Writer>
     {
-        WorkspaceData data      = capture_workspace();
-        data.data_palette_name  = tm.current_data_palette_name();
-        data.source_files       = ui_ctx.data_sidebar.files();
+        WorkspaceData data     = capture_workspace();
+        data.data_palette_name = tm.current_data_palette_name();
+        data.source_files      = ui_ctx.data_sidebar.files();
+        std::erase_if(data.source_files, is_stdin_file);
+        if (ui_ctx.csv_follow)
+            data.followed_files = ui_ctx.csv_follow->followed_files(ui_ctx);
         const auto& ids         = fig_mgr.figure_ids();
         auto        position_of = [&ids](FigureId id) -> std::optional<FigureId>
         {
@@ -800,11 +805,15 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     {
                         dirs.push_back(std::filesystem::path(found).parent_path().string());
                         files[binding->source] = found;
+                        if (ui_ctx.csv_follow && ui_ctx.csv_follow->follows(found)
+                            && !is_stdin_file(found))
+                            data.followed_files.push_back(binding->source);
                     }
                 }
             Workspace::set_layout_data_dirs(data, dirs, path);
             Workspace::set_layout_logs(data, logs, path);
             keep_csv_files(data, path, files);
+            keep_log_files(data, path);
         }
 
         if (!Workspace::save(path, data))
@@ -905,6 +914,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         if (data.figures.empty())
             return "The layout file has no figures";
         validate_workspace_data(data);
+        find_log_files(data, path);
         if (!data.layout_only)
             SPECTRA_LOG_INFO("layout",
                              "{} is a workspace, not a layout: opening its figures without "
@@ -932,7 +942,18 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         for (const auto& figure : data.figures)
             for (const auto& series : figure.series)
                 bindings.push_back(series.binding);
-        const auto given = layout_session.match_given_files(bindings);
+        auto given = layout_session.match_given_files(bindings);
+        // A layout that names no log is filled when the one given is open.
+        for (CsvMatch& match : layout_session.match_given_logs(bindings, false))
+            if (!match.source.empty())
+                given.push_back(std::move(match));
+        // Those that were shifted in time.
+        std::vector<std::string> shifted;
+        for (const auto& figure : data.figures)
+            for (const auto& series : figure.series)
+                if (const auto b = parse_data_binding(series.binding);
+                    b && series.time_shift != 0.0)
+                    shifted.push_back(binding_file(*b));
         use_csv_matches(data, given);
         for (const CsvMatch& match : given)
         {
@@ -941,7 +962,11 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             if (!match.missing.empty())
                 toasts.warning(to + " does not have all columns of " + from, match.missing);
             else if (from != to)
-                toasts.info(to + " takes the place of " + from, fs::path(path).filename().string());
+                toasts.info(to + " takes the place of " + from,
+                            fs::path(path).filename().string()
+                                + (std::ranges::find(shifted, match.source) == shifted.end()
+                                       ? ""
+                                       : ", without the time shift of " + from));
         }
 
         const bool fresh = fig_mgr.count() == 0;
@@ -1011,6 +1036,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 && std::ranges::find(files, slot.result.file) == files.end())
                 files.push_back(slot.result.file);
         ui_ctx.data_sidebar.add_unloaded_files(files);
+        if (ui_ctx.csv_follow)
+            ui_ctx.csv_follow->files().follow_later(data.followed_files);
         layout_session.adopt(std::move(result));
         layout_session.recent().push(path);
         return "";
@@ -1105,6 +1132,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         for (std::string& file : data.source_files)
             file = Workspace::find_source_file(file, path);
         ui_ctx.data_sidebar.add_unloaded_files(data.source_files);
+        if (ui_ctx.csv_follow)
+            ui_ctx.csv_follow->files().follow_later(data.followed_files);
         const size_t   last   = saved_ids.size() - 1;
         const FigureId active = saved_ids[std::min<size_t>(data.active_figure_index, last)];
         fig_mgr.queue_switch(active != INVALID_FIGURE_ID ? active : new_ids.front());
@@ -1156,8 +1185,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         queue_own_window(figs, std::move(move));
     };
 
-    // The CSV files given with a file whose figures have their data: their columns
-    // take the place of what the new figures show.
+    // The CSV files and logs given with a file whose figures have their data: their
+    // columns take the place of what the new figures show.
     const auto use_given_files = [&](size_t open_before)
     {
         std::vector<std::string> bindings;
@@ -1168,9 +1197,12 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     for (const auto& series : ax->series())
                         if (series)
                             bindings.push_back(series->data_binding());
+        if (!imgui_ui)
+            return;
         for (const CsvMatch& match : layout_session.match_given_files(bindings))
-            if (imgui_ui)
-                imgui_ui->replace_csv_file(match.source, match.file);
+            imgui_ui->replace_csv_file(match.source, match.file);
+        for (const CsvMatch& match : layout_session.match_given_logs(bindings, true))
+            imgui_ui->replace_log_file(match.source, match.file);
     };
 
     // Every .spectra open (File > Open, Open Recent, drag and drop, --layout)

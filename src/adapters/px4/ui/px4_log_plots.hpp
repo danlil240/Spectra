@@ -192,10 +192,11 @@ Px4PresetPlot plot_px4_layout(Figure&                   figure,
 // (see Px4LayoutLoader).
 
 // The groups to draw: their fields settled to what the sources hold, those of the comparison
-// log added.  `missing` gets the names of the others.
+// log added.  `missing` gets the names of the others, `notes` what else there is to say.
 std::vector<SubplotGroup> px4_plan_layout(std::vector<SubplotGroup> groups,
                                           const Px4PlotSources&     sources,
-                                          std::vector<std::string>& missing);
+                                          std::vector<std::string>& missing,
+                                          std::vector<std::string>* notes = nullptr);
 // The subplots of `groups` with their titles and axis labels, without samples.  Those over time
 // share their X axis.  One per group, in the same order.
 std::vector<Axes*> make_px4_subplots(Figure& figure, const std::vector<SubplotGroup>& groups);

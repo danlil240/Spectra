@@ -10,6 +10,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <system_error>
 
 #include "core/config_paths.hpp"
@@ -46,21 +47,29 @@ Series* find_series(const FigureRegistry&          registry,
 namespace
 {
 
+// The binding @p uri to a field of a log, or a column, of the file @p file.
+std::string with_file(const std::string& uri, const std::string& file)
+{
+    auto binding = parse_data_binding(uri);
+    if (!binding || binding->scheme == BindingScheme::Topic)
+        return uri;
+    (binding->scheme == BindingScheme::Csv ? binding->source : binding->file) =
+        std::filesystem::path(file).generic_string();
+    return format_data_binding(*binding);
+}
+
 // The csv:// binding @p uri with @p file as its source.
 std::string with_csv_file(const std::string& uri, const std::string& file)
 {
-    auto binding = parse_data_binding(uri);
-    if (!binding || binding->scheme != BindingScheme::Csv)
-        return uri;
-    binding->source = std::filesystem::path(file).generic_string();
-    return format_data_binding(*binding);
+    const auto binding = parse_data_binding(uri);
+    return binding && binding->scheme == BindingScheme::Csv ? with_file(uri, file) : uri;
 }
 
 }   // namespace
 
 std::string series_binding(const LayoutBindingSlot& slot)
 {
-    return slot.result.file.empty() ? slot.uri : with_csv_file(slot.uri, slot.result.file);
+    return slot.result.file.empty() ? slot.uri : with_file(slot.uri, slot.result.file);
 }
 
 namespace
@@ -91,6 +100,12 @@ void resolve_slot(LayoutBindingSlot&     slot,
     }
     // The series names the very file, like one plotted from it.
     series.set_data_binding(series_binding(slot));
+    if (series.time_shift() != 0.0 && !slot.log.empty() && !slot.result.file.empty()
+        && csv_file_name(slot.result.file) != slot.log)
+    {
+        series.time_shift(0.0);
+        slot.result.message += ", without the time shift of " + slot.log;
+    }
     series.label(slot.result.status == BindingStatus::Unresolved
                      ? unresolved_label(slot.label, slot.uri)
                      : slot.label);
@@ -167,6 +182,11 @@ LayoutOpenResult instantiate_layout(const WorkspaceData&   data,
                 slot.label      = s->label();
                 slot.steps      = steps;
                 slot.fit_view   = ai < saved.size() && saved[ai].auto_fit;
+                if (const auto b = parse_data_binding(slot.uri);
+                    b && (b->scheme == BindingScheme::Ulog || b->scheme == BindingScheme::Log))
+                    slot.log = csv_file_name(!b->file.empty()             ? b->file
+                                             : data.data_logs.size() == 1 ? data.data_logs.front()
+                                                                          : "");
                 resolve_slot(slot, *s, registry, resolver);
                 out.slots.push_back(std::move(slot));
             }
@@ -198,6 +218,8 @@ void clear_slot(const LayoutBindingSlot& slot, const FigureRegistry& registry)
         clear(line);
     else if (auto* scatter = dynamic_cast<ScatterSeries*>(series))
         clear(scatter);
+    else if (auto* states = dynamic_cast<StateSeries*>(series))
+        states->set_data({}, std::span<const double>{}, {});
 }
 
 bool refill_slot(LayoutBindingSlot& slot, FigureRegistry& registry, const BindingResolver& resolver)
@@ -241,11 +263,13 @@ void keep_csv_files(WorkspaceData&                            data,
             if (const auto it = by_name.emplace(name, path).first; it->second != path)
                 shared.insert(name);
         });
+    std::vector<std::string> followed;
     for_each_file(
         [&](auto& ss, DataBinding& binding, const fs::path& path)
         {
             const std::string name  = path.filename().string();
             const std::string found = csv.locate(name);
+            const bool is_followed  = std::ranges::count(data.followed_files, binding.source) > 0;
             binding.source          = name;
             if (shared.contains(name) || (!found.empty() && !fs::equivalent(found, path, ec)))
             {
@@ -255,7 +279,53 @@ void keep_csv_files(WorkspaceData&                            data,
                 binding.source     = (rel.empty() ? path : rel).generic_string();
             }
             ss.binding = format_data_binding(binding);
+            if (is_followed && std::ranges::count(followed, binding.source) == 0)
+                followed.push_back(binding.source);
         });
+    data.followed_files = std::move(followed);
+}
+
+namespace
+{
+
+// Runs fn(series, binding) for each series that is bound to a log it names.
+template <typename Fn>
+void for_each_named_log(WorkspaceData& data, Fn&& fn)
+{
+    for (auto& fig : data.figures)
+        for (auto& ss : fig.series)
+            if (auto binding = parse_data_binding(ss.binding);
+                binding && binding->scheme != BindingScheme::Csv && !binding->file.empty())
+                fn(ss, *binding);
+}
+
+}   // namespace
+
+void keep_log_files(WorkspaceData& data, const std::string& layout_path)
+{
+    std::set<std::string> files;
+    for_each_named_log(data, [&](auto&, const DataBinding& b) { files.insert(b.file); });
+    for_each_named_log(data,
+                       [&](auto& ss, DataBinding& b)
+                       {
+                           WorkspaceData one;
+                           if (files.size() > 1)
+                               Workspace::set_layout_logs(one, {b.file}, layout_path);
+                           b.file     = files.size() > 1 ? one.data_logs.front() : "";
+                           ss.binding = format_data_binding(b);
+                       });
+}
+
+void find_log_files(WorkspaceData& data, const std::string& layout_path)
+{
+    for_each_named_log(data,
+                       [&](auto& ss, const DataBinding& b)
+                       {
+                           WorkspaceData one;
+                           one.data_logs = {b.file};
+                           ss.binding    = with_file(ss.binding,
+                                                  Workspace::layout_logs(one, layout_path).front());
+                       });
 }
 
 std::string remap_dock_figures(const std::string&                                      dock_state,

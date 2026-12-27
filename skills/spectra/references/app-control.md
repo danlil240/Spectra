@@ -150,8 +150,8 @@ an agent can fill in:
 
 After the first save, `file.save` writes to the same file without asking.
 
-- `file.export_png`, `file.export_svg`, `file.export_pdf` and `file.export_csv` first show an
-  options dialog. Take a `capture_window`, click **Export...**, then fill in the path box. For a
+- `file.export_png`, `file.export_svg`, `file.export_pdf`, `file.export_html` and `file.export_csv`
+  first show an options dialog. Take a `capture_window`, click **Export...**, then fill in the path box. For a
   plain PNG, `capture_screenshot` is one call.
 - Opening a CSV shows a column picker: take a `capture_window` and click **Plot N series**.
 - Close leftover dialogs with their Cancel button; Escape does not close all of them.
@@ -167,6 +167,9 @@ A topic published by any process shows up in the running app:
 3. Run `panel.toggle_topics`, take a `capture_window`, and click **Plot** beside the topic.
 4. `view.follow_live` returns to the newest data after a pan or zoom.
 
+The curves of a CSV file that is still being written get its new rows after `data.follow_files`
+(newer than 0.9.0), which works on the files of the active figure and switches it off again.
+
 ## Commands
 
 `list_commands` is the authority. These are the ones in 0.9.0, without the add-on commands.
@@ -174,27 +177,30 @@ A topic published by any process shows up in the running app:
 | Area | Command ids |
 |---|---|
 | Files | `file.open`, `file.open_log`, `file.open_layout`, `file.load_figure`, `file.save`, `file.save_as`, `file.save_figure`, `file.save_layout`, `file.data_bindings` |
-| Export | `file.export_dialog`, `file.export_again`, `file.export_png`, `file.export_svg`, `file.export_pdf`, `file.export_csv`, `file.copy_to_clipboard`, `data.copy_to_clipboard`, `data.export_html_table`, `tools.screenshot_window` |
+| Export | `file.export_dialog`, `file.export_again`, `file.export_png`, `file.export_svg`, `file.export_pdf`, `file.export_html`, `file.export_csv`, `file.copy_to_clipboard`, `data.copy_to_clipboard`, `data.export_html_table`, `tools.screenshot_window` |
 | Older session state | `file.save_workspace`, `file.load_workspace` (window state only, no data: use `file.save`) |
 | Figures | `figure.new`, `figure.close`, `figure.reopen_closed`, `figure.next_tab`, `figure.prev_tab`, `figure.tab_1` to `figure.tab_9`, `figure.move_to_window`, `figure.add_subplot_right`, `figure.add_subplot_below` |
 | App | `app.new_window`, `app.close_window`, `app.quit`, `app.cancel`, `app.command_palette` |
 | Panes | `view.split_right`, `view.split_down`, `view.close_split`, `view.reset_splits`, `view.equalize_splits`, `view.focus_next_pane`, `view.focus_prev_pane`, `view.arrange_grid`, `view.arrange_side_by_side`, `view.arrange_stacked` |
-| View | `view.autofit` (active axes), `view.reset` (all axes), `view.home`, `view.back`, `view.forward`, `view.zoom_in`, `view.zoom_out`, `view.pan_left`, `view.pan_right`, `view.pan_up`, `view.pan_down`, `view.page_up`, `view.page_down`, `view.follow_live`, `view.fullscreen` |
+| View | `view.autofit` (active axes), `view.fit_y_visible` (y axes to the samples in view, linked subplots too), `view.keep_y_fitted` (toggle: the same after every zoom and pan), `view.reset` (all axes), `view.home`, `view.back`, `view.forward`, `view.zoom_in`, `view.zoom_out`, `view.pan_left`, `view.pan_right`, `view.pan_up`, `view.pan_down`, `view.page_up`, `view.page_down`, `view.follow_live`, `view.fullscreen` |
 | Show or hide | `view.toggle_grid`, `view.toggle_legend`, `view.toggle_border`, `view.toggle_crosshair`, `view.toggle_spikes_3d` |
-| Read values | `view.add_data_tip`, `view.tip_next_extremum`, `view.tip_prev_extremum`, `view.clear_data_tips`, `view.clear_cursors`, `view.zoom_to_cursors`, `view.toggle_compare_at_x`, `view.compare_toggle_nearest`, `view.compare_toggle_sort` |
+| Read values | `view.add_data_tip`, `view.tip_next_extremum`, `view.tip_prev_extremum`, `view.clear_data_tips`, `data.copy_data_tips` (as TSV, with dx and dy to the first tip), `data.export_data_tips` (CSV, asks for the file), `view.clear_cursors`, `view.zoom_to_cursors`, `view.toggle_compare_at_x`, `view.compare_toggle_nearest`, `view.compare_toggle_sort`, `table.go_to` (opens the Data Table and puts the keyboard into its field for a time) |
 | 3D | `view.3d_front`, `view.3d_back`, `view.3d_left`, `view.3d_right`, `view.3d_top`, `view.3d_bottom`, `view.3d_iso`, `view.3d_toggle_projection`, `view.3d_equal_aspect` |
-| Axes | `axes.edit_properties`, `axes.toggle_x_log`, `axes.toggle_y_log`, `axes.toggle_x_datetime`, `axes.link_x`, `axes.link_y`, `axes.link_z`, `axes.link_all`, `axes.link_x_all_figures`, `axes.unlink_all` |
-| Plot | `plot.as_line`, `plot.as_scatter`, `plot.as_bar`, `plot.as_histogram`, `plot.function`, `plot.hline`, `plot.vline`, `plot.hline_zero`, `plot.vline_zero` |
-| Series | `series.cycle_selection`, `series.cycle_selection_back`, `series.deselect`, `series.edit_style`, `series.limits` (opens the Limits window), `series.copy`, `series.cut`, `series.paste`, `series.delete` |
-| Analysis | `data.statistics`, `data.show_spectrum`, `data.show_spectrogram`, `data.spectrum_options`, `data.refresh_spectrum` |
+| Axes | `axes.edit_properties`, `axes.toggle_x_log`, `axes.toggle_y_log`, `axes.toggle_x_datetime`, `axes.time_zone_local`, `axes.time_zone_utc`, `axes.time_zone_data` (times as in the data), `axes.link_x`, `axes.link_y`, `axes.link_z`, `axes.link_all`, `axes.link_x_all_figures`, `axes.unlink_all` |
+| Plot | `plot.as_line`, `plot.as_scatter`, `plot.as_bar`, `plot.as_histogram`, `plot.as_states` (a coloured band per value; text columns of a CSV always are), `plot.function`, `plot.hline`, `plot.vline`, `plot.hline_zero`, `plot.vline_zero` |
+| Series | `series.cycle_selection`, `series.cycle_selection_back`, `series.deselect`, `series.edit_style`, `series.limits` (opens the Limits window), `series.shift_in_time` (opens the Shift in Time window), `series.copy`, `series.cut`, `series.paste`, `series.delete` |
+| Analysis | `data.statistics`, `data.fit` (opens the Fit window), `data.show_spectrum`, `data.show_spectrogram`, `data.spectrum_options`, `data.refresh_spectrum` |
+| Events | `events.find` (Ctrl+F, opens the Events window with the condition field in focus: type `current_a > 8` with `text_input`), `events.next`, `events.previous`, `events.marked`, `events.keep_range` (names the range of the ROI or the cursors) |
 | Mouse tools | `tool.pan`, `tool.box_zoom`, `tool.select`, `tool.measure`, `tool.cursors`, `tool.annotate`, `tool.roi` |
 | Look | `theme.night`, `theme.dark`, `theme.light`, `theme.high_contrast`, `theme.toggle`, `style.default`, `style.paper`, `style.talk`, `style.minimal`, `style.dark-paper` |
 | Palettes | `palette.default`, `palette.colorblind`, `palette.ibm`, `palette.wong`, `palette.tol_bright`, `palette.tol_muted`, `palette.viridis`, `palette.monochrome` |
 | Accessibility | `accessibility.copy_summary`, `accessibility.sonify_series` (WAV), `view.cvd.none`, `view.cvd.protanopia`, `view.cvd.deuteranopia`, `view.cvd.tritanopia`, `view.cvd.achromatopsia`, `view.ui_scale_increase`, `view.ui_scale_decrease`, `view.ui_scale_reset` |
-| Panels | `panel.toggle_data`, `panel.toggle_data_editor`, `panel.toggle_inspector`, `panel.toggle_topics`, `panel.toggle_logs`, `panel.toggle_timeline`, `panel.toggle_plugins`, `panel.toggle_nav_rail`, `panel.open_settings`, `panel.open_appearance` |
+| Panels | `panel.toggle_data`, `panel.toggle_data_editor`, `panel.toggle_inspector`, `panel.toggle_topics`, `panel.toggle_logs`, `panel.toggle_table`, `panel.toggle_timeline`, `panel.toggle_plugins`, `panel.toggle_nav_rail`, `panel.open_settings`, `panel.open_appearance`, `panel.reset_layout` (usual panels, places and sizes) |
 | Animation | `anim.toggle_play`, `anim.stop`, `anim.step_back`, `anim.step_forward`, `anim.go_to_start`, `anim.go_to_end` |
 | Edit and help | `edit.undo`, `edit.redo`, `help.shortcuts`, `help.show`, `help.about` |
 
 `series.*`, `plot.as_*` and the spectrum commands act on the selected series, so run
-`series.cycle_selection` first. Transforms (scale, offset, derivative, normalize and so on)
-have no commands: use the **Transforms** menu with the mouse, or transform the data in code.
+`series.cycle_selection` first. Every entry of the **Transforms** menu is a command too, such as
+`transform.derivative` or `transform.detrend`. Those that ask for numbers open a window: `transform.scale`,
+`transform.offset`, and the filters `transform.moving_average`, `transform.median`, `transform.gaussian`,
+`transform.exponential`, `transform.low_pass`, `transform.high_pass` and `transform.band_stop`.

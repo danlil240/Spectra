@@ -1,0 +1,27 @@
+html, body { margin: 0; height: 100%; }
+body { font: 13px/1.4 Inter, system-ui, sans-serif; overflow-x: hidden; overflow-y: auto; }
+#stage { position: relative; overflow: hidden; }
+#stage > canvas { position: absolute; left: 0; top: 0; }
+.plot { position: absolute; outline: none; }
+.plot:focus-visible:not(.clicked) { box-shadow: 0 0 0 2px #3b82f6; }
+.picture { position: absolute; overflow: hidden; }
+.picture img { position: absolute; max-width: none; }
+.legend { position: absolute; box-sizing: border-box; overflow: auto; border: 1px solid; border-radius: 4px; }
+.legend button { display: flex; align-items: center; gap: 6px; box-sizing: border-box; max-width: 100%; margin: 0;
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.legend button canvas { flex: none; }
+.legend button span.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legend button[aria-pressed="false"] { opacity: 0.4; }
+.legend button:focus-visible { outline: 2px solid #3b82f6; }
+.math { position: relative; }
+#tip { position: absolute; z-index: 3; box-sizing: border-box; max-width: 320px; padding: 6px 9px; border: 1px solid;
+  border-radius: 5px; pointer-events: none; overflow-wrap: anywhere; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); }
+#tip[hidden] { display: none; }
+#tip .head { font-weight: 600; }
+#tip .dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 4px; }
+#tip .row { display: flex; justify-content: space-between; gap: 14px; }
+#foot { box-sizing: border-box; padding: 2px 14px 8px; font-size: 12px; }
+#foot p { margin: 2px 0; overflow-wrap: anywhere; }
+#foot .hint { opacity: 0.75; }
+noscript { display: block; padding: 20px; }
+@media print { #foot .hint { display: none; } }

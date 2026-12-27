@@ -81,7 +81,7 @@ several series has no binding, and neither has an x computed with `xformula` whe
 it is drawn as a curve itself.
 
 `xformula` is new in Spectra 0.9.0: older versions draw such a curve against the
-row number. Filters came after Spectra 0.9.0: that version lists such
+row number. Filters are new in Spectra 0.9.1: older versions list such
 a curve as unresolved.
 
 Import options chosen when the CSV file was opened are in the binding too:

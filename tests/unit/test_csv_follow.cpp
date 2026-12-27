@@ -27,6 +27,8 @@
 
 #include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
+#include "io/file_type.hpp"
+#include "io/shared_file.hpp"
 #include "table_file_makers.hpp"
 #include "ui/app/stdin_spool.hpp"
 #include "ui/commands/doc_edit.hpp"
@@ -246,6 +248,67 @@ TEST(CsvFileWatch, AFileThatGoesAwayIsWaitedFor)
     ASSERT_EQ(kind(watch.look()), Kind::Rows) << "says that it is back";
     file.append(rows(3, 4));
     EXPECT_EQ(values(watch.look()), std::vector<double>{30});
+}
+
+TEST(SharedFile, StaysTheSameFileWhenItIsRenamedAndDeleted)
+{
+    LogFile file;
+    file.write("first");
+    const std::filesystem::path rotated = file.path() + ".1";
+    SharedFile                  open(file.path());
+    ASSERT_TRUE(open.is_open());
+    std::error_code ec;
+    std::filesystem::rename(file.path(), rotated, ec);
+    EXPECT_FALSE(ec) << ec.message();
+    file.write("the next one");
+    EXPECT_EQ(open.read(0, 100), "first");
+    EXPECT_EQ(open.read(1, 3), "irs") << "also after its end was read";
+    EXPECT_EQ(open.read(5, 3), "");
+    EXPECT_EQ(SharedFile(file.path()).read(4, 4), "next");
+    EXPECT_TRUE(std::filesystem::remove(rotated, ec)) << ec.message();
+    EXPECT_EQ(open.read(0, 100), "first");
+
+    SharedFile missing(rotated.string());
+    EXPECT_FALSE(missing.is_open());
+    EXPECT_FALSE(missing.read(0, 1));
+}
+
+// A logger that rotates its files does not fail because one of them is plotted.  Windows
+// renames no file that somebody has open without allowing it.
+TEST(CsvFileWatch, OthersCanRenameAFileWhileItIsRead)
+{
+    LogFile file;
+    file.write("t,v\n" + rows(0, 3));
+    const std::filesystem::path path    = file.path();
+    const std::filesystem::path rotated = file.path() + ".1";
+    std::atomic<bool>           stop{false};
+    std::atomic<int>            looks{0};
+    std::thread                 reader(
+        [&]
+        {
+            while (!stop)
+            {
+                // The first look at a file reads it, watched or followed.
+                CsvFileWatch(file.path(), std::nullopt).look();
+                const auto news = CsvFileWatch(file.path(), {}, nullptr).look();
+                if (look_at_file(file.path()).type == FileType::Text && news)
+                    ++looks;
+            }
+        });
+    const auto      end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    std::error_code ec;
+    int             renames = 0;
+    while (!ec && (renames < 1000 || looks < 100) && std::chrono::steady_clock::now() < end)
+    {
+        std::filesystem::rename(path, rotated, ec);
+        if (!ec)
+            std::filesystem::rename(rotated, path, ec);
+        ++renames;
+    }
+    stop = true;
+    reader.join();
+    EXPECT_FALSE(ec) << ec.message() << " (rename " << renames << ")";
+    EXPECT_GE(looks, 100);
 }
 
 TEST(CsvFileWatch, RowsThatChangeHowTheOthersReadGiveTheWholeFile)

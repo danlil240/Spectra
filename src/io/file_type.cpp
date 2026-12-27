@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
-#include <fstream>
+#include <utility>
+
+#include "io/shared_file.hpp"
 
 namespace spectra
 {
@@ -161,12 +163,10 @@ bool read_file_head(const std::string& path, std::string& head, size_t bytes)
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec))
         return false;
-    std::ifstream in(path, std::ios::binary);
-    if (!in.is_open())
+    auto read = SharedFile(path).read(0, bytes);
+    if (!read)
         return false;
-    head.resize(bytes);
-    in.read(head.data(), static_cast<std::streamsize>(bytes));
-    head.resize(static_cast<size_t>(std::max<std::streamsize>(0, in.gcount())));
+    head = std::move(*read);
     return true;
 }
 

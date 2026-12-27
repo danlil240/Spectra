@@ -11,6 +11,17 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-27
+
+Spectra now finds things in recordings: places where a condition holds, signals beyond their limits, and what
+lies between two cursors. It also opens Excel, NumPy and MATLAB files, follows files that grow, fits curves, and
+writes figures as interactive HTML pages. Files of 0.9.0 open as before; the versions of the file formats, the
+IPC protocol (2.0) and the plugin API (2.3) are the same.
+
+**Before you update:** programs that use the C++ library must be compiled again, and `Animator` and `Keyframe`
+are gone from it. An animation that sets no rate runs as fast as the display, so its callback should use the
+time it gets and not count its calls.
+
 ### Added
 
 - The command palette (Ctrl+K) finds the signals of the open files and live topics, with their file and
@@ -2140,7 +2151,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/danlil240/Spectra/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/danlil240/Spectra/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/danlil240/Spectra/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/danlil240/Spectra/compare/v0.7.0...v0.8.0

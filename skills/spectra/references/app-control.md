@@ -168,11 +168,11 @@ A topic published by any process shows up in the running app:
 4. `view.follow_live` returns to the newest data after a pan or zoom.
 
 The curves of a CSV file that is still being written get its new rows after `data.follow_files`
-(newer than 0.9.0), which works on the files of the active figure and switches it off again.
+(new in 0.9.1), which works on the files of the active figure and switches it off again.
 
 ## Commands
 
-`list_commands` is the authority. These are the ones in 0.9.0, without the add-on commands.
+`list_commands` is the authority. These are the ones in 0.9.1, without the add-on commands.
 
 | Area | Command ids |
 |---|---|

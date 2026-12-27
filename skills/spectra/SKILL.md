@@ -9,7 +9,7 @@ Spectra draws 2D and 3D plots on the GPU with Vulkan. It ships as a desktop app 
 and as libraries for Python, C++20 and Rust. This skill covers using Spectra in the user's own
 code and data work. It does not cover developing Spectra itself.
 
-Written for Spectra 0.9.0. If `spectra --version` prints something newer, check
+Written for Spectra 0.9.1. If `spectra --version` prints something newer, check
 https://github.com/danlil240/Spectra/blob/main/CHANGELOG.md for renamed calls.
 
 ## Pick the route first
@@ -70,7 +70,7 @@ from source with the steps in the README.
 Spectra. The crate starts `spectra-backend` from `PATH`, which the pip package provides:
 
 ```bash
-cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.9.0
+cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.9.1
 ```
 
 ## Python
@@ -257,7 +257,7 @@ Pick by where the data comes from:
    It listens on 127.0.0.1 only unless an address is given. It has no authentication, so tell
    the user before binding `0.0.0.0`.
 
-5. **A program that prints CSV, or a log file that grows** (newer than 0.9.0): the first line has
+5. **A program that prints CSV, or a log file that grows** (new in 0.9.1): the first line has
    the column names, and the user picks the columns in the window that opens.
 
    ```bash
@@ -287,7 +287,8 @@ More on topics, layouts, workspaces, plugins and environment variables:
   It returns `false` when nothing was written, so check it.
 - **HTML** is one page for any browser, offline too: zoom, pan, values at the pointer, legend clicks.
   Use it when the user wants to send somebody an interactive plot. It contains the data of all
-  curves (also hidden ones), so say that before the user shares it. 3D plots are pictures in it.
+  curves that it shows, so say that before the user shares it; hidden ones are left out. 3D plots
+  are pictures in it.
 - **No display (CI, servers, SSH):** in Python set `SPECTRA_DISPLAY=inline` (or call
   `sp.use_inline()`) before the first plot; then no window opens and `show()` returns at once.
   A `spectra.pyplot` script that only calls `savefig` needs nothing extra. In C++ call

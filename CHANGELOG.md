@@ -11,6 +11,11 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: a program can rename or delete a CSV file that is plotted, for example to rotate its logs. Before, that
+  failed when Spectra was just looking at the file, which it does once a second.
+
 ## [0.9.1] - 2026-12-27
 
 Spectra now finds things in recordings: places where a condition holds, signals beyond their limits, and what

@@ -3,12 +3,12 @@
 #include <spectra/logger.hpp>
 
 #include <algorithm>
-#include <fstream>
 #include <new>
 #include <system_error>
 #include <thread>
 #include <utility>
 
+#include "io/shared_file.hpp"
 #include "ui/data/table_file.hpp"
 
 namespace spectra
@@ -34,15 +34,7 @@ std::optional<std::string> read_bytes(const std::string& path,
                                       std::uintmax_t     from,
                                       std::uintmax_t     to)
 {
-    std::ifstream in(path, std::ios::binary);
-    if (!in.is_open() || !in.seekg(static_cast<std::streamoff>(from)))
-        return std::nullopt;
-    std::string bytes(static_cast<size_t>(to - from), '\0');
-    in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    if (in.bad())
-        return std::nullopt;
-    bytes.resize(static_cast<size_t>(std::max<std::streamsize>(in.gcount(), 0)));
-    return bytes;
+    return SharedFile(path).read(from, static_cast<size_t>(to - from));
 }
 
 // The bytes one after the other, so that a file can be hashed in any pieces.

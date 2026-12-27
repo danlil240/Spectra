@@ -7,8 +7,8 @@ namespace spectra
 
 class WindowManager;
 
-// Win32-only: track WM_ENTERSIZEMOVE and render while the OS modal loop blocks
-// the main Spectra tick (title-bar move / live edge resize).
+// Win32-only: render while the OS modal loop blocks the main Spectra tick (from the
+// press on a title bar, its buttons or an edge until the release).
 #ifdef _WIN32
 void install_win32_interactive_hook(GLFWwindow* window, WindowManager* mgr);
 void remove_win32_interactive_hook(GLFWwindow* window);

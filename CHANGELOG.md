@@ -15,6 +15,8 @@ summarise the main changes rather than listing every commit.
 
 - Windows: a program can rename or delete a CSV file that is plotted, for example to rotate its logs. Before, that
   failed when Spectra was just looking at the file, which it does once a second.
+- Windows: animations and live plots go on in all windows from the moment a title bar is pressed. They stood still for
+  up to half a second, and as long as the minimize, maximize or close button was held.
 
 ## [0.9.1] - 2026-12-27
 

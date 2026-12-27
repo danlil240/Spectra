@@ -10,8 +10,10 @@
 #include <spectra/series.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <string>
@@ -490,6 +492,45 @@ TEST_F(FrameLoop, AnAnimationGoesOnWhileAWindowIsHeld)
     }
     SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
     EXPECT_GE(*ticks, hz * 0.85f);
+}
+
+// After a press on the title bar Windows waits half a second for the mouse to move
+// before it says that the window is held, and an animation stood still until then.
+TEST_F(FrameLoop, AnAnimationGoesOnFromThePressOnATitleBar)
+{
+    settle();
+    const HWND  hwnd  = glfwGetWin32Window(static_cast<GLFWwindow*>(window().glfw_window));
+    const auto  ticks = animate(AnimationBuilder::DISPLAY_RATE);
+    const float hz    = app_->window_manager()->refresh_rate(window());
+    RECT        frame{};
+    ASSERT_TRUE(GetWindowRect(hwnd, &frame));
+
+    // Windows looks at the button, which nobody holds here.
+    BYTE keys[256]{};
+    ASSERT_TRUE(GetKeyboardState(keys));
+    const BYTE button = std::exchange(keys[VK_LBUTTON], BYTE{0x80});
+    ASSERT_TRUE(SetKeyboardState(keys));
+
+    std::atomic<bool> released{false};
+    std::jthread      mouse(
+        [&released, hwnd]
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            PostMessageW(hwnd, WM_LBUTTONUP, 0, 0);
+            for (int i = 0; i < 100 && !released; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            if (released)
+                return;
+            std::fputs("The press on the title bar never ended\n", stderr);
+            std::_Exit(1);   // nothing else ends Windows' wait
+        });
+    // Returns when the button is released.
+    SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(frame.left + 100, frame.top + 10));
+    released = true;
+
+    keys[VK_LBUTTON] = button;
+    SetKeyboardState(keys);
+    EXPECT_GE(*ticks, 0.4f * hz * 0.75f);
 }
 
 // NVIDIA's driver held the whole app for up to 5 s when a panel's window did not

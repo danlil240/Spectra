@@ -504,6 +504,9 @@ nothing. The curve does not change when the samples do: fit again.
 most viewers open such a file slowly or not at all. Tick **Large series as shapes** to keep the shapes. In code this is
 `vectors_only`, in C++ (`ExportOptions`), Python and Rust.
 
+**Fonts in SVG:** the text uses the Inter font where it is installed, and Helvetica or Arial elsewhere. From code,
+`embed_font` puts the letters it uses into the file, in C++ (`ExportOptions`), Python and Rust.
+
 **Interactive HTML** (**File > Export > Interactive HTML...**) writes the figure as one page that opens in any browser,
 also without a network connection. Nobody needs Spectra to look at it:
 

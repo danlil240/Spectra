@@ -455,6 +455,15 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
   is written. In SVG and PDF files a series of more than 100,000 shapes is embedded as a picture, because viewers open
   such files slowly; `vectors_only=True` keeps the shapes. Files use the light theme unless you pass `theme=` (`"dark"`, a theme name, or `""`
   for the theme saved in the Spectra settings) or applied a plot style to the figure.
+- **Text in SVG files** is set in the Inter font where it is installed, and in Helvetica or Arial elsewhere.
+  `savefig("plot.svg", embed_font=True)` puts the letters it uses into the file (some 30-60 KB), so that it looks the
+  same everywhere. PDF and HTML files always hold them.
+- **Sizes in SVG files** are those of the screen, in SVG's own terms. Text of `fontsize` N has `font-size` N / 1.21,
+  because Spectra counts the height of a line of text and SVG the em of the font. A line of width W has
+  `stroke-width` W + 1: the soft edge it has on the screen.
+- **Text outside the plot**: `text()` and `annotate()` cut off what lies outside the plot area. With `clip=False`
+  (`clip_on=False` in `spectra.pyplot`) the text is drawn wherever its anchor is in the figure, for example
+  `sp.text(0, 1.08, "a subtitle", clip=False)` above a plot whose y axis ends at 1.
 - A series with a `label=` shows the legend; no `legend()` call is needed.
 - `savefig` also takes a binary file object (`io.BytesIO()`), and string x values
   (`plt.plot(["mon", "tue"], [1, 3])`) become category ticks.

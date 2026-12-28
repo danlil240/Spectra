@@ -18,6 +18,10 @@ summarise the main changes rather than listing every commit.
   nothing. **Settings > UI Defaults > Check for new versions once a day** switches it off, and **Help > Check for
   Updates** asks at once. Programs that use the library do not check, unless they set
   `AppConfig::check_for_updates`.
+- `savefig("plot.svg", embed_font=True)` puts the letters it uses into the file, so that the text looks the same where
+  the Inter font is not installed. Also in `spectra.pyplot`, C++ and Rust (`ExportOptions`).
+- Text and arrows can leave the plot area, such as a subtitle above the plot: `text(..., clip=False)` in Python,
+  `clip_on=False` in `spectra.pyplot`, `TextAnnotation::clip(false)` in C++ and `TextOptions::clip` in Rust.
 
 ### Fixed
 

@@ -1536,6 +1536,7 @@ void App::write_pending_exports_offscreen()
             {
                 ExportOptions o{0, 0, theme(req.svg_theme), req.svg_transparent};
                 o.vectors_only = req.svg_vectors_only;
+                o.embed_font   = req.svg_embed_font;
                 render_figure_copy(*fig, req.svg_path, "svg", o);
             }
             if (!req.pdf_path.empty())

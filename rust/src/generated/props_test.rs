@@ -45,6 +45,7 @@ impl Sampled for AnnotationProp {
             (11, Self::HaloColor(Some(Color::rgba(0.25, 0.5, 0.75, 1.0)))),
             (12, Self::HaloWidth(3.5)),
             (13, Self::Rotation(1.5)),
+            (18, Self::Clip(false)),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -63,6 +64,7 @@ impl Sampled for AnnotationProp {
             Self::HaloColor(v) => v.same(s.halo_color()),
             Self::HaloWidth(v) => v.same(s.halo_width()),
             Self::Rotation(v) => v.same(s.rotation()),
+            Self::Clip(v) => v.same(s.clip()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {

@@ -1672,6 +1672,8 @@ void PageWriter::annotations(const Axes& a)
         j_.field("h", static_cast<int>(ann->halign())).field("v", static_cast<int>(ann->valign()));
         if (ann->rotation() != 0.0f)
             j_.field("turn", ann->rotation());
+        if (!ann->clip())
+            j_.field("free", 1);
         if (ann->has_arrow())
             j_.key("to").open('[').value(ann->arrow_x()).value(ann->arrow_y()).close(']');
         if (ann->halo() && ann->halo_width() > 0.0f)

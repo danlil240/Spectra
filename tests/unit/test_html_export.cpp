@@ -654,6 +654,18 @@ TEST(HtmlExport, NotesAndLinkedPlotsOfTheWindow)
     EXPECT_NE(page.plot(1)["xg"].number, page.plot(0)["xg"].number);
 }
 
+TEST(HtmlExport, OnlyTextsThatMayLeaveThePlotAreMarked)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.text(1.0, 1.0, "cut off");
+    ax.text(1.0, 9.0, "subtitle").clip(false);
+    const Page   page(fig);
+    const Value& texts = page.plot()["left"]["texts"];
+    EXPECT_FALSE(texts[0].has("free"));
+    EXPECT_TRUE(texts[1].has("free"));
+}
+
 TEST(HtmlExport, SharedAxesOfTheFigureMoveTogether)
 {
     Figure fig({.width = 800, .height = 600});

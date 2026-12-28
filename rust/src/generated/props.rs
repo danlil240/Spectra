@@ -40,6 +40,8 @@ pub enum AnnotationProp {
     HaloWidth(f32),
     /// `rotation`, default `0`. Degrees, counter-clockwise.
     Rotation(f32),
+    /// `clip`, default `true`. Cut off at the edge of the plot area. False = reaches into the margins.
+    Clip(bool),
 }
 
 impl Prop for AnnotationProp {
@@ -60,6 +62,7 @@ impl Prop for AnnotationProp {
             Self::HaloColor(v) => Field::new("halo_color", doc::AnnotationState::VT_HALO_COLOR, Value::Color(*v), None),
             Self::HaloWidth(v) => Field::new("halo_width", doc::AnnotationState::VT_HALO_WIDTH, Value::Float(*v), None),
             Self::Rotation(v) => Field::new("rotation", doc::AnnotationState::VT_ROTATION, Value::Float(*v), None),
+            Self::Clip(v) => Field::new("clip", doc::AnnotationState::VT_CLIP, Value::Bool(*v), None),
         }
     }
 }

@@ -207,6 +207,7 @@ TEST_F(CrossCodecCppRead, DecodeReqExportFigure)
     EXPECT_EQ(req->theme, "light");
     EXPECT_FALSE(req->transparent);
     EXPECT_TRUE(req->vectors_only);
+    EXPECT_TRUE(req->embed_font);
 }
 
 // Series samples (SeriesData): doubles of 3D series.

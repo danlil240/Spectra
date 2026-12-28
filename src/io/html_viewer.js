@@ -1894,10 +1894,12 @@ function drawPlot(ctx, plot) {
   }
   for (const side of sides) {
     for (const s of side.series) if (!s.hidden && s.d.texts) for (const t of s.d.texts) drawAnnotation(ctx, t, plot.x, side.y);
-    for (const t of side.texts) drawAnnotation(ctx, t, plot.x, side.y);
+    for (const t of side.texts) if (!t.free) drawAnnotation(ctx, t, plot.x, side.y);
   }
   for (const n of d.notes || []) drawNote(ctx, plot, n);
   ctx.restore();
+  // These may leave the plot.
+  for (const side of sides) for (const t of side.texts) if (t.free) drawAnnotation(ctx, t, plot.x, side.y);
 
   if (!d.hidden) {
     const l = crisp(vp.x), r = crisp(right), t = crisp(vp.y), b = crisp(bottom), lines = [];

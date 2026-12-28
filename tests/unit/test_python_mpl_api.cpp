@@ -281,6 +281,7 @@ TEST(PythonMplApi, ExportRequestCodecRoundTrip)
     req.theme        = "light";
     req.transparent  = true;
     req.vectors_only = true;
+    req.embed_font   = true;
     const auto bytes = ipc::encode_req_export_figure(req);
     ASSERT_FALSE(bytes.empty());
     EXPECT_EQ(bytes[0], 0x01);   // FlatBuffers prefix
@@ -294,6 +295,7 @@ TEST(PythonMplApi, ExportRequestCodecRoundTrip)
     EXPECT_EQ(dec->theme, "light");
     EXPECT_TRUE(dec->transparent);
     EXPECT_TRUE(dec->vectors_only);
+    EXPECT_TRUE(dec->embed_font);
 
     // Defaults survive, garbage is rejected.
     auto empty = ipc::decode_req_export_figure(ipc::encode_req_export_figure({}));
@@ -302,6 +304,7 @@ TEST(PythonMplApi, ExportRequestCodecRoundTrip)
     EXPECT_EQ(empty->width, 0u);
     EXPECT_FALSE(empty->transparent);
     EXPECT_FALSE(empty->vectors_only);
+    EXPECT_FALSE(empty->embed_font);
     const std::vector<uint8_t> junk = {0x01, 0xFF, 0x00, 0x13};
     EXPECT_FALSE(ipc::decode_req_export_figure(junk).has_value());
     EXPECT_FALSE(ipc::decode_req_export_figure({}).has_value());

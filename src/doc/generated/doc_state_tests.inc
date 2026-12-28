@@ -345,6 +345,13 @@ TEST(DocStateAnnotation, Rotation)
     check_property(s, AnnotationProp::Rotation);
 }
 
+TEST(DocStateAnnotation, Clip)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.clip = false;
+    check_property(s, AnnotationProp::Clip);
+}
+
 TEST(DocStateAnnotation, AllProperties)
 {
     spectra::doc::fb::AnnotationStateT s;
@@ -366,6 +373,7 @@ TEST(DocStateAnnotation, AllProperties)
     s.halo_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     s.halo_width = 3.5f;
     s.rotation = 1.5f;
+    s.clip = false;
     check_state(s);
 }
 
@@ -390,6 +398,7 @@ TEST(DocStateAnnotation, ResetsToDefaults)
     s.halo_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     s.halo_width = 3.5f;
     s.rotation = 1.5f;
+    s.clip = false;
     check_reset(s);
 }
 

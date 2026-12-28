@@ -164,6 +164,7 @@ FigureExportResult export_figure(const ipc::FigureDocument&         document,
     opts.theme        = req.theme;
     opts.transparent  = req.transparent;
     opts.vectors_only = req.vectors_only;
+    opts.embed_font   = req.embed_font;
     bool queued       = false;
     if (format == "svg")
         queued = fig->save_svg(path_to_utf8(tmp), opts);

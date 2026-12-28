@@ -20,6 +20,7 @@
        "edge_width": 1.0,
        "pad": 6.0
       },
+      "clip": true,
       "color": {
        "a": 1.0,
        "b": 0.30000001192092896,
@@ -48,6 +49,7 @@
      {
       "arrow_x64": 0.0,
       "arrow_y64": 0.0,
+      "clip": true,
       "font_size": 14.0,
       "halign": "Left",
       "halo": true,
@@ -138,6 +140,7 @@
      {
       "arrow_x64": 0.0,
       "arrow_y64": 0.0,
+      "clip": true,
       "font_size": 0.0,
       "halign": "Left",
       "halo": false,

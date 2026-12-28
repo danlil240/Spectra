@@ -164,6 +164,7 @@ struct FigureExportRequest
     std::string svg_theme;   ///< empty = active app theme
     bool        svg_transparent  = false;
     bool        svg_vectors_only = false;
+    bool        svg_embed_font   = false;
     std::string pdf_path;
     std::string pdf_theme;   ///< empty = active app theme
     bool        pdf_transparent  = false;
@@ -196,6 +197,10 @@ struct ExportOptions
     /// about 100,000 shapes is embedded as a picture, because viewers open such a
     /// file slowly or not at all.  Ignored for PNG and HTML.
     bool vectors_only = false;
+    /// SVG: put the glyphs of Inter that the text uses into the file (some 30-60 KB),
+    /// so that it looks the same where Inter is not installed.  PDF and HTML files
+    /// always hold them.
+    bool embed_font = false;
 };
 
 /// @brief Animation state set by AnimationBuilder, driven by WindowRuntime.

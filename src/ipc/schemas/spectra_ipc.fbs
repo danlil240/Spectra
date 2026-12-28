@@ -348,6 +348,7 @@ table ReqExportFigurePayload {
     theme: string;    // empty = the user's saved theme
     transparent: bool = false;    // no figure background
     vectors_only: bool = false;   // svg, pdf: never embed a large series as a picture
+    embed_font: bool = false;     // svg: carry the glyphs of Inter it uses
 }
 
 table ReqAppendDataPayload {

@@ -1031,6 +1031,7 @@ class Renderer
         uint32_t count;
         float    color[4];
         size_t   text_before;   // texts it covers: TextRenderer::queued() at its own text
+        bool     clipped;       // TextAnnotation::clip()
     };
     std::vector<AnnotationArrowDraw> annotation_arrow_draws_;
     // TextRenderer::queued() before the text of each annotation (render_plot_text()).

@@ -37,6 +37,17 @@ def test_text_appends_with_defaults():
     assert v["halign"] == "Left" and v["valign"] == "Bottom"
     assert v["arrow_to"] is None  # no arrow
     assert v["visible"] is True
+    assert v["clip"] is True
+
+
+def test_text_may_leave_the_plot():
+    session, ax = _axes()
+    ann = ax.text(0, 1.1, "subtitle", clip=False)
+    assert session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]["clip"] is False
+    ann.set_text("other")   # the setters send every property again
+    assert session.changes[-1]["values"]["clip"] is False
+    ax.annotate("peak", (1, 1), (2, 2), clip=False)
+    assert session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]["clip"] is False
 
 
 def test_text_style_and_setters_address_index():

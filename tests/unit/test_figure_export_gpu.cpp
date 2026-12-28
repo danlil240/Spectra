@@ -143,6 +143,24 @@ TEST_F(FigureExportGpu, WritesSvgFromExtension)
     EXPECT_EQ(temp_files_in(dir_), 0u);
 }
 
+TEST_F(FigureExportGpu, AnSvgHoldsItsFontWhenTheRequestAsksForIt)
+{
+    for (const bool embed_font : {true, false})   // also: not left over for the next file
+    {
+        ipc::ReqExportFigurePayload req;
+        req.figure_id  = fid_;
+        req.path       = (dir_ / (embed_font ? "font.svg" : "plain.svg")).string();
+        req.embed_font = embed_font;
+        const auto res = daemon::export_figure(document(), req);
+        if (res.code == 503)
+            GTEST_SKIP() << "no Vulkan device: " << res.message;
+        ASSERT_TRUE(res.ok()) << res.message;
+        std::ifstream f(req.path);
+        std::string   svg((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        EXPECT_EQ(svg.find("@font-face") != std::string::npos, embed_font);
+    }
+}
+
 TEST_F(FigureExportGpu, ALargeSeriesIsAPictureUnlessTheRequestAsksForShapes)
 {
     std::vector<float> x, y;

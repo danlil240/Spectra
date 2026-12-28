@@ -2474,19 +2474,33 @@ void emit_marked_names(SceneContext& c, const std::vector<MarkedBand>& bands, fl
     c.w.end_group();
 }
 
-// Axes::text / Axes::annotate annotations, clipped to the plot area.
+// Axes::text / Axes::annotate annotations, clipped to the plot area unless
+// TextAnnotation::clip() is off.
 void emit_annotations(SceneContext& c, const Axes& axes, const DataToSvg& m, int clip)
 {
     if (axes.annotations().empty())
         return;
 
-    VectorGroup ag = named_group(4, "annotations");
-    ag.clip        = clip;
-    c.w.begin_group(ag);
+    // Another group begins where the clipping changes: they stay in their order.
+    const auto begin_group = [&c, clip](bool clipped)
+    {
+        VectorGroup ag = named_group(4, "annotations");
+        ag.clip        = clipped ? clip : -1;
+        c.w.begin_group(ag);
+    };
+    const auto& first   = axes.annotations().front();
+    bool        clipped = !first || first->clip();
+    begin_group(clipped);
     for (const auto& ann : axes.annotations())
     {
         if (!ann || !ann->visible() || ann->text().empty())
             continue;
+        if (ann->clip() != clipped)
+        {
+            clipped = ann->clip();
+            c.w.end_group();
+            begin_group(clipped);
+        }
         const auto ax = static_cast<float>(m.map_x(ann->x()));
         const auto ay = static_cast<float>(m.map_y(ann->y()));
         if (!std::isfinite(ax) || !std::isfinite(ay))

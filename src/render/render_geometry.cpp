@@ -498,6 +498,10 @@ void Renderer::render_plot_text(Figure& figure)
                 if (!ann || !ann->visible())
                     continue;
                 annotation_text_start_[ann.get()] = text_renderer_.queued();
+                if (ann->clip())
+                    text_renderer_.set_clip_rect(vp.x, vp.y, vp.x + vp.w, vp.y + vp.h);
+                else
+                    text_renderer_.clear_clip_rect();
                 if (ann->text().empty())
                     continue;
                 float px = data_to_px_x(ann->x());
@@ -1196,10 +1200,12 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
         }
     };
     size_t text_before = 0;
+    bool   clipped     = true;
     auto   push_draw   = [&](uint32_t first, const float color[4])
     {
         AnnotationArrowDraw d{};
         d.text_before = text_before;
+        d.clipped     = clipped;
         d.first       = first;
         d.count       = static_cast<uint32_t>(annotation_tri_scratch_.size() / 3) - first;
         std::copy(color, color + 4, d.color);
@@ -1218,6 +1224,7 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
             continue;
         const auto start = annotation_text_start_.find(ann.get());
         text_before      = start != annotation_text_start_.end() ? start->second : 0;
+        clipped          = ann->clip();
 
         float w = 0.0f;
         float h = 0.0f;
@@ -1329,7 +1336,8 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
     const float sc_y1 = std::min(fh, vp.y + vp.h);
     if (!(sc_x1 > sc_x0) || !(sc_y1 > sc_y0))
         return;
-    const PixelRect clip = covering_pixels(sc_x0, sc_y0, sc_x1, sc_y1);
+    const PixelRect plot = covering_pixels(sc_x0, sc_y0, sc_x1, sc_y1);
+    const PixelRect all  = covering_pixels(0.0f, 0.0f, fw, fh);
     bool            bind = true;
     for (const auto& d : annotation_arrow_draws_)
     {
@@ -1337,11 +1345,12 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
         if (text_renderer_.draw_until(backend_, d.text_before, frame_ubo_buffer_, fw, fh) || bind)
         {
             bind = false;
-            backend_.set_scissor(clip.x, clip.y, clip.w, clip.h);
             backend_.bind_pipeline(stat_fill_pipeline_);
             backend_.bind_buffer(frame_ubo_buffer_, 0);
             backend_.bind_buffer(gpu.annotation_buffer[slot], 0);
         }
+        const PixelRect& clip = d.clipped ? plot : all;
+        backend_.set_scissor(clip.x, clip.y, clip.w, clip.h);
         SeriesPushConstants pc{};
         std::copy(std::begin(d.color), std::end(d.color), pc.color);
         pc.line_width = 1.0f;

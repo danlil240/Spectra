@@ -223,6 +223,109 @@ TEST_F(ContextMenuInputGpu, RightClickOnALineWhileAMenuIsOpenOpensItsMenu)
         << "the menu did not move to the right-click";
 }
 
+// In Pan mode a series that the menu selected stayed selected: only Esc or the
+// Select tool dropped it.  Now it is let go when the menu is left without a choice.
+TEST_F(ContextMenuInputGpu, LeavingTheMenuDropsTheSelectionItMade)
+{
+    const auto& sel = ui_->selection_context();
+    // Presses and releases, as the menu needs both.
+    const auto left_click = [&](float x, float y)
+    {
+        frame(x, y);
+        left_down_ = true;
+        frame(x, y);
+        left_down_ = false;
+        frame(x, y);
+        frame(x, y);
+    };
+
+    right_click(200.0f, 180.0f);   // on the line
+    ASSERT_EQ(open_popups(), 1);
+    ASSERT_TRUE(sel.is_selected(line_));
+    ASSERT_FALSE(popup(0)->Rect().Contains(ImVec2(150.0f, 80.0f)));
+    left_click(150.0f, 80.0f);
+    ASSERT_EQ(open_popups(), 0);
+    EXPECT_FALSE(sel.is_selected(line_)) << "still selected after a click beside the menu";
+
+    // One that was selected before the menu opened stays.
+    ASSERT_TRUE(ui_->select_only_series(fig_, line_));
+    right_click(200.0f, 180.0f);
+    ASSERT_EQ(open_popups(), 1);
+    left_click(150.0f, 80.0f);
+    ASSERT_EQ(open_popups(), 0);
+    EXPECT_TRUE(sel.is_selected(line_));
+    ui_->deselect_series();
+
+    // The Select tool selects with either button.
+    ui_->set_interaction_mode(ToolMode::Select);
+    right_click(200.0f, 180.0f);
+    ASSERT_EQ(open_popups(), 1);
+    left_click(150.0f, 80.0f);
+    ASSERT_EQ(open_popups(), 0);
+    EXPECT_TRUE(sel.is_selected(line_));
+}
+
+// A chosen item may work on the selection, or show it (Style...): it stays.
+TEST_F(ContextMenuInputGpu, AChosenMenuItemKeepsTheSelection)
+{
+    const auto& sel = ui_->selection_context();
+    right_click(200.0f, 180.0f);
+    ASSERT_EQ(open_popups(), 1);
+    ASSERT_TRUE(sel.is_selected(line_));
+    // The first row under the caption: Hide.
+    const ImRect menu = popup(0)->Rect();
+    const float  x    = menu.GetCenter().x;
+    for (float y = menu.Min.y + 4.0f; y < menu.Max.y && line_->visible(); y += 6.0f)
+    {
+        frame(x, y);
+        frame(x, y);
+        if (ImGui::GetCurrentContext()->HoveredId == 0)
+            continue;
+        left_down_ = true;
+        frame(x, y);
+        left_down_ = false;
+        frame(x, y);
+        frame(x, y);
+        break;
+    }
+    ASSERT_FALSE(line_->visible()) << "the click did not choose Hide";
+    ASSERT_EQ(open_popups(), 0);
+    EXPECT_TRUE(sel.is_selected(line_));
+}
+
+// A click on the empty plot in Pan mode deselects, as with the Select tool; a
+// drag, a click on a line and Shift keep the selection.
+TEST_F(ContextMenuInputGpu, AClickOnTheEmptyPlotDeselectsInPanMode)
+{
+    di_.set_theme_manager(&tm_);
+    input_.set_data_interaction(&di_);
+    di_.set_on_series_deselected([this] { ui_->deselect_series(); });
+    ASSERT_EQ(input_.tool_mode(), ToolMode::Pan);
+    const auto& sel  = ui_->selection_context();
+    const auto  drag = [&](float x0, float y0, float x1, float y1, int mods = 0)
+    {
+        frame(x0, y0);
+        input_.on_mouse_move(x0, y0);
+        di_.update(input_.cursor_readout(), fig_);
+        input_.on_mouse_button(0, 1, mods, x0, y0);
+        input_.on_mouse_move(x1, y1);
+        input_.on_mouse_button(0, 0, mods, x1, y1);
+    };
+    constexpr int SHIFT = 0x0001;
+
+    frame(1.0f, 599.0f);
+    ASSERT_TRUE(ui_->select_only_series(fig_, line_));
+    drag(400.0f, 180.0f, 400.0f, 180.0f);   // on the line: a data tip
+    EXPECT_EQ(di_.markers().size(), 1u);
+    EXPECT_TRUE(sel.is_selected(line_));
+    drag(250.0f, 80.0f, 250.0f, 80.0f, SHIFT);
+    EXPECT_TRUE(sel.is_selected(line_));
+    drag(560.0f, 80.0f, 600.0f, 80.0f);
+    EXPECT_TRUE(sel.is_selected(line_)) << "a pan deselected";
+    drag(250.0f, 80.0f, 250.0f, 80.0f);
+    EXPECT_FALSE(sel.is_selected(line_));
+}
+
 // The pointer jumped from a window (here the bar above the plot; in the app
 // e.g. the CSV picker's Plot button) onto the line.  The window callback asks
 // ImGui whether it wants the mouse before ImGui has seen the new position, so

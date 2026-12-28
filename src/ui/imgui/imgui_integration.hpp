@@ -1486,6 +1486,7 @@ class ImGuiIntegration
     // nullptr once it is gone, so the menu never acts on a dead series.
     bool            series_context_menu_enabled_ = false;
     LivePtr<Series> context_menu_series_         = nullptr;
+    LivePtr<Series> context_menu_selected_       = nullptr;   // selected only by opening the menu
     LivePtr<Series> rename_series_               = nullptr;
     bool            rename_requested_            = false;
     char            rename_buf_[256]             = {};

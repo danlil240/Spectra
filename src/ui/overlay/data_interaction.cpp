@@ -1327,9 +1327,14 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
             }
             return true;
         }
-        // Click on empty canvas: drop the tip selection (arrow keys pan again).
+        // Click on empty canvas: drop the tip selection (arrow keys pan again)
+        // and the selected series.
         if (!(mods & SHIFT_MOD))
+        {
             markers_.clear_selection();
+            if (on_series_deselected_)
+                on_series_deselected_();
+        }
     }
 
     // Right click: remove marker

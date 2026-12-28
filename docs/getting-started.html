@@ -59,7 +59,7 @@
               <tr><th>Dependency</th><th>Required</th><th>Notes</th></tr>
             </thead>
             <tbody>
-              <tr><td><strong>C++20 compiler</strong></td><td>Yes</td><td>GCC 12+, Clang 15+, or MSVC 2022+</td></tr>
+              <tr><td><strong>C++20 compiler</strong></td><td>Yes</td><td>GCC 13+, Clang 17+, or MSVC 2022+</td></tr>
               <tr><td><strong>CMake 3.20+</strong></td><td>Yes</td><td>Build system</td></tr>
               <tr><td><strong>Vulkan runtime / drivers</strong></td><td>Yes</td><td>Required to run Spectra binaries; usually installed with graphics drivers</td></tr>
               <tr><td><strong>Vulkan development files</strong></td><td>Source builds only</td><td><code>libvulkan-dev</code> on Linux, Vulkan SDK on Windows, <code>vulkan-headers</code> + <code>vulkan-loader</code> on macOS</td></tr>
@@ -210,7 +210,7 @@ spectra            # launch the desktop app from the same environment
 
 # Or a development install from the repository root (pure Python, uses ./build/ for the backend)
 pip install -e ".[dev]" -Cwheel.cmake=false</code></pre>
-          <p>The Python package (<code>spectra-plot</code>) communicates with the <code>spectra-backend</code> daemon over a local socket. The backend ships inside the wheel and is auto-launched on first connection. Since 0.5.3 the wheel also installs the <code>spectra</code> command, which starts the desktop app (<code>spectra --help</code> lists its options), and a <code>spectra-backend</code> command that other clients, such as the Rust crate, find on <code>PATH</code>. Wheels are available for Linux, macOS and Windows (Windows 10 1803 or newer), for Python 3.9 or newer. On Windows, plot windows, live data, <code>savefig</code> and notebooks work, but the wheel does not contain the desktop app, so there is no <code>spectra</code> command: get the app from the <a href="https://github.com/danlil240/Spectra/releases/latest">installer</a>.</p>
+          <p>The Python package (<code>spectra-plot</code>) communicates with the <code>spectra-backend</code> daemon over a local socket. The backend ships inside the wheel and is auto-launched on first connection. Since 0.5.3 the wheel also installs the <code>spectra</code> command, which starts the desktop app (<code>spectra --help</code> lists its options), and a <code>spectra-backend</code> command that other clients, such as the Rust crate, find on <code>PATH</code>. Wheels are available for Linux, macOS and Windows (Windows 10 1803 or newer), for Python 3.9 or newer. The wheel does not contain the ROS 2 add-on; see <a href="ros2-adapter.html#install-pip">spectra-ros with Spectra from pip</a>. On Windows, plot windows, live data, <code>savefig</code> and notebooks work, but the wheel does not contain the desktop app, so there is no <code>spectra</code> command: get the app from the <a href="https://github.com/danlil240/Spectra/releases/latest">installer</a>.</p>
           <article class="diagram-feature" style="margin: 1.25rem 0">
             <div class="diagram-feature-head">
               <h3>Python IPC sequence</h3>
@@ -290,6 +290,7 @@ sudo cmake --install build --prefix /usr/local</code></pre>
             <thead><tr><th>Artifact</th><th>How to install</th><th>What the user must install manually first</th></tr></thead>
             <tbody>
               <tr><td>Debian package</td><td><code>sudo apt install ./spectra_&lt;version&gt;_amd64.deb</code></td><td>Nothing in the common case. Do not preinstall <code>-dev</code> packages; <code>apt</code> resolves runtime dependencies.</td></tr>
+              <tr><td>ROS 2 add-on</td><td><code>sudo apt install spectra-ros</code></td><td>Ubuntu 24.04 with the ROS 2 Jazzy package source and Spectra's APT repository. <a href="ros2-adapter.html#install">All steps, and other systems</a>.</td></tr>
               <tr><td>AppImage</td><td>Run the downloaded <code>.AppImage</code></td><td>Usually nothing beyond a working Vulkan-capable driver/runtime.</td></tr>
               <tr><td>Python wheel</td><td><code>pip install spectra-plot</code></td><td>No compiler, CMake, or Vulkan SDK. A working Vulkan runtime/driver is still required. Installs the Python API, the <code>spectra</code> desktop app command and <code>spectra-backend</code>.</td></tr>
               <tr><td>Windows installer</td><td>Run <code>spectra-&lt;version&gt;-win64.exe</code> (or unpack the <code>.zip</code>)</td><td>A Vulkan-capable graphics driver. The app and C++ library run in-process. Python has its own wheel: <code>pip install spectra-plot</code>.</td></tr>

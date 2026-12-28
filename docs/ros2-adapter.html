@@ -123,6 +123,8 @@
       .toc li { margin: 0.3rem 0; }
       .toc a { color: var(--accent); text-decoration: none; font-size: 0.92rem; }
       .toc a:hover { color: #9ae4dd; }
+      main p a, main li a, main td a { color: var(--accent); }
+      main h3[id] { scroll-margin-top: 5rem; }
       .status-ok   { color: #30d5c8; font-weight: 700; }
       .status-warn { color: var(--warn); font-weight: 700; }
       .arch-row {
@@ -195,6 +197,7 @@
         </p>
         <div class="hero-cta" style="margin-top:1.4rem">
           <a class="btn btn-primary" href="#quick-start">Quick Start</a>
+          <a class="btn btn-ghost" href="#install">Install</a>
           <a class="btn btn-ghost" href="#panels">Feature Panels</a>
           <a class="btn btn-ghost" href="index.html">← Back to Docs</a>
         </div>
@@ -209,6 +212,7 @@
           <div class="toc">
             <h3>On This Page</h3>
             <ul>
+              <li><a href="#install">Install spectra-ros</a></li>
               <li><a href="#quick-start">Quick Start (10 seconds)</a></li>
               <li><a href="#main-app">ROS 2 in the Spectra app</a></li>
               <li><a href="#workflows">Named Workflows &amp; Presets</a></li>
@@ -231,29 +235,102 @@
         </div>
       </section>
 
+      <!-- INSTALL -->
+      <section class="section" id="install">
+        <div class="container">
+          <h2>Install spectra-ros</h2>
+          <p>On Ubuntu 24.04 (x86-64) with ROS 2 Jazzy, install the package with <code>apt</code>. On
+            everything else, <a href="#install-source">build it from source</a>. If you already have
+            Spectra from pip, read <a href="#install-pip">With Spectra from pip</a> first.</p>
+
+          <h3 id="install-apt">Ubuntu 24.04 with ROS 2 Jazzy</h3>
+          <p>Add the ROS 2 package source. Skip this step if you installed Jazzy with <code>apt</code>.
+            The <a href="https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html">ROS 2
+            installation guide</a> has the newest version of this package.</p>
+          <pre><code>sudo apt update
+sudo apt install curl
+curl -fsSL -o /tmp/ros-source.deb https://github.com/ros-infrastructure/ros-apt-source/releases/download/1.3.0/ros2-apt-source_1.3.0.noble_all.deb
+sudo apt install /tmp/ros-source.deb</code></pre>
+          <p>Add the Spectra repository:</p>
+          <pre><code>curl -fsSL https://danlil240.github.io/Spectra/apt/spectra-archive-keyring.asc \
+  | sudo gpg --dearmor -o /etc/apt/keyrings/spectra.gpg
+echo "deb [signed-by=/etc/apt/keyrings/spectra.gpg] https://danlil240.github.io/Spectra/apt noble main" \
+  | sudo tee /etc/apt/sources.list.d/spectra.list</code></pre>
+          <p>Install and start it:</p>
+          <pre><code>sudo apt update
+sudo apt install spectra-ros
+spectra-ros</code></pre>
+          <p>This also installs the <code>spectra</code> package of the same version and the ROS 2
+            libraries it needs. <code>spectra-ros</code> sources Jazzy itself when no ROS 2 is sourced.
+            It stops with an error when another distro is sourced.</p>
+
+          <h3 id="install-source">Other systems: build from source</h3>
+          <p>CI builds the add-on for Humble (Ubuntu 22.04) and Jazzy (Ubuntu 24.04). Install ROS 2
+            first, then the build packages:</p>
+          <pre><code>sudo apt install build-essential cmake ninja-build git pkg-config \
+    libvulkan-dev mesa-vulkan-drivers glslang-tools \
+    libglfw3-dev libwayland-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+    libxi-dev libxkbcommon-dev libgl1-mesa-dev libzstd-dev liblz4-dev \
+    nlohmann-json3-dev libtinyxml2-dev python3 python3-pillow</code></pre>
+          <p>Spectra needs GCC 13 or newer. Ubuntu 22.04 comes with an older one, so on 22.04 add GCC 13
+            and select it in the same terminal that you build in:</p>
+          <pre><code>sudo apt install software-properties-common
+sudo add-apt-repository ppa:ubuntu-toolchain-r/test
+sudo apt update
+sudo apt install gcc-13 g++-13
+export CC=gcc-13 CXX=g++-13</code></pre>
+          <p>Source ROS 2 before you run <code>cmake</code>, or the add-on is not built. Replace
+            <code>humble</code> with your distro:</p>
+          <pre><code>source /opt/ros/humble/setup.bash
+git clone https://github.com/danlil240/Spectra.git
+cd Spectra
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DSPECTRA_USE_ROS2=ON -DSPECTRA_ROS2_BAG=ON \
+    -DSPECTRA_BUILD_TESTS=OFF -DSPECTRA_BUILD_EXAMPLES=OFF
+cmake --build build -j$(nproc)
+./build/spectra-ros</code></pre>
+          <p>To make a package from this build, run <code>cpack -G DEB</code> and
+            <code>cpack -G DEB -D SPECTRA_CPACK_FLAVOR=ros</code> in <code>build</code> (this needs the
+            <code>file</code> package). Install both packages: the add-on only loads into the Spectra of
+            the same build.</p>
+
+          <h3 id="install-pip">With Spectra from pip</h3>
+          <p><code>pip install spectra-plot</code> does not contain the ROS 2 add-on, and there is no pip
+            package for it. The add-on from <code>apt</code> cannot be loaded into the pip app either,
+            because an add-on only loads into the Spectra build it was compiled with.</p>
+          <p>You can have both. Install <code>spectra-ros</code> as above and keep the pip package:</p>
+          <ul>
+            <li><code>spectra-ros</code> always starts the app it was installed with, not the one from
+              pip.</li>
+            <li><code>import spectra</code> in Python keeps using the pip package.</li>
+            <li><code>spectra</code> starts whichever app comes first on your <code>PATH</code>. That can
+              be the pip app, which has no ROS menu. <code>which spectra</code> shows which one it is.</li>
+          </ul>
+          <p>To start the <code>apt</code> app with its ROS menu, source ROS 2 and use the full path:</p>
+          <pre><code>source /opt/ros/jazzy/setup.bash
+/usr/bin/spectra</code></pre>
+          <p>To look at recorded data you may not need the add-on. The pip app opens <code>.mcap</code>
+            bags without ROS 2: drop the file on the window. <code>.db3</code> bags, live topics and
+            recording need <code>spectra-ros</code>.</p>
+        </div>
+      </section>
+
       <!-- QUICK START -->
       <section class="section" id="quick-start">
         <div class="container">
           <h2>Quick Start — First Plot in 10 Seconds</h2>
           <p class="section-intro">
             Goal: go from a live ROS graph to a scrolling GPU plot without installing
-            <code>rqt</code>, PlotJuggler, and RViz separately. Build once, then use
+            <code>rqt</code>, PlotJuggler, and RViz separately. <a href="#install">Install</a> once, then use
             either <code>--topics</code> or a checked-in session preset.
           </p>
 
           <ol class="step-list">
             <li>
               <div>
-                <strong>Source ROS2 and build Spectra with the ROS 2 add-on</strong>
-                <div class="cmd-block">
-                  <span class="comment"># One-time setup: your ROS 2 distro, e.g. jazzy or lyrical</span><br>
-                  source /opt/ros/&lt;distro&gt;/setup.bash<br>
-                  cmake -S . -B build -G Ninja \<br>
-                  &nbsp;&nbsp;<span class="flag">-DSPECTRA_USE_ROS2=ON</span> \<br>
-                  &nbsp;&nbsp;<span class="flag">-DSPECTRA_ROS2_BAG=ON</span> \<br>
-                  &nbsp;&nbsp;-DCMAKE_BUILD_TYPE=Release<br>
-                  cmake --build build -j$(nproc)
-                </div>
+                <strong><a href="#install">Install spectra-ros</a></strong>, with <code>apt</code> or from
+                source. The commands below are for a source build. With the package, write
+                <code>spectra-ros</code> instead of <code>./build/spectra-ros</code>.
               </div>
             </li>
             <li>
@@ -327,14 +404,9 @@
           </ul>
           <p><code>spectra-ros</code> starts Spectra for ROS 2: it checks its options and runs
             <code>spectra --addon "ROS 2" OPTIONS...</code>, which shows the ROS panels and brings the
-            last session back. From Spectra 0.8.0 on, the add-on is a
-            package for ROS 2 Jazzy on Ubuntu 24.04: with the ROS 2 package source and Spectra's
-            <a href="https://github.com/danlil240/Spectra/blob/main/packaging/apt/README.md">APT repository</a>
-            set up, run <code>sudo apt install spectra-ros</code>. It installs the
-            <code>spectra</code> package of the same version. The installed <code>spectra-ros</code>
-            sources ROS 2 itself when no ROS 2 is sourced; <code>spectra</code> shows the ROS menu only
-            in a sourced shell. For another distro, build from source as above, or make the package
-            with <code>cpack -G DEB -D SPECTRA_CPACK_FLAVOR=ros</code> from that build.</p>
+            last session back. The installed <code>spectra-ros</code> sources ROS 2 itself when no ROS 2
+            is sourced, but <code>spectra</code> shows the ROS menu only in a sourced shell. See
+            <a href="#install">Install spectra-ros</a> for the package and the source build.</p>
         </div>
       </section>
 

@@ -203,10 +203,20 @@ configure time (see `bag_message_compat.hpp`).
 export ROS_DISTRO=jazzy   # or humble
 docker run -it --rm ros:${ROS_DISTRO}-ros-base bash
 
+# Humble only: Ubuntu 22.04 comes with a GCC older than 13
+apt-get update && apt-get install -y software-properties-common
+add-apt-repository -y ppa:ubuntu-toolchain-r/test
+apt-get update && apt-get install -y gcc-13 g++-13
+export CC=gcc-13 CXX=g++-13
+
 # Inside the container, install additional deps:
 apt-get update && apt-get install -y \
+    ninja-build \
     libvulkan-dev \
     libglfw3-dev \
+    libwayland-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+    libxi-dev libxkbcommon-dev libgl1-mesa-dev \
+    libzstd-dev liblz4-dev \
     glslang-tools \
     nlohmann-json3-dev \
     libtinyxml2-dev \

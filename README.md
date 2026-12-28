@@ -214,6 +214,7 @@ spectra
 
 The wheel includes the Python API and the desktop app. Run `spectra` from the
 same Python environment to launch the app, or `spectra --help` for launch options.
+It does not include the ROS 2 add-on: see [Spectra ROS with pip](https://danlil240.github.io/Spectra/ros2-adapter.html#install-pip).
 
 No compiler or Vulkan SDK needed — only a Vulkan-capable driver.
 
@@ -345,7 +346,8 @@ its own package, so you only install what you use:
   graph: a ROS menu in Spectra while ROS 2 is sourced, and `spectra-ros`, which starts it. From
   Spectra 0.8.0 on, `sudo apt install spectra-ros` installs it for ROS 2 Jazzy on Ubuntu 24.04
   (with the APT repo above and the ROS 2 package source); otherwise build it with
-  `-DSPECTRA_USE_ROS2=ON`. See the
+  `-DSPECTRA_USE_ROS2=ON`. The pip package does not contain it, but both can be installed side by
+  side. See the [install steps](https://danlil240.github.io/Spectra/ros2-adapter.html#install) and the
   [ROS 2 docs](https://danlil240.github.io/Spectra/ros2-adapter.html).
 
 Other integrations, enabled at build time:

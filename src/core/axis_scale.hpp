@@ -230,7 +230,8 @@ inline std::vector<double> log_minor_ticks(ScaleType s, double lo, double hi)
 }
 
 /// Minor tick / grid positions (data space) within [lo, hi] (data limits):
-/// log_minor_ticks() on log axes; otherwise MINOR_TICK_SUBDIVISIONS - 1 values
+/// log_minor_ticks() without the major ones on log axes (a second line under a
+/// major grid line would show through its colour); otherwise MINOR_TICK_SUBDIVISIONS - 1 values
 /// between each pair of major ticks, also continued past the first and last
 /// major tick to the limits (at most a few major intervals' worth).  The limits
 /// of a reversed axis may come as they are.
@@ -246,7 +247,18 @@ inline std::vector<double> minor_tick_values(ScaleType                  s,
     if (hi < lo)
         std::swap(lo, hi);
     if (is_log_scale(s))
-        return log_minor_ticks(s, lo, hi);
+    {
+        std::vector<double> between = log_minor_ticks(s, lo, hi);
+        std::erase_if(between,
+                      [&majors](double v)
+                      {
+                          // 3 * 10^-1 is not the double 0.3.
+                          return std::any_of(majors.begin(),
+                                             majors.end(),
+                                             [v](double m) { return std::abs(m - v) <= 1e-9 * v; });
+                      });
+        return between;
+    }
     constexpr int       SUBDIV     = MINOR_TICK_SUBDIVISIONS;
     constexpr int       MAX_MARGIN = 4 * SUBDIV;
     std::vector<double> out;

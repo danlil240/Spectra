@@ -689,7 +689,8 @@ function minorTicks(scale, at, lo, hi) {
     for (let e = Math.floor(log(lo)); e <= Math.ceil(log(hi)); ++e)
       for (const k of two ? [1.25, 1.5, 1.75] : [2, 3, 4, 5, 6, 7, 8, 9]) {
         const v = k * Math.pow(two ? 2 : 10, e);
-        if (v >= lo && v <= hi) out.push(v);
+        // A second line under a major one would show through its colour.
+        if (v >= lo && v <= hi && !at.some((m) => Math.abs(m - v) <= 1e-9 * v)) out.push(v);
       }
     return out;
   }

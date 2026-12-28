@@ -21,6 +21,9 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Logarithmic axes: grid lines and tick marks at 2, 3, 5, 20 and so on are no longer darker than the ones at 1, 10
+  and 100. A minor line was drawn under each of them. This showed with ticks of your own and on axes of less than two
+  decades, on the screen and in all files.
 - A drop-down list or menu of a panel in its own window, such as the connections of the MAVLink panel, is always
   above the panel. With some window managers it opened behind it.
 - Python and Rust: closing the window of a figure from the program ends its animation at once. Before, it went on until

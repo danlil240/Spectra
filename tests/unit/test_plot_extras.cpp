@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <limits>
 #include <random>
+#include <set>
 #include <spectra/axes.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
@@ -829,6 +830,35 @@ TEST(PlotExtrasSvg, StepLineHasCorners)
     const std::string dashed = SvgExporter::to_string(fig);
     EXPECT_NE(dashed.find("stroke-dasharray"), std::string::npos);
     EXPECT_EQ(points_in_line(dashed), points_in_line(steps));
+}
+
+// The vertical lines at 2, 3, 5 and 20 were drawn as major and as minor ones, and
+// so darker than the rest.
+TEST(PlotExtrasSvg, NoGridLineOfALogAxisIsDrawnTwice)
+{
+    Figure fig({800, 400});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.xscale(ScaleType::Log10);
+    ax.xlim(1, 50);
+    ax.ylim(0, 1);
+    ax.xticks({1, 2, 3, 5, 10, 20, 50});
+    ax.minor_grid(true);
+    fig.compute_layout();
+    const std::string svg   = SvgExporter::to_string(fig);
+    const auto        begin = svg.find("class=\"grid\"");
+    ASSERT_NE(begin, std::string::npos);
+    const std::string     grid = svg.substr(begin, svg.find("</g>", begin) - begin);
+    std::set<std::string> starts;
+    size_t                lines = 0;
+    for (size_t at = grid.find('M'); at != std::string::npos; at = grid.find('M', at + 1))
+    {
+        const size_t end = grid.find_first_of("VH", at);
+        ASSERT_NE(end, std::string::npos);
+        starts.insert(grid.substr(at, end - at + 1));
+        ++lines;
+    }
+    EXPECT_GE(lines, 14u);   // 7 major and 7 minor vertical ones, and the horizontal ones
+    EXPECT_EQ(starts.size(), lines);
 }
 
 TEST(PlotExtrasSvg, AnnotationBoxHaloRotation)

@@ -1,5 +1,6 @@
 // Axis scale types: axis-space mapping, log autoscale limits and log ticks.
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -394,6 +395,47 @@ TEST(AxisScale, LogMinorTicks)
     EXPECT_TRUE(log_minor_ticks(ScaleType::Linear, 1.0, 100.0).empty());
     EXPECT_TRUE(log_minor_ticks(ScaleType::Sqrt, 1.0, 100.0).empty());
     EXPECT_TRUE(log_minor_ticks(ScaleType::Log10, 1e-10, 1e10).empty());   // too dense
+}
+
+// A minor line under a major one shows through its translucent colour: that major
+// line looks darker than the others.
+TEST(AxisScale, LogMinorTicksLeaveOutTheMajorOnes)
+{
+    const auto near = [](const std::vector<double>& values, double v)
+    {
+        return std::any_of(values.begin(),
+                           values.end(),
+                           [v](double m) { return std::abs(m - v) <= 1e-6 * std::abs(v); });
+    };
+    const std::vector<double> chart = {1.0, 2.0, 3.0, 5.0, 10.0, 20.0, 50.0};
+    const std::vector<double> minor = minor_tick_values(ScaleType::Log10, chart, 1.0, 50.0);
+    const std::vector<double> want  = {4.0, 6.0, 7.0, 8.0, 9.0, 30.0, 40.0};
+    ASSERT_EQ(minor.size(), want.size());
+    for (size_t i = 0; i < want.size(); ++i)
+        EXPECT_NEAR(minor[i], want[i], 1e-9);
+
+    // 3 * 10^-1 is not the double 0.3.
+    const std::vector<double> below = {0.1, 0.2, 0.3, 0.5, 0.7, 1.0};
+    const std::vector<double> small = minor_tick_values(ScaleType::Log10, below, 0.1, 1.0);
+    for (double v : below)
+        EXPECT_FALSE(near(small, v)) << v;
+    EXPECT_EQ(small.size(), 4u);   // 0.4, 0.6, 0.8, 0.9
+
+    const std::vector<double> octave =
+        minor_tick_values(ScaleType::Log2, {2.0, 3.0, 4.0}, 2.0, 4.0);
+    EXPECT_FALSE(near(octave, 3.0));
+    EXPECT_EQ(octave.size(), 2u);   // 2.5, 3.5
+
+    // The automatic ticks of less than two decades are not powers of ten either.
+    Axes ax;
+    ax.xscale(ScaleType::Log10);
+    ax.xlim(1.5, 9.5);
+    const std::vector<double> majors = ax.compute_x_ticks().positions;
+    ASSERT_TRUE(near(majors, 4.0));
+    ASSERT_TRUE(near(log_minor_ticks(ScaleType::Log10, 1.5, 9.5), 4.0));
+    const std::vector<double> between = minor_tick_values(ScaleType::Log10, majors, 1.5, 9.5);
+    for (double v : majors)
+        EXPECT_FALSE(near(between, v)) << v;
 }
 
 TEST(AxisScale, Log2MinorTicksSplitOctaves)

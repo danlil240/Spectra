@@ -1257,7 +1257,9 @@ TEST(DataInteractionHover, AStripTellsItsState)
     ImGui::CreateContext();
     ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
     DataInteraction di;
-    CursorReadout   cur;
+    int             deselected = 0;
+    di.set_on_series_deselected([&deselected] { ++deselected; });
+    CursorReadout cur;
     cur.valid    = true;
     cur.screen_x = 300.0;
     cur.screen_y = y;
@@ -1265,6 +1267,12 @@ TEST(DataInteractionHover, AStripTellsItsState)
     ASSERT_EQ(di.nearest_point().kind, HoverHitKind::State);
     di.on_mouse_click_datatip_only(0, cur.screen_x, cur.screen_y);
     EXPECT_TRUE(di.markers().empty());
+    EXPECT_EQ(deselected, 0) << "a click on the strip is not one on the empty plot";
+    cur.screen_y = 300.0;
+    di.update(cur, fig);
+    di.on_mouse_click_datatip_only(0, cur.screen_x, cur.screen_y);
+    EXPECT_TRUE(di.markers().empty());
+    EXPECT_EQ(deselected, 1);
     cur.screen_x = 0.0;
     cur.screen_y = ax.viewport().h * 0.1;
     di.update(cur, fig);

@@ -83,6 +83,23 @@ struct TooltipRow
 // range and count, image cell value or contour level for those hits.
 std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest);
 
+// One coordinate of a point as text to copy.
+struct PointField
+{
+    char        axis         = 'x';     // 'x', 'y' or 'z'
+    bool        interpolated = false;   // Read off a line between two samples
+    std::string text;
+};
+
+// The coordinates of the point @p nearest is on, in full precision (a date on a
+// date-time axis).  Z is there in 3D, and for an image cell or a contour, where it
+// is the value.  A reference line has one coordinate; bands, state strips, boxes
+// and violins have no point.
+std::vector<PointField> point_fields(const NearestPointResult& nearest);
+
+// All of them in one line, tab-separated: a row of cells in a spreadsheet.
+std::string point_text(const std::vector<PointField>& fields);
+
 // Display name for the hovered series: its label, or "Series N" (1-based,
 // matching the order the series were added to the axes) when unlabeled.
 inline std::string tooltip_series_name(const NearestPointResult& nearest)

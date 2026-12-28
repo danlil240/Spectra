@@ -11,6 +11,10 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- Right-click a point of a series > **Copy Point Data** copies its X, Y or Z, or all of them, with all their digits.
+
 ### Fixed
 
 - Windows: a program can rename or delete a CSV file that is plotted, for example to rotate its logs. Before, that

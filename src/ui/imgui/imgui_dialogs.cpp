@@ -2067,6 +2067,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         {
             context_menu_axes_   = a;
             context_menu_series_ = s;
+            context_menu_point_.clear();   // a legend entry is no point
             select_for_menu(s);
             ImGui::OpenPopup("##axes_context_menu");
         }
@@ -2109,6 +2110,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             {
                 context_menu_axes_   = context_menu_pressed_axes_;
                 context_menu_series_ = nullptr;
+                context_menu_point_.clear();
 
                 // The line nearest to where the button went down, looked up
                 // there: the last hover update may predate the pointer
@@ -2121,7 +2123,11 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 // A line close to the pointer is the series the menu acts on.
                 if (series_context_menu_enabled_ && np && np->found && np->series
                     && np->distance_px <= kSeriesContextSnapPx)
-                    context_menu_series_ = const_cast<Series*>(np->series.get());
+                {
+                    context_menu_series_       = const_cast<Series*>(np->series.get());
+                    context_menu_point_series_ = context_menu_series_.get();
+                    context_menu_point_        = point_fields(*np);
+                }
 
                 // The clicked line is selected in every mode; in Select mode a
                 // line up to 40 px away is too (MATLAB-like), never deselected.
@@ -2460,6 +2466,27 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             };
 
             Series* const target = context_menu_series_;
+            // The point that was clicked; not after the header picked another series.
+            if (!context_menu_point_.empty() && context_menu_point_series_.get() == target
+                && ui::begin_row_menu("Copy Point Data##series_ctx_point", item_h))
+            {
+                const auto copy = [](const std::string& text)
+                {
+                    ui::log_ui_action("axes_context_menu", "copy_point_data", "ok");
+                    ImGui::SetClipboardText(text.c_str());
+                };
+                for (const PointField& f : context_menu_point_)
+                {
+                    const std::string label = std::format("Copy {}{}",
+                                                          static_cast<char>(f.axis - 'x' + 'X'),
+                                                          f.interpolated ? " (interp.)" : "");
+                    if (ImGui::MenuItem(label.c_str(), f.text.c_str()))
+                        copy(f.text);
+                }
+                if (context_menu_point_.size() > 1 && ImGui::MenuItem("Copy All"))
+                    copy(point_text(context_menu_point_));
+                ui::end_row_menu(item_h);
+            }
             if (series_item(target->visible() ? "Hide" : "Show", "visible", false))
             {
                 ui::log_ui_action("axes_context_menu", "series_visibility", "ok");

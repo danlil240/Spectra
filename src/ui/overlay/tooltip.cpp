@@ -22,6 +22,7 @@
     #include "overlay_text_fit.hpp"
     #include "readout_format.hpp"
     #include "time_cursors.hpp"
+    #include "ui/data/series_statistics.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/overlay/overlay_scale.hpp"
@@ -30,6 +31,86 @@ namespace spectra
 {
 
 namespace overlay_fit = ui::overlay_fit;
+
+namespace
+{
+// The axis a hit reference line is a position on, 'x' or 'y'; 0 for other series.
+char reference_axis(const NearestPointResult& nearest)
+{
+    const auto* ref = dynamic_cast<const LineSeries*>(nearest.series.get());
+    if (!ref || !ref->is_reference_line() || ref->point_count() != 2)
+        return 0;
+    const auto xs = x_samples(*ref);
+    const auto ys = y_samples(*ref);
+    return xs[0] == xs[1] ? 'x' : ys[0] == ys[1] ? 'y' : 0;
+}
+
+// A coordinate as it was stored: the shortest text of a float, 0.3 and not
+// 0.300000012, when @p v is one plus the offset of its series.
+std::string stored_text(const Axes* axes, char axis, double v, double offset)
+{
+    const auto which  = axis == 'x' ? ui::ReadoutAxis::X : ui::ReadoutAxis::Y;
+    const auto single = static_cast<float>(v - offset);
+    if ((axis != 'z' && ui::axis_is_datetime(axes, which))
+        || static_cast<double>(single) + offset != v)
+        return exact_text(axes, axis, v);
+    return ui::format_sample(single, offset, true);
+}
+}   // namespace
+
+std::vector<PointField> point_fields(const NearestPointResult& nearest)
+{
+    if (!nearest.found)
+        return {};
+    bool has_z = nearest.is_3d;
+    switch (nearest.kind)
+    {
+        case HoverHitKind::Vertex:
+        case HoverHitKind::Segment:
+        case HoverHitKind::Gap:
+        case HoverHitKind::Bar:
+        case HoverHitKind::Bin:
+            break;
+        case HoverHitKind::Pixel:
+        case HoverHitKind::Contour:
+            has_z = nearest.has_value;
+            break;
+        case HoverHitKind::Box:
+        case HoverHitKind::Violin:
+        case HoverHitKind::Band:
+        case HoverHitKind::State:
+            return {};
+    }
+
+    const Series* const s         = nearest.series;
+    const Axes* const   axes      = nearest.axes;
+    const bool          between   = nearest.kind == HoverHitKind::Segment;
+    const char          reference = nearest.is_3d ? '\0' : reference_axis(nearest);
+
+    std::vector<PointField> fields;
+    if (reference != 'y')
+        fields.push_back({'x',
+                          between && nearest.is_3d,
+                          stored_text(axes, 'x', nearest.data_x, s ? s->x_offset() : 0.0)});
+    if (reference != 'x')
+        fields.push_back({'y',
+                          between && !reference,
+                          stored_text(axes, 'y', nearest.data_y, s ? s->y_offset() : 0.0)});
+    if (has_z)
+        fields.push_back(
+            {'z',
+             between,
+             stored_text(nullptr, 'z', nearest.is_3d ? nearest.data_z : nearest.value, 0.0)});
+    return fields;
+}
+
+std::string point_text(const std::vector<PointField>& fields)
+{
+    std::string out;
+    for (const PointField& f : fields)
+        out += (out.empty() ? "" : "\t") + f.text;
+    return out;
+}
 
 std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
 {
@@ -47,21 +128,11 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
             // A reference line (event marker, threshold) has one coordinate
             // that means something; where along the line the cursor sits is
             // not data, so no interpolated row and no slope.
-            if (const auto* ref = dynamic_cast<const LineSeries*>(nearest.series.get());
-                ref && ref->is_reference_line() && ref->point_count() == 2)
+            if (const char axis = reference_axis(nearest))
             {
-                const auto xs = x_samples(*ref);
-                const auto ys = y_samples(*ref);
-                if (xs[0] == xs[1])
-                {
-                    rows.push_back({"X", x_str(nearest.data_x)});
-                    break;
-                }
-                if (ys[0] == ys[1])
-                {
-                    rows.push_back({"Y", y_str(nearest.data_y)});
-                    break;
-                }
+                rows.push_back(axis == 'x' ? TooltipRow{"X", x_str(nearest.data_x)}
+                                           : TooltipRow{"Y", y_str(nearest.data_y)});
+                break;
             }
             {
                 // The axes may name the values ("f [Hz]", "PSD [dB]") and turn

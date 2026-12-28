@@ -33,11 +33,19 @@ struct Retired
     int                            frame    = 0;
 };
 
+// The window of a panel or list, and the one it stays above.
+struct Owned
+{
+    void* window = nullptr;
+    void* owner  = nullptr;
+};
+
 struct State
 {
     ImGuiPlatformIO      stock;   // the backends' own functions
     PlatformWindowEvents events;
     std::vector<Retired> retired;
+    std::vector<Owned>   owned;
     std::vector<void*>   undrawn;
     std::vector<ImGuiID> covered;            // panels in the Spectra window, under a dialog
     std::vector<ImGuiID> hidden;             // those whose own window is off the screen
@@ -62,12 +70,37 @@ void allow_platform_windows(bool allow)
         flags &= ~ImGuiConfigFlags_ViewportsEnable;
 }
 
+// A menu, list or tooltip belongs to the window it was opened in.  Beside its
+// panel under the Spectra window, the window manager may put the panel above it.
+void* owner_for(const ImGuiViewport& viewport)
+{
+    const ImGuiViewport* parent = ImGui::FindViewportByID(viewport.ParentViewportId);
+    return parent && parent->PlatformHandle ? parent->PlatformHandle
+                                            : ImGui::GetMainViewport()->PlatformHandle;
+}
+
+// The list of one panel can take the window of another's, and a panel can go back
+// into the Spectra window under its open list.
+void update_owners(State& s)
+{
+    for (auto& [window, owner] : s.owned)
+    {
+        const ImGuiViewport* viewport = ImGui::FindViewportByPlatformHandle(window);
+        void* const          now      = viewport ? owner_for(*viewport) : owner;
+        if (now == owner)
+            continue;
+        owner = now;
+        native::set_owner(window, owner);
+    }
+}
+
 void create_window(ImGuiViewport* viewport)
 {
     State* s = state();
     s->stock.Platform_CreateWindow(viewport);
-    native::prepare_panel_window(viewport->PlatformHandle,
-                                 ImGui::GetMainViewport()->PlatformHandle);
+    void* const owner = owner_for(*viewport);
+    native::prepare_panel_window(viewport->PlatformHandle, owner);
+    s->owned.push_back({viewport->PlatformHandle, owner});
     if (s->events.created)
         s->events.created(viewport->PlatformHandle);
 }
@@ -141,6 +174,8 @@ void destroy_platform_window(ImGuiViewport* viewport)
         return;
     }
     std::erase(s->undrawn, viewport->PlatformHandle);
+    std::erase_if(s->owned,
+                  [viewport](const Owned& o) { return o.window == viewport->PlatformHandle; });
     if (s->retired.empty() || s->retired.back().viewport->PlatformHandle)
         s->retired.emplace_back();
     Retired& r                    = s->retired.back();
@@ -206,8 +241,9 @@ void drop_platform_windows()
         return;
     s->keep_retired = false;
     // Not DestroyPlatformWindows(): it also gives up the main window's data.
+    // The last first: the OS closes a panel's lists with it.
     ImGuiContext& g = *ImGui::GetCurrentContext();
-    for (int i = 1; i < g.Viewports.Size; ++i)
+    for (int i = g.Viewports.Size - 1; i > 0; --i)
         ImGui::DestroyPlatformWindow(g.Viewports[i]);
     destroy_retired(*s, INT_MAX);
     s->keep_retired = true;
@@ -337,6 +373,15 @@ void rebuild_renderer_backend(const std::function<void()>& rebuild)
     }
 }
 
+void* platform_window_owner(void* window)
+{
+    const State* s = state();
+    if (!s)
+        return nullptr;
+    const auto at = std::ranges::find(s->owned, window, &Owned::window);
+    return at != s->owned.end() ? at->owner : nullptr;
+}
+
 bool platform_windows_enabled()
 {
     return state() != nullptr;
@@ -454,6 +499,7 @@ void present_platform_windows()
                       return true;
                   });
     ImGui::UpdatePlatformWindows();
+    update_owners(*s);   // before release_platform_windows() destroys an owner
     ImGui::RenderPlatformWindowsDefault();
     for (void* window : std::exchange(s->undrawn, {}))
         if (const auto* v =

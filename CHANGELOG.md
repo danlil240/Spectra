@@ -21,6 +21,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- A drop-down list or menu of a panel in its own window, such as the connections of the MAVLink panel, is always
+  above the panel. With some window managers it opened behind it.
 - Python and Rust: closing the window of a figure from the program ends its animation at once. Before, it went on until
   the window had started and closed, which took seconds on a slow computer.
 - A curve that a right-click selected can be deselected with the mouse in Pan mode: leaving the menu without a choice

@@ -29,6 +29,9 @@ void shutdown_platform_windows();
 void rebuild_renderer_backend(const std::function<void()>& rebuild);
 
 bool platform_windows_enabled();
+// The window that `window` stays above: that of the panel for its menus, drop-down
+// lists and tooltips, the Spectra window for a panel.  nullptr for others.
+void* platform_window_owner(void* window);
 // The next frame opens or closes a panel's window: do not go idle before it.
 bool platform_windows_need_frame();
 

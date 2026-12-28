@@ -91,6 +91,24 @@ struct Xlib
             reinterpret_cast<decltype(change_property)>(dlsym(lib, "XChangeProperty"));
     }
 };
+
+const Xlib& xlib()
+{
+    static const Xlib functions;
+    return functions;
+}
+
+// nullptr where the windows are not of X11.
+Display* x11_display()
+{
+    if (!glfwGetX11Display || !glfwGetX11Window)
+        return nullptr;
+        #if GLFW_VERSION_MAJOR > 3 || GLFW_VERSION_MINOR >= 4
+    if (glfwGetPlatform() != GLFW_PLATFORM_X11)
+        return nullptr;
+        #endif
+    return glfwGetX11Display();
+}
 }   // namespace
     #endif
 
@@ -106,48 +124,54 @@ void screen_position(void* window, int& x, int& y)
     #endif
 }
 
-void prepare_panel_window(void* window, void* main)
+void set_owner(void* window, void* owner)
 {
+    #ifdef _WIN32
+    if (const HWND hwnd = handle_of(window))
+        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(handle_of(owner)));
+    #elif defined(SPECTRA_PANEL_WINDOWS_X11)
+    Display* const display = x11_display();
+    if (display && xlib().set_transient_for)
+        xlib().set_transient_for(display,
+                                 glfwGetX11Window(static_cast<GLFWwindow*>(window)),
+                                 glfwGetX11Window(static_cast<GLFWwindow*>(owner)));
+    #elif defined(SPECTRA_USE_SDL3)
+    SDL_SetWindowParent(sdl_window(window), sdl_window(owner));
+    #else
+    (void)window;
+    (void)owner;
+    #endif
+}
+
+void prepare_panel_window(void* window, void* owner)
+{
+    set_owner(window, owner);
     #ifdef _WIN32
     const HWND hwnd = handle_of(window);
     if (!hwnd)
         return;
-    SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(handle_of(main)));
     DwmSetWindowAttribute(hwnd, kCornerPreference, &kCornerRound, sizeof(kCornerRound));
     // One row of frame under the content is enough for the shadow.
     const MARGINS margins{0, 0, 0, 1};
     DwmExtendFrameIntoClientArea(hwnd, &margins);
     #elif defined(SPECTRA_PANEL_WINDOWS_X11)
-    if (!glfwGetX11Display || !glfwGetX11Window)
+    Display* const display = x11_display();
+    if (!display || !xlib().intern_atom || !xlib().change_property)
         return;
-        #if GLFW_VERSION_MAJOR > 3 || GLFW_VERSION_MINOR >= 4
-    if (glfwGetPlatform() != GLFW_PLATFORM_X11)
-        return;
-        #endif
-    static const Xlib xlib;
-    Display* const    display = glfwGetX11Display();
-    if (!display || !xlib.set_transient_for || !xlib.intern_atom || !xlib.change_property)
-        return;
-    const Window self = glfwGetX11Window(static_cast<GLFWwindow*>(window));
-    xlib.set_transient_for(display, self, glfwGetX11Window(static_cast<GLFWwindow*>(main)));
     // Not an application of its own: no entry in the dock, and GNOME does not
     // announce the label of a drag as a window that is ready.
-    const Atom state        = xlib.intern_atom(display, "_NET_WM_STATE", False);
-    const Atom not_listed[] = {xlib.intern_atom(display, "_NET_WM_STATE_SKIP_TASKBAR", False),
-                               xlib.intern_atom(display, "_NET_WM_STATE_SKIP_PAGER", False)};
-    xlib.change_property(display,
-                         self,
-                         state,
-                         XA_ATOM,
-                         32,
-                         PropModeAppend,
-                         reinterpret_cast<const unsigned char*>(not_listed),
-                         2);
-    #elif defined(SPECTRA_USE_SDL3)
-    SDL_SetWindowParent(sdl_window(window), sdl_window(main));
-    #else
-    (void)window;
-    (void)main;
+    const auto atom = [display](const char* name)
+    { return xlib().intern_atom(display, name, False); };
+    const Atom not_listed[] = {atom("_NET_WM_STATE_SKIP_TASKBAR"),
+                               atom("_NET_WM_STATE_SKIP_PAGER")};
+    xlib().change_property(display,
+                           glfwGetX11Window(static_cast<GLFWwindow*>(window)),
+                           atom("_NET_WM_STATE"),
+                           XA_ATOM,
+                           32,
+                           PropModeAppend,
+                           reinterpret_cast<const unsigned char*>(not_listed),
+                           2);
     #endif
 }
 

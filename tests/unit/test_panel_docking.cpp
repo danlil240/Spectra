@@ -7,6 +7,7 @@
     #include <cstdlib>
     #include <cstring>
     #include <memory>
+    #include <optional>
 
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/imgui/platform_windows.hpp"
@@ -683,6 +684,100 @@ TEST_F(PanelDockingTest, APanelIsUnderTheDialogsAndMenusItOverlaps)
     panel_pos = ImVec2(1500.0f, 200.0f);
     frame(4);
     EXPECT_FALSE(in_main());
+
+    ui::finish_undrawn_frame();
+    ui::shutdown_platform_windows();
+    main->PlatformHandle = main->PlatformUserData = nullptr;
+}
+
+// A drop-down list that does not fit in its panel's window has one of its own.  It
+// belonged to the Spectra window as the panel does, and a window manager is free to
+// put the panel, which has the focus, above it.
+TEST_F(PanelDockingTest, AListBelongsToTheWindowOfItsPanel)
+{
+    fake_platform();
+    ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+    ImGuiViewport*   main     = ImGui::GetMainViewport();
+    // Every window is another one here.
+    platform.Platform_CreateWindow = [](ImGuiViewport* v)
+    { v->PlatformUserData = v->PlatformHandle = new int; };
+    platform.Platform_DestroyWindow = [](ImGuiViewport* v)
+    {
+        if (v->PlatformHandle != &fake_window)
+            delete static_cast<int*>(v->PlatformHandle);
+    };
+    ui::init_platform_windows();
+
+    const char* const panels[]    = {"left", "right"};
+    int               opens       = 0;   // the panel whose list is open
+    bool              left_leaves = false;
+    const auto        frame       = [&](int count = 1)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            ui::finish_undrawn_frame();
+            ui::platform_windows_new_frame();
+            ImGui::NewFrame();
+            ui::keep_windows_in_main();
+            for (int n = 0; n < 2; ++n)
+            {
+                std::optional<ui::PlatformWindowScope> outside;
+                if (n != 0 || !left_leaves)
+                    outside.emplace();
+                ImGui::SetNextWindowPos(ImVec2(1300.0f + 500.0f * static_cast<float>(n), 200.0f));
+                ImGui::SetNextWindowSize(ImVec2(300.0f, 100.0f));
+                ImGui::Begin(panels[n]);
+                if (opens == n && !ImGui::IsPopupOpen("list"))
+                    ImGui::OpenPopup("list");
+                ui::PlatformWindowScope list_outside;
+                ImGui::SetNextWindowSize(ImVec2(200.0f, 300.0f));
+                if (ImGui::BeginPopup("list"))
+                {
+                    if (opens != n)
+                        ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
+                ImGui::End();
+            }
+            ui::platform_windows_end_frame();
+            ImGui::Render();
+            ui::present_platform_windows();
+            ui::release_platform_windows();
+        }
+    };
+    const auto window_of = [](const char* name) -> void*
+    {
+        const ImGuiWindow* w = ImGui::FindWindowByName(name);
+        return w && w->Viewport ? w->Viewport->PlatformHandle : nullptr;
+    };
+    const auto list = []() -> void*
+    {
+        const auto& open = ImGui::GetCurrentContext()->OpenPopupStack;
+        return open.empty() || !open[0].Window ? nullptr : open[0].Window->Viewport->PlatformHandle;
+    };
+
+    frame(4);
+    ASSERT_NE(list(), nullptr);
+    ASSERT_NE(list(), window_of("left"));
+    EXPECT_EQ(ui::platform_window_owner(window_of("left")), main->PlatformHandle);
+    EXPECT_EQ(ui::platform_window_owner(list()), window_of("left"));
+
+    opens = 1;
+    frame(6);
+    ASSERT_NE(list(), nullptr);
+    EXPECT_EQ(ui::platform_window_owner(list()), window_of("right"));
+
+    // The panel goes back into the Spectra window with its list open.  The OS closes
+    // what belongs to a window that is closed.
+    opens = 0;
+    frame(6);
+    ASSERT_EQ(ui::platform_window_owner(list()), window_of("left"));
+    left_leaves = true;
+    frame(6);
+    ASSERT_NE(list(), nullptr);
+    ASSERT_NE(list(), main->PlatformHandle);
+    ASSERT_EQ(window_of("left"), main->PlatformHandle);
+    EXPECT_EQ(ui::platform_window_owner(list()), main->PlatformHandle);
 
     ui::finish_undrawn_frame();
     ui::shutdown_platform_windows();

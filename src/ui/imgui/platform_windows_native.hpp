@@ -5,9 +5,11 @@
 namespace spectra::ui::native
 {
 void screen_position(void* window, int& x, int& y);
-// Before the first show: belongs to `main` (stays above it, is minimised with
-// it), with the shadow and the corners of a window of the OS.
-void prepare_panel_window(void* window, void* main);
+// Before the first show: belongs to `owner` (see set_owner), with the shadow and
+// the corners of a window of the OS.
+void prepare_panel_window(void* window, void* owner);
+// `window` stays above `owner` and is minimised with it.
+void set_owner(void* window, void* owner);
 // Keeps a shown window off the screen until its first frame is there.
 void hide_until_drawn(void* window);
 void reveal(void* window, float alpha);

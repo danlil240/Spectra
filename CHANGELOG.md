@@ -19,6 +19,8 @@ summarise the main changes rather than listing every commit.
 
 - Python and Rust: closing the window of a figure from the program ends its animation at once. Before, it went on until
   the window had started and closed, which took seconds on a slow computer.
+- A curve that a right-click selected can be deselected with the mouse in Pan mode: leaving the menu without a choice
+  drops the selection it made, and a click on the empty plot deselects. Before, that took Esc or the Select tool.
 - Windows: a program can rename or delete a CSV file that is plotted, for example to rotate its logs. Before, that
   failed when Spectra was just looking at the file, which it does once a second.
 - Windows: animations and live plots go on in all windows from the moment a title bar is pressed. They stood still for

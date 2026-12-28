@@ -227,10 +227,10 @@ class DataInteraction
     // Returns true if the click was consumed by the data interaction layer.
     bool on_mouse_click(int button, double screen_x, double screen_y);
 
-    // Pan-mode click behavior: datatip marker operations only (no series selection callbacks).
+    // Pan-mode click behavior: datatip marker operations only (selects no series).
     // Left click on a tip selects it (Shift: add to / remove from the
     // selection; clicking the only selected tip removes it), on a sample pins
-    // a new, selected tip, on empty canvas clears the selection.
+    // a new, selected tip, on empty canvas clears the selection, of series too.
     bool on_mouse_click_datatip_only(int button, double screen_x, double screen_y, int mods = 0);
     // That click was the first of a double-click: undo the data tip it pinned
     // or removed.  False when it did neither.

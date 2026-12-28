@@ -1487,6 +1487,7 @@ class ImGuiIntegration
     // nullptr once it is gone, so the menu never acts on a dead series.
     bool            series_context_menu_enabled_ = false;
     LivePtr<Series> context_menu_series_         = nullptr;
+    LivePtr<Series> context_menu_selected_       = nullptr;   // selected only by opening the menu
     // The point under the right-click, for Copy Point Data: read at the click, so
     // a stream that goes on under the open menu does not change what is copied.
     LivePtr<Series>         context_menu_point_series_ = nullptr;

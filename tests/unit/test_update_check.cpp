@@ -38,12 +38,12 @@ int64_t now_s()
 }
 
 // The request runs on a thread of its own.
-void wait_for_result(const UpdateCheck& check)
+void wait_for_result(const UpdateCheck& check, const ui::ToastQueue& toasts)
 {
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!check.has_result() && std::chrono::steady_clock::now() < end)
+    while (!check.has_result(toasts) && std::chrono::steady_clock::now() < end)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    ASSERT_TRUE(check.has_result());
+    ASSERT_TRUE(check.has_result(toasts));
 }
 
 // Settings in a file of the test.
@@ -156,7 +156,7 @@ TEST_F(UpdateCheckTest, ANewReleaseIsShownUntilDismissed)
 {
     UpdateCheck check([] { return answer("v0.10.0"); }, "0.9.1");
     check.start_if_due(store_);
-    wait_for_result(check);
+    wait_for_result(check, toasts_);
     check.report(toasts_, &store_);
 
     ASSERT_EQ(toasts_.size(), 1u);
@@ -166,7 +166,7 @@ TEST_F(UpdateCheckTest, ANewReleaseIsShownUntilDismissed)
     EXPECT_EQ(toast.action_label, "Release Page");
     EXPECT_TRUE(toast.action);
     EXPECT_EQ(toast.lifetime, 0.0f);
-    EXPECT_FALSE(check.has_result());   // told once
+    EXPECT_FALSE(check.has_result(toasts_));   // told once
 }
 
 TEST_F(UpdateCheckTest, TheDailyCheckIsSilentWithoutNews)
@@ -176,7 +176,7 @@ TEST_F(UpdateCheckTest, TheDailyCheckIsSilentWithoutNews)
         store_.data_mut().updates_checked_at = 0;
         UpdateCheck check([&] { return headers; }, "0.9.1");
         check.start_if_due(store_);
-        wait_for_result(check);
+        wait_for_result(check, toasts_);
         check.report(toasts_, &store_);
         EXPECT_TRUE(toasts_.empty()) << headers;
     }
@@ -188,7 +188,7 @@ TEST_F(UpdateCheckTest, TheUserWhoAsksGetsAnAnswer)
     current.start_asked(toasts_);
     ASSERT_EQ(toasts_.size(), 1u);
     EXPECT_EQ(toasts_.toasts().back().title, "Checking for updates...");
-    wait_for_result(current);
+    wait_for_result(current, toasts_);
     current.report(toasts_, &store_);
     ASSERT_EQ(toasts_.size(), 1u);
     EXPECT_EQ(toasts_.toasts().back().title, "Spectra is up to date");
@@ -197,7 +197,7 @@ TEST_F(UpdateCheckTest, TheUserWhoAsksGetsAnAnswer)
     toasts_.clear();
     UpdateCheck offline([] { return std::string(); }, "0.9.1");
     offline.start_asked(toasts_);
-    wait_for_result(offline);
+    wait_for_result(offline, toasts_);
     offline.report(toasts_, &store_);
     ASSERT_EQ(toasts_.size(), 1u);
     EXPECT_EQ(toasts_.toasts().back().title, "Could not check for updates");
@@ -219,14 +219,65 @@ TEST_F(UpdateCheckTest, AskingDuringTheDailyCheckSendsOneRequest)
         "0.9.1");
     check.start_if_due(store_);
     check.start_asked(toasts_);
-    EXPECT_FALSE(check.has_result());
+    EXPECT_FALSE(check.has_result(toasts_));
     check.report(toasts_, &store_);   // nothing yet
     EXPECT_EQ(toasts_.toasts().back().title, "Checking for updates...");
     go = true;
-    wait_for_result(check);
+    wait_for_result(check, toasts_);
     check.report(toasts_, &store_);
     EXPECT_EQ(toasts_.toasts().back().title, "Spectra is up to date");
     EXPECT_EQ(requests, 1);
+}
+
+// Each window has its own messages, and all of them call report().
+TEST_F(UpdateCheckTest, TheWindowsThatAskedGetTheAnswer)
+{
+    ui::ToastQueue    other, second;
+    std::atomic<bool> go{false};
+    UpdateCheck       check(
+        [&]
+        {
+            while (!go)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return answer("v0.9.1");
+        },
+        "0.9.1");
+    check.start_asked(toasts_);
+    check.start_asked(second);
+    go = true;
+    wait_for_result(check, toasts_);
+    check.report(other, &store_);
+    check.report(toasts_, &store_);
+    check.report(second, &store_);
+    EXPECT_TRUE(other.empty());
+    for (const ui::ToastQueue* asked : {&toasts_, &second})
+    {
+        ASSERT_EQ(asked->size(), 1u);
+        EXPECT_EQ(asked->toasts().back().title, "Spectra is up to date");
+    }
+}
+
+TEST_F(UpdateCheckTest, AWindowThatClosedBeforeTheAnswerIsNoObstacle)
+{
+    std::atomic<int> requests{0};
+    UpdateCheck      check(
+        [&]
+        {
+            ++requests;
+            return answer("v0.9.1");
+        },
+        "0.9.1");
+    auto closed = std::make_unique<ui::ToastQueue>();
+    check.start_asked(*closed);
+    wait_for_result(check, *closed);
+    EXPECT_FALSE(check.has_result(toasts_));   // nothing to draw a frame for
+    closed.reset();
+
+    check.start_asked(toasts_);
+    wait_for_result(check, toasts_);
+    check.report(toasts_, &store_);
+    EXPECT_EQ(toasts_.toasts().back().title, "Spectra is up to date");
+    EXPECT_EQ(requests, 2);
 }
 
 // ─── The settings ────────────────────────────────────────────────────────────
@@ -245,10 +296,10 @@ TEST_F(UpdateCheckTest, SwitchedOffNothingIsSentButTheUserCanAsk)
     check.start_if_due(store_);
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     EXPECT_EQ(requests, 0);
-    EXPECT_FALSE(check.has_result());
+    EXPECT_FALSE(check.has_result(toasts_));
 
     check.start_asked(toasts_);
-    wait_for_result(check);
+    wait_for_result(check, toasts_);
     EXPECT_EQ(requests, 1);
 }
 
@@ -264,7 +315,7 @@ TEST_F(UpdateCheckTest, AnAnswerCountsForTheDay)
         "0.9.1");
     const int64_t before = now_s();
     check.start_if_due(store_);
-    wait_for_result(check);
+    wait_for_result(check, toasts_);
     check.report(toasts_, &store_);
     EXPECT_GE(saved_time(), before);
 
@@ -278,7 +329,7 @@ TEST_F(UpdateCheckTest, NoAnswerDoesNotCount)
 {
     UpdateCheck check([] { return std::string(); }, "0.9.1");
     check.start_if_due(store_);
-    wait_for_result(check);
+    wait_for_result(check, toasts_);
     check.report(toasts_, &store_);
     EXPECT_EQ(saved_time(), 0);
 }
@@ -297,7 +348,7 @@ TEST_F(UpdateCheckTest, ATimeThatCannotBeSavedIsNoError)
 
     UpdateCheck check([] { return answer("v0.9.1"); }, "0.9.1");
     check.start_if_due(store);
-    wait_for_result(check);
+    wait_for_result(check, toasts_);
     check.report(toasts_, &store);
     EXPECT_EQ(store.take_save_error(), "");
     EXPECT_FALSE(store.save());   // it really could not be saved

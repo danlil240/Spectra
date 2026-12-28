@@ -947,7 +947,7 @@ bool ImGuiIntegration::has_active_chrome_animations(bool with_timeline) const
     if (fps_badge_.needs_settle_frame(ui::FpsBadgeState::Clock::now()))
         return true;
     // Shown on a frame.
-    if (toasts_ && UpdateCheck::instance().has_result())
+    if (toasts_ && UpdateCheck::instance().has_result(*toasts_))
         return true;
     // Toasts age (and fade) per frame; export watches poll the file per frame.
     if (toasts_ && toasts_->needs_frames())

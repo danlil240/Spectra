@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace spectra
 {
@@ -56,9 +57,10 @@ class UpdateCheck
     // The user asked: @p toasts says that it runs, and report() how it ended.
     void start_asked(ui::ToastQueue& toasts);
 
-    // An answer waits for report(), on the UI thread.
-    bool has_result() const;
-    // Shows the answer, if there is one, in @p toasts and notes the time in
+    // An answer waits for report() with @p toasts, on the UI thread: each window
+    // has its own.  It is for the windows that asked, or for any when none did.
+    bool has_result(const ui::ToastQueue& toasts) const;
+    // Shows the answer, if there is one for @p toasts, and notes the time in
     // @p settings (may be null).
     void report(ui::ToastQueue& toasts, ui::settings::SettingsStore* settings);
 
@@ -68,8 +70,9 @@ class UpdateCheck
 
     Request                 request_;
     std::string             current_;
-    bool                    asked_ = false;
     std::shared_ptr<Answer> answer_;   // null: nothing runs
+    // Who asked and was not told yet.  Only compared: a window may have closed.
+    std::vector<const ui::ToastQueue*> asked_by_;
 };
 
 }   // namespace spectra

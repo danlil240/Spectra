@@ -189,7 +189,8 @@ void UpdateCheck::start_if_due(const ui::settings::SettingsStore& settings)
 
 void UpdateCheck::start_asked(ui::ToastQueue& toasts)
 {
-    asked_        = true;
+    if (std::ranges::find(asked_by_, &toasts) == asked_by_.end())
+        asked_by_.push_back(&toasts);
     const auto id = toasts.info_replacing(TOAST_KEY, "Checking for updates...");
     toasts.set_lifetime(id, 0.0f);
     start();
@@ -197,7 +198,8 @@ void UpdateCheck::start_asked(ui::ToastQueue& toasts)
 
 void UpdateCheck::start()
 {
-    if (answer_)
+    // An answer that is there already waits for a window that has closed.
+    if (answer_ && !answer_->done)
         return;
     answer_ = std::make_shared<Answer>();
     try
@@ -217,17 +219,20 @@ void UpdateCheck::start()
     }
 }
 
-bool UpdateCheck::has_result() const
+bool UpdateCheck::has_result(const ui::ToastQueue& toasts) const
 {
-    return answer_ && answer_->done;
+    return answer_ && answer_->done
+           && (asked_by_.empty() || std::ranges::find(asked_by_, &toasts) != asked_by_.end());
 }
 
 void UpdateCheck::report(ui::ToastQueue& toasts, ui::settings::SettingsStore* settings)
 {
-    if (!has_result())
+    if (!has_result(toasts))
         return;
-    const std::string latest = latest_release(std::exchange(answer_, nullptr)->headers);
-    const bool        asked  = std::exchange(asked_, false);
+    const std::string latest = latest_release(answer_->headers);
+    const bool        asked  = std::erase(asked_by_, &toasts) > 0;
+    if (asked_by_.empty())
+        answer_.reset();
 
     if (settings && !latest.empty())
     {

@@ -90,6 +90,13 @@ curl -s -X POST http://127.0.0.1:8765/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
 
+## Update check
+
+The `spectra` app asks `https://github.com/danlil240/Spectra/releases/latest` for the latest version, at most once a
+day, with the `curl` or `wget` of the system and over HTTPS only. It reads the version number from the answer and
+shows it; it downloads and runs nothing. Settings > UI Defaults switches it off. The libraries, `spectra-backend` and
+headless programs make no such request.
+
 ## Backend and topic socket
 
 `spectra-backend`, and an app that takes topics, listen on a Unix domain socket

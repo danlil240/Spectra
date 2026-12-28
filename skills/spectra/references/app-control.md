@@ -197,7 +197,7 @@ The curves of a CSV file that is still being written get its new rows after `dat
 | Accessibility | `accessibility.copy_summary`, `accessibility.sonify_series` (WAV), `view.cvd.none`, `view.cvd.protanopia`, `view.cvd.deuteranopia`, `view.cvd.tritanopia`, `view.cvd.achromatopsia`, `view.ui_scale_increase`, `view.ui_scale_decrease`, `view.ui_scale_reset` |
 | Panels | `panel.toggle_data`, `panel.toggle_data_editor`, `panel.toggle_inspector`, `panel.toggle_topics`, `panel.toggle_logs`, `panel.toggle_table`, `panel.toggle_timeline`, `panel.toggle_plugins`, `panel.toggle_nav_rail`, `panel.open_settings`, `panel.open_appearance`, `panel.reset_layout` (usual panels, places and sizes) |
 | Animation | `anim.toggle_play`, `anim.stop`, `anim.step_back`, `anim.step_forward`, `anim.go_to_start`, `anim.go_to_end` |
-| Edit and help | `edit.undo`, `edit.redo`, `help.shortcuts`, `help.show`, `help.about` |
+| Edit and help | `edit.undo`, `edit.redo`, `help.shortcuts`, `help.show`, `help.check_updates`, `help.about` |
 
 `series.*`, `plot.as_*` and the spectrum commands act on the selected series, so run
 `series.cycle_selection` first. Every entry of the **Transforms** menu is a command too, such as

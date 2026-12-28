@@ -1860,7 +1860,12 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     bar.menu("Axes").set_item_source([imgui]() { return imgui->axes_menu_items(); });
     bar.menu("Transforms").set_item_source([imgui]() { return imgui->transforms_menu_items(); });
 
-    add_help_items(bar.menu("Help"), registry);
+    add_help_items(bar.menu("Help"),
+                   registry,
+                   {.app_items = {command_menu_item("Check for Updates",
+                                                    "help.check_updates",
+                                                    registry,
+                                                    static_cast<uint16_t>(Icon::Refresh))}});
 }
 
 // Plot > Line / Scatter / Bar / Histogram / States (S2-38): act on the selected

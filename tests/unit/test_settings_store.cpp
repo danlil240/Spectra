@@ -504,6 +504,8 @@ TEST(SettingsFile, NoSettingOfAnotherProcessIsLost)
     d.inspector_visible       = true;
     d.nav_rail_visible        = false;
     d.remember_window         = false;
+    d.check_for_updates       = false;
+    d.updates_checked_at      = 1798416000;
     d.window.at.rect          = {10, 20, 800, 600};
     d.window.panels           = {"core.data"};
     d.ui_scale                = 1.5f;
@@ -519,6 +521,11 @@ TEST(SettingsFile, NoSettingOfAnotherProcessIsLost)
 
     b.data_mut().timeline_visible = true;
     ASSERT_TRUE(b.save());
+
+    SettingsStore back;
+    ASSERT_TRUE(back.load(path.string()));
+    EXPECT_FALSE(back.data().check_for_updates);
+    EXPECT_EQ(back.data().updates_checked_at, 1798416000);
 
     d.timeline_visible = true;
     ASSERT_TRUE(std::as_const(a).save(want.string()));

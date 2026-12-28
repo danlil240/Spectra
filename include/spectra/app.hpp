@@ -93,6 +93,11 @@ struct AppConfig
     /// that is not the size of the figure.  The user can switch it off in the
     /// settings.  The standalone `spectra` executable turns it on.
     bool remember_window = false;
+
+    /// Ask GitHub once a day whether there is a newer Spectra, and tell the user.
+    /// Nothing is downloaded, and the user can switch it off in the settings.  Only
+    /// a windowed app checks.  The standalone `spectra` executable turns it on.
+    bool check_for_updates = false;
 };
 
 class SessionRuntime;

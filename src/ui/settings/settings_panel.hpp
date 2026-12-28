@@ -99,6 +99,7 @@ class SettingsPanel
     void draw_ui_defaults_tab();
     void draw_startup_section();
     void draw_plot_defaults_section();
+    void draw_updates_section();
     bool shortcuts_match(const std::string& lowered_query) const;
 
     SettingsStore*    store_           = nullptr;

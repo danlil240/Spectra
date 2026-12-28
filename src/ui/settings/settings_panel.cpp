@@ -651,6 +651,10 @@ const SettingsPanel::Section* SettingsPanel::sections(size_t& count)
          "figure default number format decimal separator comma point scientific exponent "
          "time zone utc local date clock",
          &SettingsPanel::draw_plot_defaults_section},
+        {2,
+         "Updates",
+         "update new version release check github network internet",
+         &SettingsPanel::draw_updates_section},
     };
     count = sizeof(k_sections) / sizeof(k_sections[0]);
     return k_sections;
@@ -1737,7 +1741,9 @@ void SettingsPanel::draw_ui_defaults_tab()
     if (!store_)
         return;
     ImGui::Spacing();
-    draw_section_heading("Startup Panels");
+    draw_section_heading("Startup");
+    draw_updates_section();
+    ImGui::Spacing();
     draw_startup_section();
     ImGui::Spacing();
     ImGui::Separator();
@@ -1881,6 +1887,19 @@ void SettingsPanel::draw_startup_section()
 
     if (widgets::checkbox_field("Show Timeline by default", d.timeline_visible))
         store_->notify_change();
+}
+
+void SettingsPanel::draw_updates_section()
+{
+    if (!store_)
+        return;
+
+    if (widgets::checkbox_field("Check for new versions once a day",
+                                store_->data_mut().check_for_updates))
+        store_->notify_change();
+    if (ImGui::IsItemHovered())
+        widgets::tooltip("The Spectra app asks GitHub for the latest version when it starts, and "
+                         "tells you when there is a newer one. It installs nothing.");
 }
 
 }   // namespace spectra::ui::settings

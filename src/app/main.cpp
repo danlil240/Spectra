@@ -390,6 +390,7 @@ int main(int argc, char* argv[])
     app_cfg.install_signal_handlers = true;   // Ctrl+C / SIGTERM → graceful shutdown
     app_cfg.load_plugins            = !args.no_plugins;
     app_cfg.remember_window         = true;
+    app_cfg.check_for_updates       = true;
     app_cfg.open_layout             = layout_path;
     app_cfg.open_files              = std::move(open_files);
     if (!args.addon.empty())

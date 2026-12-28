@@ -89,6 +89,7 @@
 
 #include "ui/app/csv_follow_host.hpp"
 #include "ui/app/stdin_spool.hpp"
+#include "ui/app/update_check.hpp"
 
 #include "../../app/inproc_topic_server.hpp"
 #include "daemon/bridges/udp_json_bridge.hpp"
@@ -1237,6 +1238,8 @@ void App::init_runtime()
             rt.window_memory->restore_panels(*first);
     }
     #endif
+    if (config_.check_for_updates && !config_.headless)
+        UpdateCheck::instance().start_if_due(*rt.settings_store);
     // CSV files that grow, or are written again.
     if (!config_.headless)
     {

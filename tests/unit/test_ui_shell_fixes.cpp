@@ -285,6 +285,7 @@ TEST_F(UiShellFixture, MenuBarFollowsTheSharedSkeleton)
     const std::pair<const char*, const char*> help_items[] = {
         {"Keyboard Shortcuts and Mouse Gestures", "help.shortcuts"},
         {"Online Documentation", "help.show"},
+        {"Check for Updates", "help.check_updates"},
         {"About Spectra", "help.about"},
     };
     for (const auto& [label, id] : help_items)

@@ -2022,6 +2022,11 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
     if (!input_handler_)
         return;
 
+    // A selection made only for the menu goes again when the menu is left without
+    // a choice.  The Select tool's right-click selects for good, as its left one.
+    auto lent_to_menu = [this](Series* s)
+    { context_menu_selected_ = interaction_mode_ == ToolMode::Select ? nullptr : s; };
+
     // A right-clicked series that is not selected becomes the selection, as in
     // a file list: the menu's Copy / Cut / Delete / Spectrum items act on it.
     // A series that is part of a multi-selection keeps that selection.
@@ -2052,6 +2057,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         selection_ctx_.axes_base = owner;
         if (!selection_ctx_.selected_series.empty())
             selection_ctx_.selected_series[0].axes_base = owner;
+        lent_to_menu(s);
     };
 
     // Right-click on a legend entry: the legend records it (its window owns the mouse, so the
@@ -2136,6 +2142,18 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             context_menu_armed_        = false;
             context_menu_pressed_axes_ = nullptr;
         }
+    }
+
+    // Left without a choice: a click beside it or Esc closed the menu before this frame.
+    const ImGuiID menu_id   = ImGui::GetID("##axes_context_menu");
+    const auto    menu_open = [menu_id]
+    { return ImGui::IsPopupOpen(menu_id, ImGuiPopupFlags_AnyPopupLevel); };
+    if (context_menu_selected_ && !menu_open())
+    {
+        if (selection_ctx_.selected_count() == 1
+            && selection_ctx_.is_selected(context_menu_selected_))
+            deselect_series();
+        context_menu_selected_ = nullptr;
     }
 
     const auto& colors = ui::theme();
@@ -2308,6 +2326,8 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 {
                     // No CloseCurrentPopup(): in a submenu it closes the whole menu.
                     context_menu_series_ = s;
+                    if (!selection_ctx_.is_selected(s))
+                        lent_to_menu(s);
                     select_only_series(figure, s);
                 }
             }
@@ -2992,6 +3012,10 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
 
         ImGui::PopStyleVar();      // SelectableTextAlign
         ImGui::PopStyleColor(3);   // Header, HeaderHovered, HeaderActive
+
+        // A chosen item closes the menu here; it may need the selection, so that stays.
+        if (!menu_open())
+            context_menu_selected_ = nullptr;
 
         ImGui::EndPopup();
     }

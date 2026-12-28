@@ -127,6 +127,29 @@
 			}
 		},
 		{
+			"label": "Build: ROS 2 (source + configure + build)",
+			"type": "shell",
+			"command": "for f in /opt/ros/$ROS_DISTRO/setup.bash /opt/ros/*/setup.bash; do [ -f \"$f\" ] && break; done; echo \"Sourcing $f\" && source \"$f\" && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPECTRA_USE_ROS2=ON -DSPECTRA_ROS2_BAG=ON -DSPECTRA_BUILD_ROS_PLUGIN=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build -j$(nproc)",
+			"group": "build",
+			"problemMatcher": [
+				"$gcc"
+			],
+			"detail": "Source /opt/ros/$ROS_DISTRO (or the first installed distro), then build with the ROS 2 adapter and plugin in build/ (BUILD_ENVIRONMENT.md §4)",
+			"presentation": {
+				"reveal": "always",
+				"panel": "shared"
+			},
+			"options": {
+				"cwd": "${workspaceFolder}",
+				"shell": {
+					"executable": "/bin/bash",
+					"args": [
+						"-c"
+					]
+				}
+			}
+		},
+		{
 			"label": "Build: ASAN (configure + build, build-asan/)",
 			"type": "shell",
 			"command": "env -u CMAKE_ROOT cmake -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 -DCMAKE_CXX_FLAGS=\"-fsanitize=address -fno-omit-frame-pointer -g\" -DCMAKE_EXE_LINKER_FLAGS=\"-fsanitize=address\" -DCMAKE_SHARED_LINKER_FLAGS=\"-fsanitize=address\" -DSPECTRA_BUILD_TESTS=ON -DSPECTRA_BUILD_GOLDEN_TESTS=ON -DSPECTRA_BUILD_EXAMPLES=ON -DSPECTRA_USE_ROS2=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build-asan -j$(nproc)",

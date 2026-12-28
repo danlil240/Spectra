@@ -13,6 +13,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- A drop-down list or menu of a panel in its own window, such as the connections of the MAVLink panel, is always
+  above the panel. With some window managers it opened behind it.
 - A curve that a right-click selected can be deselected with the mouse in Pan mode: leaving the menu without a choice
   drops the selection it made, and a click on the empty plot deselects. Before, that took Esc or the Select tool.
 - Windows: a program can rename or delete a CSV file that is plotted, for example to rotate its logs. Before, that

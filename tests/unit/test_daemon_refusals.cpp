@@ -551,8 +551,12 @@ TEST(DaemonCloseFigure, AWindowWithOtherFiguresKeepsThem)
     EXPECT_EQ(ipc::decode_cmd_assign_figures(m->payload)->figure_ids,
               std::vector<uint64_t>{b.app_figure});
 
-    // The last one closes the window.
+    // The last one closes the window, and the script hears that too.
     close(b.app_figure);
+    told = b.python->recv();
+    ASSERT_TRUE(told);
+    ASSERT_EQ(told->header.type, ipc::MessageType::EVT_WINDOW_CLOSED);
+    EXPECT_EQ(ipc::decode_evt_window_closed(told->payload)->figure_id, b.app_figure);
     EXPECT_EQ(b.answer(), 0u);
     b.clients[1].conn.reset();
     bool closed = false;
@@ -569,6 +573,50 @@ TEST(DaemonDestroyFigure, AWindowThatIsStillStartingClosesToo)
     ASSERT_TRUE(b.graph.assign_figure(b.backend_figure, wid));
     destroy_figure(b, b.backend_figure);
     EXPECT_EQ(b.ctx.closing_windows.count(wid), 1u);
+}
+
+// The client hears at once that its window closed, whatever the window's process
+// does: until then an animation of the figure goes on.  The process may not have
+// connected yet, or have connected and still be starting.
+TEST(DaemonCloseFigure, TheClientHearsItBeforeTheWindowIsGone)
+{
+    for (const bool connected : {false, true})
+    {
+        SCOPED_TRACE(connected ? "connected" : "not connected yet");
+        FakeBackend                      b;
+        std::unique_ptr<ipc::Connection> window;
+        ipc::WindowId                    wid = ipc::INVALID_WINDOW;
+        if (connected)
+            window = open_window(b, wid, {b.backend_figure});
+        else
+        {
+            wid = b.graph.add_agent(0, -1);
+            ASSERT_TRUE(b.graph.assign_figure(b.backend_figure, wid));
+        }
+        ipc::ReqCloseFigurePayload p;
+        p.figure_id = b.backend_figure;
+        daemon::handle_req_close_figure(
+            b.ctx,
+            b.clients[0],
+            b.request(ipc::MessageType::REQ_CLOSE_FIGURE, ipc::encode_req_close_figure(p)));
+
+        auto told = b.python->recv();
+        ASSERT_TRUE(told);
+        ASSERT_EQ(told->header.type, ipc::MessageType::EVT_WINDOW_CLOSED);
+        const auto evt = ipc::decode_evt_window_closed(told->payload);
+        EXPECT_EQ(evt->figure_id, b.backend_figure);
+        EXPECT_EQ(evt->window_id, wid);
+        EXPECT_EQ(b.answer(), 0u);
+        EXPECT_TRUE(b.model.has_figure(b.backend_figure));
+
+        // The window itself is told to close, or is when it connects, and its end
+        // is no second event.
+        if (connected)
+            EXPECT_EQ(window->recv()->header.type, ipc::MessageType::CMD_CLOSE_WINDOW);
+        else
+            EXPECT_EQ(b.ctx.closing_windows.count(wid), 1u);
+        EXPECT_TRUE(b.graph.remove_agent(wid).empty());
+    }
 }
 
 // A figure shown as a tab of another window leaves no empty window behind.

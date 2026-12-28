@@ -9,6 +9,7 @@
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
 #include <spectra/series_stats.hpp>
 #include <vector>
@@ -1018,6 +1019,124 @@ TEST(HoverHit, DatetimeTooltipRows)
     ASSERT_TRUE(np.found);
     EXPECT_EQ(np.axes.get(), &ax);
     EXPECT_EQ(row_value(tooltip_rows(np), "X"), "2024-03-05 14:30:12");
+}
+
+// Copy Point Data in the plot's context menu: the coordinates as exact text.
+namespace
+{
+std::string field_text(const std::vector<PointField>& fields, char axis)
+{
+    for (const PointField& f : fields)
+        if (f.axis == axis)
+            return f.text;
+    return "(none)";
+}
+}   // namespace
+
+TEST(PointFields, SampleIsCopiedInFullPrecision)
+{
+    // The tooltip shows six digits; a copy has the sample as it was stored.
+    Figure              fig({.width = 1000, .height = 500});
+    auto&               ax = make_axes(fig, 0.0, 10.0, 0.0, 10.0);
+    std::vector<double> x  = {0.0, 5.0, 10.0};
+    std::vector<double> y  = {1.0, 7.123456789012, 1.0};
+    ax.line(x, y);
+
+    const auto np = hover_pick(fig, 500.0, 500.0 - 356.0);
+    ASSERT_TRUE(np.found);
+    ASSERT_EQ(np.kind, HoverHitKind::Vertex);
+    const auto fields = point_fields(np);
+    ASSERT_EQ(fields.size(), 2u);   // no Z in 2D
+    EXPECT_EQ(field_text(fields, 'x'), "5");
+    EXPECT_EQ(field_text(fields, 'y'), "7.123456789012");
+    EXPECT_FALSE(fields[1].interpolated);
+    EXPECT_EQ(point_text(fields), "5\t7.123456789012");
+}
+
+TEST(PointFields, FloatSampleReadsAsItWasTyped)
+{
+    // 0.3f is 0.30000001192...; with the offset of the series too.
+    Figure             fig({.width = 1000, .height = 500});
+    auto&              ax = make_axes(fig, 100.0, 101.0, 0.0, 1.0);
+    std::vector<float> x  = {0.0f, 0.3f, 1.0f};
+    std::vector<float> y  = {0.0f, 0.7f, 0.0f};
+    ax.scatter(x, y).x_offset(100.0);
+
+    const auto np = hover_pick(fig, 300.0, 150.0);
+    ASSERT_TRUE(np.found);
+    EXPECT_EQ(point_text(point_fields(np)), "100.3\t0.7");
+}
+
+TEST(PointFields, BetweenSamplesTheValueIsMarkedInterpolated)
+{
+    Figure             fig({.width = 1000, .height = 500});
+    auto&              ax = make_axes(fig, 0.0, 10.0, 0.0, 10.0);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 2.0f, 2.0f, 6.0f};
+    ax.line(x, y);
+
+    const auto np = hover_pick(fig, 250.0, 300.0);
+    ASSERT_EQ(np.kind, HoverHitKind::Segment);
+    const auto fields = point_fields(np);
+    ASSERT_EQ(fields.size(), 2u);
+    EXPECT_FALSE(fields[0].interpolated);
+    EXPECT_TRUE(fields[1].interpolated);
+    EXPECT_NEAR(std::stod(fields[1].text), 4.0, 1e-3);
+}
+
+TEST(PointFields, DateAxisIsCopiedAsADate)
+{
+    Figure fig({.width = 1000, .height = 500});
+    auto&  ax = make_axes(fig, 1709649012.0, 1709649012.0 + 1000.0, 0.0, 10.0);
+    ax.xaxis_datetime(true);
+    std::vector<float> x = {0.0f, 100.0f};
+    std::vector<float> y = {5.0f, 5.0f};
+    ax.line(x, y).x_offset(1709649012.0);
+    EXPECT_EQ(point_text(point_fields(hover_pick(fig, 0.5, 250.0))), "2024-03-05 14:30:12\t5");
+}
+
+TEST(PointFields, ReferenceLineHasOneCoordinate)
+{
+    Figure fig({.width = 1000, .height = 500});
+    make_axes(fig, 0.0, 10.0, 0.0, 10.0).vline(2.5);
+    const auto fields = point_fields(hover_pick(fig, 250.0, 300.0));
+    ASSERT_EQ(fields.size(), 1u);
+    EXPECT_EQ(fields[0].axis, 'x');
+    EXPECT_EQ(fields[0].text, "2.5");
+}
+
+TEST(PointFields, ThreeDimensionalPointHasZ)
+{
+    ScatterSeries3D s(std::vector<float>{0.1f}, std::vector<float>{0.2f}, std::vector<float>{0.3f});
+    NearestPointResult np;
+    np.found  = true;
+    np.is_3d  = true;
+    np.series = &s;
+    np.data_x = 0.1f;
+    np.data_y = 0.2f;
+    np.data_z = 0.3f;
+    EXPECT_EQ(point_text(point_fields(np)), "0.1\t0.2\t0.3");
+}
+
+TEST(PointFields, ImageCellHasItsValueAsZ)
+{
+    NearestPointResult np;
+    np.found     = true;
+    np.kind      = HoverHitKind::Pixel;
+    np.data_x    = 2.0;
+    np.data_y    = 3.0;
+    np.value     = 0.25;
+    np.has_value = true;
+    EXPECT_EQ(point_text(point_fields(np)), "2\t3\t0.25");
+}
+
+TEST(PointFields, NothingToCopyWhereNoPointIsHit)
+{
+    EXPECT_TRUE(point_fields(NearestPointResult{}).empty());
+    NearestPointResult band;
+    band.found = true;
+    band.kind  = HoverHitKind::Band;   // x and y are where the pointer is
+    EXPECT_TRUE(point_fields(band).empty());
 }
 
 TEST(CompareAtX, LogXNearestUsesLogDistanceAndLogYSkipsNonPositive)

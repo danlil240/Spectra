@@ -42,6 +42,7 @@
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/inspector.hpp"
+    #include "ui/overlay/tooltip.hpp"
     #include "ui/layout/layout_manager.hpp"
     #include "ui/input/selection_context.hpp"
     #include "ui/commands/series_ops.hpp"
@@ -1487,9 +1488,13 @@ class ImGuiIntegration
     bool            series_context_menu_enabled_ = false;
     LivePtr<Series> context_menu_series_         = nullptr;
     LivePtr<Series> context_menu_selected_       = nullptr;   // selected only by opening the menu
-    LivePtr<Series> rename_series_               = nullptr;
-    bool            rename_requested_            = false;
-    char            rename_buf_[256]             = {};
+    // The point under the right-click, for Copy Point Data: read at the click, so
+    // a stream that goes on under the open menu does not change what is copied.
+    LivePtr<Series>         context_menu_point_series_ = nullptr;
+    std::vector<PointField> context_menu_point_;
+    LivePtr<Series>         rename_series_    = nullptr;
+    bool                    rename_requested_ = false;
+    char                    rename_buf_[256]  = {};
 
     // Per-pane tab drag state
     struct PaneTabDragState

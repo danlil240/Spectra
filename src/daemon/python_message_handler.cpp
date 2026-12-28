@@ -611,17 +611,14 @@ HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const
                       "Python: REQ_CLOSE_FIGURE figure={} (closing window, keeping figure)",
                       req->figure_id);
 
-    // Its window closes, unless it is a tab in one with other figures.
+    // Its window closes, unless it is a tab in one with other figures.  The
+    // clients hear it now: the process of the window may still be starting, and
+    // an animation of the figure would go on until it is up and closed again.
     for (auto wid : ctx.graph.all_window_ids())
     {
         const auto figs = ctx.graph.figures_for_window(wid);
         if (std::find(figs.begin(), figs.end(), req->figure_id) == figs.end())
             continue;
-        if (figs.size() == 1)
-        {
-            close_window(ctx, wid, "figure closed");
-            continue;
-        }
         ctx.graph.unassign_figure(req->figure_id, wid);
         close_or_go_on(ctx, wid, "figure closed");
         notify_python_window_closed(ctx, req->figure_id, wid, "figure closed");

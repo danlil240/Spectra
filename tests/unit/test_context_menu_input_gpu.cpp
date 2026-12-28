@@ -223,6 +223,50 @@ TEST_F(ContextMenuInputGpu, RightClickOnALineWhileAMenuIsOpenOpensItsMenu)
         << "the menu did not move to the right-click";
 }
 
+// Copy Point Data on a sample of the line: each row puts its text on the clipboard.
+TEST_F(ContextMenuInputGpu, CopyPointDataCopiesTheClickedSample)
+{
+    // The sample at x = 5, and a peak, so that it wins over the line beside it.
+    std::vector<double> x{0.0, 5.0, 10.0}, y{0.0, 0.123456789012, 0.0};
+    static_cast<LineSeries*>(line_)->set_x(x).set_y(y);
+
+    const auto copied = [&](int row) -> std::string
+    {
+        ImGui::SetClipboardText("");
+        right_click(400.0f, 164.0f);
+        if (open_popups() != 1)
+            return "(no menu)";
+        // Copy Point Data is the first row of the menu that opens a submenu.
+        ImGuiWindow* menu = popup(0);
+        const float  mx   = menu->Pos.x + 30.0f;
+        for (float my = menu->InnerRect.Min.y + 2.0f;
+             my < menu->InnerRect.Max.y && open_popups() < 2;
+             my += 4.0f)
+            for (int i = 0; i < 4; ++i)
+                frame(mx, my);
+        if (open_popups() != 2)
+            return "(no submenu)";
+        ImGuiWindow* sub = popup(1);
+        for (int i = 0; i < 4; ++i)   // the submenu sizes itself
+            frame(sub->Pos.x + 20.0f, sub->Pos.y + 2.0f);
+        // Rows X, Y and All, evenly spaced.
+        const float sy = sub->Pos.y + sub->Size.y * (static_cast<float>(row) + 0.5f) / 3.0f;
+        const float sx = sub->Pos.x + 20.0f;
+        frame(sx, sy);
+        frame(sx, sy);
+        left_down_ = true;
+        frame(sx, sy);
+        left_down_ = false;
+        for (int i = 0; i < 3; ++i)
+            frame(sx, sy);
+        EXPECT_EQ(open_popups(), 0) << "the menu stayed open";
+        return ImGui::GetClipboardText();
+    };
+    EXPECT_EQ(copied(0), "5");
+    EXPECT_EQ(copied(1), "0.123456789012");
+    EXPECT_EQ(copied(2), "5\t0.123456789012");
+}
+
 // In Pan mode a series that the menu selected stayed selected: only Esc or the
 // Select tool dropped it.  Now it is let go when the menu is left without a choice.
 TEST_F(ContextMenuInputGpu, LeavingTheMenuDropsTheSelectionItMade)
@@ -272,7 +316,8 @@ TEST_F(ContextMenuInputGpu, AChosenMenuItemKeepsTheSelection)
     right_click(200.0f, 180.0f);
     ASSERT_EQ(open_popups(), 1);
     ASSERT_TRUE(sel.is_selected(line_));
-    // The first row under the caption: Hide.
+    // The first row that does something: Hide.  A click on Copy Point Data above
+    // it only opens the submenu.
     const ImRect menu = popup(0)->Rect();
     const float  x    = menu.GetCenter().x;
     for (float y = menu.Min.y + 4.0f; y < menu.Max.y && line_->visible(); y += 6.0f)
@@ -286,7 +331,6 @@ TEST_F(ContextMenuInputGpu, AChosenMenuItemKeepsTheSelection)
         left_down_ = false;
         frame(x, y);
         frame(x, y);
-        break;
     }
     ASSERT_FALSE(line_->visible()) << "the click did not choose Hide";
     ASSERT_EQ(open_popups(), 0);

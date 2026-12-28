@@ -11,8 +11,14 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- Right-click a point of a series > **Copy Point Data** copies its X, Y or Z, or all of them, with all their digits.
+
 ### Fixed
 
+- Python and Rust: closing the window of a figure from the program ends its animation at once. Before, it went on until
+  the window had started and closed, which took seconds on a slow computer.
 - A curve that a right-click selected can be deselected with the mouse in Pan mode: leaving the menu without a choice
   drops the selection it made, and a click on the empty plot deselects. Before, that took Esc or the Select tool.
 - Windows: a program can rename or delete a CSV file that is plotted, for example to rotate its logs. Before, that

@@ -119,6 +119,10 @@ Statistics, transforms and tools that need numbers leave strips out. A [formula]
   difference to the first. **D** adds a tip in the middle of the view, **Shift+Escape** removes all tips.
   The **Data Tips** button at the left lists them. **Copy as TSV** and **Export CSV...** there give the series, x and
   y of each tip, and its difference to the first tip or to the one you choose at **Differences from**.
+- **Copy a point:** right-click it > **Copy Point Data** > **Copy X**, **Copy Y** or **Copy All**. In a 3D plot, on an
+  image cell and on a contour there is **Copy Z** too. The menu shows the values, which are copied with all their digits;
+  **Copy All** puts a tab between them, so a spreadsheet takes them as cells of a row. Between two samples of a line you
+  get the value on the line, marked *(interp.)*, as in the tooltip.
 - **Crosshair:** **C**. Subplots with linked axes show it at the same place.
 - **Compare at X:** **Shift+C** lists the value of every curve at the pointer.
 - **Measure:** **M**, then drag between two points.

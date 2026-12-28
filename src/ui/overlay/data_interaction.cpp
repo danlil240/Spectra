@@ -1328,11 +1328,13 @@ bool DataInteraction::on_mouse_click_datatip_only(int    button,
             return true;
         }
         // Click on empty canvas: drop the tip selection (arrow keys pan again)
-        // and the selected series.
+        // and the selected series.  A state strip or a gap in a line pins no tip,
+        // but a click there is on the series.
         if (!(mods & SHIFT_MOD))
         {
             markers_.clear_selection();
-            if (on_series_deselected_)
+            const bool on_series = nearest_.found && nearest_.distance_px <= select_radius();
+            if (!on_series && on_series_deselected_)
                 on_series_deselected_();
         }
     }

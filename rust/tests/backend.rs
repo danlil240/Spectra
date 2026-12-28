@@ -521,6 +521,28 @@ fn an_animation_ends_with_its_window() {
 }
 
 #[test]
+fn an_animation_can_close_its_own_window() {
+    let Some((s, _g)) = session() else { return };
+    let fig = s.figure("anim closes").unwrap();
+    fig.subplot(1, 1, 1)
+        .unwrap()
+        .line(&[0.0, 1.0], &[0.0, 1.0])
+        .unwrap();
+    let own = fig.clone();
+    let anim = fig
+        .animate(60.0, 0.0, move |frame| {
+            if frame.frame == 3 {
+                own.close_window().unwrap();
+            }
+        })
+        .unwrap();
+    fig.show().unwrap();
+    s.sleep(Duration::from_millis(500)).unwrap();
+    assert!(!anim.is_running());
+    assert!(!fig.is_visible());
+}
+
+#[test]
 fn topics_publish_and_subscribe() {
     let Some((s, _g)) = session() else { return };
     let sock = socket().unwrap().to_string();

@@ -588,6 +588,15 @@ impl Session {
                 a.next = now + interval; // fell behind: skip frames instead of bursting
             }
             (a.on_frame)(frame);
+            // The window closed in the callback: unregister_animator() could not
+            // lock the entry then.
+            let registered = lock(&self.inner.animators)
+                .get(&figure_id)
+                .is_some_and(|h| Arc::ptr_eq(h, &handle));
+            if !registered {
+                a.running.store(false, Ordering::SeqCst);
+                continue;
+            }
             if a.duration > 0.0 && t >= a.duration {
                 a.running.store(false, Ordering::SeqCst);
                 drop(a);

@@ -79,6 +79,12 @@ Python wheels do not require a compiler, CMake, or Vulkan SDK on the target mach
 The Windows wheel does not contain the app, so there is no `spectra` command. Plot windows, live data
 and `savefig` work as on Linux and macOS.
 
+### ROS 2 add-on
+
+`spectra-ros` is an `apt` package for ROS 2 Jazzy on Ubuntu 24.04 and a source build elsewhere. The Python
+wheel does not contain it, but both can be installed side by side. The steps are in
+[Install spectra-ros](https://danlil240.github.io/Spectra/ros2-adapter.html#install).
+
 ## Quick Start
 
 ### Windowed Line Plot

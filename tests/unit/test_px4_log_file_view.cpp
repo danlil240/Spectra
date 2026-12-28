@@ -255,6 +255,30 @@ TEST_F(Px4LogFileViewTest, FieldsComeWithFlightModesAndEventsThatToggle)
     EXPECT_EQ(find_px4_file_view(panel_, id_ + 100), nullptr);
 }
 
+// Voltage over current has no time on x: no flight modes, events or time shift.
+TEST_F(Px4LogFileViewTest, AFieldOverAnotherGetsNoMarks)
+{
+    Figure      fig;
+    Axes&       ax     = fig.subplot(1, 1, 1);
+    const auto* reader = panel_.find_file(id_)->reader.get();
+    const auto  x      = reader->find_field("battery_status", "voltage_v");
+    const auto  y      = reader->find_field("battery_status", "current_a");
+    ASSERT_TRUE(x && y);
+    auto* line = panel_.plot_xy(id_, *x, *y, &ax);
+    ASSERT_NE(line, nullptr) << panel_.status();
+    const double at = first_x(*line);
+    panel_.update_figure(fig);
+    view_->set_time_origin(spectra::px4::TimeOrigin::LogStart);
+    panel_.update_figure(fig);
+    EXPECT_EQ(ax.series().size(), 1u);
+    EXPECT_EQ(first_x(*line), at);
+    EXPECT_EQ(ax.xlabel(), "battery_status/voltage_v");
+
+    EXPECT_EQ(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+    EXPECT_TRUE(panel_.status_is_error());
+    EXPECT_EQ(ax.series().size(), 1u);
+}
+
 TEST(Px4LogFileView, DerivedSignalsAreFieldsOfTheLog)
 {
     LogBrowserPanel panel;

@@ -455,6 +455,7 @@ foreach(_ui_src
     src/ui/data/series_statistics.cpp
     src/ui/data/time_align.cpp
     src/ui/data/time_axis.cpp
+    src/ui/data/xy_plot.cpp
     src/ui/figures/subplot_ops.cpp
     src/ui/data/clipboard_export.cpp
     src/ui/data/html_table_export.cpp

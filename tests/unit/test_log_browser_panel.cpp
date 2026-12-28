@@ -811,6 +811,65 @@ TEST(LogBrowserPanel, EnumNumbersGetTheirNamesAsStates)
     std::filesystem::remove(path);
 }
 
+// "/slow" at 0, 1, 2 s and "/fast" every 0.25 s, both of a day in 2023.
+TEST(LogBrowserPanel, AFieldOfAnMcapOverAnother)
+{
+    const std::string path = temp_path("xy.mcap");
+    {
+        mcap::McapWriter        writer;
+        mcap::McapWriterOptions opts("spectra-test");
+        opts.compression = mcap::Compression::None;
+        ASSERT_TRUE(writer.open(path, opts).ok());
+        mcap::Schema schema("Value", "jsonschema", "{}");
+        writer.addSchema(schema);
+        mcap::Channel slow("/slow", "json", schema.id);
+        mcap::Channel fast("/fast", "json", schema.id);
+        writer.addChannel(slow);
+        writer.addChannel(fast);
+        for (int i = 0; i <= 8; ++i)
+            for (const mcap::Channel* ch : {&slow, &fast})
+            {
+                if (ch == &slow && i % 4 != 0)
+                    continue;
+                const std::string json = "{\"v\": " + std::to_string(10.0 * i) + "}";
+                mcap::Message     m;
+                m.channelId   = ch->id;
+                m.sequence    = 0;
+                m.logTime     = 1'700'000'000'000'000'000ull + i * 250'000'000ull;
+                m.publishTime = m.logTime;
+                m.data        = reinterpret_cast<const std::byte*>(json.data());
+                m.dataSize    = json.size();
+                ASSERT_TRUE(writer.write(m).ok());
+            }
+        writer.close();
+    }
+    LogBrowserPanel panel;
+    ASSERT_TRUE(panel.open_file(path)) << panel.status();
+    const auto& reader = *panel.files()[0].reader;
+    const auto  x      = reader.find_field("/slow", "v");
+    const auto  y      = reader.find_field("/fast", "v");
+    ASSERT_TRUE(x && y);
+    Figure      fig({.width = 640, .height = 480});
+    Axes&       ax   = fig.subplot(1, 1, 1);
+    LineSeries* line = panel.plot_xy(panel.files()[0].id, *x, *y, &ax);
+    ASSERT_NE(line, nullptr) << panel.status();
+    ASSERT_EQ(line->point_count(), 9u);
+    for (size_t i = 0; i < 9; ++i)
+    {
+        EXPECT_NEAR(x_at(*line, i), 10.0 * static_cast<double>(i), 1e-4);
+        EXPECT_EQ(line->y_offset() + line->y_at(i), 10.0 * static_cast<double>(i));
+    }
+    EXPECT_EQ(line->data_binding(),
+              "log:///fast.v?x=/slow.v&file=" + spectra::ui::logs::log_source(path));
+    LineSeries& again = fig.subplot(2, 1, 2).line();
+    EXPECT_EQ(panel.fill_series(*spectra::parse_data_binding(line->data_binding()),
+                                *fig.axes()[1],
+                                again),
+              "");
+    EXPECT_EQ(again.point_count(), 9u);
+    std::filesystem::remove(path);
+}
+
 TEST(LogBrowserPanel, McapEpochTimestampsKeepPrecision)
 {
     const std::string path = temp_path("epoch.mcap");

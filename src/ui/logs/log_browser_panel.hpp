@@ -193,6 +193,10 @@ class LogBrowserPanel
     LineSeries* plot_field(uint32_t file_id, size_t field_index, Axes* target = nullptr);
     // The same for any field: a text becomes a strip of states.
     Series* plot_signal(uint32_t file_id, size_t field_index, Axes* target = nullptr);
+    // Adds a line of a field over another one of the same file, in place of the time: a
+    // track, a phase plot (read_xy_samples()).  `target` should have no curves over the time
+    // (has_only_xy()).  Null (with status() set) on failure.
+    LineSeries* plot_xy(uint32_t file_id, size_t x_field, size_t y_field, Axes* target = nullptr);
     // plot_signal() of a dropped field, as an undo step.
     Series* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr);
     // `names` are the states of the numbers of the field that `binding`
@@ -248,7 +252,7 @@ class LogBrowserPanel
                        std::function<void(const std::string&)> on_path) const;
 
     // Once per frame with the figure on screen: lets the file views keep their
-    // overlays on it current.
+    // overlays on it current, and keeps tracks to scale.
     void update_figure(Figure& figure);
 
     // Last error or info line shown at the top of the panel.

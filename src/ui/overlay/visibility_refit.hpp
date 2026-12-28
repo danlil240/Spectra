@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include "ui/data/xy_plot.hpp"
+
 namespace spectra::ui
 {
 
@@ -33,6 +35,9 @@ inline AutoFitState capture_auto_fit_state(const Axes& ax)
     AutoFitState st;
     if (ax.autoscale_mode() == AutoscaleMode::Manual || ax.series().empty())
         return st;
+    // A track shows more than the fit on one axis (keep_to_scale()).
+    if (shows_all_to_scale(ax))
+        return {true, true};
     AxisLimits fx;
     AxisLimits fy;
     ax.fitted_limits(fx, fy);

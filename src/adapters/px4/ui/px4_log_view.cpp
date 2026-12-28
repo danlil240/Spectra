@@ -152,10 +152,11 @@ bool is_time_label(const std::string& label)
     return label == "Time (s)";
 }
 
-bool shows_spectrum(const Series& line)
+// A spectrum, or a field over another one.
+bool x_is_no_time(const Series& line)
 {
     const auto b = parse_data_binding(line.data_binding());
-    return b && b->steps.find("FFT") != std::string::npos;
+    return b && (b->steps.find("FFT") != std::string::npos || !b->x_source.empty());
 }
 
 // The factor of a field that bind_to_log() named; 1 for one that was changed otherwise.
@@ -572,9 +573,9 @@ void Px4LogView::track_lines(Figure& figure)
                     gone_.insert_or_assign(id, std::move(was.mapped()));
                 }
                 foreign_.insert(id);
-                // The spectrum of a field has no flight modes.
+                // The spectrum of a field has no flight modes, nor has a field over another.
                 const auto b = parse_data_binding(sp->data_binding());
-                if (line.mine && b && !shows_spectrum(*sp))
+                if (line.mine && b && !x_is_no_time(*sp))
                 {
                     foreign_.erase(id);
                     adopt(ax,
@@ -600,7 +601,7 @@ void Px4LogView::track_lines(Figure& figure)
                 f->second.node   = sp->node_id();
                 f->second.figure = &figure;
                 if (sp->time_shift() != f->second.shift && !sp->data_binding().empty()
-                    && !shows_spectrum(*sp))
+                    && !x_is_no_time(*sp))
                     shift = f->second.shift = sp->time_shift();
                 continue;
             }
@@ -704,7 +705,7 @@ bool Px4LogView::shift_line(Series& s, PlottedField& field) const
         return false;
     // A formula has no binding: it can have a shift of its own as well.
     const bool all_ours = s.time_shift() == field.shift || !s.data_binding().empty();
-    if (!shows_spectrum(s))
+    if (!x_is_no_time(s))
         s.time_shift(all_ours ? shift_ : s.time_shift() + (shift_ - field.shift));
     field.shift = shift_;
     return true;

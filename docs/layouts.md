@@ -62,6 +62,7 @@ panes refer to figures by position in the file, not by this session's ids.
 | `csv://<file>?xformula=<formula>#<column>` | Same, with an x computed from several columns, e.g. `csv://imu.csv?xformula=sec + nanosec / 1e9#ax` ([the names of the columns](getting_started.md#an-x-axis-from-several-csv-columns)) |
 | `ulog://<topic>.<field>` | Field of the PX4 ULog that is open, e.g. `ulog://vehicle_attitude.q[0]`; another instance of a topic: `ulog://sensor_gps/1.alt` |
 | `log://<topic>.<field>` | Field of another recording that is open (MCAP, ROS 2 bag), e.g. `log:///imu.angular_velocity.x` |
+| `ulog://<topic>.<field>?x=<topic>.<field>` | Field of a log over another field of it instead of over time, e.g. `ulog://vehicle_local_position.x?x=vehicle_local_position.y`; also for `log://`. 0.9.1 and older leave such a curve empty |
 
 When the plots show several logs, each `ulog://` and `log://` binding also names its own,
 relative to the layout file: `ulog://sensor_gps.alt?file=flights/monday.ulg`. Without
@@ -129,7 +130,7 @@ pressing **Plot** in the Topics panel records `topic://<name>`, plotting
 columns from **Load CSV** records `csv://<file>?x=<x column>#<y column>` (with
 `xformula=` when x was made from several columns), and
 plotting a field of a log records `ulog://<topic>.<field>` or
-`log://<topic>.<field>`.
+`log://<topic>.<field>`, with `?x=` for a field over another.
 Series created from code have no binding unless you set one with
 `Series::set_data_binding()`.
 

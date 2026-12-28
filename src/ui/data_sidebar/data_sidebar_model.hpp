@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -39,6 +40,16 @@ struct DataFieldDragPayload
     uint64_t source_key     = 0;
     uint64_t field_key      = 0;
 };
+
+// A field over another one of the same source, and the payload of such a drag.
+struct XyFields
+{
+    uint64_t provider_index = 0;
+    uint64_t source_key     = 0;
+    uint64_t x              = 0;
+    uint64_t y              = 0;
+};
+inline constexpr const char* XY_FIELDS_DRAG_TYPE = "SPECTRA_XY_FIELDS";
 
 // Case-insensitive match of a search query against a field: every
 // whitespace-separated term must occur in "source/group/name".  An empty query
@@ -232,6 +243,16 @@ class DataSidebarModel
     // it has no axes).
     static constexpr size_t MAX_NEW_SUBPLOTS = 24;
     PlotResult              plot_fields_apart(const Fields& fields, const PlotTarget& near = {});
+
+    // ── One field over another ───────────────────────────────────────────
+    // The two selected fields, x the one selected first.  None when there are not two, or
+    // their source cannot do it (DataProvider::can_plot_xy()).
+    std::optional<XyFields> selected_xy() const;
+    // "lat vs lon", with the topics when they are of two.
+    std::string xy_text(const XyFields& fields) const;
+    // In `target`, or in a new subplot of its figure when that has curves over the time.
+    PlotResult plot_xy(const XyFields& fields, const PlotTarget& target);
+
     // Plot the ones that are not plotted; when all of them are, remove them.
     PlotResult toggle_fields(const Fields& fields);
     // Remove the ones that are plotted.

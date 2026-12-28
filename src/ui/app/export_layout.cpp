@@ -331,7 +331,7 @@ void open_layout(const std::string& path,
         if (!figure || axes_index >= figure->axes().size() || !figure->axes()[axes_index])
             return {BindingStatus::Unresolved, "the plot is gone"};
         // As in a window: first the add-on's reading of a field, and what it computes.
-        if (addon && binding.scheme == BindingScheme::Ulog)
+        if (addon && binding.scheme == BindingScheme::Ulog && binding.x_source.empty())
             if (const auto read =
                     addon->bind_ulog_of(binding.file, binding.source, binding.field, series);
                 read.status == BindingStatus::Bound)

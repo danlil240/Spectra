@@ -1,6 +1,8 @@
 #include "data_binding.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <utility>
 
 namespace spectra
 {
@@ -198,9 +200,11 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
                              : "log binding needs a field: log://<topic>.<field>");
         static constexpr std::string_view STEPS = "?steps=";
         static constexpr std::string_view FROM  = "file=";
+        static constexpr std::string_view OVER  = "?x=";
         std::string_view                  path  = rest.substr(dot + 1);
         std::string_view                  after = {};
         std::string_view                  from  = {};
+        std::string_view                  over  = {};
         // The steps come first: versions that do not know "file" find them there.
         if (const auto q = path.rfind(FROM);
             q != std::string_view::npos && q > 0 && (path[q - 1] == '?' || path[q - 1] == '&'))
@@ -208,7 +212,20 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
             from = path.substr(q + FROM.size());
             path = path.substr(0, q - 1);
         }
-        if (const auto q = path.find(STEPS); q != std::string_view::npos)
+        // Before the steps: versions that do not know "x" find no such field then, and do not
+        // draw it over the time.
+        if (const auto q = path.find(OVER); q != std::string_view::npos)
+        {
+            over           = path.substr(q + OVER.size());
+            path           = path.substr(0, q);
+            const auto amp = over.find('&');
+            if (amp != std::string_view::npos && over.substr(amp + 1).starts_with(STEPS.substr(1)))
+                after = over.substr(amp + STEPS.size());
+            over = over.substr(0, amp);
+            if (over.find('.') == std::string_view::npos)
+                return fail(error, "the x of a log binding needs a field: ?x=<topic>.<field>");
+        }
+        else if (const auto q = path.find(STEPS); q != std::string_view::npos)
         {
             after = path.substr(q + STEPS.size());
             path  = path.substr(0, q);
@@ -217,14 +234,21 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
         auto field = decode_component(path);
         auto steps = decode_component(after);
         auto file  = decode_component(from);
-        if (!topic || !field || !steps || !file)
+        // Without an x both are "".
+        const auto x_dot   = std::min(over.find('.'), over.size());
+        auto       x_topic = decode_component(over.substr(0, x_dot));
+        auto       x_field = decode_component(over.substr(std::min(x_dot + 1, over.size())));
+        if (!topic || !field || !steps || !file || !x_topic || !x_field)
             return fail(error, "bad percent-encoding in log binding");
-        if (topic->empty() || field->empty())
+        if (topic->empty() || field->empty()
+            || (!over.empty() && (x_topic->empty() || x_field->empty())))
             return fail(error, "log binding needs a topic and a field");
-        b.source = std::move(*topic);
-        b.field  = std::move(*field);
-        b.steps  = std::move(*steps);
-        b.file   = std::move(*file);
+        b.source   = std::move(*topic);
+        b.field    = std::move(*field);
+        b.steps    = std::move(*steps);
+        b.file     = std::move(*file);
+        b.x_source = std::move(*x_topic);
+        b.x_field  = std::move(*x_field);
         return b;
     }
 
@@ -268,19 +292,40 @@ std::string format_data_binding(const DataBinding& b)
         {
             // The first '.' separates topic and field, so a '.' in the topic
             // name is encoded; field paths keep theirs (e.g. "q.0").
-            for (char c : encode_component(b.source))
+            const auto add_field = [&out](const std::string& topic, const std::string& field)
             {
-                if (c == '.')
-                    out += "%2E";
-                else
-                    out += c;
+                for (char c : encode_component(topic))
+                {
+                    if (c == '.')
+                        out += "%2E";
+                    else
+                        out += c;
+                }
+                out += '.';
+                out += encode_component(field);
+            };
+            add_field(b.source, b.field);
+            char       before = '?';
+            const auto next   = [&](const char* key)
+            {
+                out += std::exchange(before, '&');
+                out += key;
+            };
+            if (!b.x_source.empty())
+            {
+                next("x=");
+                add_field(b.x_source, b.x_field);
             }
-            out += '.';
-            out += encode_component(b.field);
             if (!b.steps.empty())
-                out += "?steps=" + encode_component(b.steps);
+            {
+                next("steps=");
+                out += encode_component(b.steps);
+            }
             if (!b.file.empty())
-                out += (b.steps.empty() ? "?file=" : "&file=") + encode_component(b.file);
+            {
+                next("file=");
+                out += encode_component(b.file);
+            }
             break;
         }
     }
@@ -336,14 +381,18 @@ std::string binding_field(const DataBinding& binding)
 {
     if (binding.scheme != BindingScheme::Ulog && binding.scheme != BindingScheme::Log)
         return binding.field;
-    std::string topic = binding.source;
-    if (const auto at = topic.rfind('/');
-        binding.scheme == BindingScheme::Ulog && at != std::string::npos)
+    const auto name = [&](std::string topic, const std::string& field)
     {
-        topic[at] = '[';
-        topic += ']';
-    }
-    return topic + "." + binding.field;
+        if (const auto at = topic.rfind('/');
+            binding.scheme == BindingScheme::Ulog && at != std::string::npos)
+        {
+            topic[at] = '[';
+            topic += ']';
+        }
+        return topic + "." + field;
+    };
+    const std::string y = name(binding.source, binding.field);
+    return binding.x_source.empty() ? y : y + " over " + name(binding.x_source, binding.x_field);
 }
 
 bool reads_file(const DataBinding& binding, std::string_view path)

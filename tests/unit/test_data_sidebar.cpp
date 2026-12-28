@@ -83,6 +83,16 @@ class FakeProvider final : public DataProvider
 
     std::string empty_hint() const override { return "nothing here"; }
 
+    bool       can_plot_xy(uint64_t, uint64_t, uint64_t) const override { return xy; }
+    bool       fits_xy(const Axes&) const override { return true; }
+    PlotResult plot_xy(uint64_t, uint64_t x, uint64_t y, const PlotTarget&) override
+    {
+        xys.push_back({x, y});
+        return {true, "plotted"};
+    }
+    bool                                       xy = false;
+    std::vector<std::pair<uint64_t, uint64_t>> xys;
+
     std::vector<DataSource>                    sources;
     std::vector<std::pair<uint64_t, uint64_t>> plotted;
     PlotTarget                                 last_target;
@@ -1924,6 +1934,148 @@ TEST(DataSidebar, ClicksWithCtrlAndShiftSelectSeveralFields)
     click("pitch", ImGuiKey_None, 2);
     ASSERT_EQ(logs->plotted.size(), 1u);
     EXPECT_EQ(logs->plotted[0], (std::pair<uint64_t, uint64_t>{7, 1}));
+
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+}
+
+// The left button drags two fields to a plot over the time, the right one x and y.
+TEST(DataSidebar, TheRightButtonDragsOneFieldOverTheOther)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    LayoutManager lm;
+    DataSidebar   sidebar;
+    sidebar.set_layout_manager(&lm);
+    auto&         model = sidebar.model();
+    FakeProvider* logs  = add_logs(model);
+    logs->xy            = true;
+    lm.set_left_panel_visible(true);
+    lm.update(1280.0f, 800.0f);
+    int         drops = 0;
+    std::string text;
+    const auto  frame = [&]
+    {
+        ImGui::NewFrame();
+        // Before the panel: Dear ImGui drops at once then when it knows no button.
+        ImGui::SetNextWindowPos(ImVec2(700.0f, 100.0f));
+        ImGui::SetNextWindowSize(ImVec2(400.0f, 400.0f));
+        ImGui::Begin("plot");
+        ImGui::InvisibleButton("##plot", ImVec2(380.0f, 350.0f));
+        if (ImGui::BeginDragDropTarget())
+        {
+            if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(XY_FIELDS_DRAG_TYPE))
+            {
+                XyFields xy;
+                ASSERT_EQ(p->DataSize, static_cast<int>(sizeof(xy)));
+                std::memcpy(&xy, p->Data, sizeof(xy));
+                model.plot_xy(xy, {});
+                ++drops;
+            }
+            ImGui::EndDragDropTarget();
+        }
+        ImGui::End();
+        ImGui::LogToBuffer();
+        sidebar.draw();
+        text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::Render();
+    };
+    frame();
+    model.set_expanded("p:logs/s:7/g:gps", true);
+    frame();
+    frame();
+    const ImGuiWindow* tree = nullptr;
+    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+        if (std::string(w->Name).find("##data_tree") != std::string::npos)
+            tree = w;
+    ASSERT_NE(tree, nullptr);
+    const float row_h = (tree->DC.CursorMaxPos.y - tree->DC.CursorStartPos.y)
+                        / static_cast<float>(model.rows().size());
+    const auto over = [&](const std::string& label)
+    {
+        return ImVec2(tree->Pos.x + 120.0f,
+                      tree->DC.CursorStartPos.y
+                          + (static_cast<float>(row_named(model, label)) + 0.5f) * row_h);
+    };
+    const auto move = [&](ImVec2 to)
+    {
+        io.AddMousePosEvent(to.x, to.y);
+        frame();
+        frame();
+    };
+    const auto button = [&](int which, bool down)
+    {
+        io.AddMouseButtonEvent(which, down);
+        frame();
+    };
+    const auto any_popup = [] {
+        return ImGui::IsPopupOpen(nullptr,
+                                  ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    };
+    const ImVec2 plot(850.0f, 300.0f);
+
+    model.select(row_named(model, "lon"));
+    model.toggle_field(row_named(model, "lat"));
+    move(over("lon"));
+    button(1, true);
+    EXPECT_EQ(ImGui::GetDragDropPayload(), nullptr) << "a click opens the menu";
+    move(plot);
+    ASSERT_NE(ImGui::GetDragDropPayload(), nullptr);
+    EXPECT_NE(text.find("lat vs lon"), std::string::npos) << text;
+    for (int i = 0; i < 5; ++i)
+        frame();
+    EXPECT_EQ(drops, 0) << "the button is still down";
+    button(1, false);
+    frame();
+    EXPECT_EQ(drops, 1);
+    ASSERT_EQ(logs->xys.size(), 1u);
+    EXPECT_EQ(logs->xys[0], (std::pair<uint64_t, uint64_t>{3, 2})) << "x is lon, selected first";
+    EXPECT_EQ(ImGui::GetDragDropPayload(), nullptr);
+    EXPECT_FALSE(any_popup());
+
+    // Back on the list nothing happens, and no menu opens.
+    move(over("lon"));
+    button(1, true);
+    move(plot);
+    move(over("lon"));
+    button(1, false);
+    frame();
+    EXPECT_EQ(drops, 1);
+    EXPECT_FALSE(any_popup());
+
+    // A click is the menu, as ever.
+    button(1, true);
+    button(1, false);
+    frame();
+    EXPECT_TRUE(any_popup());
+    EXPECT_NE(text.find("Plot lat vs lon"), std::string::npos) << text;
+    EXPECT_NE(text.find("Plot lon vs lat"), std::string::npos) << text;
+    ImGui::ClosePopupsOverWindow(nullptr, false);
+    frame();
+
+    // A row that is not selected, or a source that cannot: no such drag.
+    move(over("flight.ulg"));
+    button(1, true);
+    move(plot);
+    EXPECT_EQ(ImGui::GetDragDropPayload(), nullptr);
+    button(1, false);
+    logs->xy = false;
+    move(over("lon"));
+    button(1, true);
+    move(plot);
+    EXPECT_EQ(ImGui::GetDragDropPayload(), nullptr);
+    button(1, false);
+    EXPECT_EQ(drops, 1);
 
     ImGui::DestroyContext();
     spectra::ui::ThemeManager::set_current(nullptr);

@@ -356,6 +356,7 @@ set(SPECTRA_UNIT_TESTS
     test_log_readers
     test_log_browser_panel
     test_log_plots
+    test_log_xy
     test_px4_log_file_view
     test_data_sidebar
     test_mavlink_live

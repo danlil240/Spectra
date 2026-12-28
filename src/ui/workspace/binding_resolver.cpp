@@ -27,6 +27,7 @@
 #include "ui/data/table_file.hpp"
 #include "ui/data/time_align.hpp"
 #include "ui/data/time_axis.hpp"
+#include "ui/data/xy_plot.hpp"
 #include "ui/overlay/offview_hint.hpp"
 
 namespace spectra
@@ -402,7 +403,9 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
         case BindingScheme::Ulog:
         case BindingScheme::Log:
         {
-            const bool px4 = ulog_ && binding->scheme == BindingScheme::Ulog;
+            // An add-on reads fields over time only.
+            const bool px4 =
+                ulog_ && binding->scheme == BindingScheme::Ulog && binding->x_source.empty();
             if (!px4 && !logs_)
                 return unresolved("no log is open in this window");
             {
@@ -642,7 +645,7 @@ void count_from_start(const std::vector<CsvSeries>& found)
     for (const CsvSeries& f : found)
     {
         const std::vector<Axes*>& linked = f.axes->shared_x_axes();
-        if (!f.axes->is_twin() && !f.axes->twin() && !f.axes->xaxis_datetime()
+        if (!f.axes->is_twin() && !f.axes->twin() && !f.axes->xaxis_datetime() && !shows_xy(*f.axes)
             && std::ranges::find(plots, f.axes) == plots.end() && only_found(*f.axes)
             && std::ranges::all_of(linked, [&](const Axes* a) { return only_found(*a); }))
             plots.push_back(f.axes);

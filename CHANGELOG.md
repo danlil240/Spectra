@@ -13,6 +13,10 @@ summarise the main changes rather than listing every commit.
 
 ### Added
 
+- **One field of a flight log or recording over another**, such as a track from above: select two fields in the Data
+  panel (Ctrl + click) and drag them onto a plot with the right button. The one selected first is x. **Plot ... vs ...**
+  in their right-click menu does the same, for either order. Fields of topics with different rates are matched by time,
+  and x and y of one position have the same scale, also in an exported picture. Layouts and workspaces keep both fields.
 - Right-click a point of a series > **Copy Point Data** copies its X, Y or Z, or all of them, with all their digits.
 - The Spectra app asks GitHub once a day whether there is a newer version, and says so in the window. It installs
   nothing. **Settings > UI Defaults > Check for new versions once a day** switches it off, and **Help > Check for

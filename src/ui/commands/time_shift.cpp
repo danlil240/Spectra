@@ -29,12 +29,12 @@ namespace spectra
 namespace
 {
 
-// Where the x of a curve come from; nothing when that is no file, or for a spectrum,
-// whose x is no time of the file.
+// Where the x of a curve come from; nothing when that is no file, or for a spectrum and a
+// field over another one, whose x is no time of the file.
 std::optional<DataBinding> time_source(const Series& series)
 {
     auto binding = parse_data_binding(series.data_binding());
-    if (!binding || binding_file(*binding).empty()
+    if (!binding || binding_file(*binding).empty() || !binding->x_source.empty()
         || binding->steps.find("FFT") != std::string::npos)
         return std::nullopt;
     return binding;

@@ -104,6 +104,16 @@ In the Data panel, **Ctrl + click** and **Shift + click** select more fields, an
 
 One **Ctrl+Z** takes all of it back. **Esc** ends the selection.
 
+Two fields of a flight log or a recording can also be drawn **one over the other** instead of over time, for example
+the track of a vehicle from above:
+
+- Select the field for x, then **Ctrl + click** the one for y, and drag them onto a plot with the **right** button.
+- Or right-click them > **Plot ... vs ...**, which is there for either order.
+
+They get a new subplot when the plot has curves over time. If the fields are of two topics, x is interpolated at the
+times of y; a whole number, such as a mode, keeps the value logged last. Fields named `x`, `y` and `z` of one position
+are drawn to scale until you zoom. For a CSV file, right-click the column for x > **Use as X**.
+
 ## States: columns of words
 
 A column of words (`OK`, `WARN`, `FAULT`) is plotted as a strip of coloured bands: a band lasts until the word changes,

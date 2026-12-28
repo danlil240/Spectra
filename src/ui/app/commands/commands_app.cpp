@@ -15,6 +15,8 @@
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include "platform/open_url.hpp"
+    #include "ui/app/update_check.hpp"
     #include "ui/theme/icons.hpp"
 #endif
 
@@ -23,56 +25,11 @@
     #include "ui/window/window_manager.hpp"
 #endif
 
-// Help command needs process-launch primitives on every platform.
-#ifdef SPECTRA_USE_IMGUI
-    #ifdef __unix__
-        #include <sys/types.h>
-        #include <unistd.h>
-    #endif
-    #include <cstdlib>
-    #include <thread>
-#endif
-
 #include <algorithm>
 #include <string>
 
 namespace spectra
 {
-
-#if defined(SPECTRA_USE_IMGUI) && defined(__unix__)
-namespace
-{
-
-void sanitize_help_launcher_child_environment()
-{
-    constexpr const char* vars_to_unset[] = {"LD_LIBRARY_PATH",
-                                             "LD_PRELOAD",
-                                             "GIO_EXTRA_MODULES",
-                                             "GIO_MODULE_DIR",
-                                             "GTK_PATH",
-                                             "GTK_EXE_PREFIX",
-                                             "GTK_DATA_PREFIX",
-                                             "GSETTINGS_SCHEMA_DIR",
-                                             "GI_TYPELIB_PATH",
-                                             "SNAP",
-                                             "SNAP_NAME",
-                                             "SNAP_REVISION",
-                                             "SNAP_ARCH",
-                                             "SNAP_INSTANCE_NAME",
-                                             "SNAP_USER_DATA",
-                                             "SNAP_USER_COMMON",
-                                             "SNAP_LIBRARY_PATH"};
-
-    for (const char* var : vars_to_unset)
-    {
-        unsetenv(var);
-    }
-
-    setenv("XDG_DATA_DIRS", "/usr/local/share:/usr/share", 1);
-}
-
-}   // namespace
-#endif
 
 std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
 {
@@ -366,43 +323,21 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                     }});
 
     // ─── Help: open documentation in the system browser ─────────────────
-    cmds.push_back(
-        {"help.show",
-         "Online Documentation",
-         "",
-         "App",
-         static_cast<uint16_t>(ui::Icon::Help),
-         []()
-         {
-             constexpr const char* url = "https://danlil240.github.io/Spectra/index.html";
-    #if defined(_WIN32)
-             std::thread([url]()
-                         { std::system((std::string("start \"\" \"") + url + "\"").c_str()); })
-                 .detach();
-    #elif defined(__APPLE__)
-             std::thread([url]() { std::system((std::string("open \"") + url + "\"").c_str()); })
-                 .detach();
-    #elif defined(__unix__)
-             pid_t pid = fork();
-             if (pid == 0)
-             {
-                 sanitize_help_launcher_child_environment();
-                 execlp("xdg-open", "xdg-open", url, static_cast<char*>(nullptr));
-                 _exit(127);
-             }
-             else if (pid < 0)
-             {
-                 SPECTRA_LOG_ERROR("help", "fork() failed — cannot open browser");
-             }
-    #else
-             SPECTRA_LOG_WARN("help",
-                              std::string("Opening a browser is not supported on this platform; "
-                                          "see ")
-                                  + url);
-             return;
-    #endif
-             SPECTRA_LOG_INFO("help", std::string("Opening documentation: ") + url);
-         }});
+    cmds.push_back({"help.show",
+                    "Online Documentation",
+                    "",
+                    "App",
+                    static_cast<uint16_t>(ui::Icon::Help),
+                    []()
+                    { platform::open_url("https://danlil240.github.io/Spectra/index.html"); }});
+
+    // ─── Help > Check for Updates ─────────────────────────────────────────
+    cmds.push_back({"help.check_updates",
+                    "Check for Updates",
+                    "",
+                    "App",
+                    static_cast<uint16_t>(ui::Icon::Refresh),
+                    [&]() { UpdateCheck::instance().start_asked(ui_ctx.toasts); }});
 
     // ─── Help > About Spectra ─────────────────────────────────────────────
     cmds.push_back({"help.about",

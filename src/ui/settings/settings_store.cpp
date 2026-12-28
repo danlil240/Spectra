@@ -247,6 +247,8 @@ std::string serialize(const SettingsData& d)
     os << "    \"nav_rail_visible\": " << (d.nav_rail_visible ? "true" : "false") << ",\n";
     os << "    \"timeline_visible\": " << (d.timeline_visible ? "true" : "false") << ",\n";
     os << "    \"remember_window\": " << (d.remember_window ? "true" : "false") << ",\n";
+    os << "    \"check_for_updates\": " << (d.check_for_updates ? "true" : "false") << ",\n";
+    os << "    \"updates_checked_at\": " << d.updates_checked_at << ",\n";
     os << "    \"ui_scale\": " << d.ui_scale << ",\n";
     os << "    \"motion\": \"" << motion_key(d.motion) << "\",\n";
     os << "    \"transform_output\": \"" << transform_output_key(d.transform_output) << "\"\n";
@@ -354,6 +356,8 @@ SettingsData merge_with_file(const SettingsData& file,
     take(&SettingsData::timeline_visible);
     take(&SettingsData::remember_window);
     take(&SettingsData::window);
+    take(&SettingsData::check_for_updates);
+    take(&SettingsData::updates_checked_at);
     take(&SettingsData::ui_scale);
     take(&SettingsData::motion);
     take(&SettingsData::transform_output);
@@ -444,11 +448,14 @@ bool SettingsStore::load(const std::string& path)
     // Not the legacy "inspector_visible" key (see SettingsData).
     data_.inspector_visible =
         read_json_bool(json, "startup_inspector_visible", data_.inspector_visible);
-    data_.nav_rail_visible = read_json_bool(json, "nav_rail_visible", data_.nav_rail_visible);
-    data_.timeline_visible = read_json_bool(json, "timeline_visible", data_.timeline_visible);
-    data_.remember_window  = read_json_bool(json, "remember_window", data_.remember_window);
-    data_.window           = read_window(json);
-    data_.ui_scale         = ui::ThemeManager::clamp_ui_scale(
+    data_.nav_rail_visible   = read_json_bool(json, "nav_rail_visible", data_.nav_rail_visible);
+    data_.timeline_visible   = read_json_bool(json, "timeline_visible", data_.timeline_visible);
+    data_.remember_window    = read_json_bool(json, "remember_window", data_.remember_window);
+    data_.window             = read_window(json);
+    data_.check_for_updates  = read_json_bool(json, "check_for_updates", data_.check_for_updates);
+    data_.updates_checked_at = static_cast<int64_t>(
+        std::clamp(read_json_number(json, "updates_checked_at", 0.0), 0.0, 1e15));
+    data_.ui_scale = ui::ThemeManager::clamp_ui_scale(
         static_cast<float>(read_json_number(json, "ui_scale", data_.ui_scale)));
     data_.motion = motion_from_key(read_json_string(json, "motion"));
     if (const std::string output = read_json_string(json, "transform_output"); !output.empty())

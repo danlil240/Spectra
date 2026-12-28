@@ -73,6 +73,7 @@
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/app/launch_files.hpp"
     #include "ui/app/stdin_spool.hpp"
+    #include "ui/app/update_check.hpp"
     #include "../settings/settings_store.hpp"
 
     #ifndef M_PI
@@ -944,6 +945,9 @@ bool ImGuiIntegration::has_active_chrome_animations(bool with_timeline) const
     // The FPS badge still reads live after rendering stopped: draw one more
     // frame so it can settle to "Idle".
     if (fps_badge_.needs_settle_frame(ui::FpsBadgeState::Clock::now()))
+        return true;
+    // Shown on a frame.
+    if (toasts_ && UpdateCheck::instance().has_result(*toasts_))
         return true;
     // Toasts age (and fade) per frame; export watches poll the file per frame.
     if (toasts_ && toasts_->needs_frames())

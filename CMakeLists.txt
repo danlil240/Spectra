@@ -1002,6 +1002,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/app/window_host.cpp
         src/ui/app/csv_follow_host.cpp
         src/ui/app/window_memory.cpp
+        src/ui/app/update_check.cpp
         src/ui/figures/tab_drag_controller.cpp
         src/ui/app/register_commands.cpp
         src/ui/app/commands/command_descriptor.cpp

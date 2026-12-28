@@ -88,6 +88,10 @@ struct SettingsData
     // window, and the panels instead of the startup panels above.
     bool             remember_window = true;
     RememberedWindow window;
+    // The Spectra app asks GitHub once a day whether there is a newer version
+    // (AppConfig::check_for_updates), last at this time (Unix seconds, 0 = never).
+    bool    check_for_updates  = true;
+    int64_t updates_checked_at = 0;
     // App UI scale (1.0 = 100%); clamped to ThemeManager::UI_SCALE_MIN..MAX.
     float ui_scale = 1.0f;
     // Views, panels and the wheel zoom glide, or go to their end at once.

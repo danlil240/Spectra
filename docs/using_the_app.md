@@ -59,6 +59,16 @@ Every figure is a tab.
 
 Closing a window closes its figures. Unsaved changes are asked about first.
 
+## Updates
+
+When it starts, Spectra asks GitHub for its latest version, at most once a day. A message in the window tells you when
+there is a newer one, and **Release Page** opens its page. Spectra does not download or install it. When it was installed
+from the apt repository or with pip, the message has the command that updates it.
+
+**Help > Check for Updates** asks at once. **Settings > UI Defaults > Check for new versions once a day** switches the
+daily check off. The request is made with `curl`, or with `wget` when there is no `curl`, and sends nothing about you
+or your data. A window that belongs to a running `spectra-backend` checks only when you ask.
+
 ## Panels
 
 The buttons at the left of the window and **View > Panels** open the panels: Data, Inspector, Timeline, Topics,

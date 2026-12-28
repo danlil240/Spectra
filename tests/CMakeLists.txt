@@ -250,6 +250,7 @@ set(SPECTRA_UNIT_TESTS
     test_format_letter_colors
     test_color_source_persistence
     test_settings_store
+    test_update_check
     test_json_key
     test_r2b_followups
     test_settings_appearance

@@ -13,6 +13,7 @@
     #include "imgui_integration_internal.hpp"
     #include "core/bidi.hpp"
     #include "render/vulkan/vk_backend.hpp"
+    #include "ui/app/update_check.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/overlay/toast_queue.hpp"
@@ -166,6 +167,7 @@ void ImGuiIntegration::draw_file_model_overlays()
             if (const std::string why = settings_store_->take_save_error(); !why.empty())
                 toasts_->error("Settings could not be saved", why);
         }
+        UpdateCheck::instance().report(*toasts_, settings_store_);
     }
     draw_toasts();
 }

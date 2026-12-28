@@ -14,6 +14,10 @@ summarise the main changes rather than listing every commit.
 ### Added
 
 - Right-click a point of a series > **Copy Point Data** copies its X, Y or Z, or all of them, with all their digits.
+- The Spectra app asks GitHub once a day whether there is a newer version, and says so in the window. It installs
+  nothing. **Settings > UI Defaults > Check for new versions once a day** switches it off, and **Help > Check for
+  Updates** asks at once. Programs that use the library do not check, unless they set
+  `AppConfig::check_for_updates`.
 
 ### Fixed
 

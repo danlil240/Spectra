@@ -7,7 +7,9 @@
     #include <array>
     #include <algorithm>
     #include <cstdint>
+    #include <cstring>
     #include <format>
+    #include <optional>
     #include <string_view>
     #include <unordered_map>
 
@@ -1739,48 +1741,71 @@ ui::data_sidebar::DataSidebarModel::Fields dropped_fields(const ImGuiPayload& p)
     fields.assign(first, first + n / one);
     return fields;
 }
+
+std::optional<ui::data_sidebar::XyFields> dropped_xy(const ImGuiPayload& p)
+{
+    if (p.DataSize != sizeof(ui::data_sidebar::XyFields))
+        return std::nullopt;
+    ui::data_sidebar::XyFields xy;
+    std::memcpy(&xy, p.Data, sizeof(xy));
+    return xy;
+}
 }   // namespace
 
 // Data sidebar drop target for several fields, and for one whose source has no
 // drop target of its own (CSV columns): plotted into the hovered 2D axes, else
 // the first axes, of the figure under the mouse (any pane, not only the active
-// one).  With Shift held each gets a new subplot in that figure.
+// one).  With Shift held each gets a new subplot in that figure.  Two fields
+// dragged with the right button are plotted there one over the other.
 void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
 {
     if (!data_sidebar_)
         return;
 
+    const auto target_at = [this, &figure](const CanvasSpot& spot)
+    {
+        ui::data_sidebar::PlotTarget target = data_sidebar_->model().current_target();
+        Axes*                        ax     = drop_axes(spot);
+        // A figure of another pane without a 2D plot gets one, as the
+        // active figure does from current_target().
+        if (!ax && spot.figure != &figure)
+            ax = &first_plot_or_new(undo_manager_, *spot.figure);
+        if (ax)
+        {
+            target.axes       = ax;
+            target.axes_index = 0;
+            for (size_t i = 0; i < spot.figure->axes().size(); ++i)
+                if (spot.figure->axes()[i].get() == ax)
+                    target.axes_index = static_cast<uint32_t>(i);
+            if (spot.figure_id != INVALID_FIGURE_ID)
+                target.figure_id = spot.figure_id;
+        }
+        return target;
+    };
     draw_canvas_drop_overlay(
         figure,
         ui::data_sidebar::DATA_FIELD_DRAG_TYPE,
         "##data_field_drop_overlay",
-        [this, &figure](const ImGuiPayload* p, const CanvasSpot& spot)
+        [this, &target_at](const ImGuiPayload* p, const CanvasSpot& spot)
         {
             const auto fields = dropped_fields(*p);
             if (fields.empty())
                 return;
-            auto&                        model  = data_sidebar_->model();
-            ui::data_sidebar::PlotTarget target = model.current_target();
-            Axes*                        ax     = drop_axes(spot);
-            // A figure of another pane without a 2D plot gets one, as the
-            // active figure does from current_target().
-            if (!ax && spot.figure != &figure)
-                ax = &first_plot_or_new(undo_manager_, *spot.figure);
-            if (ax)
-            {
-                target.axes       = ax;
-                target.axes_index = 0;
-                for (size_t i = 0; i < spot.figure->axes().size(); ++i)
-                    if (spot.figure->axes()[i].get() == ax)
-                        target.axes_index = static_cast<uint32_t>(i);
-                if (spot.figure_id != INVALID_FIGURE_ID)
-                    target.figure_id = spot.figure_id;
-            }
+            auto&      model  = data_sidebar_->model();
+            const auto target = target_at(spot);
             if (ImGui::GetIO().KeyShift && model.can_plot_in_new_subplot(fields))
                 model.plot_fields_apart(fields, target);
             else
                 model.plot_fields(fields, target);
         });
+    draw_canvas_drop_overlay(figure,
+                             ui::data_sidebar::XY_FIELDS_DRAG_TYPE,
+                             "##xy_fields_drop_overlay",
+                             [this, &target_at](const ImGuiPayload* p, const CanvasSpot& spot)
+                             {
+                                 if (const auto xy = dropped_xy(*p))
+                                     data_sidebar_->model().plot_xy(*xy, target_at(spot));
+                             });
 }
 
 void ImGuiIntegration::draw_series_drop_target()
@@ -2084,6 +2109,13 @@ void ImGuiIntegration::draw_data_field_drop_target_welcome()
             else
                 model.plot_fields(fields, model.current_target());
         });
+    draw_welcome_drop_overlay(ui::data_sidebar::XY_FIELDS_DRAG_TYPE,
+                              [this](const ImGuiPayload* p)
+                              {
+                                  auto& model = data_sidebar_->model();
+                                  if (const auto xy = dropped_xy(*p))
+                                      model.plot_xy(*xy, model.current_target());
+                              });
 }
 
 void ImGuiIntegration::draw_plugin_drop_targets_welcome()

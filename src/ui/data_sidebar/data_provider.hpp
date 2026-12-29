@@ -125,6 +125,23 @@ class DataProvider
                                   uint64_t          field_key,
                                   const PlotTarget& target) = 0;
 
+    // Whether a field can be drawn over another one of its source, and doing that, as an undo
+    // step.  fits_xy(): whether @p axes has no curves over something else, such as the time.
+    virtual bool can_plot_xy(uint64_t /*source_key*/,
+                             uint64_t /*x_field*/,
+                             uint64_t /*y_field*/) const
+    {
+        return false;
+    }
+    virtual bool       fits_xy(const Axes& /*axes*/) const { return false; }
+    virtual PlotResult plot_xy(uint64_t /*source_key*/,
+                               uint64_t /*x_field*/,
+                               uint64_t /*y_field*/,
+                               const PlotTarget& /*target*/)
+    {
+        return {};
+    }
+
     // False when the curve comes only after plot_field() returned (a topic that
     // another process draws).  It cannot be plotted in a new subplot then, which
     // goes away again when nothing is in it.

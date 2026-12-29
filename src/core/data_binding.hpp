@@ -24,9 +24,10 @@
 // (ui/data/csv_x_formula.hpp).
 // "read" of a CSV file says how to read it where the user chose that:
 // csv://<file name>?read=header:6;separator:tab#<column> (csv_options_text()).
-// "steps" holds the transforms applied to the data since it was read
-// (ui/commands/transform_steps.hpp): csv://<file name>?x=<column>&steps=Scale:2#<column>,
-// ulog://<topic>.<field>?steps=Scale:2.
+// "x" of a log is the field that is on x, of the same file:
+// ulog://<topic>.<field>?x=<topic>.<field>. Without it x is the time. "steps" holds the transforms
+// applied to the data since it was read (ui/commands/transform_steps.hpp): csv://<file
+// name>?x=<column>&steps=Scale:2#<column>, ulog://<topic>.<field>?steps=Scale:2.
 //
 // Components are percent-encoded where needed ('%', '#', '?', '&', '=' and
 // control characters), so file and column names may contain any character.
@@ -57,7 +58,7 @@ struct DataBinding
     std::string source;
     // csv: y column.  ulog, log: field path.  topic: unused.
     std::string field;
-    // csv: x column ("" = row index).  Unused otherwise.
+    // csv: x column ("" = row index).  ulog, log: the field on x, of x_source ("" = the time).
     std::string x_field;
     // csv: "dmy" or "mdy" when the dates of the x column can be read either way
     // (10/03/2024): how they were read.  "" otherwise.
@@ -71,6 +72,8 @@ struct DataBinding
     std::string x_formula{};
     // ulog, log: the file, or its name.  "" = the log opened last that has the field.
     std::string file{};
+    // ulog, log: the topic of the field on x.  "" = x is the time.
+    std::string x_source{};
 
     bool operator==(const DataBinding&) const = default;
 };
@@ -101,7 +104,8 @@ bool same_csv_source(std::string_view a, std::string_view b);
 bool same_csv_binding(std::string_view a, std::string_view b);
 // The file that a binding reads, a CSV file or a log; "" when it names none.
 const std::string& binding_file(const DataBinding& binding);
-// What it reads there, as the Data panel names it: a column, or "gps[1].alt" of a log.
+// What it reads there, as the Data panel names it: a column, "gps[1].alt" of a log, or
+// "gps.lat over gps.lon".
 std::string binding_field(const DataBinding& binding);
 // Whether it reads the file at @p path (with '/'); "": a log that it does not name.
 bool reads_file(const DataBinding& binding, std::string_view path);

@@ -101,6 +101,12 @@ class LogFileProvider final : public DataProvider
     void        list_sources(std::vector<DataSource>& out) override;
     PlotResult  plot_field(uint64_t source_key, uint64_t field_key, const PlotTarget& t) override;
     DragPayload drag_payload(uint64_t source_key, uint64_t field_key) const override;
+    bool        can_plot_xy(uint64_t source_key, uint64_t x_field, uint64_t y_field) const override;
+    bool        fits_xy(const Axes& axes) const override;
+    PlotResult  plot_xy(uint64_t          source_key,
+                        uint64_t          x_field,
+                        uint64_t          y_field,
+                        const PlotTarget& t) override;
     bool        supports_close() const override { return true; }
     bool        close_source(uint64_t source_key) override;
     // Reads the file again.

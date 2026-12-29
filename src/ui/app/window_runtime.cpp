@@ -20,6 +20,7 @@
 #include "zoom_level.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/ops_undo.hpp"
+#include "ui/data/xy_plot.hpp"
 #include "ui/input/view_history.hpp"
 
 #include <vector>
@@ -816,7 +817,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
             const HomeView* home = fig_mgr.active_state().home_limits_for(&ax);
             AxisLimits      fit_x;
             AxisLimits      fit_y;
-            ax.fitted_limits(fit_x, fit_y);
+            fitted_view(ax, fit_x, fit_y);
             if (home && !home->auto_x)
                 fit_x = home->x;
             if (home && !home->auto_y)

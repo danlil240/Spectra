@@ -1073,6 +1073,65 @@ PlotResult DataSidebarModel::plot_fields_apart(const Fields& fields, const PlotT
     return result;
 }
 
+std::optional<XyFields> DataSidebarModel::selected_xy() const
+{
+    const std::vector<size_t> rows = selected_fields();
+    if (rows.size() != 2 || selected_ < 0)
+        return std::nullopt;
+    // The one clicked last is selected().
+    const auto   last  = static_cast<size_t>(selected_);
+    const size_t first = rows[0] == last ? rows[1] : rows[0];
+    const Fields f     = fields_of({first, last});
+    if (f.size() != 2 || f[0].provider_index != f[1].provider_index
+        || f[0].source_key != f[1].source_key)
+        return std::nullopt;
+    const DataProvider* p = provider(f[0].provider_index);
+    if (!p || !p->can_plot_xy(f[0].source_key, f[0].field_key, f[1].field_key))
+        return std::nullopt;
+    return XyFields{f[0].provider_index, f[0].source_key, f[0].field_key, f[1].field_key};
+}
+
+std::string DataSidebarModel::xy_text(const XyFields& fields) const
+{
+    const DataField* x = nullptr;
+    const DataField* y = nullptr;
+    if (fields.provider_index < sources_.size())
+        for (const DataSource& src : sources_[fields.provider_index])
+            for (const DataField& f : src.fields)
+                if (src.key == fields.source_key)
+                {
+                    if (f.key == fields.x)
+                        x = &f;
+                    if (f.key == fields.y)
+                        y = &f;
+                }
+    if (!x || !y)
+        return {};
+    const auto name = [with_group = x->group != y->group](const DataField& f)
+    { return with_group && !f.group.empty() ? f.group + "/" + f.name : f.name; };
+    return name(*y) + " vs " + name(*x);
+}
+
+PlotResult DataSidebarModel::plot_xy(const XyFields& fields, const PlotTarget& target)
+{
+    DataProvider* p    = provider(fields.provider_index);
+    const auto    plot = [&](const PlotTarget& t)
+    { return p->plot_xy(fields.source_key, fields.x, fields.y, t); };
+    PlotResult result{false, "Unknown data source"};
+    if (p && target.axes && !p->fits_xy(*target.axes) && place_fn_)
+    {
+        place_near_ = target;
+        result      = plot_in(PlotPlace::NewSubplot, plot);
+        place_near_ = {};
+    }
+    else if (p)
+        result = plot(target);
+    if (result.message.empty())
+        result.message = result.ok ? "Plotted" : "Could not plot those fields";
+    set_status(result.message, !result.ok);
+    return result;
+}
+
 size_t DataSidebarModel::plotted_count(const Fields& fields) const
 {
     if (plotted_.empty())

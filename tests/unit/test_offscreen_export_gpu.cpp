@@ -233,6 +233,43 @@ TEST_F(OffscreenExportGpu, AnHtmlPageHasTheNotesTheDataTipsAndTheLinks)
     EXPECT_EQ(read_all(job_.out_path).find("right one"), std::string::npos);
 }
 
+// The window keeps a track to scale (ui/data/xy_plot.hpp), a file has another shape than it.
+TEST_F(OffscreenExportGpu, ATrackIsToScaleInThePictureToo)
+{
+    Figure      fig;
+    Axes&       ax = fig.subplot(1, 1, 1);
+    LineSeries& track =
+        ax.line(std::vector<double>{0, 10, 10, 0, 0}, std::vector<double>{0, 0, 10, 10, 0});
+    track.color(Color{1.0f, 0.0f, 0.0f, 1.0f});
+    track.set_data_binding("ulog://pos.x?x=pos.y");
+    ax.auto_fit();
+    const FigureCopy copy(fig);
+    job_.figure   = &copy;
+    job_.format   = ExportFormat::Png;
+    job_.out_path = (dir_ / "track.png").string();
+    std::string error;
+    ASSERT_TRUE(run_offscreen_export(job_, &error)) << error;
+
+    int      w = 0, h = 0, n = 0;
+    stbi_uc* px = stbi_load(job_.out_path.c_str(), &w, &h, &n, 4);
+    ASSERT_NE(px, nullptr);
+    int left = w, right = 0, top = h, bottom = 0;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const stbi_uc* p = px + 4 * (static_cast<size_t>(y) * w + x);
+            if (p[0] < 200 || p[1] > 60 || p[2] > 60)
+                continue;
+            left   = std::min(left, x);
+            right  = std::max(right, x);
+            top    = std::min(top, y);
+            bottom = std::max(bottom, y);
+        }
+    stbi_image_free(px);
+    ASSERT_GT(right - left, 200);
+    EXPECT_NEAR(right - left, bottom - top, 4);
+}
+
 TEST_F(OffscreenExportGpu, UnknownStyleFails)
 {
     job_.style    = "comic-sans";

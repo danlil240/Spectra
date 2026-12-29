@@ -28,6 +28,7 @@
 #include "render/backend.hpp"
 #include "stb_image.h"
 #include "ui/app/window_png_export.hpp"
+#include "ui/data/xy_plot.hpp"
 #include "ui/overlay/axis_mapping.hpp"
 #include "ui/workspace/figure_copy.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -324,6 +325,22 @@ class NoteDrawer
     std::vector<Rect> drawn_;
 };
 
+// A track that the window shows all of has the scale of the window's shape.
+void tracks_to_scale(Figure& fig)
+{
+    const auto is_track = [](const auto& ax) { return ax && shows_all_to_scale(*ax); };
+    if (std::ranges::none_of(fig.axes(), is_track))
+        return;
+    // Other limits have other numbers beside the axis: the second time that is settled.
+    for (int i = 0; i < 2; ++i)
+    {
+        fig.compute_layout();
+        for (const auto& ax : fig.axes_mut())
+            if (ax)
+                keep_to_scale(*ax);
+    }
+}
+
 // Legends where the window has them, and its notes and data tips.
 void add_window_overlay(Figure& fig, const OverlaySnapshot& overlay, bool notes)
 {
@@ -348,6 +365,7 @@ void add_window_overlay(Figure& fig, const OverlaySnapshot& overlay, bool notes)
         if (le.outside && fig.legend().position == LegendPosition::Best)
             ax->set_viewport(Rect{0.0f, 0.0f, 100.0f, 100.0f}, 1.0f);
     }
+    tracks_to_scale(fig);
     if (!notes || (overlay.annotations.empty() && overlay.markers.empty()))
         return;
 
@@ -469,6 +487,8 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
         add_window_overlay(*fig,
                            *job.figure->overlay,
                            job.notes && job.format != ui::settings::ExportFormat::Html);
+    else
+        tracks_to_scale(*fig);
 
     ExportOptions opts;
     opts.theme        = job.export_theme;

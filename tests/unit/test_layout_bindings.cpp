@@ -284,6 +284,42 @@ TEST(DataBindingUri, LogRoundTrip)
     EXPECT_FALSE(parse_data_binding("log:///imu"));
 }
 
+// A field over another field of the log, not over time.
+TEST(DataBindingUri, TheXFieldOfALogRoundTrips)
+{
+    const auto b = parse_data_binding("ulog://gps/1.lat?x=gps/1.lon&file=/logs/run 1.ulg");
+    ASSERT_TRUE(b);
+    EXPECT_EQ(b->source, "gps/1");
+    EXPECT_EQ(b->field, "lat");
+    EXPECT_EQ(b->x_source, "gps/1");
+    EXPECT_EQ(b->x_field, "lon");
+    EXPECT_EQ(b->file, "/logs/run 1.ulg");
+    EXPECT_EQ(format_data_binding(*b), "ulog://gps/1.lat?x=gps/1.lon&file=/logs/run 1.ulg");
+
+    for (const char* x : {"c.d", "q[0]", "odd?steps=&file=%"})
+        for (const char* steps : {"", "Scale:2;Abs"})
+            for (const char* file : {"", "/a&x=b/run?.ulg"})
+                for (const BindingScheme scheme : {BindingScheme::Ulog, BindingScheme::Log})
+                {
+                    DataBinding xy;
+                    xy.scheme     = scheme;
+                    xy.source     = "/imu.raw";
+                    xy.field      = "position.y";
+                    xy.x_source   = "/pose.raw";
+                    xy.x_field    = x;
+                    xy.steps      = steps;
+                    xy.file       = file;
+                    const auto rt = parse_data_binding(format_data_binding(xy));
+                    ASSERT_TRUE(rt) << format_data_binding(xy);
+                    EXPECT_EQ(*rt, xy) << format_data_binding(xy);
+                }
+
+    std::string error;
+    EXPECT_FALSE(parse_data_binding("ulog://gps.lat?x=lon", &error));
+    EXPECT_FALSE(parse_data_binding("ulog://gps.lat?x=."));
+    EXPECT_NE(error.find("x"), std::string::npos) << error;
+}
+
 // Which of several logs it is.
 TEST(DataBindingUri, TheFileOfALogRoundTrips)
 {
@@ -1525,6 +1561,30 @@ TEST(LayoutResolve, StatesOfALogFieldBesideAnAddon)
     const auto read = resolver.resolve("ulog://vehicle_status.nav_state", strip, 1, 0);
     EXPECT_EQ(read.status, BindingStatus::Bound);
     EXPECT_EQ(read.message, "of the log");
+}
+
+// An add-on knows fields over time only.
+TEST(LayoutResolve, AFieldOverAnotherIsReadFromTheLogBesideAnAddon)
+{
+    struct Px4 : UlogBindingProvider
+    {
+        BindingResult bind_ulog(const std::string&, const std::string&, Series&) override
+        {
+            return {BindingStatus::Bound, "of the add-on"};
+        }
+    } px4;
+    const BindingResolver resolver(nullptr,
+                                   nullptr,
+                                   &px4,
+                                   nullptr,
+                                   [](const DataBinding&, Series&, FigureId, uint32_t)
+                                   { return BindingResult{BindingStatus::Bound, "of the log"}; });
+    LineSeries            line;
+    EXPECT_EQ(resolver.resolve("ulog://gps.lat?x=gps.lon", line, 1, 0).message, "of the log");
+    EXPECT_EQ(BindingResolver(nullptr, nullptr, &px4)
+                  .resolve("ulog://gps.lat?x=gps.lon", line, 1, 0)
+                  .status,
+              BindingStatus::Unresolved);
 }
 
 // The curves come once a log is open, whether that is opened before the layout

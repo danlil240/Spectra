@@ -24,6 +24,7 @@
 #include "core/mathtext.hpp"
 #include "core/time_zone.hpp"
 #include "ui/data/time_axis.hpp"
+#include "ui/data/xy_plot.hpp"
 #include "ui/figures/subplot_ops.hpp"
 
 namespace spectra
@@ -263,7 +264,9 @@ bool view_differs_from_fit(const Axes& ax)
         const double tol = 1e-9 * std::max({std::abs(b.max - b.min), std::abs(b.min), 1e-300});
         return std::abs(a.min - b.min) <= tol && std::abs(a.max - b.max) <= tol;
     };
-    return !same(ax.x_limits(), fx) || !same(ax.y_limits(), fy);
+    if (same(ax.x_limits(), fx) && same(ax.y_limits(), fy))
+        return false;
+    return !shows_all_to_scale(ax);
 }
 
 std::string csv_header_unit(std::string_view header)

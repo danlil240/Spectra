@@ -24,6 +24,7 @@
 #include "adapters/px4/logs/px4_session.hpp"
 #include "adapters/px4/ui/ulog_file_panel.hpp"
 #include "io/logs/ulog_log_reader.hpp"
+#include "ui/data/xy_plot.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/overlay/canvas_overlay_layer.hpp"
 #include "ui/overlay/crosshair_mapping.hpp"
@@ -113,6 +114,13 @@ LineSeries* Px4LogFileView::plot_field(const std::string& topic,
     if (!ax)
     {
         browser_.set_status("No plot to add " + topic + "." + path + " to", true);
+        return nullptr;
+    }
+    if (shows_xy(*ax))
+    {
+        browser_.set_status(
+            "The x of that plot is no time: plot " + topic + "." + path + " in a new subplot",
+            true);
         return nullptr;
     }
     // One set of flight modes per plot: that of the log it shows already.

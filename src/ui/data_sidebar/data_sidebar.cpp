@@ -20,6 +20,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include <imgui_internal.h>
 
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/overlay/overlay_scale.hpp"
@@ -194,6 +195,7 @@ bool DataSidebar::close_source_row(size_t row)
 void DataSidebar::draw(ImFont*, ImFont*) {}
 void DataSidebar::draw_rows(ImFont*) {}
 void DataSidebar::draw_selection_menu() {}
+void DataSidebar::draw_xy_drag() {}
 void DataSidebar::run_pending_actions() {}
 void DataSidebar::run_selection_action() {}
 
@@ -499,6 +501,7 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
         if (ImGui::BeginChild("##data_tree", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None))
             draw_rows(nullptr);
         ImGui::EndChild();
+        draw_xy_drag();
         ImGui::PopStyleColor();
     }
     ImGui::End();
@@ -663,6 +666,10 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             ImGui::EndDragDropSource();
         }
 
+        if (selected && ImGui::IsMouseClicked(ImGuiMouseButton_Right)
+            && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup))
+            xy_press_ = model_.selected_xy();
+
         if (unloaded && hovered)
             ImGui::SetItemTooltip("%s\nNot loaded. Click to load it", src->name.c_str());
         if (r.kind == RowKind::Field && hovered && src)
@@ -680,6 +687,8 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                                 + " selected signals from the plot"
                           : "Enter to plot the " + std::to_string(several)
                                 + " selected signals, or drag them onto a plot";
+            if (const auto xy = several == 2 ? model_.selected_xy() : std::nullopt)
+                how += "\nDrag with the right button for " + model_.xy_text(*xy);
             ImGui::SetItemTooltip("%s / %s%s%s%s%s\n%s",
                                   src->name.c_str(),
                                   f.group.c_str(),
@@ -1046,6 +1055,16 @@ void DataSidebar::draw_selection_menu()
             }
         ImGui::EndMenu();
     }
+    if (auto xy = model_.selected_xy())
+        for (int i = 0; i < 2; ++i)
+        {
+            if (ImGui::MenuItem(("Plot " + visual_order(model_.xy_text(*xy))).c_str()))
+            {
+                pick(Pending::PlotXy);
+                pending_xy_ = *xy;
+            }
+            std::swap(xy->x, xy->y);
+        }
     if (model_.can_plot_in_new_subplot(fields))
     {
         if (ImGui::MenuItem("Plot in New Subplot"))
@@ -1080,6 +1099,29 @@ void DataSidebar::draw_selection_menu()
     }
 }
 
+// Dragging the two selected fields with the right button, as in PlotJuggler: one over the
+// other.  With the left one they are plotted over the time.
+void DataSidebar::draw_xy_drag()
+{
+    if (!xy_press_)
+        return;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Left)
+        || ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        xy_press_.reset();
+        return;
+    }
+    // A row takes the left button only, so the drag is not one of an item.
+    if (!ImGui::IsMouseDragging(ImGuiMouseButton_Right)
+        || !ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern))
+        return;
+    // Dropped once this button is up.  Without a button it is on the first plot it is over.
+    ImGui::GetCurrentContext()->DragDropMouseButton = ImGuiMouseButton_Right;
+    ImGui::SetDragDropPayload(XY_FIELDS_DRAG_TYPE, &*xy_press_, sizeof(XyFields));
+    ImGui::TextUnformatted(visual_order(model_.xy_text(*xy_press_)).c_str());
+    ImGui::EndDragDropSource();
+}
+
 void DataSidebar::run_selection_action()
 {
     using Place       = DataSidebarModel::PlotPlace;
@@ -1106,6 +1148,9 @@ void DataSidebar::run_selection_action()
             break;
         case Pending::Remove:
             model_.remove_fields(fields);
+            break;
+        case Pending::PlotXy:
+            model_.plot_xy(pending_xy_, model_.current_target());
             break;
         default:
             break;
@@ -1212,6 +1257,7 @@ void DataSidebar::run_pending_actions()
             break;
         case Pending::PlotApart:
         case Pending::Remove:
+        case Pending::PlotXy:
         case Pending::None:
             break;
     }

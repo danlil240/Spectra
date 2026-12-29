@@ -12,6 +12,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -135,6 +136,7 @@ class DataSidebar
    private:
     void draw_rows(ImFont* icon_font);
     void draw_selection_menu();
+    void draw_xy_drag();
     void run_pending_actions();
     void run_selection_action();
 
@@ -168,6 +170,7 @@ class DataSidebar
         PlotApart,   // several fields: a new subplot for each
         PlotInNewFigure,
         Remove,   // several fields
+        PlotXy,   // two fields: pending_xy_
         PlotSameFields,
         AddToPlots,
         ToggleRow,
@@ -187,6 +190,10 @@ class DataSidebar
     bool pending_several_ = false;
 
     PlotKind pending_kind_ = PlotKind::Line;   // for Pending::PlotAs
+    XyFields pending_xy_;
+
+    // The two selected fields while the right button is held that was pressed on them.
+    std::optional<XyFields> xy_press_;
 };
 
 }   // namespace spectra::ui::data_sidebar

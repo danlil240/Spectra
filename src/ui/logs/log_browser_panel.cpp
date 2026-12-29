@@ -13,6 +13,7 @@
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
+#include "ui/data/xy_plot.hpp"
 
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -62,35 +63,73 @@ constexpr std::string_view ULOG_FORMAT = "ULog";
 
 // Topics of a ULog are named "sensor_gps[1]" for the instance 1, their bindings
 // "sensor_gps/1".
-std::string field_binding(const LogBrowserPanel::OpenFile& file, const sl::LogField& field)
+// `x`: the field on x, null for the time.
+std::string field_binding(const LogBrowserPanel::OpenFile& file,
+                          const sl::LogField&              field,
+                          const sl::LogField*              x = nullptr)
 {
     const sl::LogReader& reader = *file.reader;
     DataBinding          b;
     b.file   = file.source;
     b.scheme = reader.format_name() == ULOG_FORMAT ? BindingScheme::Ulog : BindingScheme::Log;
-    b.source = field.topic;
-    b.field  = field.path;
-    if (const size_t at = b.source.rfind('[');
-        b.scheme == BindingScheme::Ulog && at != std::string::npos && b.source.ends_with(']'))
+    const auto topic_of = [&](const sl::LogField& f)
     {
-        b.source.pop_back();
-        b.source[at] = '/';
+        std::string topic = f.topic;
+        if (const size_t at = topic.rfind('[');
+            b.scheme == BindingScheme::Ulog && at != std::string::npos && topic.ends_with(']'))
+        {
+            topic.pop_back();
+            topic[at] = '/';
+        }
+        return topic;
+    };
+    b.source = topic_of(field);
+    b.field  = field.path;
+    if (x)
+    {
+        b.x_source = topic_of(*x);
+        b.x_field  = x->path;
     }
     return format_data_binding(b);
 }
 
-std::optional<size_t> find_bound_field(const sl::LogReader& reader, const DataBinding& binding)
+struct BoundField
+{
+    size_t                field = 0;
+    std::optional<size_t> x{};   // none: the time
+};
+std::optional<BoundField> find_bound_field(const sl::LogReader& reader, const DataBinding& binding)
 {
     const bool ulog = reader.format_name() == ULOG_FORMAT;
     if (binding.scheme != (ulog ? BindingScheme::Ulog : BindingScheme::Log))
         return std::nullopt;
-    std::string topic = binding.source;
-    if (const size_t at = topic.rfind('/'); ulog && at != std::string::npos)
+    const auto find = [&](std::string topic, const std::string& path)
     {
-        topic[at] = '[';
-        topic += ']';
-    }
-    return reader.find_field(topic, binding.field);
+        if (const size_t at = topic.rfind('/'); ulog && at != std::string::npos)
+        {
+            topic[at] = '[';
+            topic += ']';
+        }
+        return reader.find_field(topic, path);
+    };
+    const auto field = find(binding.source, binding.field);
+    if (!field)
+        return std::nullopt;
+    if (binding.x_source.empty())
+        return BoundField{*field};
+    const auto x = find(binding.x_source, binding.x_field);
+    return x ? std::optional(BoundField{*field, x}) : std::nullopt;
+}
+
+// What a curve of `y` over `x` is called: "gps/lat vs lon", "bat/v vs pos/x".
+std::string xy_name(const sl::LogField& y, const sl::LogField& x)
+{
+    return y.full_name() + " vs " + (x.topic == y.topic ? x.path : x.full_name());
+}
+
+std::string with_unit(const sl::LogField& field)
+{
+    return field.full_name() + (field.unit.empty() ? "" : " [" + field.unit + "]");
 }
 
 // Calls numbers ("2") by the names they have in the log ("ERROR").
@@ -122,6 +161,14 @@ void set_log_samples(Axes& ax, XySeries& series, const sl::LogSeries& data)
     series.set_x(std::span<const double>(data.time));
     series.set_y(std::span<const double>(data.values));
     move_source_x(series, -shift);
+}
+
+// The samples of a field over another.
+template <typename XySeries>
+void set_xy_samples(XySeries& series, const XySamples& data)
+{
+    series.set_x(std::span<const double>(data.x));
+    series.set_y(std::span<const double>(data.y));
 }
 
 // The same for states: `data` has the texts of `field`, or numbers.  Returns why it cannot.
@@ -604,6 +651,13 @@ Series* LogBrowserPanel::plot_signal(uint32_t file_id, size_t field_index, Axes*
         return nullptr;
     }
 
+    if (shows_xy(*ax))
+    {
+        set_status("The x of that plot is no time: plot " + field.full_name() + " in a new subplot",
+                   true);
+        return nullptr;
+    }
+
     const bool first_series = ax->series().empty();
     // A view the user zoomed or panned stays (QA S1-04).
     const bool  keep_view = !first_series && view_differs_from_fit(*ax);
@@ -635,6 +689,53 @@ Series* LogBrowserPanel::plot_signal(uint32_t file_id, size_t field_index, Axes*
     return &made;
 }
 
+LineSeries* LogBrowserPanel::plot_xy(uint32_t file_id, size_t x_field, size_t y_field, Axes* target)
+{
+    const OpenFile* file = find_file(file_id);
+    if (!file || !file->reader)
+    {
+        set_status("That log file is no longer open", true);
+        return nullptr;
+    }
+    XySamples data;
+    if (std::string error = read_xy_samples(*file->reader, x_field, y_field, data); !error.empty())
+    {
+        set_status(std::move(error), true);
+        return nullptr;
+    }
+    const sl::LogField& x    = file->reader->fields()[x_field];
+    const sl::LogField& y    = file->reader->fields()[y_field];
+    const std::string   name = xy_name(y, x);
+    Axes*               ax   = axes_for(target);
+    if (!ax)
+    {
+        set_status("No plot to add " + name + " to", true);
+        return nullptr;
+    }
+    if (!has_only_xy(*ax))
+    {
+        set_status("That plot has curves over the time: plot " + name + " in a new subplot", true);
+        return nullptr;
+    }
+    const bool  first     = ax->series().empty();
+    const bool  keep_view = !first && view_differs_from_fit(*ax);
+    LineSeries& line      = ax->line();
+    set_xy_samples(line, data);
+    line.label(name);
+    line.set_data_binding(field_binding(*file, y, &x));
+    if (first && ax->xlabel().empty())
+        ax->xlabel(with_unit(x));
+    if (first && ax->ylabel().empty())
+        ax->ylabel(with_unit(y));
+    name_by_file(*ax, line, file->path, name);
+    if (!keep_view)
+        ax->auto_fit();
+    set_status("Plotted " + line.label() + " (" + std::to_string(data.y.size()) + " samples)"
+                   + (ax->title().empty() ? std::string() : " in " + ax->title()),
+               false);
+    return &line;
+}
+
 Series* LogBrowserPanel::plot_payload(const LogFieldDragPayload& payload, Axes* target)
 {
     Series* made = nullptr;
@@ -649,7 +750,7 @@ void LogBrowserPanel::name_states(const std::string& binding, std::vector<std::s
 {
     const auto named = parse_data_binding(binding);
     if (const OpenFile* file = named ? file_with(*named) : nullptr)
-        name_values(file->reader->fields()[*find_bound_field(*file->reader, *named)], names);
+        name_values(file->reader->fields()[find_bound_field(*file->reader, *named)->field], names);
 }
 
 bool LogBrowserPanel::can_shift_in_time(uint32_t file_id) const
@@ -706,16 +807,34 @@ std::string LogBrowserPanel::fill_series(const DataBinding& binding, Axes& ax, S
         return std::string(csv_file_name(binding.file)) + " is not open";
     if (!file)
     {
-        const bool ulog = binding.scheme == BindingScheme::Ulog;
-        const bool open = std::any_of(files_.begin(),
+        const bool  ulog = binding.scheme == BindingScheme::Ulog;
+        const bool  open = std::any_of(files_.begin(),
                                       files_.end(),
                                       [&](const OpenFile& f)
                                       { return ulog == (f.reader->format_name() == ULOG_FORMAT); });
-        return open ? "no " + binding.source + "/" + binding.field + " in the open log"
+        std::string what = binding.source + "/" + binding.field;
+        if (!binding.x_source.empty())
+            what += " with " + binding.x_source + "/" + binding.x_field;
+        return open ? "no " + what + " in the open log"
                     : std::string(ulog ? "no ULog is open" : "no recording is open");
     }
+    const BoundField bound = *find_bound_field(*file->reader, binding);
+    if (bound.x)
+    {
+        XySamples xy;
+        if (std::string error = read_xy_samples(*file->reader, *bound.x, bound.field, xy);
+            !error.empty())
+            return error;
+        if (auto* line = dynamic_cast<LineSeries*>(&series))
+            set_xy_samples(*line, xy);
+        else if (auto* scatter = dynamic_cast<ScatterSeries*>(&series))
+            set_xy_samples(*scatter, xy);
+        else
+            return "only lines and scatters can take a field over another";
+        return {};
+    }
     sl::LogSeries       data;
-    const size_t        index = *find_bound_field(*file->reader, binding);
+    const size_t        index = bound.field;
     const sl::LogField& field = file->reader->fields()[index];
     if (!file->reader->read(index, data))
         return file->reader->last_error();
@@ -772,6 +891,9 @@ void LogBrowserPanel::update_figure(Figure& figure)
     for (auto& f : files_)
         if (f.view)
             f.view->update_figure(figure);
+    for (const auto& ax : figure.axes())
+        if (ax)
+            keep_to_scale(*ax);
 }
 
 // ─── UI ──────────────────────────────────────────────────────────────────────

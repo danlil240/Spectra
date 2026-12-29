@@ -22,6 +22,7 @@
 #include "ui/topics/topics_panel.hpp"
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/csv_x_formula.hpp"
+#include "ui/data/xy_plot.hpp"
 #include "core/data_binding.hpp"
 
 namespace spectra::ui::data_sidebar
@@ -240,6 +241,42 @@ PlotResult LogFileProvider::plot_field(uint64_t source_key, uint64_t field_key, 
                                     static_cast<size_t>(field_key),
                                     t.axes);
     return {s != nullptr, panel_->status(), s};
+}
+
+bool LogFileProvider::can_plot_xy(uint64_t source_key, uint64_t x_field, uint64_t y_field) const
+{
+    const auto* file = panel_ ? panel_->find_file(static_cast<uint32_t>(source_key)) : nullptr;
+    if (!file || !file->reader)
+        return false;
+    const auto& fields = file->reader->fields();
+    return x_field < fields.size() && y_field < fields.size() && !fields[x_field].text
+           && !fields[y_field].text;
+}
+
+bool LogFileProvider::fits_xy(const Axes& axes) const
+{
+    return has_only_xy(axes);
+}
+
+PlotResult LogFileProvider::plot_xy(uint64_t          source_key,
+                                    uint64_t          x_field,
+                                    uint64_t          y_field,
+                                    const PlotTarget& t)
+{
+    if (!panel_)
+        return {false, "Log files are not available"};
+    LineSeries* line = nullptr;
+    panel_->edit(nullptr,
+                 t.axes,
+                 "Plot x and y",
+                 [&]
+                 {
+                     line = panel_->plot_xy(static_cast<uint32_t>(source_key),
+                                            static_cast<size_t>(x_field),
+                                            static_cast<size_t>(y_field),
+                                            t.axes);
+                 });
+    return {line != nullptr, panel_->status(), line};
 }
 
 DragPayload LogFileProvider::drag_payload(uint64_t source_key, uint64_t field_key) const

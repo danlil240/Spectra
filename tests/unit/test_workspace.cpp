@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <optional>
 #include <string>
 
 #include "ui/workspace/workspace.hpp"
@@ -17,7 +18,7 @@ TEST(WorkspaceData, DefaultValues)
     EXPECT_EQ(data.version, WorkspaceData::FORMAT_VERSION);
     EXPECT_EQ(data.theme_name, "night");
     EXPECT_EQ(data.active_figure_index, 0u);
-    EXPECT_TRUE(data.panels.inspector_visible);
+    EXPECT_EQ(data.panels.inspector_visible, std::nullopt);
     EXPECT_FLOAT_EQ(data.panels.inspector_width, 320.0f);
     EXPECT_FALSE(data.panels.nav_rail_expanded);
     EXPECT_TRUE(data.figures.empty());
@@ -83,6 +84,28 @@ class WorkspaceTest : public ::testing::Test
     }
 };
 
+TEST(WorkspaceData, TheInspectorIsOnlySetWhenTheFileSaysSo)
+{
+    WorkspaceData data;
+    data.panels.inspector_visible = true;   // of the file loaded before
+    ASSERT_TRUE(Workspace::deserialize_json(R"({"version": 4, "figures": []})", data));
+    EXPECT_EQ(data.panels.inspector_visible, std::nullopt);
+    // Saved again, it still does not say.
+    EXPECT_EQ(Workspace::serialize_json(data).find("inspector_visible"), std::string::npos);
+
+    const auto read = [](const std::string& value)
+    {
+        WorkspaceData out;
+        EXPECT_TRUE(Workspace::deserialize_json(
+            R"({"version": 4, "panels": {"inspector_visible": )" + value + R"(}, "figures": []})",
+            out));
+        return out.panels.inspector_visible;
+    };
+    EXPECT_EQ(read("true"), true);
+    EXPECT_EQ(read("false"), false);
+    EXPECT_EQ(read("null"), std::nullopt);
+}
+
 TEST_F(WorkspaceTest, SaveAndLoadRoundTrip)
 {
     auto original = make_sample_data();
@@ -94,7 +117,7 @@ TEST_F(WorkspaceTest, SaveAndLoadRoundTrip)
     EXPECT_EQ(loaded.version, original.version);
     EXPECT_EQ(loaded.theme_name, "light");
     EXPECT_EQ(loaded.active_figure_index, 1u);
-    EXPECT_FALSE(loaded.panels.inspector_visible);
+    EXPECT_EQ(loaded.panels.inspector_visible, false);
     EXPECT_FLOAT_EQ(loaded.panels.inspector_width, 400.0f);
     EXPECT_TRUE(loaded.panels.nav_rail_expanded);
 

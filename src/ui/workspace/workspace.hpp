@@ -6,6 +6,7 @@
 #include <spectra/marked_range.hpp>
 #include <spectra/series.hpp>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -188,9 +189,10 @@ struct WorkspaceData
 
     struct PanelState
     {
-        bool  inspector_visible = true;
-        float inspector_width   = 320.0f;
-        bool  nav_rail_expanded = false;
+        // Empty: the file does not say, and the window keeps its Inspector as it is.
+        std::optional<bool> inspector_visible;
+        float               inspector_width   = 320.0f;
+        bool                nav_rail_expanded = false;
     };
 
     // Overlay state is stored as a plain-data OverlaySnapshot (shared with
@@ -320,7 +322,7 @@ class Workspace
     static WorkspaceData capture(const std::vector<Figure*>& figures,
                                  size_t                      active_index,
                                  const std::string&          theme_name,
-                                 bool                        inspector_visible,
+                                 std::optional<bool>         inspector_visible,
                                  float                       inspector_width,
                                  bool                        nav_rail_expanded);
 

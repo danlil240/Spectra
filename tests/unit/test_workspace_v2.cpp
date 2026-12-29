@@ -113,7 +113,7 @@ TEST_F(WorkspaceV2Test, V2RoundTrip)
     EXPECT_EQ(loaded.active_figure_index, 0u);
 
     // Panels
-    EXPECT_TRUE(loaded.panels.inspector_visible);
+    EXPECT_EQ(loaded.panels.inspector_visible, true);
     EXPECT_FLOAT_EQ(loaded.panels.inspector_width, 350.0f);
     EXPECT_TRUE(loaded.panels.nav_rail_expanded);
 

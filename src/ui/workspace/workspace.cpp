@@ -142,8 +142,9 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
 
     // Panels
     os << "  \"panels\": {\n";
-    os << "    \"inspector_visible\": " << (data.panels.inspector_visible ? "true" : "false")
-       << ",\n";
+    if (data.panels.inspector_visible)
+        os << "    \"inspector_visible\": " << (*data.panels.inspector_visible ? "true" : "false")
+           << ",\n";
     os << "    \"inspector_width\": " << data.panels.inspector_width << ",\n";
     os << "    \"nav_rail_expanded\": " << (data.panels.nav_rail_expanded ? "true" : "false")
        << "\n";
@@ -857,7 +858,11 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
         static_cast<size_t>(read_number_value(json, "active_figure_index", 0));
 
     // Panels
-    data.panels.inspector_visible = read_bool_value(json, "inspector_visible", true);
+    // Both defaults give the same value only when the file has one.
+    data.panels.inspector_visible.reset();
+    const bool inspector = read_bool_value(json, "inspector_visible", false);
+    if (inspector == read_bool_value(json, "inspector_visible", true))
+        data.panels.inspector_visible = inspector;
     data.panels.inspector_width =
         static_cast<float>(read_number_value(json, "inspector_width", 320.0));
     data.panels.nav_rail_expanded = read_bool_value(json, "nav_rail_expanded", false);
@@ -1251,7 +1256,7 @@ bool Workspace::load(const std::string& path, WorkspaceData& data)
 WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                                  size_t                      active_index,
                                  const std::string&          theme_name,
-                                 bool                        inspector_visible,
+                                 std::optional<bool>         inspector_visible,
                                  float                       inspector_width,
                                  bool                        nav_rail_expanded)
 {

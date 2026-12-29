@@ -750,7 +750,7 @@ TEST(FullPhase3WorkspaceIntegration, ComprehensiveRoundTrip)
     // Verify everything
     EXPECT_EQ(loaded.theme_name, "dark");
     EXPECT_EQ(loaded.active_figure_index, 0u);
-    EXPECT_TRUE(loaded.panels.inspector_visible);
+    EXPECT_EQ(loaded.panels.inspector_visible, true);
     EXPECT_FLOAT_EQ(loaded.panels.inspector_width, 350.0f);
     EXPECT_TRUE(loaded.panels.nav_rail_expanded);
     EXPECT_TRUE(loaded.interaction.crosshair_enabled);

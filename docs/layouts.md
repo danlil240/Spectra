@@ -214,10 +214,11 @@ a GPU a software driver will do (`mesa-vulkan-drivers` on Ubuntu).
   given for, such as a fit, keep the data that they were saved with; the command names them on stderr.
 
 When a layout is opened in an empty window it also restores the data palette,
-whether the Inspector is open, and how the window was split between figures.
-The theme and the other panels stay as they are, and so does the Inspector when
-the file has no `"panels": {"inspector_visible": ...}`, such as one written by a
-script. Opened next to existing figures it only adds tabs.
+whether the Inspector is open and the navigation rail expanded, and how the
+window was split between figures. The theme and the other panels stay as they
+are. So do the Inspector and the rail when the file does not have
+`inspector_visible` or `nav_rail_expanded` in its `"panels"`, such as one
+written by a script. Opened next to existing figures it only adds tabs.
 
 ## Limitations
 

@@ -1004,7 +1004,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 auto& lm = imgui_ui->get_layout_manager();
                 if (data.panels.inspector_visible)
                     lm.set_inspector_visible(*data.panels.inspector_visible);
-                lm.set_nav_rail_expanded(data.panels.nav_rail_expanded);
+                if (data.panels.nav_rail_expanded)
+                    lm.set_nav_rail_expanded(*data.panels.nav_rail_expanded);
             }
             if (data.layout_only && !data.dock_state.empty())
                 dock_arrange::restore_saved(dock_system, data.dock_state, result.figure_ids);
@@ -1106,7 +1107,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 auto& lm = imgui_ui->get_layout_manager();
                 if (data.panels.inspector_visible)
                     lm.set_inspector_visible(*data.panels.inspector_visible);
-                lm.set_nav_rail_expanded(data.panels.nav_rail_expanded);
+                if (data.panels.nav_rail_expanded)
+                    lm.set_nav_rail_expanded(*data.panels.nav_rail_expanded);
             }
             if (!data.dock_state.empty())
                 dock_arrange::restore_saved(dock_system, data.dock_state, saved_ids);
@@ -1509,7 +1511,8 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                      auto& lm = imgui_ui->get_layout_manager();
                      if (data.panels.inspector_visible)
                          lm.set_inspector_visible(*data.panels.inspector_visible);
-                     lm.set_nav_rail_expanded(data.panels.nav_rail_expanded);
+                     if (data.panels.nav_rail_expanded)
+                         lm.set_nav_rail_expanded(*data.panels.nav_rail_expanded);
                  }
                  if (!data.dock_state.empty())
                      dock_arrange::restore_saved(dock_system,

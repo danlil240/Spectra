@@ -752,7 +752,7 @@ TEST(FullPhase3WorkspaceIntegration, ComprehensiveRoundTrip)
     EXPECT_EQ(loaded.active_figure_index, 0u);
     EXPECT_EQ(loaded.panels.inspector_visible, true);
     EXPECT_FLOAT_EQ(loaded.panels.inspector_width, 350.0f);
-    EXPECT_TRUE(loaded.panels.nav_rail_expanded);
+    EXPECT_EQ(loaded.panels.nav_rail_expanded, true);
     EXPECT_TRUE(loaded.interaction.crosshair_enabled);
     EXPECT_FALSE(loaded.interaction.tooltip_enabled);
 

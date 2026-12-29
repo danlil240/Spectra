@@ -725,7 +725,7 @@ TEST_F(WorkspaceInteractionIntegration, PanelStatePersists)
 
     EXPECT_EQ(loaded.panels.inspector_visible, false);
     EXPECT_FLOAT_EQ(loaded.panels.inspector_width, 400.0f);
-    EXPECT_TRUE(loaded.panels.nav_rail_expanded);
+    EXPECT_EQ(loaded.panels.nav_rail_expanded, true);
     EXPECT_EQ(loaded.theme_name, "light");
 }
 

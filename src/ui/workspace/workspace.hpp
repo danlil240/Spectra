@@ -189,10 +189,10 @@ struct WorkspaceData
 
     struct PanelState
     {
-        // Empty: the file does not say, and the window keeps its Inspector as it is.
+        // Empty: the file does not say, and the window keeps its own.
         std::optional<bool> inspector_visible;
-        float               inspector_width   = 320.0f;
-        bool                nav_rail_expanded = false;
+        std::optional<bool> nav_rail_expanded;
+        float               inspector_width = 320.0f;
     };
 
     // Overlay state is stored as a plain-data OverlaySnapshot (shared with
@@ -324,7 +324,7 @@ class Workspace
                                  const std::string&          theme_name,
                                  std::optional<bool>         inspector_visible,
                                  float                       inspector_width,
-                                 bool                        nav_rail_expanded);
+                                 std::optional<bool>         nav_rail_expanded);
 
     // Where the data file @p saved (WorkspaceData::source_files) is now: there,
     // or below the folder of @p workspace_path when both were moved together.

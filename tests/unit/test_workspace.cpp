@@ -20,7 +20,7 @@ TEST(WorkspaceData, DefaultValues)
     EXPECT_EQ(data.active_figure_index, 0u);
     EXPECT_EQ(data.panels.inspector_visible, std::nullopt);
     EXPECT_FLOAT_EQ(data.panels.inspector_width, 320.0f);
-    EXPECT_FALSE(data.panels.nav_rail_expanded);
+    EXPECT_EQ(data.panels.nav_rail_expanded, std::nullopt);
     EXPECT_TRUE(data.figures.empty());
 }
 
@@ -84,26 +84,33 @@ class WorkspaceTest : public ::testing::Test
     }
 };
 
-TEST(WorkspaceData, TheInspectorIsOnlySetWhenTheFileSaysSo)
+TEST(WorkspaceData, PanelsAreOnlySetWhenTheFileSaysSo)
 {
     WorkspaceData data;
     data.panels.inspector_visible = true;   // of the file loaded before
+    data.panels.nav_rail_expanded = true;
     ASSERT_TRUE(Workspace::deserialize_json(R"({"version": 4, "figures": []})", data));
     EXPECT_EQ(data.panels.inspector_visible, std::nullopt);
+    EXPECT_EQ(data.panels.nav_rail_expanded, std::nullopt);
     // Saved again, it still does not say.
-    EXPECT_EQ(Workspace::serialize_json(data).find("inspector_visible"), std::string::npos);
+    const std::string again = Workspace::serialize_json(data);
+    EXPECT_EQ(again.find("inspector_visible"), std::string::npos);
+    EXPECT_EQ(again.find("nav_rail_expanded"), std::string::npos);
 
-    const auto read = [](const std::string& value)
+    const auto read = [](const std::string& panels)
     {
         WorkspaceData out;
         EXPECT_TRUE(Workspace::deserialize_json(
-            R"({"version": 4, "panels": {"inspector_visible": )" + value + R"(}, "figures": []})",
+            R"({"version": 4, "panels": {)" + panels + R"(}, "figures": []})",
             out));
-        return out.panels.inspector_visible;
+        return out.panels;
     };
-    EXPECT_EQ(read("true"), true);
-    EXPECT_EQ(read("false"), false);
-    EXPECT_EQ(read("null"), std::nullopt);
+    EXPECT_EQ(read(R"("inspector_visible": true)").inspector_visible, true);
+    EXPECT_EQ(read(R"("inspector_visible": true)").nav_rail_expanded, std::nullopt);
+    EXPECT_EQ(read(R"("inspector_visible": false)").inspector_visible, false);
+    EXPECT_EQ(read(R"("inspector_visible": null)").inspector_visible, std::nullopt);
+    EXPECT_EQ(read(R"("nav_rail_expanded": true)").nav_rail_expanded, true);
+    EXPECT_EQ(read(R"("nav_rail_expanded": false)").nav_rail_expanded, false);
 }
 
 TEST_F(WorkspaceTest, SaveAndLoadRoundTrip)
@@ -119,7 +126,7 @@ TEST_F(WorkspaceTest, SaveAndLoadRoundTrip)
     EXPECT_EQ(loaded.active_figure_index, 1u);
     EXPECT_EQ(loaded.panels.inspector_visible, false);
     EXPECT_FLOAT_EQ(loaded.panels.inspector_width, 400.0f);
-    EXPECT_TRUE(loaded.panels.nav_rail_expanded);
+    EXPECT_EQ(loaded.panels.nav_rail_expanded, true);
 
     ASSERT_EQ(loaded.figures.size(), 1u);
     const auto& fig = loaded.figures[0];

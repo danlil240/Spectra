@@ -115,7 +115,7 @@ TEST_F(WorkspaceV2Test, V2RoundTrip)
     // Panels
     EXPECT_EQ(loaded.panels.inspector_visible, true);
     EXPECT_FLOAT_EQ(loaded.panels.inspector_width, 350.0f);
-    EXPECT_TRUE(loaded.panels.nav_rail_expanded);
+    EXPECT_EQ(loaded.panels.nav_rail_expanded, true);
 
     // Interaction state
     EXPECT_TRUE(loaded.interaction.crosshair_enabled);

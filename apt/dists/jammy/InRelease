@@ -5,13 +5,13 @@ Origin: Spectra
 Label: Spectra
 Suite: stable
 Codename: jammy
-Date: Sun, 27 Dec 2026 09:46:42 UTC
+Date: Tue, 29 Dec 2026 14:29:39 UTC
 Architectures: amd64 arm64
 Components: main
 Description: Spectra plotting library APT repository (Ubuntu 22.04 Jammy)
 MD5Sum:
- 84c6aeb764bde49b6b24a055817008e5 1190 main/binary-amd64/Packages
- 7b5b7b42c71c0ecccac6ec99d5887c83 618 main/binary-amd64/Packages.gz
+ 08203a954d87d7d405cf41a1e2e65164 1190 main/binary-amd64/Packages
+ 438f9b3ab714ce077225e6121f16c542 620 main/binary-amd64/Packages.gz
  391eb304b856b1bdff677fbd7f1e08b0 157 main/binary-amd64/Release
  d41d8cd98f00b204e9800998ecf8427e 0 main/binary-arm64/Packages
  7029066c27ac6f5ef18d660d5741979a 20 main/binary-arm64/Packages.gz
@@ -20,8 +20,8 @@ MD5Sum:
  7029066c27ac6f5ef18d660d5741979a 20 main/source/Sources.gz
  f9d18cc852212c82d57ac64ea056f622 158 main/source/Release
 SHA1:
- e3631411521d83061e437e4b11ad8d56bdff3a74 1190 main/binary-amd64/Packages
- 2b5fd226e9340769e165701d1b7becd7e1c941cc 618 main/binary-amd64/Packages.gz
+ 245508c7fa69cc20874d32d71dab365322185ee1 1190 main/binary-amd64/Packages
+ 32e51781f79bf29d9d69d4502125cb588b1b5a1f 620 main/binary-amd64/Packages.gz
  bbee963519b47ebc77247479af3d5d9db7cd95c3 157 main/binary-amd64/Release
  da39a3ee5e6b4b0d3255bfef95601890afd80709 0 main/binary-arm64/Packages
  46c6643f07aa7f6bfe7118de926b86defc5087c4 20 main/binary-arm64/Packages.gz
@@ -30,8 +30,8 @@ SHA1:
  46c6643f07aa7f6bfe7118de926b86defc5087c4 20 main/source/Sources.gz
  1b6d7f75f27bfd70099d4333f0d1d2f2cbd57402 158 main/source/Release
 SHA256:
- d67fd5ebef8811da8d2483d575a72eb2f7a30b64b983035e220d42007b9c7699 1190 main/binary-amd64/Packages
- d60a8022cbf22d7f270be61aa38230a43c4496d80ef62470a92378d9e09de5f0 618 main/binary-amd64/Packages.gz
+ 8a5b29a0080d63a159aa6a6b814abe8f0b3f55f034807753624c6bfa5650ef3e 1190 main/binary-amd64/Packages
+ 87f8b9ad3402be8677ba7b95d211ee445553c3548283e42c2bf6796a9719df2f 620 main/binary-amd64/Packages.gz
  8f527356f8dca6034044246ff0881bcae33878563e9c16163c9492dcb77d0079 157 main/binary-amd64/Release
  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 0 main/binary-arm64/Packages
  59869db34853933b239f1e2219cf7d431da006aa919635478511fabbfc8849d2 20 main/binary-arm64/Packages.gz
@@ -41,17 +41,17 @@ SHA256:
  eecc2cf89253e5d18ae6df5b425a5b5a9d58acbc34e6e16824f643aa44c19250 158 main/source/Release
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEER/B9JVIhPFpLhGW8yx9fvRjrrsoFAmsw3oIACgkQyx9fvRjr
-rsqTlg//Zd5yhlTttWCh09JDseZYRsCE1ke+HJoUtpU3M/7wfqTzR57yHgerXgSh
-JNEUZRgbo/AvtshIVdslKhrUc+kqYX7LrTgu6NpvHpeJhRGCNmu3UwlhPeUqlAWL
-X4r0B/TreLVsvTR76hcSX+q/deZol4Hm8OMcFAbvXif3MLPv4sh3NWRrDMlh5/Rg
-BpV/WBOzgmbzi5/FHkia0m6n4oZrFR0pUwGQutcuc/1fipY7K7SbmmfguvX9PIQN
-aurzJKM14Ss4FzOG9Km0JAHk0J/YhXz+iVB+xKxtglc1hAiQ9RUtebbsdKl+4dzK
-kpIkxKRhZVZ1m26QgE3ZMK8F0dELfUJq4O/Sr7NUxMIaAL43HXFeR2I/HGa6pxni
-P1358uhIJaSpO+C/cfwIMiu6w7DO+YLNz5QxTSsdjmTIuO8auJNQtlUHxsY5o/kq
-+WcWlovXAZ8wz40E1ZTMLwSSFyf0W/OPa9IZNj9kAb3NQ+PiUpwGCS2ymz4THP1r
-XdxtFNyJ5w3OQmoqCj7laGTRXxPCXvZH5/0uVTStYav9rq9N6meBjNmKHVA4mEHj
-zuPgNCQRbZB1NS47iBYtHUdLGKTCGI8IbnlPNYSMs/Na5SPO4isDXPe2L2eG3Njp
-90TZZCV903QrHhf6cgvwApOpTajuWLrhkCrzJLiOd8Yy6aZISU0=
-=JPhq
+iQIzBAEBCgAdFiEER/B9JVIhPFpLhGW8yx9fvRjrrsoFAmszw9MACgkQyx9fvRjr
+rspPLQ/5ASiF3KkqMke8FRw0yiUmlqQedRQFMoHCyNp9BicIiD0+f80IyJRhij57
+1UfFl7+dOiNeekuUXZLDjOSkTwJEb9bnm+IM/oalN/xVrzHtR7b9Ej8nMiKszUOm
+oOmR3wBWNOlyeUYefWqyz3b/Ciisdd+jFFB+P+uq/yV/jM/rOKUlD3tbEWTkQiX8
+vwrL2KJSTpFHBEhQmlr9ic+M5GSeKltGDNzFiJOyN5+8VwPp3fI1SRfacMVARvA6
+PckLhYwlG2KC7sq22fWcpXtWDjJoUvXNy/kwfvLjyf5clHuV0dzuX49leUZpyiJf
+dflzqgo+YBbGlmgQExJCcQWe+cHagoQlxOP8PgiGP4zePALrezUDMj7m5etDXrud
+90pa6qhYGPhMNgEBcBvLAcJ8PB0Hih0nZQNINCAWkDNpFdXxNklXOHWCv5uJKDGy
+YUC5ewzlOQtorQxGTAGEGES34tdUz7nHRjgMMtkY+b0m/p3mSXNei3f9wZaqY8Yp
+RwUk481ODNfFanxbT57aHe5G3cwU7nWvzxQU4orITANQTTS8xkzop9yhdRdeP9hb
+YSAuf52upcdpoduaLQdhgcd4o+Am8ab3UcJ9JysZdL2jugqQ+H5rXYA83tqEEYiY
+GmTMYrM4wrMGMNL8HZMMzaITslFpfSYMv/58m198RzMS0TQsaUY=
+=bxF9
 -----END PGP SIGNATURE-----

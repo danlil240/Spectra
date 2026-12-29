@@ -13,3 +13,8 @@ echo "deb [signed-by=/etc/apt/keyrings/spectra.gpg] https://danlil240.github.io/
 sudo apt update
 sudo apt install spectra
 ```
+
+The add-ons are in the same repository: `spectra-px4` for all three Ubuntu versions, and `spectra-ros` for
+Ubuntu 24.04 (noble) with ROS 2 Jazzy and Ubuntu 26.04 (resolute) with ROS 2 Lyrical. `spectra-ros` also
+needs the ROS 2 package source, see
+[Install spectra-ros](https://danlil240.github.io/Spectra/ros2-adapter.html#install).

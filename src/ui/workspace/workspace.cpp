@@ -142,11 +142,14 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
 
     // Panels
     os << "  \"panels\": {\n";
-    os << "    \"inspector_visible\": " << (data.panels.inspector_visible ? "true" : "false")
-       << ",\n";
-    os << "    \"inspector_width\": " << data.panels.inspector_width << ",\n";
-    os << "    \"nav_rail_expanded\": " << (data.panels.nav_rail_expanded ? "true" : "false")
-       << "\n";
+    const auto write_panel = [&os](const char* key, std::optional<bool> on)
+    {
+        if (on)
+            os << "    \"" << key << "\": " << (*on ? "true" : "false") << ",\n";
+    };
+    write_panel("inspector_visible", data.panels.inspector_visible);
+    write_panel("nav_rail_expanded", data.panels.nav_rail_expanded);
+    os << "    \"inspector_width\": " << data.panels.inspector_width << "\n";
     os << "  },\n";
 
     // Figures
@@ -857,10 +860,16 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
         static_cast<size_t>(read_number_value(json, "active_figure_index", 0));
 
     // Panels
-    data.panels.inspector_visible = read_bool_value(json, "inspector_visible", true);
+    const auto read_panel = [&json](const char* key) -> std::optional<bool>
+    {
+        // Both defaults give the same value only when the file has one.
+        const bool on = read_bool_value(json, key, false);
+        return on == read_bool_value(json, key, true) ? std::optional(on) : std::nullopt;
+    };
+    data.panels.inspector_visible = read_panel("inspector_visible");
+    data.panels.nav_rail_expanded = read_panel("nav_rail_expanded");
     data.panels.inspector_width =
         static_cast<float>(read_number_value(json, "inspector_width", 320.0));
-    data.panels.nav_rail_expanded = read_bool_value(json, "nav_rail_expanded", false);
 
     // Figures
     auto fig_objects = parse_json_array(json, "figures");
@@ -1251,9 +1260,9 @@ bool Workspace::load(const std::string& path, WorkspaceData& data)
 WorkspaceData Workspace::capture(const std::vector<Figure*>& figures,
                                  size_t                      active_index,
                                  const std::string&          theme_name,
-                                 bool                        inspector_visible,
+                                 std::optional<bool>         inspector_visible,
                                  float                       inspector_width,
-                                 bool                        nav_rail_expanded)
+                                 std::optional<bool>         nav_rail_expanded)
 {
     WorkspaceData data;
     data.theme_name               = theme_name;

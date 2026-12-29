@@ -43,6 +43,9 @@ summarise the main changes rather than listing every commit.
   the window had started and closed, which took seconds on a slow computer.
 - A curve that a right-click selected can be deselected with the mouse in Pan mode: leaving the menu without a choice
   drops the selection it made, and a click on the empty plot deselects. Before, that took Esc or the Select tool.
+- A `.spectra` file that does not say whether the Inspector is open or the navigation rail expanded, such as a layout
+  written by a script or an AI agent, leaves them as you had them. Before, it opened the Inspector and collapsed the
+  rail, and Spectra then opened that way the next time too.
 - Windows: a program can rename or delete a CSV file that is plotted, for example to rotate its logs. Before, that
   failed when Spectra was just looking at the file, which it does once a second.
 - Windows: animations and live plots go on in all windows from the moment a title bar is pressed. They stood still for

@@ -721,6 +721,79 @@ TEST_F(GlfwFileDropTest, AWorkspaceOpensWithTheLargeFileGivenWithIt)
     app.shutdown_runtime();
 }
 
+// A file that does not say whether the Inspector is open or the navigation rail expanded,
+// such as a layout that a script wrote, leaves it as the user has it; one that says so decides.
+TEST_F(GlfwFileDropTest, AFileLeavesThePanelsThatItDoesNotMention)
+{
+    write("log.csv", "t,speed\n0,1\n1,2\n");
+    const std::string file = (dir_ / "dash.spectra").string();
+    // Writes the file with these "panels" only.
+    const auto write_file = [&](bool with_data, const std::string& panels)
+    {
+        Figure      fig;
+        const float x[] = {0.0f, 1.0f};
+        const float y[] = {1.0f, 2.0f};
+        fig.subplot(1, 1, 1).line(x, y).label("speed").set_data_binding("csv://log.csv?x=t#speed");
+        auto data = Workspace::capture({&fig}, 0, "dark", true, 300.0f, false);
+        if (!with_data)
+            Workspace::make_layout(data);
+        std::string  json = Workspace::serialize_json(data);
+        const size_t from = json.find("\"panels\": {");
+        ASSERT_NE(from, std::string::npos);
+        json.replace(from, json.find('}', from) + 1 - from, "\"panels\": {" + panels + "}");
+        if (!with_data)
+        {
+            std::ofstream(file) << json;
+            return;
+        }
+        WorkspaceDocumentContents contents;
+        contents.workspace_json = json;
+        std::ostringstream blob(std::ios::binary);
+        ASSERT_TRUE(FigureSerializer::save(blob, fig));
+        contents.figure_blobs.push_back(blob.str());
+        ASSERT_TRUE(WorkspaceDocument::write_file(file, WorkspaceDocument::encode(contents)));
+    };
+    struct Case
+    {
+        std::string entry;   // of both panels
+        bool        before;
+        bool        after;
+    };
+    const Case cases[] = {
+        {"", false, false},
+        {"", true, true},
+        {"true", false, true},
+        {"false", true, false},
+    };
+    for (const bool with_data : {false, true})
+        for (const Case& c : cases)
+        {
+            SCOPED_TRACE(std::string(with_data ? "workspace" : "layout") + ", entry '" + c.entry
+                         + "', open before: " + (c.before ? "yes" : "no"));
+            write_file(with_data,
+                       c.entry.empty() ? ""
+                                       : "\"inspector_visible\": " + c.entry
+                                             + ", \"nav_rail_expanded\": " + c.entry);
+            AppConfig config{.headless = false, .socket_path = ""};
+            config.open_layout = file;
+            App app(config);
+            if (!app.ok())
+                GTEST_SKIP() << "No Vulkan device / window";
+            app.init_runtime();
+            auto* ui = app.ui_context();
+            if (!ui || !ui->imgui_ui)
+                GTEST_SKIP() << "No window";
+            LayoutManager& layout = ui->imgui_ui->get_layout_manager();
+            layout.set_inspector_visible(c.before);
+            layout.set_nav_rail_expanded(c.before);
+            step(app, 4);
+            ASSERT_EQ(all_lines(app).size(), 1u);
+            EXPECT_EQ(layout.is_inspector_visible(), c.after);
+            EXPECT_EQ(layout.is_nav_rail_expanded(), c.after);
+            app.shutdown_runtime();
+        }
+}
+
 // The files given with a workspace may have the names of its own files, for others.
 class GivenFilesOfAWorkspace : public GlfwFileDropTest
 {

@@ -71,7 +71,10 @@ std::vector<CommandDescriptor> make_axes_commands(CommandContext& ctx)
         if (subplots_all_linked(link_mgr, a2, a3, axis))
         {
             if (static_cast<uint8_t>(axis2d) != 0)
+            {
                 unlink_axes(link_mgr, a2, axis2d);
+                unshare_subplots(*fig, axis2d);
+            }
             unlink_axes3d(link_mgr, a3, axis);
             link_mgr.clear_shared_cursor();
             toasts.info(std::string(what) + " axes unlinked");
@@ -154,19 +157,23 @@ std::vector<CommandDescriptor> make_axes_commands(CommandContext& ctx)
                             ids.push_back(id);
                         for (LinkGroupId id : ids)
                             link_mgr.remove_group(id);
-                        size_t n3 = 0;
+                        size_t shared = 0;
+                        size_t n3     = 0;
                         for (FigureId fid : fig_mgr.figure_ids())
                         {
-                            if (Figure* fig = fig_mgr.get_figure(fid))
-                                for (Axes3D* a3 : axes3d_of(*fig))
-                                {
-                                    link_mgr.remove_from_all_3d(a3);
-                                    ++n3;
-                                }
+                            Figure* fig = fig_mgr.get_figure(fid);
+                            if (!fig)
+                                continue;
+                            shared += unshare_subplots(*fig, LinkAxis::Both);
+                            for (Axes3D* a3 : axes3d_of(*fig))
+                            {
+                                link_mgr.remove_from_all_3d(a3);
+                                ++n3;
+                            }
                         }
                         (void)current_figure;
                         link_mgr.clear_shared_cursor();
-                        if (!ids.empty() || n3 > 0)
+                        if (!ids.empty() || shared > 0 || n3 > 0)
                             toasts.info("All axes unlinked");
                         SPECTRA_LOG_INFO("axes_link", "Unlinked all axes");
                     }});

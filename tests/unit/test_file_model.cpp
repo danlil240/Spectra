@@ -3079,6 +3079,71 @@ TEST_F(FileModelFixture, LinkZTwiceUnlinks3DSubplots)
     EXPECT_FALSE(z_follows(ui.axis_link_mgr, *registry_.get(id), 6.0));
 }
 
+// Plots linked with Axes::sharex(), as those of a flight log are, or by the figure's share mode
+// are linked for the user too: Link X shows its check mark and unlinks them.
+TEST_F(FileModelFixture, LinkXUnlinksPlotsThatShareX)
+{
+    for (const bool by_mode : {false, true})
+    {
+        SCOPED_TRACE(by_mode ? "share_x()" : "sharex()");
+        auto made = std::make_unique<Figure>();
+        for (int i = 1; i <= 3; ++i)
+            made->subplot(3, 1, i).line(std::vector<float>{0.0f, 1.0f},
+                                        std::vector<float>{0.0f, 1.0f});
+        made->axes_mut()[0]->twinx();
+        if (by_mode)
+            made->share_x(ShareAxes::All);
+        else
+            for (int i = 1; i < 3; ++i)
+                made->axes_mut()[i]->sharex(*made->axes_mut()[0]);
+        const FigureId           id  = registry_.register_figure(std::move(made));
+        auto&                    ui  = build(id);
+        Figure&                  fig = *registry_.get(id);
+        Axes&                    a   = *fig.axes_mut()[0];
+        Axes&                    b   = *fig.axes_mut()[1];
+        const std::vector<Axes*> all = {&a, &b, fig.axes_mut()[2].get()};
+        a.xlim(0.0, 10.0);
+        ASSERT_EQ(b.x_limits().max, 10.0);
+        EXPECT_TRUE(subplots_all_linked(ui.axis_link_mgr, all, {}, LinkAxis::X));
+        EXPECT_FALSE(subplots_all_linked(ui.axis_link_mgr, all, {}, LinkAxis::Y));
+        ui.document.detect_changes();
+        ASSERT_FALSE(ui.document.is_modified());
+
+        ASSERT_TRUE(ui.cmd_registry.execute("axes.link_x"));
+        EXPECT_FALSE(subplots_all_linked(ui.axis_link_mgr, all, {}, LinkAxis::X));
+        EXPECT_EQ(ui.axis_link_mgr.group_count(), 0u);
+        EXPECT_EQ(fig.share_x(), ShareAxes::None);
+        a.xlim(2.0, 3.0);
+        EXPECT_EQ(b.x_limits().max, 10.0);
+        EXPECT_EQ(a.twin()->x_limits().max, 3.0) << "the right y axis stays on its plot";
+        ui.document.detect_changes();
+        EXPECT_TRUE(ui.document.is_modified()) << "unlinking changes what Save writes";
+
+        ASSERT_TRUE(ui.cmd_registry.execute("axes.link_x"));
+        EXPECT_TRUE(subplots_all_linked(ui.axis_link_mgr, all, {}, LinkAxis::X));
+        ui_ctx_.reset();
+    }
+}
+
+// "Unlink All" too, also where only some of the plots share an axis.
+TEST_F(FileModelFixture, UnlinkAllUnlinksPlotsThatShareAnAxis)
+{
+    auto made = std::make_unique<Figure>();
+    for (int i = 1; i <= 3; ++i)
+        made->subplot(3, 1, i).line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    made->axes_mut()[1]->sharex(*made->axes_mut()[0]);
+    made->axes_mut()[2]->sharey(*made->axes_mut()[0]);
+    const FigureId id  = registry_.register_figure(std::move(made));
+    auto&          ui  = build(id);
+    Figure&        fig = *registry_.get(id);
+    ASSERT_TRUE(ui.cmd_registry.execute("axes.unlink_all"));
+    for (const auto& ax : fig.axes())
+    {
+        EXPECT_FALSE(ax->x_shared());
+        EXPECT_FALSE(ax->y_shared());
+    }
+}
+
 // A file opened next to other figures brings its links along and leaves the
 // links that are there alone.
 TEST_F(FileModelFixture, LinksComeBackNextToOpenFigures)

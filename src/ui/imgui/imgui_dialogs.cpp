@@ -2231,7 +2231,9 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         AxesContextMenuState menu_state;
         menu_state.is_3d             = (ax_3d != nullptr);
         menu_state.has_multiple_axes = axis_link_mgr_ && axes_count > 1;
-        menu_state.is_linked         = axis_link_mgr_ && ax_2d && axis_link_mgr_->is_linked(ax_2d);
+        menu_state.is_linked =
+            axis_link_mgr_ && ax_2d
+            && (axis_link_mgr_->is_linked(ax_2d) || shares_axis(*ax_2d, LinkAxis::Both));
         menu_state.shows_dates = ax_2d && (ax_2d->xaxis_datetime() || ax_2d->yaxis_datetime());
         menu_state.has_series_clipboard = (series_clipboard_ != nullptr);
         // The adapter apps have no inspector and unregister its command.
@@ -2869,28 +2871,20 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                     break;
                 case AxesMenuItemKind::UnlinkThis:
                     if (ax_2d)
+                    {
                         axis_link_mgr_->unlink(ax_2d);
+                        unshare_subplot(figure, *ax_2d);
+                    }
                     if (ax_3d)
                         axis_link_mgr_->remove_from_all_3d(ax_3d);
                     SPECTRA_LOG_INFO("axes_link",
                                      "Unlinked subplot " + std::to_string(axes_idx + 1));
                     break;
                 case AxesMenuItemKind::UnlinkAll:
-                {
-                    // Unlink 2D groups
-                    auto groups_copy = axis_link_mgr_->groups();
-                    for (auto& [gid, grp] : groups_copy)
-                        axis_link_mgr_->remove_group(gid);
-                    // Unlink 3D groups
-                    for (auto& ab : figure.all_axes_mut())
-                    {
-                        if (auto* a3 = dynamic_cast<Axes3D*>(ab.get()))
-                            axis_link_mgr_->remove_from_all_3d(a3);
-                    }
-                    axis_link_mgr_->clear_shared_cursor();
-                    SPECTRA_LOG_INFO("axes_link", "Unlinked all axes");
+                    // As the Axes menu.
+                    if (command_registry_)
+                        command_registry_->execute("axes.unlink_all");
                     break;
-                }
                 case AxesMenuItemKind::CopySeries:
                     copy_selected_series(false);
                     break;

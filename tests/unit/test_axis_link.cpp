@@ -911,6 +911,43 @@ TEST(AxisLinkActions, UnlinkOneDimensionKeepsTheOther)
     EXPECT_EQ(mgr.group_count(), 0u);
 }
 
+// Taking one subplot out leaves the others linked, whichever way the figure shares X.
+TEST(AxisLinkActions, UnshareOneSubplotKeepsTheOthers)
+{
+    for (const bool by_mode : {false, true})
+    {
+        SCOPED_TRACE(by_mode ? "share_x()" : "sharex()");
+        auto fig = make_figure(4);
+        ax(*fig, 0).twinx();
+        ax(*fig, 2).twinx();
+        if (by_mode)
+            fig->share_x(ShareAxes::All);
+        else
+            for (int i = 1; i < 4; ++i)
+                ax(*fig, i).sharex(ax(*fig, 0));
+        if (!by_mode)
+            for (int i : {0, 2})
+                ax(*fig, i).twin()->sharex(ax(*fig, i));
+        ax(*fig, 0).xlim(0.0, 10.0);
+        EXPECT_TRUE(shares_axis(ax(*fig, 0), LinkAxis::X));
+        EXPECT_FALSE(shares_axis(ax(*fig, 0), LinkAxis::Y));
+
+        unshare_subplot(*fig, ax(*fig, 0));
+        EXPECT_FALSE(shares_axis(ax(*fig, 0), LinkAxis::Both)) << "its twin does not count";
+        EXPECT_EQ(fig->share_x(), ShareAxes::None);
+        ax(*fig, 0).xlim(4.0, 5.0);
+        EXPECT_EQ(ax(*fig, 0).twin()->x_limits().max, 5.0);
+        ax(*fig, 1).xlim(6.0, 7.0);
+        EXPECT_EQ(ax(*fig, 0).x_limits().max, 5.0);
+        EXPECT_EQ(ax(*fig, 2).x_limits().max, 7.0);
+        EXPECT_EQ(ax(*fig, 2).twin()->x_limits().max, 7.0);
+        EXPECT_EQ(ax(*fig, 3).x_limits().max, 7.0);
+
+        EXPECT_EQ(unshare_subplots(*fig, LinkAxis::Both), 3u);
+        EXPECT_EQ(unshare_subplots(*fig, LinkAxis::Both), 0u);
+    }
+}
+
 TEST(AxisLinkActions, LinkAcrossFigures)
 {
     auto            fig_a = make_figure(1);

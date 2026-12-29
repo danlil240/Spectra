@@ -317,6 +317,20 @@ uint64_t figure_fingerprint(const Figure& figure)
     figure.for_each_axes([&h](const AxesBase* ax) { hash_axes(h, *ax); });
     for (const auto& ax : figure.axes())
         h.value(ax && ax->twin() ? 1 : 0);
+    // Links made with Axes::sharex() / sharey(); those of the share modes follow from the mode.
+    const auto hash_shared = [&](const Axes& ax, const std::vector<Axes*>& peers)
+    {
+        for (size_t i = 0; i < figure.axes().size(); ++i)
+            if (const Axes* a = figure.axes()[i].get(); a && a != &ax)
+                h.value(std::ranges::find(peers, a) != peers.end() ? i + 1 : 0);
+    };
+    for (const auto& ax : figure.axes())
+    {
+        if (ax && figure.share_x() == ShareAxes::None && ax->x_shared())
+            hash_shared(*ax, ax->shared_x_axes());
+        if (ax && figure.share_y() == ShareAxes::None && ax->y_shared())
+            hash_shared(*ax, ax->shared_y_axes());
+    }
     return h.get();
 }
 

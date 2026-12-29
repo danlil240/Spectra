@@ -239,34 +239,37 @@
       <section class="section" id="install">
         <div class="container">
           <h2>Install spectra-ros</h2>
-          <p>On Ubuntu 24.04 (x86-64) with ROS 2 Jazzy, install the package with <code>apt</code>. On
-            everything else, <a href="#install-source">build it from source</a>. If you already have
-            Spectra from pip, read <a href="#install-pip">With Spectra from pip</a> first.</p>
+          <p>On Ubuntu 24.04 with ROS 2 Jazzy and on Ubuntu 26.04 with ROS 2 Lyrical (x86-64), install
+            the package with <code>apt</code>. On everything else,
+            <a href="#install-source">build it from source</a>. If you already have Spectra from pip,
+            read <a href="#install-pip">With Spectra from pip</a> first.</p>
+          <p>Spectra 0.9.1 and older have the package for Jazzy only. Until the next release, build from
+            source for Lyrical.</p>
 
-          <h3 id="install-apt">Ubuntu 24.04 with ROS 2 Jazzy</h3>
-          <p>Add the ROS 2 package source. Skip this step if you installed Jazzy with <code>apt</code>.
+          <h3 id="install-apt">Ubuntu 24.04 with Jazzy, Ubuntu 26.04 with Lyrical</h3>
+          <p>Add the ROS 2 package source. Skip this step if you installed ROS 2 with <code>apt</code>.
             The <a href="https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html">ROS 2
             installation guide</a> has the newest version of this package.</p>
           <pre><code>sudo apt update
 sudo apt install curl
-curl -fsSL -o /tmp/ros-source.deb https://github.com/ros-infrastructure/ros-apt-source/releases/download/1.3.0/ros2-apt-source_1.3.0.noble_all.deb
+curl -fsSL -o /tmp/ros-source.deb https://github.com/ros-infrastructure/ros-apt-source/releases/download/1.3.0/ros2-apt-source_1.3.0.$(. /etc/os-release &amp;&amp; echo $VERSION_CODENAME)_all.deb
 sudo apt install /tmp/ros-source.deb</code></pre>
           <p>Add the Spectra repository:</p>
           <pre><code>curl -fsSL https://danlil240.github.io/Spectra/apt/spectra-archive-keyring.asc \
   | sudo gpg --dearmor -o /etc/apt/keyrings/spectra.gpg
-echo "deb [signed-by=/etc/apt/keyrings/spectra.gpg] https://danlil240.github.io/Spectra/apt noble main" \
+echo "deb [signed-by=/etc/apt/keyrings/spectra.gpg] https://danlil240.github.io/Spectra/apt $(. /etc/os-release &amp;&amp; echo $VERSION_CODENAME) main" \
   | sudo tee /etc/apt/sources.list.d/spectra.list</code></pre>
           <p>Install and start it:</p>
           <pre><code>sudo apt update
 sudo apt install spectra-ros
 spectra-ros</code></pre>
           <p>This also installs the <code>spectra</code> package of the same version and the ROS 2
-            libraries it needs. <code>spectra-ros</code> sources Jazzy itself when no ROS 2 is sourced.
-            It stops with an error when another distro is sourced.</p>
+            libraries it needs. <code>spectra-ros</code> sources ROS 2 itself when none is
+            sourced. It stops with an error when another distro is sourced.</p>
 
           <h3 id="install-source">Other systems: build from source</h3>
-          <p>CI builds the add-on for Humble (Ubuntu 22.04) and Jazzy (Ubuntu 24.04). Install ROS 2
-            first, then the build packages:</p>
+          <p>CI builds the add-on for Humble (Ubuntu 22.04), Jazzy (Ubuntu 24.04) and Lyrical
+            (Ubuntu 26.04). Install ROS 2 first, then the build packages:</p>
           <pre><code>sudo apt install build-essential cmake ninja-build git pkg-config \
     libvulkan-dev mesa-vulkan-drivers glslang-tools \
     libglfw3-dev libwayland-dev libxrandr-dev libxinerama-dev libxcursor-dev \
@@ -306,7 +309,8 @@ cmake --build build -j$(nproc)
             <li><code>spectra</code> starts whichever app comes first on your <code>PATH</code>. That can
               be the pip app, which has no ROS menu. <code>which spectra</code> shows which one it is.</li>
           </ul>
-          <p>To start the <code>apt</code> app with its ROS menu, source ROS 2 and use the full path:</p>
+          <p>To start the <code>apt</code> app with its ROS menu, source ROS 2 and use the full path. Replace
+            <code>jazzy</code> with your distro:</p>
           <pre><code>source /opt/ros/jazzy/setup.bash
 /usr/bin/spectra</code></pre>
           <p>To look at recorded data you may not need the add-on. The pip app opens <code>.mcap</code>

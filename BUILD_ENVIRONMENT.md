@@ -189,7 +189,7 @@ clang-format 18.
 
 ## 4. ROS2 Adapter Build
 
-The ROS2 adapter is tested on **Humble** (Ubuntu 22.04) and **Jazzy** (Ubuntu 24.04).
+The ROS2 adapter is tested on **Humble** (Ubuntu 22.04), **Jazzy** (Ubuntu 24.04) and **Lyrical** (Ubuntu 26.04).
 Use whichever distro matches your machine; CMake auto-detects rosbag2 API differences at
 configure time (see `bag_message_compat.hpp`).
 
@@ -197,10 +197,11 @@ configure time (see `bag_message_compat.hpp`).
 |--------|--------|--------------|-------|
 | Humble | 22.04 Jammy | `ros:humble-ros-base` | `source /opt/ros/humble/setup.bash` |
 | Jazzy | 24.04 Noble | `ros:jazzy-ros-base` | `source /opt/ros/jazzy/setup.bash` |
+| Lyrical | 26.04 Resolute | `ros:lyrical-ros-base` | `source /opt/ros/lyrical/setup.bash` |
 
 ```bash
 # Pick one distro (example: Jazzy on Noble)
-export ROS_DISTRO=jazzy   # or humble
+export ROS_DISTRO=jazzy   # or humble, lyrical
 docker run -it --rm ros:${ROS_DISTRO}-ros-base bash
 
 # Humble only: Ubuntu 22.04 comes with a GCC older than 13
@@ -720,8 +721,9 @@ job uses GCC 13 and Clang 17 on Ubuntu 24.04. The `build-ros2` job uses `ros:jaz
 The `golden-tests` job uses lavapipe + xvfb.
 
 Pushes to `main` and manual runs (`gh workflow run ci.yml --ref <branch>`) also build on Ubuntu 22.04
-and 26.04, with SDL3, with UBSan and TSan, and on `ros:humble-ros-base`; pull requests skip those.
-Only `main` saves compiler caches (ccache), and pull requests read them.
+and 26.04, with SDL3, with UBSan and TSan, and on `ros:humble-ros-base` and
+`ros:lyrical-ros-base`; pull requests skip those. Only `main` saves compiler caches (ccache), and
+pull requests read them.
 
 ---
 

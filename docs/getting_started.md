@@ -81,8 +81,9 @@ and `savefig` work as on Linux and macOS.
 
 ### ROS 2 add-on
 
-`spectra-ros` is an `apt` package for ROS 2 Jazzy on Ubuntu 24.04 and a source build elsewhere. The Python
-wheel does not contain it, but both can be installed side by side. The steps are in
+`spectra-ros` is an `apt` package for ROS 2 Jazzy on Ubuntu 24.04 and, from the release after 0.9.1 on, for
+ROS 2 Lyrical on Ubuntu 26.04. Elsewhere it is a source build. The Python wheel does not contain it, but
+both can be installed side by side. The steps are in
 [Install spectra-ros](https://danlil240.github.io/Spectra/ros2-adapter.html#install).
 
 ## Quick Start

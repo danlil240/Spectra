@@ -11,6 +11,16 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-29
+
+Spectra plots one field of a log over another, such as a track from above, and the app says when there is a
+newer version. The rest is mostly fixes: logarithmic grids, linked axes of flight logs, menus of floating panels,
+and animations on Windows. Files of 0.9.1 open as before; the versions of the file formats, the IPC protocol
+(2.0) and the plugin API (2.3) are the same.
+
+**Before you update:** programs that use the C++ library must be compiled again. The Spectra app now asks GitHub
+once a day for the newest version; the first section below says how to switch that off.
+
 ### Added
 
 - **One field of a flight log or recording over another**, such as a track from above: select two fields in the Data
@@ -2191,7 +2201,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/danlil240/Spectra/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/danlil240/Spectra/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/danlil240/Spectra/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/danlil240/Spectra/compare/v0.8.0...v0.8.1

@@ -8266,6 +8266,7 @@ impl<'a> AnnotationState<'a> {
   pub const VT_Y64: flatbuffers::VOffsetT = 34;
   pub const VT_ARROW_X64: flatbuffers::VOffsetT = 36;
   pub const VT_ARROW_Y64: flatbuffers::VOffsetT = 38;
+  pub const VT_CLIP: flatbuffers::VOffsetT = 40;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -8291,6 +8292,7 @@ impl<'a> AnnotationState<'a> {
     if let Some(x) = args.text { builder.add_text(x); }
     builder.add_y(args.y);
     builder.add_x(args.x);
+    builder.add_clip(args.clip);
     builder.add_halo(args.halo);
     builder.add_visible(args.visible);
     builder.add_valign(args.valign);
@@ -8433,6 +8435,14 @@ impl<'a> AnnotationState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<f64>(AnnotationState::VT_ARROW_Y64, Some(0.0)).unwrap()}
   }
+  /// Cut off at the edge of the plot area. False = reaches into the margins.
+  #[inline]
+  pub fn clip(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(AnnotationState::VT_CLIP, Some(true)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for AnnotationState<'_> {
@@ -8460,6 +8470,7 @@ impl flatbuffers::Verifiable for AnnotationState<'_> {
      .visit_field::<f64>("y64", Self::VT_Y64, false)?
      .visit_field::<f64>("arrow_x64", Self::VT_ARROW_X64, false)?
      .visit_field::<f64>("arrow_y64", Self::VT_ARROW_Y64, false)?
+     .visit_field::<bool>("clip", Self::VT_CLIP, false)?
      .finish();
     Ok(())
   }
@@ -8483,6 +8494,7 @@ pub struct AnnotationStateArgs<'a> {
     pub y64: f64,
     pub arrow_x64: f64,
     pub arrow_y64: f64,
+    pub clip: bool,
 }
 impl<'a> Default for AnnotationStateArgs<'a> {
   #[inline]
@@ -8506,6 +8518,7 @@ impl<'a> Default for AnnotationStateArgs<'a> {
       y64: 0.0,
       arrow_x64: 0.0,
       arrow_y64: 0.0,
+      clip: true,
     }
   }
 }
@@ -8588,6 +8601,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> AnnotationStateBuilder<'a, 'b, 
     self.fbb_.push_slot::<f64>(AnnotationState::VT_ARROW_Y64, arrow_y64, 0.0);
   }
   #[inline]
+  pub fn add_clip(&mut self, clip: bool) {
+    self.fbb_.push_slot::<bool>(AnnotationState::VT_CLIP, clip, true);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> AnnotationStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     AnnotationStateBuilder {
@@ -8623,6 +8640,7 @@ impl core::fmt::Debug for AnnotationState<'_> {
       ds.field("y64", &self.y64());
       ds.field("arrow_x64", &self.arrow_x64());
       ds.field("arrow_y64", &self.arrow_y64());
+      ds.field("clip", &self.clip());
       ds.finish()
   }
 }

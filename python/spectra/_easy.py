@@ -2979,7 +2979,7 @@ def loglog(*args, **kwargs):
 
 def savefig(path, width: int = 0, height: int = 0, format: Optional[str] = None,
             theme: Optional[str] = None, dpi=None, transparent: bool = False,
-            vectors_only: bool = False):
+            vectors_only: bool = False, embed_font: bool = False):
     """Save the current figure to a PNG, SVG, PDF or HTML file; returns the absolute path.
 
     The backend renders it offscreen (works before or without a window).
@@ -2989,6 +2989,8 @@ def savefig(path, width: int = 0, height: int = 0, format: Optional[str] = None,
     in the Spectra settings) or a plot style was applied to the figure.
     ``transparent`` leaves the background out; ``vectors_only`` writes also a
     very large series into an SVG or PDF as shapes, not as a picture.
+    ``embed_font`` puts the letters it uses into an SVG, so that the text looks
+    the same where the Inter font is not installed.
 
     Usage::
 
@@ -3005,7 +3007,8 @@ def savefig(path, width: int = 0, height: int = 0, format: Optional[str] = None,
         raise RuntimeError("no figure to save: plot something first")
     _state._flush_pending_knobs()
     written = fig.savefig(path, width=width, height=height, format=format, theme=theme, dpi=dpi,
-                          transparent=transparent, vectors_only=vectors_only)
+                          transparent=transparent, vectors_only=vectors_only,
+                          embed_font=embed_font)
     if getattr(fig, "_opened_by_plot", False) and fig.id not in _state._saved \
             and not hasattr(sys, "ps1"):
         _state._saved.add(fig.id)
@@ -3038,22 +3041,25 @@ def text(
     bbox=None,
     halo=None,
     rotation: float = 0.0,
+    clip: bool = True,
 ):
     """Place text at data coordinates (x, y) on the current 2D axes.
 
     ``bbox=True`` draws a background box (theme colours) so the text stays
     readable over data; a dict sets ``pad`` (pixels), ``facecolor``,
     ``edgecolor`` and ``linewidth``.  ``halo=True`` (or a colour) outlines the
-    glyphs instead.  ``rotation`` is in degrees, counter-clockwise.
+    glyphs instead.  ``rotation`` is in degrees, counter-clockwise.  What lies
+    outside the plot area is cut off, unless ``clip=False``.
 
     Usage::
 
         sp.text(2.0, 0.5, "peak", color="red", fontsize=16)
         sp.text(2.0, 0.5, "peak", bbox=True, rotation=30)
+        sp.text(0.0, 1.08, "a subtitle above the plot", clip=False)
     """
     ax = _state._axes_to_set()
     ann = ax.text(x, y, s, color=_parse_color(color), fontsize=fontsize, ha=ha, va=va,
-                  bbox=bbox, halo=halo, rotation=rotation)
+                  bbox=bbox, halo=halo, rotation=rotation, clip=clip)
     _state._show_if_pending()
     return ann
 
@@ -3067,10 +3073,11 @@ def annotate(
     bbox=None,
     halo=None,
     rotation: float = 0.0,
+    clip: bool = True,
 ):
     """Label the point ``xy``; with ``xytext`` the text sits there with an arrow to ``xy``.
 
-    ``bbox``, ``halo`` and ``rotation`` are as in :func:`text`.
+    ``bbox``, ``halo``, ``rotation`` and ``clip`` are as in :func:`text`.
 
     Usage::
 
@@ -3078,7 +3085,7 @@ def annotate(
     """
     ax = _state._axes_to_set()
     ann = ax.annotate(s, xy, xytext, color=_parse_color(color), fontsize=fontsize, bbox=bbox,
-                      halo=halo, rotation=rotation)
+                      halo=halo, rotation=rotation, clip=clip)
     _state._show_if_pending()
     return ann
 

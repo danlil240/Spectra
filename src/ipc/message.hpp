@@ -308,6 +308,7 @@ struct SnapshotAnnotationState
     std::array<float, 4> halo_color      = {0.0f, 0.0f, 0.0f, 1.0f};
     float                halo_width      = 2.0f;
     float                rotation        = 0.0f;   // degrees, counter-clockwise
+    bool                 clip            = true;   // cut off at the plot area
 
     bool operator==(const SnapshotAnnotationState&) const = default;
 };
@@ -815,6 +816,7 @@ struct ReqExportFigurePayload
     std::string theme;                  // e.g. "light"; empty = the user's saved theme
     bool        transparent  = false;   // no figure background
     bool        vectors_only = false;   // SVG, PDF: never embed a large series as a picture
+    bool        embed_font   = false;   // SVG: carry the glyphs of Inter it uses
 };
 
 // Python → Backend: start live streaming / animation at target FPS.

@@ -164,6 +164,16 @@ class TextAnnotation
         return *this;
     }
 
+    /// @brief Cut the text, its box and its arrow off at the edge of the plot
+    /// area (default).  Turn it off for a text beside or above the plot, such as
+    /// a subtitle: it is then drawn wherever its anchor is in the figure.
+    bool            clip() const { return clip_; }
+    TextAnnotation& clip(bool on)
+    {
+        clip_ = on;
+        return *this;
+    }
+
     bool            visible() const { return visible_; }
     TextAnnotation& visible(bool v)
     {
@@ -188,6 +198,7 @@ class TextAnnotation
     std::optional<Color> halo_color_;
     float                halo_width_ = 2.0f;
     float                rotation_   = 0.0f;
+    bool                 clip_       = true;
 };
 
 }   // namespace spectra

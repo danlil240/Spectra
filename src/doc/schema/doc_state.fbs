@@ -572,6 +572,8 @@ table AnnotationState (node: "spectra::TextAnnotation")
     y64: double = 0 (save, undo, affects: "style", map: "manual", sample: "none");
     arrow_x64: double = 0 (save, undo, affects: "style", map: "manual", sample: "none");
     arrow_y64: double = 0 (save, undo, affects: "style", map: "manual", sample: "none");
+    /// Cut off at the edge of the plot area. False = reaches into the margins.
+    clip: bool = true (save, undo, affects: "style");
 }
 
 // ─── Series ──────────────────────────────────────────────────────────────────

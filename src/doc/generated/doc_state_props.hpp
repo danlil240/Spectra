@@ -122,9 +122,10 @@ enum class AnnotationProp : uint16_t
     Y64 = 15,
     ArrowX64 = 16,
     ArrowY64 = 17,
+    Clip = 18,
 };
 
-inline constexpr std::array<PropInfo, 18> ANNOTATION_PROPS = {{
+inline constexpr std::array<PropInfo, 19> ANNOTATION_PROPS = {{
     {0, "x", PROP_SAVE | PROP_UNDO, Affects::Style},
     {1, "y", PROP_SAVE | PROP_UNDO, Affects::Style},
     {2, "text", PROP_SAVE | PROP_UNDO, Affects::Style},
@@ -143,6 +144,7 @@ inline constexpr std::array<PropInfo, 18> ANNOTATION_PROPS = {{
     {15, "y64", PROP_SAVE | PROP_UNDO, Affects::Style},
     {16, "arrow_x64", PROP_SAVE | PROP_UNDO, Affects::Style},
     {17, "arrow_y64", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {18, "clip", PROP_SAVE | PROP_UNDO, Affects::Style},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -185,6 +187,8 @@ inline std::vector<AnnotationProp> diff(const spectra::doc::fb::AnnotationStateT
         out.push_back(AnnotationProp::ArrowX64);
     if (!detail::same_value(a.arrow_y64, b.arrow_y64))
         out.push_back(AnnotationProp::ArrowY64);
+    if (!detail::same_value(a.clip, b.clip))
+        out.push_back(AnnotationProp::Clip);
     return out;
 }
 
@@ -249,6 +253,9 @@ inline void copy_props(spectra::doc::fb::AnnotationStateT& dst, const spectra::d
             break;
         case AnnotationProp::ArrowY64:
             detail::copy_value(dst.arrow_y64, src.arrow_y64);
+            break;
+        case AnnotationProp::Clip:
+            detail::copy_value(dst.clip, src.clip);
             break;
         }
     }

@@ -689,7 +689,8 @@ function minorTicks(scale, at, lo, hi) {
     for (let e = Math.floor(log(lo)); e <= Math.ceil(log(hi)); ++e)
       for (const k of two ? [1.25, 1.5, 1.75] : [2, 3, 4, 5, 6, 7, 8, 9]) {
         const v = k * Math.pow(two ? 2 : 10, e);
-        if (v >= lo && v <= hi) out.push(v);
+        // A second line under a major one would show through its colour.
+        if (v >= lo && v <= hi && !at.some((m) => Math.abs(m - v) <= 1e-9 * v)) out.push(v);
       }
     return out;
   }
@@ -1893,10 +1894,12 @@ function drawPlot(ctx, plot) {
   }
   for (const side of sides) {
     for (const s of side.series) if (!s.hidden && s.d.texts) for (const t of s.d.texts) drawAnnotation(ctx, t, plot.x, side.y);
-    for (const t of side.texts) drawAnnotation(ctx, t, plot.x, side.y);
+    for (const t of side.texts) if (!t.free) drawAnnotation(ctx, t, plot.x, side.y);
   }
   for (const n of d.notes || []) drawNote(ctx, plot, n);
   ctx.restore();
+  // These may leave the plot.
+  for (const side of sides) for (const t of side.texts) if (t.free) drawAnnotation(ctx, t, plot.x, side.y);
 
   if (!d.hidden) {
     const l = crisp(vp.x), r = crisp(right), t = crisp(vp.y), b = crisp(bottom), lines = [];

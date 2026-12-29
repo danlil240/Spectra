@@ -591,14 +591,15 @@ def tight_layout(*args, **kwargs) -> None:
 def savefig(fname, dpi=None, format=None, **kwargs):
     """Save the current figure.  ``dpi`` scales a ``figsize`` figure like matplotlib.
 
-    ``width`` / ``height`` (pixels), ``theme`` and ``vectors_only`` are Spectra
-    extensions.
+    ``width`` / ``height`` (pixels), ``theme``, ``vectors_only`` and ``embed_font``
+    are Spectra extensions.
     """
     width = int(kwargs.pop("width", 0))
     height = int(kwargs.pop("height", 0))
     theme = kwargs.pop("theme", None)   # None: light, like a matplotlib file
     transparent = bool(kwargs.pop("transparent", False))
     vectors_only = bool(kwargs.pop("vectors_only", False))
+    embed_font = bool(kwargs.pop("embed_font", False))
     kwargs.pop("bbox_inches", None)  # layout is always tight
     _ignore("savefig", kwargs)
     dpi = rcParams.get("savefig.dpi") if dpi is None else dpi
@@ -608,7 +609,8 @@ def savefig(fname, dpi=None, format=None, **kwargs):
             width = int(round(w.figsize[0] * float(dpi)))
             height = int(round(w.figsize[1] * float(dpi)))
     return _sp.savefig(fname, width=width, height=height, format=format, theme=theme,
-                       transparent=transparent, vectors_only=vectors_only)
+                       transparent=transparent, vectors_only=vectors_only,
+                       embed_font=embed_font)
 
 
 # ─── Labels and limits ───────────────────────────────────────────────────────
@@ -863,6 +865,9 @@ def _text_style(kwargs: Dict[str, Any], fontsize: float) -> Dict[str, Any]:
         out["bbox"] = box
     elif bbox is not None:
         out["bbox"] = bool(bbox)
+    clip_on = kwargs.pop("clip_on", None)
+    if clip_on is not None:
+        out["clip"] = bool(clip_on)
     # Spectra extension: a halo around the glyphs (path_effects in matplotlib).
     halo = kwargs.pop("halo", None)
     if halo is not None:
@@ -871,7 +876,10 @@ def _text_style(kwargs: Dict[str, Any], fontsize: float) -> Dict[str, Any]:
 
 
 def text(x, y, s, fontdict=None, **kwargs):
-    """text(x, y, s): text at data coordinates; bbox=, rotation=, ha=, va=, color=."""
+    """text(x, y, s): text at data coordinates; bbox=, rotation=, ha=, va=, color=.
+
+    Unlike in matplotlib, a text outside the axes is cut off unless ``clip_on=False``.
+    """
     if fontdict:
         kwargs = {**fontdict, **kwargs}
     color = _pop_alias(kwargs, "color", "c")

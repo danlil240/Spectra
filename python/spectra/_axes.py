@@ -863,6 +863,7 @@ class Axes:
         bbox=None,
         halo=None,
         rotation: float = 0.0,
+        clip: bool = True,
     ) -> "TextAnnotation":
         """Place text with its anchor at data coordinates (x, y) (2D axes only).
 
@@ -874,6 +875,10 @@ class Axes:
         ``linewidth`` (0 = no border).  ``halo`` outlines the glyphs: True for
         the theme background colour or an RGBA tuple.  ``rotation`` is in
         degrees, counter-clockwise about the anchor.
+
+        What lies outside the plot area is cut off; ``clip=False`` draws the
+        text wherever its anchor is in the figure, such as a subtitle above the
+        plot.
         """
         ann = TextAnnotation(self, len(self._annotations), x, y, s)
         ann._color = tuple(color) if color is not None else None
@@ -881,6 +886,7 @@ class Axes:
         ann._halign = _parse_align(ha, _HALIGN, "ha")
         ann._valign = _parse_align(va, _VALIGN, "va")
         ann._set_style(bbox, halo, rotation)
+        ann._clip = bool(clip)
         ann._send(append=True)
         self._annotations.append(ann)
         return ann
@@ -896,15 +902,16 @@ class Axes:
         bbox=None,
         halo=None,
         rotation: float = 0.0,
+        clip: bool = True,
     ) -> "TextAnnotation":
         """Place text centred at ``xytext`` with an arrow pointing to ``xy``.
 
         Without ``xytext`` the text sits at ``xy`` and no arrow is drawn.
-        ``bbox``, ``halo`` and ``rotation`` are as in :meth:`text`.
+        ``bbox``, ``halo``, ``rotation`` and ``clip`` are as in :meth:`text`.
         """
         if xytext is None:
             return self.text(xy[0], xy[1], s, color=color, fontsize=fontsize, bbox=bbox,
-                             halo=halo, rotation=rotation)
+                             halo=halo, rotation=rotation, clip=clip)
         ann = TextAnnotation(self, len(self._annotations), xytext[0], xytext[1], s)
         ann._color = tuple(color) if color is not None else None
         ann._font_size = float(fontsize)
@@ -912,6 +919,7 @@ class Axes:
         ann._valign = 1
         ann._arrow = (_coord(xy[0]), _coord(xy[1]))
         ann._set_style(bbox, halo, rotation)
+        ann._clip = bool(clip)
         ann._send(append=True)
         self._annotations.append(ann)
         return ann
@@ -1256,6 +1264,7 @@ class TextAnnotation:
         "_halo_color",
         "_halo_width",
         "_rotation",
+        "_clip",
     )
 
     def __init__(self, axes: Axes, index: int, x: float, y: float, text: str) -> None:
@@ -1276,6 +1285,7 @@ class TextAnnotation:
         self._halo_color: Optional[Tuple[float, ...]] = None
         self._halo_width = 2.0
         self._rotation = 0.0
+        self._clip = True
 
     def _set_style(self, bbox, halo, rotation) -> None:
         """Store bbox / halo / rotation arguments (see Axes.text)."""
@@ -1383,6 +1393,7 @@ class TextAnnotation:
             "halo": False,
             "halo_width": 2.0,
             "rotation": 0.0,
+            "clip": self._clip,
         }
         if packed[2]:
             values["color"] = tuple(packed[3:7])

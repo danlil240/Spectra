@@ -175,5 +175,8 @@ def test_pyplot_text_maps_matplotlib_kwargs(fake):
     assert v["box"]["pad"] == pytest.approx(10.0)  # 0.5 x font size 20
     assert v["box"]["fill"]["r"] == 1.0 and v["box"]["fill"]["g"] == pytest.approx(1.0)
     assert v["rotation"] == pytest.approx(90.0)
+    assert v["clip"] is True
+    plt.text(1, 2, "subtitle", clip_on=False)
+    assert session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]["clip"] is False
     plt.annotate("pt", (1, 1), (2, 2), rotation=15)
     assert session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]["rotation"] == pytest.approx(15.0)

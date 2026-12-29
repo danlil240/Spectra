@@ -377,6 +377,7 @@ bool Figure::save_svg(const std::string& path, const ExportOptions& options)
     req->svg_theme        = options.theme;
     req->svg_transparent  = options.transparent;
     req->svg_vectors_only = options.vectors_only;
+    req->svg_embed_font   = options.embed_font;
     compute_layout();
     return true;
 }

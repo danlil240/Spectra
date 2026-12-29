@@ -33,6 +33,7 @@ void capture_generated(const spectra::TextAnnotation& obj, spectra::doc::fb::Ann
     s.visible = obj.visible();
     s.halo_width = obj.halo_width();
     s.rotation = obj.rotation();
+    s.clip = obj.clip();
 }
 
 void apply_generated(const spectra::doc::fb::AnnotationStateT& s, spectra::TextAnnotation& obj)
@@ -43,6 +44,7 @@ void apply_generated(const spectra::doc::fb::AnnotationStateT& s, spectra::TextA
     obj.visible(s.visible);
     obj.halo_width(s.halo_width);
     obj.rotation(s.rotation);
+    obj.clip(s.clip);
 }
 
 // ─── Axes3DState (spectra::Axes3D) ──────────────────────────────────

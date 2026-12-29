@@ -489,10 +489,12 @@ bool write_pending_svg(Figure& f, ui::ThemeManager* theme_mgr, const SvgExportHo
     const std::string theme        = std::move(f.export_req_.svg_theme);
     const bool        transparent  = f.export_req_.svg_transparent;
     const bool        vectors_only = f.export_req_.svg_vectors_only;
+    const bool        embed_font   = f.export_req_.svg_embed_font;
     f.export_req_.svg_path.clear();
     f.export_req_.svg_theme.clear();
     f.export_req_.svg_transparent  = false;
     f.export_req_.svg_vectors_only = false;
+    f.export_req_.svg_embed_font   = false;
 
     // Plugin series are drawn by their type's vector export callback when the
     // caller supplies one (in-proc App); otherwise they become XML comments.
@@ -501,8 +503,9 @@ bool write_pending_svg(Figure& f, ui::ThemeManager* theme_mgr, const SvgExportHo
                                         theme,
                                         transparent,
                                         vectors_only,
-                                        [&](const SvgStyle& style)
+                                        [&](SvgStyle& style)
                                         {
+                                            style.embed_font = embed_font;
                                             return svg_host
                                                        ? svg_export_write(path, f, style, *svg_host)
                                                        : SvgExporter::write_svg(path, f, style);

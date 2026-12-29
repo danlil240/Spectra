@@ -255,6 +255,7 @@ class Figure:
         dpi=None,
         transparent: bool = False,
         vectors_only: bool = False,
+        embed_font: bool = False,
     ) -> str:
         """Write this figure to a PNG, SVG, PDF or HTML file and return its absolute path.
 
@@ -279,6 +280,14 @@ class Figure:
         ``transparent`` leaves the figure background out.  An SVG or PDF holds
         a very large series as a picture, so that the file stays small;
         ``vectors_only`` writes it as shapes too.
+        ``embed_font`` puts the letters it uses into an SVG (some 30-60 KB), so
+        that the text looks the same where the Inter font is not installed; a
+        PDF or HTML file always has them.
+
+        In an SVG, text set to ``fontsize`` N has ``font-size`` N / 1.21: Spectra
+        counts the height of a line of Inter, as on the screen, and SVG its em.
+        A line of width W has ``stroke-width`` W + 1, the soft edge it has on
+        the screen.
 
         Raises :class:`~spectra.BackendError` when the backend cannot write
         the file (bad directory, unknown theme, no GPU/Vulkan driver, ...).
@@ -298,7 +307,8 @@ class Figure:
             with tempfile.TemporaryDirectory(prefix="spectra-savefig-") as tmp:
                 tmp_path = os.path.join(tmp, "figure." + fmt)
                 self.savefig(tmp_path, width=width, height=height, format=fmt, theme=theme, dpi=dpi,
-                             transparent=transparent, vectors_only=vectors_only)
+                             transparent=transparent, vectors_only=vectors_only,
+                             embed_font=embed_font)
                 with open(tmp_path, "rb") as f:
                     path.write(f.read())
             return ""
@@ -343,6 +353,7 @@ class Figure:
             theme=str(theme),
             transparent=bool(transparent),
             vectors_only=bool(vectors_only),
+            embed_font=bool(embed_font),
         )
         self._session._request(P.REQ_EXPORT_FIGURE, payload)
         return target

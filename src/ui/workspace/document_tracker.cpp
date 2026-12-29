@@ -199,7 +199,7 @@ void hash_annotation(Hasher& h, const TextAnnotation& a)
 {
     h.values(a.x(), a.y(), a.text(), a.color(), a.font_size(), a.halign(), a.valign());
     h.values(a.visible(), a.rotation(), a.halo(), a.halo_color(), a.halo_width());
-    h.value(a.has_arrow());
+    h.values(a.clip(), a.has_arrow());
     if (a.has_arrow())
         h.values(a.arrow_x(), a.arrow_y());
     const auto& box = a.bbox();

@@ -362,6 +362,7 @@ def encode_fb_req_export_figure(
     theme: str = "",
     transparent: bool = False,
     vectors_only: bool = False,
+    embed_font: bool = False,
 ) -> bytes:
     builder = flatbuffers.Builder(128 + len(path.encode("utf-8")))
     path_off = builder.CreateString(path)
@@ -376,6 +377,7 @@ def encode_fb_req_export_figure(
     FBReqExportFig.AddTheme(builder, theme_off)
     FBReqExportFig.AddTransparent(builder, transparent)
     FBReqExportFig.AddVectorsOnly(builder, vectors_only)
+    FBReqExportFig.AddEmbedFont(builder, embed_font)
     root = builder.EndObject()
     builder.Finish(root)
     return _finalize(builder)
@@ -396,6 +398,7 @@ def decode_fb_req_export_figure(data: bytes) -> dict:
         "theme": _s(t.Theme()),
         "transparent": t.Transparent(),
         "vectors_only": t.VectorsOnly(),
+        "embed_font": t.EmbedFont(),
     }
 
 

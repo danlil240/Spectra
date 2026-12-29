@@ -196,6 +196,7 @@ FigureDoc {
                             y64: 0.0,
                             arrow_x64: 0.0,
                             arrow_y64: 0.0,
+                            clip: true,
                         },
                         AnnotationState {
                             x: 0.5,
@@ -218,6 +219,7 @@ FigureDoc {
                             y64: 0.0,
                             arrow_x64: 0.0,
                             arrow_y64: 0.0,
+                            clip: true,
                         },
                     ],
                 ),
@@ -334,6 +336,7 @@ FigureDoc {
                             y64: 0.3,
                             arrow_x64: 0.0,
                             arrow_y64: 0.0,
+                            clip: true,
                         },
                     ],
                 ),

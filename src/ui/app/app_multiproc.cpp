@@ -339,6 +339,7 @@ void App::run_multiproc()
                         : SvgStyle{};
                 svg_style.transparent_background = fig->export_req_.svg_transparent;
                 svg_style.vectors_only           = fig->export_req_.svg_vectors_only;
+                svg_style.embed_font             = fig->export_req_.svg_embed_font;
                 if (!SvgExporter::write_svg(fig->export_req_.svg_path, *fig, svg_style))
                     SPECTRA_LOG_ERROR("app", "Failed to write SVG: {}", fig->export_req_.svg_path);
             }

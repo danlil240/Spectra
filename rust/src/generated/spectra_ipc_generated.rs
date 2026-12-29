@@ -5283,6 +5283,7 @@ impl<'a> ReqExportFigurePayload<'a> {
   pub const VT_THEME: flatbuffers::VOffsetT = 14;
   pub const VT_TRANSPARENT: flatbuffers::VOffsetT = 16;
   pub const VT_VECTORS_ONLY: flatbuffers::VOffsetT = 18;
+  pub const VT_EMBED_FONT: flatbuffers::VOffsetT = 20;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -5300,6 +5301,7 @@ impl<'a> ReqExportFigurePayload<'a> {
     builder.add_width(args.width);
     if let Some(x) = args.format { builder.add_format(x); }
     if let Some(x) = args.path { builder.add_path(x); }
+    builder.add_embed_font(args.embed_font);
     builder.add_vectors_only(args.vectors_only);
     builder.add_transparent(args.transparent);
     builder.finish()
@@ -5362,6 +5364,13 @@ impl<'a> ReqExportFigurePayload<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(ReqExportFigurePayload::VT_VECTORS_ONLY, Some(false)).unwrap()}
   }
+  #[inline]
+  pub fn embed_font(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(ReqExportFigurePayload::VT_EMBED_FONT, Some(false)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for ReqExportFigurePayload<'_> {
@@ -5379,6 +5388,7 @@ impl flatbuffers::Verifiable for ReqExportFigurePayload<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("theme", Self::VT_THEME, false)?
      .visit_field::<bool>("transparent", Self::VT_TRANSPARENT, false)?
      .visit_field::<bool>("vectors_only", Self::VT_VECTORS_ONLY, false)?
+     .visit_field::<bool>("embed_font", Self::VT_EMBED_FONT, false)?
      .finish();
     Ok(())
   }
@@ -5392,6 +5402,7 @@ pub struct ReqExportFigurePayloadArgs<'a> {
     pub theme: Option<flatbuffers::WIPOffset<&'a str>>,
     pub transparent: bool,
     pub vectors_only: bool,
+    pub embed_font: bool,
 }
 impl<'a> Default for ReqExportFigurePayloadArgs<'a> {
   #[inline]
@@ -5405,6 +5416,7 @@ impl<'a> Default for ReqExportFigurePayloadArgs<'a> {
       theme: None,
       transparent: false,
       vectors_only: false,
+      embed_font: false,
     }
   }
 }
@@ -5447,6 +5459,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqExportFigurePayloadBuilder<'
     self.fbb_.push_slot::<bool>(ReqExportFigurePayload::VT_VECTORS_ONLY, vectors_only, false);
   }
   #[inline]
+  pub fn add_embed_font(&mut self, embed_font: bool) {
+    self.fbb_.push_slot::<bool>(ReqExportFigurePayload::VT_EMBED_FONT, embed_font, false);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqExportFigurePayloadBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     ReqExportFigurePayloadBuilder {
@@ -5472,6 +5488,7 @@ impl core::fmt::Debug for ReqExportFigurePayload<'_> {
       ds.field("theme", &self.theme());
       ds.field("transparent", &self.transparent());
       ds.field("vectors_only", &self.vectors_only());
+      ds.field("embed_font", &self.embed_font());
       ds.finish()
   }
 }

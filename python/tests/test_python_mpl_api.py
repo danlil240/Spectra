@@ -464,7 +464,7 @@ def test_savefig_delegates_to_current_figure(fake):
     assert out == os.path.abspath("x.png")
     assert fig.saved == [("x.png", {"width": 640, "height": 480, "format": None,
                                     "theme": None, "dpi": None, "transparent": False,
-                                    "vectors_only": False})]
+                                    "vectors_only": False, "embed_font": False})]
 
 
 def test_savefig_without_figure(monkeypatch):
@@ -584,7 +584,8 @@ def test_figure_savefig_request(tmp_path):
     assert mt == P.REQ_EXPORT_FIGURE
     d = codec.decode_req_export_figure(payload)
     assert d == {"figure_id": 9, "path": out, "format": "", "width": 10, "height": 20,
-                 "theme": "light", "transparent": False, "vectors_only": False}
+                 "theme": "light", "transparent": False, "vectors_only": False,
+                 "embed_font": False}
     # No theme given: files are light; "" keeps the saved theme; a plot style decides itself.
     sess.requests.clear()
     fig.savefig(tmp_path / "b.png")
@@ -597,6 +598,9 @@ def test_figure_savefig_request(tmp_path):
     fig.savefig(tmp_path / "b.png")
     assert codec.decode_req_export_figure(sess.requests[0][1])["theme"] == ""
     fig._style = None
+    sess.requests.clear()
+    fig.savefig(tmp_path / "a.svg", embed_font=True)
+    assert codec.decode_req_export_figure(sess.requests[0][1])["embed_font"] is True
     sess.requests.clear()
     fig.savefig(tmp_path / "a.pdf", transparent=True, vectors_only=True)
     ((_, payload),) = sess.requests

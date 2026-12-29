@@ -80,8 +80,15 @@ class ReqExportFigurePayload(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # ReqExportFigurePayload
+    def EmbedFont(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ReqExportFigurePayloadStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def Start(builder):
     ReqExportFigurePayloadStart(builder)
@@ -133,6 +140,12 @@ def ReqExportFigurePayloadAddVectorsOnly(builder, vectorsOnly):
 
 def AddVectorsOnly(builder, vectorsOnly):
     ReqExportFigurePayloadAddVectorsOnly(builder, vectorsOnly)
+
+def ReqExportFigurePayloadAddEmbedFont(builder, embedFont):
+    builder.PrependBoolSlot(8, embedFont, 0)
+
+def AddEmbedFont(builder, embedFont):
+    ReqExportFigurePayloadAddEmbedFont(builder, embedFont)
 
 def ReqExportFigurePayloadEnd(builder):
     return builder.EndObject()

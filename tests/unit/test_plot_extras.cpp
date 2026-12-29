@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <limits>
 #include <random>
+#include <set>
 #include <spectra/axes.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
@@ -722,6 +723,26 @@ TEST(AnnotationIpc, PlainAnnotationKeepsShortLayout)
     EXPECT_EQ(back.rotation, 0.0f);
 }
 
+TEST(AnnotationIpc, ClipOffRoundTripsAndIsOnWhereItIsMissing)
+{
+    TextAnnotation a(1, 2, "above");
+    a.clip(false);
+    const auto                   st = ipc::annotation_to_state(a);
+    ipc::SnapshotAnnotationState back;
+    ASSERT_TRUE(ipc::unpack_annotation(ipc::pack_annotation(st), "above", back));
+    EXPECT_FALSE(back.clip);
+    TextAnnotation t(0, 0, "");
+    ipc::apply_annotation_state(t, back);
+    EXPECT_FALSE(t.clip());
+
+    // Workspaces of before.
+    auto tail = ipc::pack_annotation_style(st);
+    ASSERT_EQ(tail.size(), ipc::ANNOTATION_STYLE_FLOATS + 1);
+    tail.pop_back();
+    ipc::unpack_annotation_style(tail, back);
+    EXPECT_TRUE(back.clip);
+}
+
 TEST(AnnotationIpc, BadStyleValuesFallBack)
 {
     auto st   = ipc::annotation_to_state(styled_annotation());
@@ -831,6 +852,35 @@ TEST(PlotExtrasSvg, StepLineHasCorners)
     EXPECT_EQ(points_in_line(dashed), points_in_line(steps));
 }
 
+// The vertical lines at 2, 3, 5 and 20 were drawn as major and as minor ones, and
+// so darker than the rest.
+TEST(PlotExtrasSvg, NoGridLineOfALogAxisIsDrawnTwice)
+{
+    Figure fig({800, 400});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.xscale(ScaleType::Log10);
+    ax.xlim(1, 50);
+    ax.ylim(0, 1);
+    ax.xticks({1, 2, 3, 5, 10, 20, 50});
+    ax.minor_grid(true);
+    fig.compute_layout();
+    const std::string svg   = SvgExporter::to_string(fig);
+    const auto        begin = svg.find("class=\"grid\"");
+    ASSERT_NE(begin, std::string::npos);
+    const std::string     grid = svg.substr(begin, svg.find("</g>", begin) - begin);
+    std::set<std::string> starts;
+    size_t                lines = 0;
+    for (size_t at = grid.find('M'); at != std::string::npos; at = grid.find('M', at + 1))
+    {
+        const size_t end = grid.find_first_of("VH", at);
+        ASSERT_NE(end, std::string::npos);
+        starts.insert(grid.substr(at, end - at + 1));
+        ++lines;
+    }
+    EXPECT_GE(lines, 14u);   // 7 major and 7 minor vertical ones, and the horizontal ones
+    EXPECT_EQ(starts.size(), lines);
+}
+
 TEST(PlotExtrasSvg, AnnotationBoxHaloRotation)
 {
     Figure fig({400, 300});
@@ -847,6 +897,34 @@ TEST(PlotExtrasSvg, AnnotationBoxHaloRotation)
     const auto group = svg.find("class=\"annotations\"");
     ASSERT_NE(group, std::string::npos);
     EXPECT_NE(svg.find("<polygon", group), std::string::npos);
+}
+
+// A subtitle above the plot: only its group has no clip path, and the order stays.
+TEST(PlotExtrasSvg, AnAnnotationMayLeaveThePlot)
+{
+    Figure fig({400, 300});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.xlim(0, 10);
+    ax.ylim(0, 10);
+    ax.text(5, 5, "inside");
+    ax.text(0, 11, "above").clip(false);
+    ax.text(6, 6, "last");
+    fig.compute_layout();
+    const std::string svg     = SvgExporter::to_string(fig);
+    const auto        clipped = [&svg](const char* text)
+    {
+        const auto at    = svg.find(text);
+        const auto group = svg.rfind("class=\"annotations\"", at);
+        EXPECT_NE(at, std::string::npos) << text;
+        EXPECT_NE(group, std::string::npos) << text;
+        return svg.substr(group, svg.find('>', group) - group).find("clip-path")
+               != std::string::npos;
+    };
+    EXPECT_TRUE(clipped(">inside<"));
+    EXPECT_FALSE(clipped(">above<"));
+    EXPECT_TRUE(clipped(">last<"));
+    EXPECT_LT(svg.find(">inside<"), svg.find(">above<"));
+    EXPECT_LT(svg.find(">above<"), svg.find(">last<"));
 }
 
 // Mathtext annotations keep the box, halo and rotation in SVG too.

@@ -156,6 +156,7 @@ ax.properties()    # {name: type}, for the object at hand
 | `halo_color` | colour or None | `None` | Absent = the theme's background. |
 | `halo_width` | number | `2.0` |  |
 | `rotation` | number | `0.0` | Degrees, counter-clockwise. |
+| `clip` | bool | `True` | Cut off at the edge of the plot area. False = reaches into the margins. |
 
 ## Every series
 

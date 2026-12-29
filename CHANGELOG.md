@@ -18,9 +18,16 @@ summarise the main changes rather than listing every commit.
   nothing. **Settings > UI Defaults > Check for new versions once a day** switches it off, and **Help > Check for
   Updates** asks at once. Programs that use the library do not check, unless they set
   `AppConfig::check_for_updates`.
+- `savefig("plot.svg", embed_font=True)` puts the letters it uses into the file, so that the text looks the same where
+  the Inter font is not installed. Also in `spectra.pyplot`, C++ and Rust (`ExportOptions`).
+- Text and arrows can leave the plot area, such as a subtitle above the plot: `text(..., clip=False)` in Python,
+  `clip_on=False` in `spectra.pyplot`, `TextAnnotation::clip(false)` in C++ and `TextOptions::clip` in Rust.
 
 ### Fixed
 
+- Logarithmic axes: grid lines and tick marks at 2, 3, 5, 20 and so on are no longer darker than the ones at 1, 10
+  and 100. A minor line was drawn under each of them. This showed with ticks of your own and on axes of less than two
+  decades, on the screen and in all files.
 - A drop-down list or menu of a panel in its own window, such as the connections of the MAVLink panel, is always
   above the panel. With some window managers it opened behind it.
 - Python and Rust: closing the window of a figure from the program ends its animation at once. Before, it went on until

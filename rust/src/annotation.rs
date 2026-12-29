@@ -71,6 +71,8 @@ pub struct TextOptions {
     pub halo: Option<Halo>,
     /// Rotation in degrees, counter-clockwise about the anchor.
     pub rotation: f32,
+    /// Cut off at the edge of the plot area; `false` lets it reach into the margins.
+    pub clip: bool,
 }
 
 impl Default for TextOptions {
@@ -83,6 +85,7 @@ impl Default for TextOptions {
             bbox: None,
             halo: None,
             rotation: 0.0,
+            clip: true,
         }
     }
 }
@@ -104,6 +107,7 @@ impl TextOptions {
             AnnotationProp::Valign(self.valign),
             AnnotationProp::Box(self.bbox),
             AnnotationProp::Rotation(self.rotation),
+            AnnotationProp::Clip(self.clip),
         ];
         props.extend(self.color.map(|c| AnnotationProp::Color(Some(c))));
         props.extend(halo_props(self.halo));

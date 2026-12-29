@@ -32,6 +32,7 @@ OBJECTS = {
         ("y64", 15, 34, "Double", None, None),
         ("arrow_x64", 16, 36, "Double", None, None),
         ("arrow_y64", 17, 38, "Double", None, None),
+        ("clip", 18, 40, "Bool", None, None),
     )),
     "Axes3DState": (False, 1, 0, (
         ("title", 0, 4, "String", None, None),
@@ -659,6 +660,7 @@ PROPERTIES = {
         "halo_color": ('colour or None', None, None, "Absent = the theme's background."),
         "halo_width": ('number', 2.0, None, ''),
         "rotation": ('number', 0.0, None, 'Degrees, counter-clockwise.'),
+        "clip": ('bool', True, None, 'Cut off at the edge of the plot area. False = reaches into the margins.'),
     },
     "Axes3DState": {
         "title": ('string', '', None, ''),

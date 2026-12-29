@@ -75,6 +75,9 @@ pub struct ExportOptions {
     pub transparent: bool,
     /// SVG, PDF: write also a very large series as shapes, not as a picture.
     pub vectors_only: bool,
+    /// SVG: put the glyphs of Inter that the text uses into the file, so that it
+    /// looks the same where Inter is not installed.
+    pub embed_font: bool,
 }
 
 /// A figure owned by the backend: a window with a grid of subplots.
@@ -369,7 +372,7 @@ impl Figure {
             opts.width,
             opts.height,
             &opts.theme,
-            (opts.transparent, opts.vectors_only),
+            (opts.transparent, opts.vectors_only, opts.embed_font),
         );
         self.session.request(p::REQ_EXPORT_FIGURE, &payload)?;
         Ok(target)

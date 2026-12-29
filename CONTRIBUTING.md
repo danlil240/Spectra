@@ -144,7 +144,7 @@ Before opening a PR:
 5. Fill in the pull request template.
 
 CI on a pull request skips the jobs that mostly repeat others: Ubuntu 22.04 and 26.04, SDL3, UBSan,
-TSan and ROS 2 Humble. They run on `main` after the merge. To run everything before that, for example
+TSan, ROS 2 Humble and Lyrical. They run on `main` after the merge. To run everything before that, for example
 after changing windowing, threading, packaging or ROS code:
 
 ```bash

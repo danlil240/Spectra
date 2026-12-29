@@ -22,6 +22,8 @@ summarise the main changes rather than listing every commit.
   the Inter font is not installed. Also in `spectra.pyplot`, C++ and Rust (`ExportOptions`).
 - Text and arrows can leave the plot area, such as a subtitle above the plot: `text(..., clip=False)` in Python,
   `clip_on=False` in `spectra.pyplot`, `TextAnnotation::clip(false)` in C++ and `TextOptions::clip` in Rust.
+- `sudo apt install spectra-ros` also works on Ubuntu 26.04 with ROS 2 Lyrical. Until now there was a package only for
+  ROS 2 Jazzy on Ubuntu 24.04.
 
 ### Fixed
 

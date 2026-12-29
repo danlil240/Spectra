@@ -290,9 +290,24 @@ jobs:
   # must match package-linux of the same Ubuntu; ros-package-smoke checks it.
   package-ros:
     needs: ci-gate
+    strategy:
+      matrix:
+        include:
+          - ros_distro: jazzy
+            label: ubuntu24.04
+            codename: noble
+            cc: gcc-13
+            cxx: g++-13
+          # The default GCC of 26.04, as in package-linux. By its full name, so
+          # that apt updates the one in the ROS image if that is older.
+          - ros_distro: lyrical
+            label: ubuntu26.04
+            codename: resolute
+            cc: gcc-15
+            cxx: g++-15
     runs-on: ubuntu-24.04
     container:
-      image: ros:jazzy-ros-base
+      image: ros:${{ matrix.ros_distro }}-ros-base
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -303,8 +318,8 @@ jobs:
           apt-get update
           # `file` is what CPack finds the packaged libraries with.
           apt-get install -y \
-            gcc-13 \
-            g++-13 \
+            ${{ matrix.cc }} \
+            ${{ matrix.cxx }} \
             file \
             libvulkan-dev \
             libwayland-dev \
@@ -326,36 +341,43 @@ jobs:
           # The commit is part of the build id; git refuses to name it in a
           # checkout that another user owns.
           git config --global --add safe.directory "$PWD"
-          . /opt/ros/jazzy/setup.sh
+          . /opt/ros/${{ matrix.ros_distro }}/setup.sh
           cmake -B build \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
-            -DCMAKE_C_COMPILER=gcc-13 \
-            -DCMAKE_CXX_COMPILER=g++-13 \
+            -DCMAKE_C_COMPILER=${{ matrix.cc }} \
+            -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
             -DSPECTRA_USE_ROS2=ON \
             -DSPECTRA_ROS2_BAG=ON \
             -DSPECTRA_BUILD_TESTS=OFF \
             -DSPECTRA_BUILD_EXAMPLES=OFF \
-            -DSPECTRA_PKG_DISTRO_CODENAME=noble
+            -DSPECTRA_PKG_DISTRO_CODENAME=${{ matrix.codename }}
           cmake --build build -j"$(nproc)"
 
       - name: Package
         run: |
-          . /opt/ros/jazzy/setup.sh
+          . /opt/ros/${{ matrix.ros_distro }}/setup.sh
           (cd build && cpack -G DEB -D SPECTRA_CPACK_FLAVOR=ros)
           mkdir artifacts
           cp build/spectra-ros_*.deb \
-            "artifacts/spectra-ros_$(tr -d '[:space:]' < version.txt)_amd64_ubuntu24.04.deb"
+            "artifacts/spectra-ros_$(tr -d '[:space:]' < version.txt)_amd64_${{ matrix.label }}.deb"
           dpkg-deb -I artifacts/*.deb
 
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-packages-ros-jazzy
+          name: linux-packages-ros-${{ matrix.ros_distro }}
           path: artifacts/*
 
   # Both packages on a clean Ubuntu: spectra must load the plugin.
   ros-package-smoke:
     needs: [package-linux, package-ros]
+    strategy:
+      matrix:
+        include:
+          - ros_distro: jazzy
+            docker_tag: "24.04"
+          - ros_distro: lyrical
+            docker_tag: "26.04"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -364,18 +386,18 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: linux-packages-ubuntu24.04
+          name: linux-packages-ubuntu${{ matrix.docker_tag }}
           path: debs
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: linux-packages-ros-jazzy
+          name: linux-packages-ros-${{ matrix.ros_distro }}
           path: debs
 
       - name: Install and run both packages (clean container)
         run: |
-          docker run --rm -v "$PWD:/w:ro" ubuntu:24.04 \
-            bash /w/packaging/ros/smoke-test.sh jazzy /w/debs /w/tests/data/ros_bags/imu_snippet
+          docker run --rm -v "$PWD:/w:ro" "ubuntu:${{ matrix.docker_tag }}" \
+            bash /w/packaging/ros/smoke-test.sh ${{ matrix.ros_distro }} /w/debs /w/tests/data/ros_bags/imu_snippet
 
   # ─── macOS Package (.tar.gz) ────────────────────────────────────────────
   package-macos:
@@ -875,9 +897,10 @@ jobs:
             `spectra-px4_*.deb` assets on Ubuntu, and `spectra-px4-*-Darwin.tar.gz` on macOS.
             It runs on its own and does not need Spectra installed.
 
-            **Spectra ROS**, ROS 2 topic plotting and bag playback, has a package for ROS 2 Jazzy on
-            Ubuntu 24.04: `sudo apt install spectra-ros` from the APT repo or the `spectra-ros_*.deb`
-            asset, with the [ROS 2 package source](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)
+            **Spectra ROS**, ROS 2 topic plotting and bag playback, has packages for ROS 2 Jazzy on
+            Ubuntu 24.04 and ROS 2 Lyrical on Ubuntu 26.04: `sudo apt install spectra-ros` from the APT
+            repo or the `spectra-ros_*.deb` asset for your Ubuntu, with the
+            [ROS 2 package source](https://danlil240.github.io/Spectra/ros2-adapter.html#install-apt)
             set up. It adds the `spectra-ros` app and a ROS menu in Spectra. For other ROS 2 distros,
             build it from source; see the [ROS 2 adapter guide](https://danlil240.github.io/Spectra/ros2-adapter.html).
 

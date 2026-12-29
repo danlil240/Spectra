@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
 
 # Pull requests run one job per platform and compiler family. The jobs that
-# mostly repeat those (Ubuntu 22.04 and 26.04, SDL3, UBSan, TSan, ROS 2 Humble)
-# run on main and with "Run workflow", which always runs everything:
+# mostly repeat those (Ubuntu 22.04 and 26.04, SDL3, UBSan, TSan, ROS 2 Humble
+# and Lyrical) run on main and with "Run workflow", which always runs everything:
 #   gh workflow run ci.yml --ref <branch>
 # The release gate (release.yml) accepts only such a full run.
 
@@ -915,7 +915,7 @@ jobs:
 
     steps: *sanitizer-steps
 
-  # ─── ROS2 Adapter Build (Humble + Jazzy) ───────────────────────────────────
+  # ─── ROS2 Adapter Build (Humble + Jazzy + Lyrical) ─────────────────────────
   build-ros2:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -923,9 +923,13 @@ jobs:
       fail-fast: false
       matrix:
         # Jazzy only on pull requests.
-        ros_distro: ${{ fromJSON(github.event_name == 'pull_request' && '["jazzy"]' || '["humble", "jazzy"]') }}
+        ros_distro: ${{ fromJSON(github.event_name == 'pull_request' && '["jazzy"]' || '["humble", "jazzy", "lyrical"]') }}
     container:
       image: ros:${{ matrix.ros_distro }}-ros-base
+    env:
+      # Ubuntu 26.04 (Lyrical) no longer carries gcc-13; use its default GCC.
+      CC: ${{ matrix.ros_distro == 'lyrical' && 'gcc-15' || 'gcc-13' }}
+      CXX: ${{ matrix.ros_distro == 'lyrical' && 'g++-15' || 'g++-13' }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -939,18 +943,20 @@ jobs:
           echo 'Acquire::Retries "5";' | tee /etc/apt/apt.conf.d/80-retries >/dev/null
           # Launchpad's API sometimes drops the connection mid-reply
           # (IncompleteRead); retry before failing the job.
-          for attempt in 1 2 3 4 5; do
-            add-apt-repository -y ppa:ubuntu-toolchain-r/test && break
-            if [ "$attempt" = 5 ]; then exit 1; fi
-            sleep $((attempt * 10))
-          done
+          if [ "${{ matrix.ros_distro }}" != lyrical ]; then
+            for attempt in 1 2 3 4 5; do
+              add-apt-repository -y ppa:ubuntu-toolchain-r/test && break
+              if [ "$attempt" = 5 ]; then exit 1; fi
+              sleep $((attempt * 10))
+            done
+          fi
           apt-get update
           # Launchpad can serve 503s for minutes at a time; packages already
           # fetched stay in the apt cache, so each retry only fetches the rest.
           for attempt in 1 2 3 4; do
             apt-get install -y \
-              gcc-13 \
-              g++-13 \
+              "$CC" \
+              "$CXX" \
               libvulkan-dev \
               libglfw3-dev \
               libwayland-dev \
@@ -993,8 +999,8 @@ jobs:
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh
           cmake -B build \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
-            -DCMAKE_C_COMPILER=gcc-13 \
-            -DCMAKE_CXX_COMPILER=g++-13 \
+            -DCMAKE_C_COMPILER="$CC" \
+            -DCMAKE_CXX_COMPILER="$CXX" \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DSPECTRA_USE_ROS2=ON \
@@ -1028,13 +1034,13 @@ jobs:
 
       # The release builds the add-on package this way (release.yml, package-ros).
       - name: Package spectra-ros
-        if: matrix.ros_distro == 'jazzy'
+        if: matrix.ros_distro != 'humble'
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh
           apt-get install -y file
           cd build
           cpack -G DEB -D SPECTRA_CPACK_FLAVOR=ros
-          dpkg-deb -f spectra-ros_*.deb Depends | grep -q ros-jazzy-rclcpp
+          dpkg-deb -f spectra-ros_*.deb Depends | grep -q ros-${{ matrix.ros_distro }}-rclcpp
           dpkg-deb -x spectra-ros_*.deb /tmp/spectra-ros
           # The launcher sources ROS by itself.
           env -i PATH=/usr/bin:/bin /tmp/spectra-ros/usr/bin/spectra-ros --help > /dev/null

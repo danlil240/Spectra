@@ -184,7 +184,7 @@ session.show()?;
 
 The `spectra-plot` crate is a pure-Rust client for the Spectra backend (no C++ toolchain needed to
 build it). Add it with
-`cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.9.1`; see
+`cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.9.2`; see
 [`rust/README.md`](https://github.com/danlil240/Spectra/blob/main/rust/README.md).
 
 ---
@@ -345,7 +345,7 @@ its own package, so you only install what you use:
 - **Spectra ROS** — live ROS 2 topic plotting, bag playback and recording, TF tree and node
   graph: a ROS menu in Spectra while ROS 2 is sourced, and `spectra-ros`, which starts it. From
   Spectra 0.8.0 on, `sudo apt install spectra-ros` installs it for ROS 2 Jazzy on Ubuntu 24.04, and
-  from the release after 0.9.1 on also for ROS 2 Lyrical on Ubuntu 26.04 (with the APT repo above and
+  from Spectra 0.9.2 on also for ROS 2 Lyrical on Ubuntu 26.04 (with the APT repo above and
   the ROS 2 package source); otherwise build it with `-DSPECTRA_USE_ROS2=ON`. The pip
   package does not contain it, but both can be installed side by side. See the
   [install steps](https://danlil240.github.io/Spectra/ros2-adapter.html#install) and the

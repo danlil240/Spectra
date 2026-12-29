@@ -172,7 +172,7 @@ The curves of a CSV file that is still being written get its new rows after `dat
 
 ## Commands
 
-`list_commands` is the authority. These are the ones in 0.9.1, without the add-on commands.
+`list_commands` is the authority. These are the ones in 0.9.2, without the add-on commands.
 
 | Area | Command ids |
 |---|---|

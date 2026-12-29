@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <spectra/figure.hpp>
 #include <sstream>
 #include <type_traits>
 
@@ -985,6 +986,98 @@ size_t unlink_axes3d(AxisLinkManager& mgr, const std::vector<Axes3D*>& axes, Lin
     return removed;
 }
 
+namespace
+{
+
+constexpr LinkAxis DIMENSIONS_2D[] = {LinkAxis::X, LinkAxis::Y};
+
+// The subplots that share `dim` (X or Y) with `ax`, without the right Y axes.
+std::vector<Axes*> sharing_subplots(const Axes& ax, LinkAxis dim)
+{
+    std::vector<Axes*> out = dim == LinkAxis::X ? ax.shared_x_axes() : ax.shared_y_axes();
+    std::erase_if(out, [](const Axes* a) { return a->twin_host() != nullptr; });
+    return out;
+}
+
+// By one link group, or by one share group.
+bool linked_on(const AxisLinkManager& mgr, const std::vector<Axes*>& axes, LinkAxis dim)
+{
+    if (axes_all_linked(mgr, axes, dim))
+        return true;
+    if (axes.size() < 2 || !axes.front())
+        return false;
+    const std::vector<Axes*> peers = sharing_subplots(*axes.front(), dim);
+    return std::all_of(axes.begin() + 1,
+                       axes.end(),
+                       [&](const Axes* a)
+                       { return std::find(peers.begin(), peers.end(), a) != peers.end(); });
+}
+
+}   // namespace
+
+bool shares_axis(const Axes& ax, LinkAxis axis)
+{
+    const Axes& host = ax.twin_host() ? *ax.twin_host() : ax;
+    return std::any_of(std::begin(DIMENSIONS_2D),
+                       std::end(DIMENSIONS_2D),
+                       [&](LinkAxis dim)
+                       { return has_flag(axis, dim) && !sharing_subplots(host, dim).empty(); });
+}
+
+size_t unshare_subplots(Figure& figure, LinkAxis axis)
+{
+    size_t shared = 0;
+    for (const auto& ax : figure.axes())
+        if (ax && shares_axis(*ax, axis))
+            ++shared;
+    // Setting the mode regroups every subplot: this ends the links of sharex() / sharey() too.
+    if (has_flag(axis, LinkAxis::X))
+        figure.share_x(ShareAxes::None);
+    if (has_flag(axis, LinkAxis::Y))
+        figure.share_y(ShareAxes::None);
+    return shared;
+}
+
+void unshare_subplot(Figure& figure, Axes& ax)
+{
+    Axes& host = ax.twin_host() ? *ax.twin_host() : ax;
+    for (const LinkAxis dim : DIMENSIONS_2D)
+    {
+        if (!shares_axis(host, dim))
+            continue;
+        // The figure's share mode would take the subplot back in, so it ends for all, and the
+        // others are put back in the groups they had: each with the first one of its group.
+        std::vector<std::pair<Axes*, Axes*>> joins;
+        for (size_t i = 0; i < figure.axes().size(); ++i)
+        {
+            Axes* a = figure.axes()[i].get();
+            if (!a || a == &host)
+                continue;
+            const std::vector<Axes*> peers = sharing_subplots(*a, dim);
+            for (size_t j = 0; j < i; ++j)
+            {
+                Axes* first = figure.axes()[j].get();
+                if (first == &host || std::find(peers.begin(), peers.end(), first) == peers.end())
+                    continue;
+                joins.emplace_back(a, first);
+                break;
+            }
+        }
+        unshare_subplots(figure, dim);
+        for (const auto& [a, first] : joins)
+        {
+            if (dim == LinkAxis::Y)
+            {
+                a->sharey(*first);
+                continue;
+            }
+            a->sharex(*first);
+            if (Axes* twin = a->twin())
+                twin->sharex(*a);
+        }
+    }
+}
+
 bool subplots_all_linked(const AxisLinkManager&      mgr,
                          const std::vector<Axes*>&   axes2d,
                          const std::vector<Axes3D*>& axes3d,
@@ -993,7 +1086,11 @@ bool subplots_all_linked(const AxisLinkManager&      mgr,
     const LinkAxis axis2d  = axis & LinkAxis::Both;
     const bool     want_2d = axes2d.size() >= 2 && static_cast<uint8_t>(axis2d) != 0;
     const bool     want_3d = axes3d.size() >= 2;
-    return (want_2d || want_3d) && (!want_2d || axes_all_linked(mgr, axes2d, axis2d))
+    const bool     all_2d  = std::all_of(
+        std::begin(DIMENSIONS_2D),
+        std::end(DIMENSIONS_2D),
+        [&](LinkAxis dim) { return !has_flag(axis2d, dim) || linked_on(mgr, axes2d, dim); });
+    return (want_2d || want_3d) && (!want_2d || all_2d)
            && (!want_3d || axes3d_all_linked(mgr, axes3d, axis));
 }
 

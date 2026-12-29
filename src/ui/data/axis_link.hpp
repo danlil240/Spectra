@@ -287,9 +287,24 @@ size_t link_axes3d_synced(AxisLinkManager& mgr, const std::vector<Axes3D*>& axes
 bool axes3d_all_linked(const AxisLinkManager& mgr, const std::vector<Axes3D*>& axes, LinkAxis axis);
 size_t unlink_axes3d(AxisLinkManager& mgr, const std::vector<Axes3D*>& axes, LinkAxis axis);
 
-// Are the subplots of one figure linked on `axis`?  2D and 3D subplots are
-// linked separately; a kind with fewer than two subplots, or without the
-// dimension, does not count.
+// Subplots are also linked without the manager: they share an axis (Axes::sharex() / sharey(),
+// as the plots of a flight log, or Figure::share_x() / share_y()).  For the user that is a
+// link like any other, so what shows or removes links has to look at both.
+
+// Does `ax` share X or Y, of those in `axis`, with another subplot?  Its own twin (twinx())
+// does not count.
+bool shares_axis(const Axes& ax, LinkAxis axis);
+
+// Ends the sharing of `axis` between the subplots of `figure`, also for subplots added later.
+// A twin stays on the X axis of its host.  Returns the number of subplots that shared it.
+size_t unshare_subplots(Figure& figure, LinkAxis axis);
+
+// Takes one subplot out of its share groups; the others go on sharing.
+void unshare_subplot(Figure& figure, Axes& ax);
+
+// Are the subplots of one figure linked on `axis`, by the manager or because they share it?
+// 2D and 3D subplots are linked separately; a kind with fewer than two subplots, or without
+// the dimension, does not count.
 bool subplots_all_linked(const AxisLinkManager&      mgr,
                          const std::vector<Axes*>&   axes2d,
                          const std::vector<Axes3D*>& axes3d,

@@ -31,6 +31,7 @@
 #include "adapters/px4/ui/px4_ulog_binding.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
+#include "ui/data/axis_link.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/logs/log_plots.hpp"
 #include "ui/overlay/canvas_overlay_layer.hpp"
@@ -1576,6 +1577,27 @@ TEST_F(Px4LogFileViewCompared, AFieldOfTheOtherLogKeepsTheTimeOfTheLinkedPlots)
     ASSERT_NE(other_->plot_field("battery_status", "voltage_v", 0, &empty), nullptr);
     EXPECT_DOUBLE_EQ(top.x_limits().min, before.min);
     EXPECT_DOUBLE_EQ(top.x_limits().max, before.max);
+}
+
+// Plots of a flight log that were unlinked stay so: the log's view does not link them again.
+TEST_F(Px4LogFileViewTest, UnlinkedPlotsKeepTheirOwnTime)
+{
+    Figure fig;
+    Axes&  top    = fig.subplot(2, 1, 1);
+    Axes&  bottom = fig.subplot(2, 1, 2);
+    bottom.sharex(top);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &top), nullptr);
+    ASSERT_NE(view_->plot_field("battery_status", "current_a", 0, &bottom), nullptr);
+    top.xlim(1.0, 4.0);
+    panel_.update_figure(fig);
+    ASSERT_TRUE(shares_axis(top, spectra::LinkAxis::X));
+
+    EXPECT_EQ(unshare_subplots(fig, spectra::LinkAxis::X), 2u);
+    top.xlim(2.0, 3.0);
+    panel_.update_figure(fig);
+    EXPECT_FALSE(shares_axis(top, spectra::LinkAxis::X));
+    EXPECT_DOUBLE_EQ(top.x_limits().max, 3.0);
+    EXPECT_DOUBLE_EQ(bottom.x_limits().max, 4.0);
 }
 
 TEST_F(Px4LogFileViewCompared, ComparingKeepsTheTimeOnScreen)

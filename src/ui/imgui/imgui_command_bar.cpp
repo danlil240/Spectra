@@ -1206,15 +1206,20 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
         axes_items.push_back(std::move(item));
     }
     {
-        const bool any_links = axis_link_mgr_ && (axis_link_mgr_->group_count() > 0 || n3d >= 2);
-        MenuItem   item("Unlink All",
+        const bool any_links =
+            axis_link_mgr_
+            && (axis_link_mgr_->group_count() > 0 || n3d >= 2
+                || std::ranges::any_of(axes2d,
+                                       [](const Axes* a)
+                                       { return shares_axis(*a, LinkAxis::Both); }));
+        MenuItem item("Unlink All",
                       any_links ? std::function<void()>(
                                       [this]()
                                       {
                                           if (command_registry_)
                                               command_registry_->execute("axes.unlink_all");
                                       })
-                                  : nullptr);
+                                : nullptr);
         axes_items.push_back(std::move(item));
     }
 

@@ -32,6 +32,9 @@ summarise the main changes rather than listing every commit.
   decades, on the screen and in all files.
 - A drop-down list or menu of a panel in its own window, such as the connections of the MAVLink panel, is always
   above the panel. With some window managers it opened behind it.
+- The plots of a flight log, and others that share an axis, can be unlinked. **Axes > Link X Axes** shows a check
+  mark for them and choosing it unlinks them; **Unlink All** and **Unlink This Subplot** (right-click > **Link Axes**)
+  work for them too. Before, only links made in the menu could be removed.
 - Python and Rust: closing the window of a figure from the program ends its animation at once. Before, it went on until
   the window had started and closed, which took seconds on a slow computer.
 - A curve that a right-click selected can be deselected with the mouse in Pan mode: leaving the menu without a choice

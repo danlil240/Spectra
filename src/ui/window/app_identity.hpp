@@ -34,8 +34,8 @@ inline std::string desktop_app_id(std::string_view program, std::string_view add
     return "spectra";
 }
 
-// The add-on this process was started for ("" for none).  Set before the first
-// window is made.
+// The add-on the App of this process was started for ("" for none).  Each App sets
+// it before its first window is made.
 inline std::string& started_for_addon()
 {
     static std::string addon;

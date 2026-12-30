@@ -176,7 +176,7 @@ inline std::vector<DisplayArea> glfw_displays()
 inline void set_app_id_hints()
 {
     #ifndef __EMSCRIPTEN__
-    static const std::string app_id = this_desktop_app_id();
+    const std::string app_id = this_desktop_app_id();
     glfwWindowHintString(GLFW_X11_CLASS_NAME, window_class(app_id).c_str());
     glfwWindowHintString(GLFW_X11_INSTANCE_NAME, app_id.c_str());
         #ifdef GLFW_WAYLAND_APP_ID

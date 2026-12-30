@@ -11,8 +11,8 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
-**Before you update:** if you use the PX4 tools in Spectra itself, and not through `spectra-px4`, switch them on once:
-**View > Panels > Plugins**, check **PX4**, and restart Spectra.
+**After you update:** if you use the PX4 tools in Spectra itself, and not through `spectra-px4`, switch them on once in
+the new version: **View > Panels > Plugins**, check **PX4**, and restart Spectra.
 
 ### Added
 

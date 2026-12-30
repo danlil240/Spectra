@@ -32,6 +32,7 @@
 #include "ui/layout/layout_manager.hpp"
 #include "ui/settings/settings_store.hpp"
 #include "ui/shell/spectra_app_shell.hpp"
+#include "ui/window/app_identity.hpp"
 #include "ui/window/window_manager.hpp"
 #include "ui/workspace/document_session.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -969,6 +970,19 @@ TEST_F(WindowAsItWasLeft, ASecondSpectraOpensBesideTheFirst)
     // It was not moved, so the next one opens where the first is.
     end();
     EXPECT_EQ(saved().window.at.rect, (WindowRect{90, 70, 900, 610}));
+}
+
+// The desktop lists the windows of the second app under Spectra again.
+TEST(WindowIdentity, IsThatOfTheAppOpenNow)
+{
+    if (!has_display())
+        GTEST_SKIP() << "no display";
+    {
+        App addon(AppConfig{.headless = false, .socket_path = "", .addon_args = {"PX4"}});
+        EXPECT_EQ(this_desktop_app_id(), "spectra-px4");
+    }
+    App plain(AppConfig{.headless = false, .socket_path = ""});
+    EXPECT_EQ(this_desktop_app_id(), "spectra");
 }
 
 TEST_F(WindowAsItWasLeft, OnlyWhenTheSettingIsOn)

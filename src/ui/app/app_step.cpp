@@ -128,8 +128,7 @@ App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(conf
     const bool multiproc = runs_through_backend(config_);
     SPECTRA_LOG_INFO("app", "Runtime mode: " + std::string(multiproc ? "multiproc" : "inproc"));
 
-    if (!config_.addon_args.empty())
-        started_for_addon() = config_.addon_args.front();
+    started_for_addon() = config_.addon_args.empty() ? std::string() : config_.addon_args.front();
 
 #ifdef SPECTRA_USE_SDL3
     // SDL must be initialized before VulkanBackend::init() because

@@ -41,7 +41,7 @@ class NativePluginLoader
 
     // Discovers manifests in @p dirs and loads those native_plugin_rejection()
     // accepts; the others get their reason in status().  One with the name of
-    // a built-in plugin is skipped.
+    // a built-in plugin is skipped, unless that one could not start.
     void load_all(const std::vector<std::string>& dirs, const EnvLookup& env);
     void load(const std::vector<NativePluginManifest>& manifests, const EnvLookup& env);
     // Creates the plugins compiled into the program (see
@@ -101,7 +101,10 @@ class NativePluginLoader
 
     // Why plugin @p name is switched off, or "" when it is on.
     std::string switched_off(const std::string& name, bool opt_in) const;
-    void        add_status(NativePluginStatus status);
+    // The status_ entry of @p name: that of a built-in plugin which could not start,
+    // whose place a library takes, else a new one at the end.
+    size_t status_slot(const std::string& name) const;
+    void   add_status(NativePluginStatus status);
 
     // Keeps a created plugin and attaches it to the windows attached before
     // it loaded.  Empty, or why it failed (the plugin is dropped then).
@@ -120,7 +123,7 @@ class NativePluginLoader
     std::vector<std::string>                  first_reason_;   // per status_ entry, as loaded
     std::vector<std::string>                  disabled_names_;
     std::vector<std::string>                  enabled_names_;
-    std::vector<std::string>                  builtin_names_;
+    std::vector<std::string>                  builtin_names_;   // running or switched off
     std::vector<std::pair<std::string, bool>> requested_;
     bool                                      all_opt_in_ = false;
     bool                                      shut_down_  = false;

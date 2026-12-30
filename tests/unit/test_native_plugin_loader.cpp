@@ -584,6 +584,32 @@ TEST_F(NativeLoaderTest, OptInBuiltInPluginWaitsForTheUser)
     EXPECT_EQ(started.loaded_count(), 1u);
 }
 
+// One compiled in that cannot start leaves its place to the library, and the list
+// has one row for the two.
+TEST_F(NativeLoaderTest, TheLibraryRunsWhenTheBuiltInPluginDoesNotStart)
+{
+    for (const bool opt_in : {false, true})
+    {
+        const BuiltinNativePlugin builtin{"mock",
+                                          [](NativePluginHost&) -> NativePluginCreateResult
+                                          { return {nullptr, "no"}; },
+                                          opt_in};
+        NativePluginLoader        loader(host_);
+        loader.set_enabled_names({"mock"});
+        loader.load_builtin({builtin});
+        EXPECT_EQ(loader.status().size(), opt_in ? 1u : 0u);
+        loader.load({mock_manifest()}, no_env());
+        EXPECT_EQ(loader.loaded_count(), 1u);
+        ASSERT_EQ(loader.status().size(), 1u);
+        EXPECT_TRUE(loader.status()[0].loaded);
+        EXPECT_EQ(loader.status()[0].reason, "");
+        EXPECT_FALSE(loader.status()[0].path.empty());
+        // The switch is that of the library.
+        EXPECT_TRUE(loader.set_enabled("mock", false));
+        EXPECT_FALSE(loader.status()[0].enabled);
+    }
+}
+
 TEST_F(NativeLoaderTest, ProblemShowsInTheRow)
 {
     NativePluginLoader loader(host_);

@@ -12,7 +12,7 @@ summarise the main changes rather than listing every commit.
 ## [Unreleased]
 
 **Before you update:** if you compile C++ programs that use Spectra from the `.deb` or `.rpm` package, also install
-the new package `spectra-dev` (`.rpm`: `spectra-devel`).
+the new package `spectra-dev` (`.rpm`: `spectra-devel`). On Windows, unpack `spectra-dev-<version>-win64.zip`.
 
 ### Added
 
@@ -31,6 +31,8 @@ the new package `spectra-dev` (`.rpm`: `spectra-devel`).
   it takes up 25 MB instead of 137 MB. The AppImage has 14 MB instead of 51 MB. `spectra`, `spectra-backend` and
   `spectra-window` share one library instead of each holding all of Spectra, and the C++ library (static libraries,
   headers and CMake package) is now in `spectra-dev`. `.tar.gz` archives still hold everything.
+- **The Windows installer is about half as large** (15 MB instead of 32 MB) and takes up 44 MB instead of 197 MB. The
+  C++ library is no longer in it or in the `.zip`, but in `spectra-dev-<version>-win64.zip`.
 - `cmake --install build --component Unspecified` no longer installs the C++ library; it is in the component `dev`.
   `cmake --install build` installs both, as before.
 

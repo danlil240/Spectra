@@ -197,7 +197,7 @@ build it). Add it with
 |---|---|---|
 | Linux x86_64 — Ubuntu 22.04 / 24.04 / 26.04 | **Supported** | X11 and Wayland. GCC 13+ or Clang 17+ to build from source. |
 | macOS (Apple Silicon, via MoltenVK) | Experimental | Builds and runs in CI; expect rough edges. |
-| Windows x64 | Experimental | Windows 10 1803 or newer. Installer or .zip with the app and the C++ library; the Python package opens plot windows but does not contain the app. |
+| Windows x64 | Experimental | Windows 10 1803 or newer. Installer or .zip with the app, and a `spectra-dev` .zip with the C++ library; the Python package opens plot windows but does not contain the app. |
 | Add-ons (PX4, ROS2), Qt embed | Preview | Separate packages or build options; see [Add-ons and integrations](#add-ons-and-integrations-preview). |
 | WebGPU / WebAssembly | Preview | 2D only. |
 
@@ -273,7 +273,8 @@ packages and CMake options, including the optional ROS2, PX4, Qt, WebGPU, Eigen 
 integrations, is in [`BUILD_ENVIRONMENT.md`](https://github.com/danlil240/Spectra/blob/main/BUILD_ENVIRONMENT.md) and the
 [Getting Started guide](https://danlil240.github.io/Spectra/getting-started.html).
 
-To use Spectra from your own CMake project after `cmake --install build` or `sudo apt install spectra-dev`:
+To use Spectra from your own CMake project after `cmake --install build` or `sudo apt install spectra-dev`
+(Windows: unpack `spectra-dev-<version>-win64.zip` and pass its folder as `-DCMAKE_PREFIX_PATH`):
 
 ```cmake
 find_package(spectra REQUIRED)

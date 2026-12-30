@@ -1746,6 +1746,15 @@ install(FILES LICENSE THIRD_PARTY_NOTICES.md
 install(DIRECTORY licenses/
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses
 )
+# On Windows the C++ library is an archive that nothing else comes with.
+if(WIN32)
+    install(FILES LICENSE THIRD_PARTY_NOTICES.md
+        DESTINATION ${CMAKE_INSTALL_DOCDIR} COMPONENT dev
+    )
+    install(DIRECTORY licenses/
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}/licenses COMPONENT dev
+    )
+endif()
 
 # CMake package config (find_package(spectra) support)
 install(EXPORT spectraTargets

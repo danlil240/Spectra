@@ -8,8 +8,9 @@
 # The same works for TGZ, ZIP, RPM and NSIS. Spectra's own files are the
 # "Unspecified" install component; the C++ library and the add-ons are the
 # "dev", "px4" and "ros" components (see the install() rules in CMakeLists.txt).
-# Only .deb and .rpm have a package for the C++ library (spectra-dev,
-# spectra-devel); the other formats hold it with Spectra.
+# The C++ library has a package of its own as .deb and .rpm (spectra-dev,
+# spectra-devel) and on Windows (spectra-dev-VERSION-win64.zip); the .tar.gz
+# archives and the other formats of Linux and macOS hold it with Spectra.
 #
 # NSIS strings below are read by NSIS as written here, except that CMake turns
 # \\ into \ and \" into ".
@@ -18,10 +19,16 @@ if(NOT SPECTRA_CPACK_FLAVOR)
     set(SPECTRA_CPACK_FLAVOR spectra)
 endif()
 set(_spectra_build_dir "@CMAKE_BINARY_DIR@")
+set(_spectra_windows "@WIN32@")
+if(_spectra_windows OR CPACK_GENERATOR MATCHES "^(DEB|RPM)$")
+    set(_spectra_dev_package ON)
+else()
+    set(_spectra_dev_package OFF)
+endif()
 
 if(SPECTRA_CPACK_FLAVOR STREQUAL "spectra")
     set(CPACK_INSTALL_CMAKE_PROJECTS "${_spectra_build_dir};spectra;Unspecified;/")
-    if(NOT CPACK_GENERATOR MATCHES "^(DEB|RPM)$")
+    if(NOT _spectra_dev_package)
         list(APPEND CPACK_INSTALL_CMAKE_PROJECTS "${_spectra_build_dir};spectra;dev;/")
     endif()
     set(CPACK_NSIS_PACKAGE_NAME "Spectra ${CPACK_PACKAGE_VERSION}")
@@ -29,12 +36,15 @@ if(SPECTRA_CPACK_FLAVOR STREQUAL "spectra")
     set(CPACK_PACKAGE_EXECUTABLES "spectra;Spectra")
 
 elseif(SPECTRA_CPACK_FLAVOR STREQUAL "dev")
-    if(NOT CPACK_GENERATOR MATCHES "^(DEB|RPM)$")
-        message(FATAL_ERROR "The dev flavor is for DEB and RPM; ${CPACK_GENERATOR} packages of "
-                            "Spectra hold the C++ library")
+    if(NOT _spectra_dev_package)
+        message(FATAL_ERROR "The dev flavor is for DEB, RPM and Windows; ${CPACK_GENERATOR} "
+                            "packages of Spectra hold the C++ library")
+    elseif(CPACK_GENERATOR STREQUAL "NSIS")
+        message(FATAL_ERROR "The dev flavor has no installer; use cpack -G ZIP")
     endif()
     set(CPACK_INSTALL_CMAKE_PROJECTS "${_spectra_build_dir};spectra;dev;/")
     set(CPACK_PACKAGE_NAME "spectra-dev")
+    set(CPACK_PACKAGE_FILE_NAME "spectra-dev-${CPACK_PACKAGE_VERSION}-${CPACK_SYSTEM_NAME}")
     set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Spectra C++ library: static libraries, headers and CMake package")
     set(CPACK_DEBIAN_PACKAGE_NAME "spectra-dev")
     set(CPACK_DEBIAN_PACKAGE_SECTION "libdevel")

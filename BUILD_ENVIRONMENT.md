@@ -482,7 +482,8 @@ need `libglfw3-dev`. With a system GLFW, `spectraConfig.cmake` finds `glfw3` aga
 the C++ library (static libraries, headers, CMake and pkg-config files) in `dev`, and the add-ons in
 `px4` and `ros`. `cmake --install build` installs all of them. As `.deb` and `.rpm` they are packages
 of their own: `cpack -G DEB` gives `spectra`, and `cpack -G DEB -D SPECTRA_CPACK_FLAVOR=dev`
-gives `spectra-dev` (`spectra-devel` as `.rpm`). Archives such as `.tar.gz` hold both.
+gives `spectra-dev` (`spectra-devel` as `.rpm`). On Windows `cpack -G ZIP -D SPECTRA_CPACK_FLAVOR=dev`
+gives `spectra-dev-<version>-win64.zip`. The `.tar.gz` archives of Linux and macOS hold both.
 
 **Distro or fully offline build** (no network at configure time):
 

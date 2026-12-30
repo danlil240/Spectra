@@ -510,6 +510,7 @@ jobs:
           cd build
           cpack -G "ZIP;NSIS" -C ${{ env.BUILD_TYPE }}
           cpack -G "ZIP;NSIS" -C ${{ env.BUILD_TYPE }} -D SPECTRA_CPACK_FLAVOR=px4
+          cpack -G ZIP -C ${{ env.BUILD_TYPE }} -D SPECTRA_CPACK_FLAVOR=dev
           & "$env:GITHUB_WORKSPACE\.github\scripts\find_and_test_installers.ps1"
 
       - name: Upload artifacts
@@ -898,8 +899,8 @@ jobs:
 
             **Windows (experimental):** run `spectra-${{ steps.version.outputs.version }}-win64.exe`,
             which adds Spectra to the Start menu. `spectra-${{ steps.version.outputs.version }}-win64.zip`
-            has the same files without an installer: the app, the backend for C++ and
-            Rust programs, and the C++ library.
+            has the same files without an installer: the app and the backend for C++ and
+            Rust programs. The C++ library is in `spectra-dev-${{ steps.version.outputs.version }}-win64.zip`.
 
             ### Add-ons
 

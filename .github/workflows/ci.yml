@@ -744,7 +744,8 @@ jobs:
           cargo test --all-features
           exit $LASTEXITCODE
 
-      # The release ships these installers (Spectra, and the PX4 add-on); build
+      # The release ships these installers (Spectra, and the PX4 add-on) and the
+      # C++ library as an archive; build
       # them and install each silently so a broken Start menu entry or .ulg
       # association shows up before a release.
       - name: Build and test the Windows installers
@@ -757,6 +758,7 @@ jobs:
           cd build
           cpack -G NSIS -C ${{ env.BUILD_TYPE }}
           cpack -G NSIS -C ${{ env.BUILD_TYPE }} -D SPECTRA_CPACK_FLAVOR=px4
+          cpack -G ZIP -C ${{ env.BUILD_TYPE }} -D SPECTRA_CPACK_FLAVOR=dev
           & "$env:GITHUB_WORKSPACE\.github\scripts\find_and_test_installers.ps1"
 
   # ─── Golden Image Tests (lavapipe software Vulkan) ───────────────────────

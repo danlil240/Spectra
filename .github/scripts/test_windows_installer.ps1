@@ -1,6 +1,7 @@
 # Installs one NSIS installer silently into a temp folder, checks what it
 # should and should not contain, then uninstalls it.
-#   Spectra:      spectra.exe and its Start menu entry, no PX4 add-on.
+#   Spectra:      its programs and Start menu entry, no PX4 add-on and no C++
+#                 library, which is in spectra-dev-<ver>-win64.zip.
 #   Spectra PX4:  spectra-px4.exe, the plugin, its Start menu entry and the
 #                 .ulg association, which uninstalling removes again.
 #   usage: test_windows_installer.ps1 -Installer <path\to\setup.exe> -Flavor spectra|px4
@@ -15,7 +16,7 @@ $p = Start-Process -FilePath $Installer -ArgumentList "/S", "/D=$dir" -Wait -Pas
 if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
 
 if ($Flavor -eq "spectra") {
-    $want = @("spectra.exe"); $unwanted = @("spectra-px4.exe", "spectra-ros.exe"); $link = "Spectra.lnk"
+    $want = @("spectra.exe", "spectra-backend.exe", "spectra-window.exe"); $unwanted = @("spectra-px4.exe", "spectra-ros.exe"); $link = "Spectra.lnk"
 } else {
     $want = @("spectra-px4.exe"); $unwanted = @("spectra.exe"); $link = "Spectra PX4.lnk"
 }
@@ -29,6 +30,11 @@ if ((Test-Path $plugin) -ne ($Flavor -eq "px4")) { $errors += "the PX4 plugin be
 foreach ($exe in $unwanted) {
     if (Test-Path (Join-Path $dir "bin\$exe")) { $errors += "bin\$exe should not be in the $Flavor installer" }
 }
+
+$library = Get-ChildItem -Path $dir -Recurse -File | Where-Object { $_.Extension -in ".lib", ".hpp" }
+if ($library) { $errors += "these belong into spectra-dev: $(($library | Select-Object -First 5).Name -join ', ')" }
+$bytes = (Get-ChildItem -Path $dir -Recurse -File | Measure-Object -Property Length -Sum).Sum
+Write-Host ("{0}: {1:N1} MB, installed {2:N1} MB" -f (Split-Path -Leaf $Installer), ((Get-Item $Installer).Length / 1e6), ($bytes / 1e6))
 
 # All-users or per-user Start menu, depending on how the installer ran.
 $menus = @(

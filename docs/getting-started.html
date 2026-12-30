@@ -276,7 +276,10 @@ echo "deb [signed-by=/etc/apt/keyrings/spectra.gpg] https://danlil240.github.io/
 
 # Install
 sudo apt update
-sudo apt install spectra</code></pre>
+sudo apt install spectra
+
+# Also the C++ library, for programs of your own
+sudo apt install spectra-dev</code></pre>
           <div class="callout">Supported codenames: <strong>jammy</strong> (22.04) and <strong>noble</strong> (24.04). The <code>$(lsb_release -cs)</code> command auto-detects the correct one.</div>
 
           <h3 style="margin-top:1.5rem">Install from Source</h3>
@@ -293,7 +296,7 @@ sudo cmake --install build --prefix /usr/local</code></pre>
               <tr><td>ROS 2 add-on</td><td><code>sudo apt install spectra-ros</code></td><td>Ubuntu 24.04 (ROS 2 Jazzy) or, from Spectra 0.9.2 on, Ubuntu 26.04 (ROS 2 Lyrical), with the ROS 2 package source and Spectra's APT repository. <a href="ros2-adapter.html#install">All steps, and other systems</a>.</td></tr>
               <tr><td>AppImage</td><td>Run the downloaded <code>.AppImage</code></td><td>Usually nothing beyond a working Vulkan-capable driver/runtime.</td></tr>
               <tr><td>Python wheel</td><td><code>pip install spectra-plot</code></td><td>No compiler, CMake, or Vulkan SDK. A working Vulkan runtime/driver is still required. Installs the Python API, the <code>spectra</code> desktop app command and <code>spectra-backend</code>.</td></tr>
-              <tr><td>Windows installer</td><td>Run <code>spectra-&lt;version&gt;-win64.exe</code> (or unpack the <code>.zip</code>)</td><td>A Vulkan-capable graphics driver. The app and C++ library run in-process. Python has its own wheel: <code>pip install spectra-plot</code>.</td></tr>
+              <tr><td>Windows installer</td><td>Run <code>spectra-&lt;version&gt;-win64.exe</code> (or unpack the <code>.zip</code>)</td><td>A Vulkan-capable graphics driver. To compile C++ programs that use Spectra, unpack <code>spectra-dev-&lt;version&gt;-win64.zip</code> and pass its folder as <code>-DCMAKE_PREFIX_PATH</code>. Python has its own wheel: <code>pip install spectra-plot</code>.</td></tr>
               <tr><td>Source build</td><td>Build from the repository</td><td><code>libvulkan-dev</code> and <code>glslang-tools</code> on Linux, plus optional <code>libglfw3-dev</code> for system GLFW.</td></tr>
             </tbody>
           </table>
@@ -303,13 +306,16 @@ sudo cmake --install build --prefix /usr/local</code></pre>
             <thead><tr><th>Format</th><th>Command</th><th>Output</th></tr></thead>
             <tbody>
               <tr><td>Debian</td><td><code>cpack -G DEB</code></td><td><code>spectra_&lt;version&gt;_amd64.deb</code></td></tr>
+              <tr><td>Debian, C++ library</td><td><code>cpack -G DEB -D SPECTRA_CPACK_FLAVOR=dev</code></td><td><code>spectra-dev_&lt;version&gt;_amd64.deb</code></td></tr>
               <tr><td>RPM</td><td><code>cpack -G RPM</code></td><td><code>spectra-&lt;version&gt;-1.x86_64.rpm</code></td></tr>
               <tr><td>Tarball</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Linux.tar.gz</code></td></tr>
               <tr><td>Windows</td><td><code>cpack -G NSIS</code></td><td><code>spectra-&lt;version&gt;-win64.exe</code></td></tr>
               <tr><td>Windows</td><td><code>cpack -G ZIP</code></td><td><code>spectra-&lt;version&gt;-win64.zip</code></td></tr>
+              <tr><td>Windows, C++ library</td><td><code>cpack -G ZIP -D SPECTRA_CPACK_FLAVOR=dev</code></td><td><code>spectra-dev-&lt;version&gt;-win64.zip</code></td></tr>
               <tr><td>macOS</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Darwin.tar.gz</code></td></tr>
             </tbody>
           </table>
+          <p>The <code>.deb</code>, the <code>.rpm</code> and the Windows packages of Spectra hold the programs; the C++ library is in <code>spectra-dev</code> (<code>spectra-devel</code> as <code>.rpm</code>). The <code>.tar.gz</code> archives hold both.</p>
           <p>Spectra's own packages hold only Spectra. Add-on packages are built from the same build with a flavor: <code>cpack -D SPECTRA_CPACK_FLAVOR=px4</code> gives the <code>spectra-px4</code> packages (the viewer and, on Linux, the PX4 plugin of Spectra), and <code>cpack -D SPECTRA_CPACK_FLAVOR=ros</code> (from a ROS 2 build) gives <code>spectra-ros</code>.</p>
 
           <h3 style="margin-top:1.5rem">Additional Package Formats</h3>
@@ -404,9 +410,9 @@ cmake --build build-asan &amp;&amp; cd build-asan &amp;&amp; ctest --output-on-f
           <h3 style="margin-top:1.5rem">Release Pipeline</h3>
           <p>Triggered on <code>v*</code> tag push (<code>.github/workflows/release.yml</code>):</p>
           <ol>
-            <li><strong>package-linux</strong> — <code>.deb</code>, <code>.rpm</code>, <code>.tar.gz</code> and AppImage for Ubuntu 22.04, 24.04 and 26.04, plus the <code>spectra-px4</code> add-on <code>.deb</code>, <code>.rpm</code> and <code>.tar.gz</code></li>
+            <li><strong>package-linux</strong> — <code>.deb</code>, <code>.rpm</code>, <code>.tar.gz</code> and AppImage for Ubuntu 22.04, 24.04 and 26.04, plus <code>spectra-dev</code> (<code>.deb</code>, <code>.rpm</code>) and the <code>spectra-px4</code> add-on <code>.deb</code>, <code>.rpm</code> and <code>.tar.gz</code></li>
             <li><strong>package-macos</strong> — <code>.tar.gz</code> for ARM64, plus the <code>spectra-px4</code> archive</li>
-            <li><strong>package-windows</strong> — installer (<code>.exe</code>) and <code>.zip</code> for Spectra and for <code>spectra-px4</code>, each installed silently and checked in CI</li>
+            <li><strong>package-windows</strong> — installer (<code>.exe</code>) and <code>.zip</code> for Spectra and for <code>spectra-px4</code>, each installed silently and checked in CI, plus the C++ library as <code>spectra-dev</code> <code>.zip</code></li>
             <li><strong>python-wheels</strong> — one <code>py3-none</code> wheel per platform (Linux x86_64, macOS ARM64 and Intel) via <code>cibuildwheel</code>, tested on Python 3.9–3.13</li>
             <li><strong>python-sdist</strong> — Source distribution</li>
             <li><strong>release</strong> — GitHub Release with all artifacts and the Homebrew/AUR manifests; then PyPI and the APT repository are updated</li>

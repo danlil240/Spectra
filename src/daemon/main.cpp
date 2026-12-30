@@ -17,6 +17,7 @@
     #include <spectra/version.hpp>
 #endif
 
+#include "../app/program_main.hpp"
 #include "../ipc/message.hpp"
 #include "../ipc/transport.hpp"
 #include "agent_message_handler.hpp"
@@ -105,7 +106,7 @@ std::string resolve_agent_path(const char* argv0)
 
 }   // namespace
 
-int main(int argc, char* argv[])
+SPECTRA_PROGRAM_MAIN(int argc, char* argv[])
 {
     using namespace spectra::daemon;
     using spectra::ipc::MessageType;

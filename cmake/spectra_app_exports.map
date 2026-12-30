@@ -1,5 +1,6 @@
-/* Dynamic symbols the spectra executable exports to native plugins (see
-   cmake/SpectraBuildId.cmake, spectra_export_host_symbols).  Everything else,
+/* Dynamic symbols that the spectra executable (cmake/SpectraBuildId.cmake,
+   spectra_export_host_symbols) or libspectra_runtime.so (SPECTRA_SHARED_RUNTIME)
+   exports to native plugins.  Everything else,
    in particular third-party code compiled into Spectra, stays local. */
 {
   global:

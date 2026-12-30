@@ -2907,11 +2907,12 @@ endif()
 # Manual (interactive, not run by CTest) test programs
 add_subdirectory(manual)
 
-# The spectra executable exports Spectra's symbols for native plugins, and
+# The spectra executable, or the library it shares with the other programs
+# (SPECTRA_HOST_TARGET), exports Spectra's symbols for native plugins, and
 # nothing of the third-party code compiled into it.
 if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND TARGET spectra-app)
     add_test(NAME app_exports_clean
-        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_app_exports.sh $<TARGET_FILE:spectra-app>)
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_app_exports.sh $<TARGET_FILE:${SPECTRA_HOST_TARGET}>)
     set_tests_properties(app_exports_clean PROPERTIES LABELS "packaging")
 endif()
 
@@ -3006,7 +3007,7 @@ if(TARGET spectra_px4_plugin)
     if(UNIX AND NOT APPLE)
         add_test(NAME px4_plugin_no_spectra_copy
             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_plugin_no_spectra_copy.sh
-                    $<TARGET_FILE:spectra-app> $<TARGET_FILE:spectra_px4_plugin>)
+                    $<TARGET_FILE:${SPECTRA_HOST_TARGET}> $<TARGET_FILE:spectra_px4_plugin>)
         set_tests_properties(px4_plugin_no_spectra_copy PROPERTIES LABELS "px4")
     endif()
 endif()
@@ -3040,7 +3041,7 @@ if(TARGET spectra_ros_plugin AND TARGET spectra-app)
 
     add_test(NAME ros_plugin_no_spectra_copy
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_plugin_no_spectra_copy.sh
-                $<TARGET_FILE:spectra-app> $<TARGET_FILE:spectra_ros_plugin>)
+                $<TARGET_FILE:${SPECTRA_HOST_TARGET}> $<TARGET_FILE:spectra_ros_plugin>)
     set_tests_properties(ros_plugin_no_spectra_copy PROPERTIES LABELS "ros2")
 endif()
 

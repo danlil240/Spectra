@@ -31,7 +31,7 @@ install: build ## Install to PREFIX (default /usr/local)
 	cmake --install $(BUILD_DIR) --prefix $(PREFIX)
 
 package: build ## Create packages (deb, rpm, tgz) via CPack
-	cd $(BUILD_DIR) && cpack -G TGZ && cpack -G DEB || true
+	cd $(BUILD_DIR) && cpack -G TGZ && cpack -G DEB && cpack -G DEB -D SPECTRA_CPACK_FLAVOR=dev || true
 
 clean: ## Remove build directory
 	rm -rf $(BUILD_DIR)

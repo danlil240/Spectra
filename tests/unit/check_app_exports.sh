@@ -1,9 +1,9 @@
 #!/bin/sh
-# Checks the dynamic symbols the spectra executable exports for native
-# plugins: Spectra's own code, ImGui and the spectra_* C functions, and none
+# Checks the dynamic symbols that the spectra executable, or the library it
+# shares with the other programs, exports for native plugins: Spectra's own code, ImGui and the spectra_* C functions, and none
 # of the third-party libraries compiled into it (they would interpose over
 # the versions a plugin's own dependencies load).
-# usage: check_app_exports.sh <path to the spectra executable>
+# usage: check_app_exports.sh <spectra executable or libspectra_runtime.so>
 bin="$1"
 if [ ! -f "$bin" ]; then
     echo "no such binary: $bin"

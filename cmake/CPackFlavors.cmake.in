@@ -1,12 +1,16 @@
 # CPack project config: which package `cpack` builds from this build tree.
 #
 #   cpack -G DEB                              Spectra itself (no ROS, no PX4)
+#   cpack -G DEB -D SPECTRA_CPACK_FLAVOR=dev  spectra-dev, the C++ library
 #   cpack -G DEB -D SPECTRA_CPACK_FLAVOR=px4  the spectra-px4 add-on
 #   cpack -G DEB -D SPECTRA_CPACK_FLAVOR=ros  the spectra-ros add-on
 #
 # The same works for TGZ, ZIP, RPM and NSIS. Spectra's own files are the
-# "Unspecified" install component; the add-ons are the "px4" and "ros"
-# components (see the install() rules in CMakeLists.txt).
+# "Unspecified" install component; the C++ library and the add-ons are the
+# "dev", "px4" and "ros" components (see the install() rules in CMakeLists.txt).
+# The C++ library has a package of its own as .deb and .rpm (spectra-dev,
+# spectra-devel) and on Windows (spectra-dev-VERSION-win64.zip); the .tar.gz
+# archives and the other formats of Linux and macOS hold it with Spectra.
 #
 # NSIS strings below are read by NSIS as written here, except that CMake turns
 # \\ into \ and \" into ".
@@ -15,12 +19,51 @@ if(NOT SPECTRA_CPACK_FLAVOR)
     set(SPECTRA_CPACK_FLAVOR spectra)
 endif()
 set(_spectra_build_dir "@CMAKE_BINARY_DIR@")
+set(_spectra_windows "@WIN32@")
+if(_spectra_windows OR CPACK_GENERATOR MATCHES "^(DEB|RPM)$")
+    set(_spectra_dev_package ON)
+else()
+    set(_spectra_dev_package OFF)
+endif()
 
 if(SPECTRA_CPACK_FLAVOR STREQUAL "spectra")
     set(CPACK_INSTALL_CMAKE_PROJECTS "${_spectra_build_dir};spectra;Unspecified;/")
+    if(NOT _spectra_dev_package)
+        list(APPEND CPACK_INSTALL_CMAKE_PROJECTS "${_spectra_build_dir};spectra;dev;/")
+    endif()
     set(CPACK_NSIS_PACKAGE_NAME "Spectra ${CPACK_PACKAGE_VERSION}")
     set(CPACK_NSIS_DISPLAY_NAME "Spectra ${CPACK_PACKAGE_VERSION}")
     set(CPACK_PACKAGE_EXECUTABLES "spectra;Spectra")
+
+elseif(SPECTRA_CPACK_FLAVOR STREQUAL "dev")
+    if(NOT _spectra_dev_package)
+        message(FATAL_ERROR "The dev flavor is for DEB, RPM and Windows; ${CPACK_GENERATOR} "
+                            "packages of Spectra hold the C++ library")
+    elseif(CPACK_GENERATOR STREQUAL "NSIS")
+        message(FATAL_ERROR "The dev flavor has no installer; use cpack -G ZIP")
+    endif()
+    set(CPACK_INSTALL_CMAKE_PROJECTS "${_spectra_build_dir};spectra;dev;/")
+    set(CPACK_PACKAGE_NAME "spectra-dev")
+    set(CPACK_PACKAGE_FILE_NAME "spectra-dev-${CPACK_PACKAGE_VERSION}-${CPACK_SYSTEM_NAME}")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Spectra C++ library: static libraries, headers and CMake package")
+    set(CPACK_DEBIAN_PACKAGE_NAME "spectra-dev")
+    set(CPACK_DEBIAN_PACKAGE_SECTION "libdevel")
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)
+    set(CPACK_RPM_PACKAGE_NAME "spectra-devel")
+
+    # The programs come along: a figure of the library opens in spectra-window.
+    set(_version "${CPACK_PACKAGE_VERSION}")
+    if(CPACK_DEBIAN_PACKAGE_RELEASE)
+        string(APPEND _version "-${CPACK_DEBIAN_PACKAGE_RELEASE}")
+    endif()
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "spectra (= ${_version}), @SPECTRA_DEB_DEV_DEPENDS@")
+    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "@SPECTRA_DEB_DEV_RECOMMENDS@")
+    set(CPACK_DEBIAN_PACKAGE_SUGGESTS "pkg-config, cmake")
+    # Up to 0.9.2 these files were in the spectra package.
+    set(CPACK_DEBIAN_PACKAGE_BREAKS "spectra (<< ${_version})")
+    set(CPACK_DEBIAN_PACKAGE_REPLACES "spectra (<< ${_version})")
+    set(CPACK_RPM_PACKAGE_REQUIRES
+        "spectra = ${CPACK_PACKAGE_VERSION}, @SPECTRA_RPM_DEV_REQUIRES@")
 
 elseif(SPECTRA_CPACK_FLAVOR STREQUAL "px4" OR SPECTRA_CPACK_FLAVOR STREQUAL "ros")
     set(_name "spectra-${SPECTRA_CPACK_FLAVOR}")
@@ -29,9 +72,6 @@ elseif(SPECTRA_CPACK_FLAVOR STREQUAL "px4" OR SPECTRA_CPACK_FLAVOR STREQUAL "ros
     set(CPACK_PACKAGE_FILE_NAME "${_name}-${CPACK_PACKAGE_VERSION}-${CPACK_SYSTEM_NAME}")
     set(CPACK_DEBIAN_PACKAGE_NAME "${_name}")
     set(CPACK_RPM_PACKAGE_NAME "${_name}")
-    # Spectra's development packages are no use to an add-on.
-    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "")
-    set(CPACK_DEBIAN_PACKAGE_SUGGESTS "")
 
     # An add-on's plugin loads only into the spectra app of the same build.
     if(CPACK_DEBIAN_PACKAGE_RELEASE)
@@ -100,5 +140,5 @@ elseif(SPECTRA_CPACK_FLAVOR STREQUAL "px4" OR SPECTRA_CPACK_FLAVOR STREQUAL "ros
     endif()
 
 else()
-    message(FATAL_ERROR "SPECTRA_CPACK_FLAVOR must be spectra, px4 or ros, not '${SPECTRA_CPACK_FLAVOR}'")
+    message(FATAL_ERROR "SPECTRA_CPACK_FLAVOR must be spectra, dev, px4 or ros, not '${SPECTRA_CPACK_FLAVOR}'")
 endif()

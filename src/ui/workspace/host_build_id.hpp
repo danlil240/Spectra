@@ -3,10 +3,11 @@
 #include <cstddef>
 
 // Build id of the running Spectra (see cmake/SpectraBuildId.cmake).  Exported
-// by the programs that load native plugins (spectra_export_host_symbols() in
-// cmake/SpectraBuildId.cmake); a native plugin must carry the same id.  Not
-// dllexport on Windows: every program linked with Spectra would export it, and
-// only one that exports the rest too can load plugins.
+// by what native plugins take Spectra's symbols from: the programs that load
+// them (spectra_export_host_symbols() in cmake/SpectraBuildId.cmake), or on
+// Linux the libspectra_runtime.so they link.  A native plugin must carry the
+// same id.  Not dllexport on Windows: every program linked with Spectra would
+// export it, and only one that exports the rest too can load plugins.
 #ifdef _WIN32
     #define SPECTRA_HOST_BUILD_ID_API
 #else

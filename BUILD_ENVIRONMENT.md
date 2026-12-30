@@ -111,6 +111,7 @@ cmake --build build -j$(nproc)
 |------|-------------|
 | `build/libspectra.a` | Full GPU library (Vulkan + UI + IPC + PX4) |
 | `build/libspectra-core.a` | Headless core (no GPU, no ImGui) |
+| `build/libspectra_runtime.so` | Linux: Spectra as one library that the three programs below share |
 | `build/spectra` | Main application executable |
 | `build/spectra-backend` | Multi-process daemon |
 | `build/spectra-window` | Multi-process window agent |
@@ -431,6 +432,7 @@ binaries.
 | `SPECTRA_BUILD_QA_AGENT` | OFF | — | QA stress-testing automation agent |
 | `SPECTRA_PYTHON_WHEEL` | OFF | — | Install the programs and the library into the Python package |
 | `SPECTRA_BUILD_APPS` | ON | — | Build `spectra`, `spectra-backend`, `spectra-window`, `spectra-px4` |
+| `SPECTRA_SHARED_RUNTIME` | ON on Linux* | Linux, `multiproc`, static libraries | Put the code of `spectra`, `spectra-backend` and `spectra-window` into `lib/spectra/libspectra_runtime.so`, which they share. OFF: each program works on its own, at about 25 MB each (*OFF in Python wheels, which have a runtime of their own) |
 | `SPECTRA_INSTALL` | ON | — | Generate install rules + the `find_package(spectra)` package |
 | `SPECTRA_LINK_COMPILE_COMMANDS` | OFF | — | Symlink `build/compile_commands.json` into the source tree (clangd/ccls) |
 | `SPECTRA_GENERATE_ICONS` | `AUTO` | `python3-pillow` | Resized hicolor icons; without Pillow the 1024px icon is installed to `share/pixmaps` |
@@ -475,6 +477,13 @@ defaults become `OFF`, so wheels stay self-contained.
 `-DSPECTRA_USE_SYSTEM_GLFW=OFF`. The bundled GLFW is then installed as
 `lib/spectra/libglfw3.a` and exported as `spectra::glfw`, so consumers of the package do not
 need `libglfw3-dev`. With a system GLFW, `spectraConfig.cmake` finds `glfw3` again instead.
+
+**Install components:** the programs and their data are in the default component (`Unspecified`),
+the C++ library (static libraries, headers, CMake and pkg-config files) in `dev`, and the add-ons in
+`px4` and `ros`. `cmake --install build` installs all of them. As `.deb` and `.rpm` they are packages
+of their own: `cpack -G DEB` gives `spectra`, and `cpack -G DEB -D SPECTRA_CPACK_FLAVOR=dev`
+gives `spectra-dev` (`spectra-devel` as `.rpm`). On Windows `cpack -G ZIP -D SPECTRA_CPACK_FLAVOR=dev`
+gives `spectra-dev-<version>-win64.zip`. The `.tar.gz` archives of Linux and macOS hold both.
 
 **Distro or fully offline build** (no network at configure time):
 

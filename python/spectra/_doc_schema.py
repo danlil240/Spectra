@@ -33,6 +33,7 @@ OBJECTS = {
         ("arrow_x64", 16, 36, "Double", None, None),
         ("arrow_y64", 17, 38, "Double", None, None),
         ("clip", 18, 40, "Bool", None, None),
+        ("bold", 19, 42, "Bool", None, None),
     )),
     "Axes3DState": (False, 1, 0, (
         ("title", 0, 4, "String", None, None),
@@ -71,6 +72,7 @@ OBJECTS = {
         ("default_line_width", 33, 70, "Float", None, None),
         ("default_marker_size", 34, 72, "Float", None, None),
         ("axes_visible", 35, 74, "Bool", None, None),
+        ("title_bold", 36, 76, "Bool", None, None),
     )),
     "AxesEntry": (False, 1, 0, (
         ("axes_type", 0, 4, "UType", None, 'AxesKind'),
@@ -126,6 +128,7 @@ OBJECTS = {
         ("keep_y_fitted", 40, 84, "Bool", None, None),
         ("fitted_y_reversed", 41, 86, "Bool", None, None),
         ("marked_ranges", 42, 88, "Vector", 'Obj', 'MarkedRange'),
+        ("title_bold", 43, 90, "Bool", None, None),
     )),
     "BandData": (False, 1, 0, (
         ("x", 0, 4, "Vector", 'Float', None),
@@ -151,6 +154,7 @@ OBJECTS = {
         ("edge_color", 6, 16, "Obj", None, 'Color'),
         ("categories", 7, 18, "Vector", 'String', None),
         ("bottoms", 8, 20, "Vector", 'Double', None),
+        ("corner_radius", 9, 22, "Float", None, None),
     )),
     "BoxPlotData": (False, 1, 0, (
         ("boxes", 0, 4, "Vector", 'Obj', 'BoxStats'),
@@ -661,6 +665,7 @@ PROPERTIES = {
         "halo_width": ('number', 2.0, None, ''),
         "rotation": ('number', 0.0, None, 'Degrees, counter-clockwise.'),
         "clip": ('bool', True, None, 'Cut off at the edge of the plot area. False = reaches into the margins.'),
+        "bold": ('bool', False, None, ''),
     },
     "Axes3DState": {
         "title": ('string', '', None, ''),
@@ -699,6 +704,7 @@ PROPERTIES = {
         "default_line_width": ('number', 2.0, None, 'Of series added later.'),
         "default_marker_size": ('number', 6.0, None, 'Of series added later.'),
         "axes_visible": ('bool', True, None, 'The grid, border or box, ticks, labels and arrows; not the title or the data.'),
+        "title_bold": ('bool', False, None, 'The title in bold.'),
     },
     "AxesState": {
         "title": ('string', '', None, ''),
@@ -744,6 +750,7 @@ PROPERTIES = {
         "keep_y_fitted": ('bool', False, None, 'The automatic y range fits the samples inside the x range, not all; drops y_limits.'),
         "fitted_y_reversed": ('bool', False, None, 'The range of keep_y_fitted runs from high to low.'),
         "marked_ranges": ('list of dict of start, end, name, note, color, id or None', [], None, 'Named ranges of x (events), drawn as bands behind the data.'),
+        "title_bold": ('bool', False, None, 'The title in bold.'),
     },
     "BandState": {
         "fill_opacity": ('number', 0.25, (0.0, 1.0), ''),
@@ -760,6 +767,7 @@ PROPERTIES = {
         "edge_color": ('colour or None', None, None, 'Absent = a shade of the fill.'),
         "categories": ('list of strings', [], None, 'One name per bar.'),
         "bottoms": ('list of numbers', [], None, 'Where each bar starts; it then ends at its start plus its height. Empty = baseline.'),
+        "corner_radius": ('number', 0.0, None, 'Pixels; 0 = square corners.'),
     },
     "BoxPlotState": {
         "box_width": ('number', 0.6, None, ''),

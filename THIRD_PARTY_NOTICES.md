@@ -35,6 +35,7 @@ How a component reaches you:
 | MAVLink message definitions (development, common, standard, minimal) | commit `4e2d89b8` (2026-12-01) | MIT (MAVLink's terms for generated code) | generated table (`src/adapters/px4/mavlink/mavlink_message_table.hpp`, by `tools/gen_mavlink_table.py`), compiled into the PX4 add-on library `spectra_px4` (linked into `spectra`, `spectra-window`, `spectra-px4`) | https://github.com/mavlink/mavlink |
 | tinyfiledialogs | 3.21.3 | zlib | vendored (`third_party/tinyfiledialogs.*`) | https://sourceforge.net/projects/tinyfiledialogs/ |
 | Inter (Regular, 4.001) | 4.001 | SIL OFL 1.1 | embedded asset (`third_party/Inter-Regular.ttf`, installed to `share/spectra/fonts/`, embedded into `libspectra`) | https://github.com/rsms/inter |
+| Inter (Bold, 4.001) | 4.001 | SIL OFL 1.1 | embedded asset (`third_party/Inter-Bold.ttf`: InterVariable.ttf at weight 700, optical size 14, without its layout tables; installed to `share/spectra/fonts/`, embedded into `libspectra`) | https://github.com/rsms/inter |
 | Inter (variable, InterVariable.ttf) | 4.x | SIL OFL 1.1 | embedded asset (`third_party/inter_font.hpp`) | https://github.com/rsms/inter |
 | Inter SemiBold (UI-range subset of Inter-SemiBold.otf) | 4.0 | SIL OFL 1.1 | embedded asset (`third_party/inter_semibold_font.hpp`, UI headings and titles) | https://github.com/rsms/inter |
 | Font Awesome Free (Solid 900) | 6.5.1 | Font: SIL OFL 1.1; icons: CC BY 4.0; code: MIT | embedded asset (`third_party/fa_solid_900.hpp`) | https://github.com/FortAwesome/Font-Awesome |

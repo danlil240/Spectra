@@ -282,6 +282,12 @@ def test_bar_positions_categories_and_horizontal(fake):
         sp.bar([1, 2], [1])
 
 
+def test_bars_pass_their_corner_radius_on(fake_plt):
+    for draw in (sp.bar, sp.barh, plt.bar, plt.barh):
+        assert draw([0, 1], [1, 2], corner_radius=6).kw["corner_radius"] == 6.0
+        assert "corner_radius" not in draw([0, 1], [1, 2]).kw
+
+
 def test_bar_value_axis_sticks_to_the_baseline(fake):
     ax, _ = fake
     sp.bar([0, 1, 2], [2, 4, 10])

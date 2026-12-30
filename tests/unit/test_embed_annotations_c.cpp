@@ -25,6 +25,7 @@ TEST(EmbedAnnotationsC, NullHandlesAreSafe)
     EXPECT_EQ(spectra_axes_annotation_count(nullptr), 0);
     spectra_axes_annotation_set_color(nullptr, 0, 1.0f, 0.0f, 0.0f, 1.0f);
     spectra_axes_annotation_set_font_size(nullptr, 0, 12.0f);
+    spectra_axes_annotation_set_bold(nullptr, 0, 1);
     spectra_axes_annotation_set_align(nullptr, 0, SPECTRA_HALIGN_RIGHT, SPECTRA_VALIGN_TOP);
     spectra_axes_annotation_set_visible(nullptr, 0, 0);
     spectra_axes_clear_annotations(nullptr);
@@ -51,6 +52,7 @@ TEST(EmbedAnnotationsC, TextAnnotateStyleAndClear)
 
     spectra_axes_annotation_set_color(ax, 0, 1.0f, 0.0f, 0.0f, 1.0f);
     spectra_axes_annotation_set_font_size(ax, 0, 18.0f);
+    spectra_axes_annotation_set_bold(ax, 0, 1);
     spectra_axes_annotation_set_align(ax, 0, SPECTRA_HALIGN_RIGHT, SPECTRA_VALIGN_TOP);
     spectra_axes_annotation_set_visible(ax, 1, 0);
     spectra_axes_annotation_set_font_size(ax, 7, 30.0f);   // out of range: ignored

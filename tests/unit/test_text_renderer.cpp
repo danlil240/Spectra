@@ -7,6 +7,7 @@
 #include <spectra/app.hpp>
 #include <vector>
 
+#include "core/text_metrics.hpp"
 #include "render/backend.hpp"
 #include "render/font_fallback.hpp"
 #include "render/text_renderer.hpp"
@@ -78,7 +79,8 @@ TEST_F(TextRendererCPUTest, FontSizeEnumValues)
     EXPECT_EQ(static_cast<int>(FontSize::Tick), 0);
     EXPECT_EQ(static_cast<int>(FontSize::Label), 1);
     EXPECT_EQ(static_cast<int>(FontSize::Title), 2);
-    EXPECT_EQ(static_cast<int>(FontSize::Count), 3);
+    EXPECT_EQ(static_cast<int>(FontSize::TitleBold), 5);
+    EXPECT_EQ(static_cast<int>(FontSize::Count), 6);
 }
 
 TEST_F(TextRendererCPUTest, TextAlignEnumValues)
@@ -259,6 +261,41 @@ TEST_F(TextRendererGPUTest, MeasureText)
     auto ext_title = tr.measure_text("Test", FontSize::Title);
     EXPECT_GT(ext_title.height, ext_label.height);
 
+    tr.shutdown(*backend);
+}
+
+TEST_F(TextRendererGPUTest, BoldTextHasItsOwnGlyphs)
+{
+    if (font_data_.empty())
+        GTEST_SKIP() << "Font not found";
+
+    auto* backend = app_->backend();
+    ASSERT_NE(backend, nullptr);
+
+    TextRenderer tr;
+    ASSERT_TRUE(tr.init(*backend, font_data_.data(), font_data_.size()));
+    const auto regular = TextRenderer::scaled_font(18.0f);
+    const auto bold    = TextRenderer::scaled_font(18.0f, true);
+    EXPECT_EQ(bold.preset, FontSize::TitleBold);
+    EXPECT_EQ(bold.scale, regular.scale);
+    EXPECT_EQ(TextRenderer::preset_pixel_size(bold.preset), 18.0f);
+    EXPECT_EQ(TextRenderer::nearest_font_size(100.0f), FontSize::Title);
+
+    const float plain = tr.measure_text("Revenue", regular.preset).width;
+    EXPECT_FLOAT_EQ(tr.measure_text("Revenue", bold.preset).width, plain) << "no bold font yet";
+    const auto font = embedded_inter_font(true);
+    if (font.empty())
+        GTEST_SKIP() << "no bold font in this build";
+    ASSERT_TRUE(tr.set_bold_font(font.data(), font.size()));
+    const auto ext = tr.measure_text("Revenue", bold.preset);
+    EXPECT_NEAR(ext.width, inter_text_width("Revenue", inter_em_px(18.0f), true), 0.5f);
+    EXPECT_GT(ext.width, plain + 1.0f);
+    EXPECT_FLOAT_EQ(ext.height, tr.measure_text("Revenue", regular.preset).height);
+    EXPECT_FLOAT_EQ(tr.measure_text("Revenue", regular.preset).width, plain);
+
+    uint8_t garbage[64] = {};
+    EXPECT_FALSE(tr.set_bold_font(garbage, sizeof(garbage)));
+    EXPECT_FLOAT_EQ(tr.measure_text("Revenue", bold.preset).width, plain);
     tr.shutdown(*backend);
 }
 

@@ -258,9 +258,9 @@ float clamp01(float v)
 // Advance width of a UTF-8 string at the renderer's font size `font_px`,
 // measured with the embedded Inter font's real metrics (the exporter's first
 // font-family choice).  Drives every layout decision (legend box, label fitting, overlap).
-float measure_text_width(std::string_view s, float font_px)
+float measure_text_width(std::string_view s, float font_px, bool bold = false)
 {
-    return inter_mathtext_width(s, inter_em_px(font_px));
+    return inter_mathtext_width(s, inter_em_px(font_px), bold);
 }
 
 // Renderer font sizes (text_renderer.cpp FONT_PIXEL_SIZES).  Axis labels use
@@ -1419,7 +1419,13 @@ void emit_module_series(SceneContext&       c,
                         const Series&       s,
                         const DataToSvg&    m)
 {
-    const std::unique_ptr<Series> copy = module.rebuilt_copy ? module.rebuilt_copy(s) : nullptr;
+    const PixelScale px{
+        .xscale   = m.xscale,
+        .yscale   = m.yscale,
+        .x_per_px = m.vp_w > 0.0f ? (m.x_max - m.x_min) / m.vp_w : 0.0,
+        .y_per_px = m.vp_h > 0.0f ? (m.y_max - m.y_min) / m.vp_h : 0.0,
+    };
+    const std::unique_ptr<Series> copy = module.rebuilt_copy ? module.rebuilt_copy(s, px) : nullptr;
     const Series&                 src  = copy ? *copy : s;
 
     Color color            = theme_series_color(s, c.style);
@@ -1722,6 +1728,7 @@ struct TextExtra
     bool   rotated = false;
     double rot_x   = 0.0;
     double rot_y   = 0.0;
+    bool   bold    = false;
 };
 
 VectorAnchor anchor_of(std::string_view anchor)
@@ -1758,6 +1765,7 @@ void emit_text(VectorWriter&    w,
     t.color         = col;
     t.anchor        = anchor_of(anchor);
     t.medium_weight = extra.medium;
+    t.bold          = extra.bold;
     if (extra.rotated)
     {
         t.rotated = true;
@@ -2509,7 +2517,7 @@ void emit_annotations(SceneContext& c, const Axes& axes, const DataToSvg& m, int
         // Unset colour follows the theme text colour, as in the renderer.
         const Color col = ann->color().value_or(c.style.text_primary);
         const float fs  = ann->font_size() > 0.0f ? ann->font_size() : LABEL_FONT_PX;
-        const float w   = measure_text_width(ann->text(), fs);
+        const float w   = measure_text_width(ann->text(), fs, ann->bold());
         const auto  box = annotation_layout::text_box(ax, ay, w, fs, ann->halign(), ann->valign());
 
         // Background box (rotated with the text), as in the renderer.
@@ -2559,6 +2567,7 @@ void emit_annotations(SceneContext& c, const Axes& axes, const DataToSvg& m, int
         VectorText t;
         t.indent  = 6;
         t.cls     = "annotation";
+        t.bold    = ann->bold();
         t.text    = ann->text();
         t.x       = ax;
         t.y       = box.y1 + baseline_offset(VAlign::Bottom, fs);
@@ -2680,8 +2689,8 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
     const auto  axes_label_width = [&tm](const std::string& t, LabelFont f)
     { return measure_text_width(t, tm.font_px(f)); };
     // The title is fitted at sizes no larger than its own (AxisTextMetrics::title_font_px).
-    const auto title_width = [&tm](const std::string& t, LabelFont f)
-    { return measure_text_width(t, tm.title_font_px(f)); };
+    const auto title_width = [&tm, &as](const std::string& t, LabelFont f)
+    { return measure_text_width(t, tm.title_font_px(f), as.title_bold); };
     {
         const AxesFrame frame = axes_frame(axes, m, ticks);
         std::string     d;
@@ -2788,7 +2797,7 @@ void emit_axes_2d(SceneContext& c, const Axes& axes, const LegendConfig& legend)
             st.text_primary,
             "middle",
             VAlign::Top,
-            TextExtra{true});
+            TextExtra{.medium = true, .bold = as.title_bold});
     }
 
     if (const Axes* twin = axes.twin())
@@ -3617,16 +3626,17 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
     const Color           tick_col = axis_color_is_set(axes.axis_style().tick_color)
                                          ? axes.axis_style().tick_color
                                          : st.tick_label;
-    auto                  measure  = [](const std::string& t, float font_px) -> TextSize
-    { return {measure_text_width(t, font_px), font_px}; };
-    const Axes3DLabels text = axes3d_labels(
-        axes,
-        view,
-        ticks,
-        cell,
-        {[&](const std::string& t) { return measure(t, tm.tick_px); },
-         [&](const std::string& t) { return measure(t, tm.label_px); },
-         [&](const std::string& t, LabelFont f) { return measure(t, tm.title_font_px(f)); }});
+    auto measure = [](const std::string& t, float font_px, bool bold = false) -> TextSize
+    { return {measure_text_width(t, font_px, bold), font_px}; };
+    const Axes3DLabels text =
+        axes3d_labels(axes,
+                      view,
+                      ticks,
+                      cell,
+                      {[&](const std::string& t) { return measure(t, tm.tick_px); },
+                       [&](const std::string& t) { return measure(t, tm.label_px); },
+                       [&](const std::string& t, LabelFont f)
+                       { return measure(t, tm.title_font_px(f), axes.axis_style().title_bold); }});
     emit_fitted_label(c.w,
                       text.title,
                       tm.title_font_px(text.title.font),
@@ -3636,7 +3646,7 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                       st.text_primary,
                       "middle",
                       VAlign::Top,
-                      TextExtra{true});
+                      TextExtra{.medium = true, .bold = axes.axis_style().title_bold});
     for (const auto& t : text.arrows)
         emit_text(c.w, t.text, t.x, t.y, tm.label_px, t.color, anchor_name(t.halign), t.valign);
     c.w.begin_group(named_group(4, "tick-labels"));

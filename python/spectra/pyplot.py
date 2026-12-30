@@ -627,10 +627,13 @@ def ylabel(label: str, **kwargs) -> None:
     _sp.ylabel(str(label))
 
 
-def title(label: str, **kwargs) -> None:
-    """Set the title of the current axes."""
+def title(label: str, fontdict=None, **kwargs) -> None:
+    """Set the title of the current axes; ``fontweight="bold"`` sets it in bold."""
+    if fontdict:
+        kwargs = {**fontdict, **kwargs}
+    bold = _pop_bold(kwargs)
     _ignore("title", kwargs)
-    _sp.title(str(label))
+    _sp.title(str(label), **({} if bold is None else {"bold": bold}))
 
 
 def suptitle(t: str, **kwargs) -> None:
@@ -848,6 +851,24 @@ def stairs(values, edges=None, *, baseline=None, fill: bool = False, **kwargs):
                       label=style["label"], opacity=alpha)
 
 
+# matplotlib's names of the weights drawn in bold; the numbers are 600 and up.
+_BOLD_WEIGHTS = {"semibold", "demibold", "demi", "bold", "heavy", "extra bold", "black"}
+_OTHER_WEIGHTS = {"ultralight", "light", "normal", "regular", "book", "medium", "roman"}
+
+
+def _pop_bold(kwargs: Dict[str, Any]) -> Optional[bool]:
+    """Whether ``fontweight=`` / ``weight=`` asks for bold; None when it is not given."""
+    weight = _pop_alias(kwargs, "fontweight", "weight")
+    if weight is None:
+        return None
+    if isinstance(weight, str) and not weight.isdigit():
+        name = weight.lower()
+        if name not in _BOLD_WEIGHTS and name not in _OTHER_WEIGHTS:
+            raise ValueError(f"unknown font weight {weight!r}")
+        return name in _BOLD_WEIGHTS
+    return float(weight) >= 600.0
+
+
 def _text_style(kwargs: Dict[str, Any], fontsize: float) -> Dict[str, Any]:
     """matplotlib text keywords -> easy-API text keywords (bbox, rotation, ...)."""
     out: Dict[str, Any] = {}
@@ -868,6 +889,9 @@ def _text_style(kwargs: Dict[str, Any], fontsize: float) -> Dict[str, Any]:
     clip_on = kwargs.pop("clip_on", None)
     if clip_on is not None:
         out["clip"] = bool(clip_on)
+    bold = _pop_bold(kwargs)
+    if bold is not None:
+        out["bold"] = bold
     # Spectra extension: a halo around the glyphs (path_effects in matplotlib).
     halo = kwargs.pop("halo", None)
     if halo is not None:
@@ -1084,14 +1108,21 @@ def _fill_style(kwargs: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _corners(kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    radius = kwargs.pop("corner_radius", None)
+    return {} if radius is None else {"corner_radius": radius}
+
+
 def bar(x, height, width=0.8, bottom=None, align="center", **kwargs):
     """Bar chart: bars of ``height`` at positions (or category names) ``x``.
 
     ``bottom`` (a number, or one per bar) is where the bars start: they end at
     ``bottom + height``, so ``bar(x, b, bottom=a)`` stands on the bars ``a``.
+    ``corner_radius`` (pixels) is a Spectra extension: see :func:`spectra.bar`.
     """
     style = _style(kwargs)
     style.update(_fill_style(kwargs))
+    style.update(_corners(kwargs))
     if align != "center":
         _ignore("bar", {"align": align})
     _ignore("bar", kwargs)
@@ -1107,6 +1138,7 @@ def barh(y, width, height=0.8, left=None, align="center", **kwargs):
     """
     style = _style(kwargs)
     style.update(_fill_style(kwargs))
+    style.update(_corners(kwargs))
     if align != "center":
         _ignore("barh", {"align": align})
     _ignore("barh", kwargs)

@@ -1447,6 +1447,7 @@ def bar(
     edge_color: Union[str, Tuple, List, None] = None,
     stacked: Optional[bool] = None,
     bottoms: Optional[ArrayLike] = None,
+    corner_radius: Optional[float] = None,
 ):
     """Bar chart drawn by the native bar series (filled bars, legend swatch).
 
@@ -1465,12 +1466,17 @@ def bar(
     bar ``i`` then runs from ``bottoms[i]`` to ``bottoms[i] + heights[i]`` and
     stays in its place beside other bar series.
 
+    ``corner_radius`` (pixels, default 0) rounds the corners at the end of each
+    bar, away from the baseline.  Of stacked bars only the outermost one is
+    rounded, and a bar with a start of its own is at both ends.
+
     Usage::
 
         sp.bar([1, 2, 3], [10, 20, 15])
         sp.bar(["a", "b", "c"], [3, 5, 2], color="g")
         sp.bar(["a", "b", "c"], [1, 2, 1], stacked=True)
         sp.bar(["start", "sales", "costs"], [5, 3, -2], bottoms=[0, 5, 8])
+        sp.bar(["a", "b", "c"], [3, 5, 2], corner_radius=6)
     """
     _check_color(color)
     bw = float(width) if width is not None else float(bar_width)
@@ -1489,6 +1495,8 @@ def bar(
 
     ax = _state._ensure_axes()
     own = {} if starts is None else {"bottoms": starts}
+    if corner_radius is not None:
+        own["corner_radius"] = float(corner_radius)
     series = ax.bar(names if names is not None else xv, hv, width=bw, bottom=float(bottom),
                     horizontal=horizontal, label=label, stacked=stacked, **own,
                     **_stat_style_kwargs(fill_alpha, edge_width, edge_color))
@@ -1572,8 +1580,8 @@ def barh(
 ):
     """Horizontal bar chart (``bar(..., horizontal=True)``).
 
-    ``style`` takes ``fill_alpha``, ``edge_width``, ``edge_color`` and
-    ``bottoms`` (where each bar starts) as in :func:`bar`.
+    ``style`` takes ``fill_alpha``, ``edge_width``, ``edge_color``,
+    ``corner_radius`` and ``bottoms`` (where each bar starts) as in :func:`bar`.
     """
     return bar(y, widths, bar_width=height, color=color, label=label, bottom=left,
                horizontal=True, stacked=stacked, **style)
@@ -2880,9 +2888,9 @@ def colorbar(visible: bool = True, label: Optional[str] = None):
         _current_axes_any().colorbar(visible, label=str(label))
 
 
-def title(text: str):
-    """Set the title of the current axes."""
-    _current_axes_any().set_title(text)
+def title(text: str, bold: Optional[bool] = None):
+    """Set the title of the current axes; ``bold=True`` sets it in bold."""
+    _current_axes_any().set_title(text, **({} if bold is None else {"bold": bool(bold)}))
 
 
 def xlabel(text: str):
@@ -3042,6 +3050,7 @@ def text(
     halo=None,
     rotation: float = 0.0,
     clip: bool = True,
+    bold: bool = False,
 ):
     """Place text at data coordinates (x, y) on the current 2D axes.
 
@@ -3049,17 +3058,19 @@ def text(
     readable over data; a dict sets ``pad`` (pixels), ``facecolor``,
     ``edgecolor`` and ``linewidth``.  ``halo=True`` (or a colour) outlines the
     glyphs instead.  ``rotation`` is in degrees, counter-clockwise.  What lies
-    outside the plot area is cut off, unless ``clip=False``.
+    outside the plot area is cut off, unless ``clip=False``.  ``bold=True`` sets
+    the text in bold.
 
     Usage::
 
         sp.text(2.0, 0.5, "peak", color="red", fontsize=16)
         sp.text(2.0, 0.5, "peak", bbox=True, rotation=30)
         sp.text(0.0, 1.08, "a subtitle above the plot", clip=False)
+        sp.text(2.0, 0.5, "42%", bold=True)
     """
     ax = _state._axes_to_set()
     ann = ax.text(x, y, s, color=_parse_color(color), fontsize=fontsize, ha=ha, va=va,
-                  bbox=bbox, halo=halo, rotation=rotation, clip=clip)
+                  bbox=bbox, halo=halo, rotation=rotation, clip=clip, bold=bold)
     _state._show_if_pending()
     return ann
 
@@ -3074,10 +3085,11 @@ def annotate(
     halo=None,
     rotation: float = 0.0,
     clip: bool = True,
+    bold: bool = False,
 ):
     """Label the point ``xy``; with ``xytext`` the text sits there with an arrow to ``xy``.
 
-    ``bbox``, ``halo``, ``rotation`` and ``clip`` are as in :func:`text`.
+    ``bbox``, ``halo``, ``rotation``, ``clip`` and ``bold`` are as in :func:`text`.
 
     Usage::
 
@@ -3085,7 +3097,7 @@ def annotate(
     """
     ax = _state._axes_to_set()
     ann = ax.annotate(s, xy, xytext, color=_parse_color(color), fontsize=fontsize, bbox=bbox,
-                      halo=halo, rotation=rotation, clip=clip)
+                      halo=halo, rotation=rotation, clip=clip, bold=bold)
     _state._show_if_pending()
     return ann
 

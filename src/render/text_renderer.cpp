@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 
 #include "core/bidi.hpp"
 #include "font_fallback.hpp"
@@ -22,6 +23,12 @@ static constexpr float FONT_PIXEL_SIZES[] = {
     14.0f,   // Label — axis labels (readable, secondary)
     18.0f,   // Title — plot title (leads without dwarfing the tick labels)
 };
+
+// Sizes in FONT_PIXEL_SIZES.  Preset `i` is baked at init, `i + BAKED_SIZES` is its bold
+// face: baking that too would move the glyphs in the atlas (see extra_codepoints()).
+static constexpr size_t BAKED_SIZES = std::size(FONT_PIXEL_SIZES);
+static_assert(static_cast<size_t>(FontSize::Count) == 2 * BAKED_SIZES);
+static_assert(static_cast<size_t>(FontSize::TickBold) == BAKED_SIZES);
 
 // Oversampling factor: 4x gives the sharpest sub-pixel positioning and
 // high-fidelity coverage values. The 1024x1024 atlas has ample room for
@@ -128,10 +135,23 @@ struct TextRenderer::GlyphSources
 {
     std::vector<uint8_t>     primary_data;   // owned copy: glyphs are rasterised lazily
     stbtt_fontinfo           primary_info{};
+    std::vector<uint8_t>     bold_data;   // empty: bold text uses primary_data
+    stbtt_fontinfo           bold_info{};
     bool                     paths_explicit = false;
     std::vector<std::string> explicit_paths;
     bool                     chain_ready = false;
     FontFallbackChain        chain;
+
+    // The font preset `si` is drawn from.
+    [[nodiscard]] bool bold(size_t si) const { return si >= BAKED_SIZES && !bold_data.empty(); }
+    [[nodiscard]] const std::vector<uint8_t>& face_data(size_t si) const
+    {
+        return bold(si) ? bold_data : primary_data;
+    }
+    [[nodiscard]] const stbtt_fontinfo& face_info(size_t si) const
+    {
+        return bold(si) ? bold_info : primary_info;
+    }
 
     FontFallbackChain& fallback()
     {
@@ -270,7 +290,7 @@ static GlyphInfo scaled_glyph(GlyphInfo g, float scale)
 bool TextRenderer::rasterize_sharp_glyph(size_t si, uint32_t cp, int px, GlyphInfo& out)
 {
     const FontData& fd   = fonts_[si];
-    const uint8_t*  data = sources_->primary_data.data();
+    const uint8_t*  data = sources_->face_data(si).data();
     float           size = static_cast<float>(px);
     int             face = 0;
     if (fd.fallback_cps.count(cp) != 0)
@@ -344,8 +364,10 @@ GlyphInfo TextRenderer::drawn_glyph(size_t si, uint32_t cp, const GlyphInfo& bas
     if (!(enlarged > 1.05f) || !(base.width > 0.0f) || &base == &fd.tofu)
         return g;
     constexpr float MAX_PX = 512.0f;
-    const int  px = static_cast<int>(std::ceil(std::min(fd.pixel_size * enlarged, MAX_PX) - 0.01f));
-    const auto key          = (static_cast<uint64_t>(px) << 32) | cp;
+    const int px = static_cast<int>(std::ceil(std::min(fd.pixel_size * enlarged, MAX_PX) - 0.01f));
+    // Presets of one face share the glyphs of a size.
+    const auto key =
+        (static_cast<uint64_t>(si >= BAKED_SIZES) << 63) | (static_cast<uint64_t>(px) << 32) | cp;
     const auto [it, is_new] = sharp_glyphs_.try_emplace(key);
     SharpGlyph& sharp       = it->second;
     if (is_new && !rasterize_sharp_glyph(si, cp, px, sharp.glyph))
@@ -386,7 +408,7 @@ void TextRenderer::recycle_sharp_glyphs()
     std::fill(atlas_bitmap_.begin() + static_cast<std::ptrdiff_t>(baked_bottom_) * atlas_width_,
               atlas_bitmap_.end(),
               uint8_t{0});
-    for (size_t si = 0; si < static_cast<size_t>(FontSize::Count); ++si)
+    for (size_t si = 0; si < BAKED_SIZES; ++si)
         add_tofu_glyph(si);
 }
 
@@ -422,6 +444,9 @@ bool TextRenderer::add_tofu_glyph(size_t si)
     fd.tofu.x_advance = static_cast<float>(w) + 2.0f * side;
     fd.has_tofu       = true;
     atlas_dirty_      = true;
+    // The bold preset shows the same box.
+    fonts_[si + BAKED_SIZES].tofu     = fd.tofu;
+    fonts_[si + BAKED_SIZES].has_tofu = true;
     return true;
 }
 
@@ -439,9 +464,9 @@ const GlyphInfo* TextRenderer::glyph_for(size_t si, uint32_t cp) const
     if (fd.missing_cps.count(cp) == 0)
     {
         GlyphSources& src = *sources_;
-        if (stbtt_FindGlyphIndex(&src.primary_info, static_cast<int>(cp)) != 0)
+        if (stbtt_FindGlyphIndex(&src.face_info(si), static_cast<int>(cp)) != 0)
         {
-            if (rasterize_glyph(si, cp, src.primary_data.data(), fd.pixel_size))
+            if (rasterize_glyph(si, cp, src.face_data(si).data(), fd.pixel_size))
                 return &fd.glyphs[cp];
         }
         else
@@ -526,7 +551,7 @@ bool TextRenderer::init(Backend& backend, const uint8_t* font_data, size_t font_
     if (font_offset < 0 || !stbtt_InitFont(&src.primary_info, font_data, font_offset))
         return false;
 
-    static constexpr auto FONT_COUNT = static_cast<size_t>(FontSize::Count);
+    static constexpr size_t FONT_COUNT = BAKED_SIZES;
 
     // Two ranges per font size: contiguous ASCII and a sparse list of extra
     // codepoints (punctuation, Greek, symbols).
@@ -670,6 +695,15 @@ bool TextRenderer::init(Backend& backend, const uint8_t* font_data, size_t font_
                    n_ext,
                    [&](int ci) { return static_cast<uint32_t>(extras[static_cast<size_t>(ci)]); });
 
+        // Bold has these metrics too, so that a line keeps its height and baseline.
+        FontData& bold   = fonts_[si + BAKED_SIZES];
+        bold             = FontData{};
+        bold.pixel_size  = fonts_[si].pixel_size;
+        bold.ascent      = fonts_[si].ascent;
+        bold.descent     = fonts_[si].descent;
+        bold.line_height = fonts_[si].line_height;
+        bold.em_pixels   = fonts_[si].em_pixels;
+
         add_tofu_glyph(si);
     }
 
@@ -707,6 +741,31 @@ bool TextRenderer::init(Backend& backend, const uint8_t* font_data, size_t font_
     }
 
     initialized_ = true;
+    return true;
+}
+
+bool TextRenderer::set_bold_font(const uint8_t* font_data, size_t font_data_size)
+{
+    GlyphSources& src = *sources_;
+    src.bold_data.clear();
+    // Bold glyphs drawn so far are of the font before.
+    for (size_t si = BAKED_SIZES; si < static_cast<size_t>(FontSize::Count); ++si)
+    {
+        fonts_[si].glyphs.clear();
+        fonts_[si].fallback_cps.clear();
+        fonts_[si].missing_cps.clear();
+        fonts_[si].lazy_cps.clear();
+    }
+    sharp_glyphs_.clear();
+    if (!is_font_signature(font_data, font_data_size))
+        return false;
+    src.bold_data.assign(font_data, font_data + font_data_size);
+    const int offset = stbtt_GetFontOffsetForIndex(src.bold_data.data(), 0);
+    if (offset < 0 || !stbtt_InitFont(&src.bold_info, src.bold_data.data(), offset))
+    {
+        src.bold_data.clear();
+        return false;
+    }
     return true;
 }
 
@@ -905,7 +964,7 @@ FontSize TextRenderer::nearest_font_size(float pixel_size)
     if (!(pixel_size > 0.0f))
         return FontSize::Label;
     size_t best = 0;
-    for (size_t i = 1; i < static_cast<size_t>(FontSize::Count); ++i)
+    for (size_t i = 1; i < BAKED_SIZES; ++i)
     {
         if (std::fabs(FONT_PIXEL_SIZES[i] - pixel_size)
             < std::fabs(FONT_PIXEL_SIZES[best] - pixel_size))
@@ -917,15 +976,16 @@ FontSize TextRenderer::nearest_font_size(float pixel_size)
 float TextRenderer::preset_pixel_size(FontSize size)
 {
     const auto i = static_cast<size_t>(size);
-    return i < static_cast<size_t>(FontSize::Count) ? FONT_PIXEL_SIZES[i] : FONT_PIXEL_SIZES[1];
+    return i < static_cast<size_t>(FontSize::Count) ? FONT_PIXEL_SIZES[i % BAKED_SIZES]
+                                                    : FONT_PIXEL_SIZES[1];
 }
 
-TextRenderer::ScaledFont TextRenderer::scaled_font(float pixel_size)
+TextRenderer::ScaledFont TextRenderer::scaled_font(float pixel_size, bool bold)
 {
     if (!(pixel_size > 0.0f))
-        return {};
-    size_t best = static_cast<size_t>(FontSize::Count) - 1;
-    for (size_t i = 0; i < static_cast<size_t>(FontSize::Count); ++i)
+        return {bold ? FontSize::LabelBold : FontSize::Label, 1.0f};
+    size_t best = BAKED_SIZES - 1;
+    for (size_t i = 0; i < BAKED_SIZES; ++i)
     {
         if (FONT_PIXEL_SIZES[i] >= pixel_size)
         {
@@ -933,7 +993,8 @@ TextRenderer::ScaledFont TextRenderer::scaled_font(float pixel_size)
             break;
         }
     }
-    return {static_cast<FontSize>(best), pixel_size / FONT_PIXEL_SIZES[best]};
+    return {static_cast<FontSize>(bold ? best + BAKED_SIZES : best),
+            pixel_size / FONT_PIXEL_SIZES[best]};
 }
 
 void TextRenderer::set_clip_rect(float x0, float y0, float x1, float y1)

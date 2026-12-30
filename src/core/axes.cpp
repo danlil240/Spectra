@@ -1721,33 +1721,57 @@ static void layout_stacked_bars(const std::vector<BarSeries*>& bars)
     const BarSeries& first = *bars.front();
     const double     origin =
         static_cast<double>(first.baseline()) + bar_value_offset(first);   // logical
-    std::map<double, std::pair<double, double>> tops;   // position -> {positive, negative} top
-    for (BarSeries* b : bars)
+    struct Stack
     {
-        const double       cat_off    = bar_category_offset(*b);
-        const double       val_off    = bar_value_offset(*b);
-        const auto&        pos        = b->bar_positions();
-        const auto&        h          = b->bar_heights();
-        const size_t       n          = std::min(pos.size(), h.size());
-        const float        own_origin = static_cast<float>(origin - val_off);
-        std::vector<float> bases(n, own_origin);
+        double   top;
+        uint8_t* outermost = nullptr;   // `covered` of the bar that ends there
+    };
+    std::map<double, std::pair<Stack, Stack>> stacks;   // position -> {positive, negative}
+    std::vector<std::vector<uint8_t>>         covered(bars.size());
+    std::vector<std::vector<float>>           all_bases(bars.size());
+    for (size_t k = 0; k < bars.size(); ++k)
+    {
+        const BarSeries*    b          = bars[k];
+        const double        cat_off    = bar_category_offset(*b);
+        const double        val_off    = bar_value_offset(*b);
+        const auto&         pos        = b->bar_positions();
+        const auto&         h          = b->bar_heights();
+        const size_t        n          = std::min(pos.size(), h.size());
+        const float         own_origin = static_cast<float>(origin - val_off);
+        std::vector<float>& bases      = all_bases[k];
+        bases.assign(n, own_origin);
+        covered[k].assign(n, 0);
         for (size_t i = 0; i < n; ++i)
         {
             if (!std::isfinite(pos[i]))
                 continue;
-            auto& top = tops.try_emplace(static_cast<double>(pos[i]) + cat_off, origin, origin)
-                            .first->second;
+            auto& at = stacks
+                           .try_emplace(static_cast<double>(pos[i]) + cat_off,
+                                        Stack{origin},
+                                        Stack{origin})
+                           .first->second;
             if (!std::isfinite(h[i]))
             {
-                bases[i] = static_cast<float>(top.first - val_off);
+                bases[i] = static_cast<float>(at.first.top - val_off);
                 continue;
             }
-            double& acc = h[i] >= 0.0f ? top.first : top.second;
-            bases[i]    = static_cast<float>(acc - val_off);
-            acc += static_cast<double>(h[i]);
+            Stack& stack = h[i] >= 0.0f ? at.first : at.second;
+            bases[i]     = static_cast<float>(stack.top - val_off);
+            if (h[i] == 0.0f)
+                continue;
+            stack.top += static_cast<double>(h[i]);
+            if (stack.outermost)
+                *stack.outermost = 1;
+            stack.outermost = &covered[k][i];
         }
-        b->set_layout(0.0f, -1.0f, std::move(bases), true, own_origin);
     }
+    for (size_t k = 0; k < bars.size(); ++k)
+        bars[k]->set_layout(0.0f,
+                            -1.0f,
+                            std::move(all_bases[k]),
+                            true,
+                            static_cast<float>(origin - bar_value_offset(*bars[k])),
+                            std::move(covered[k]));
 }
 
 // Bars with their own bottoms start there, in every mode.

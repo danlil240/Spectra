@@ -29,7 +29,7 @@ Each also takes `color=` ("red", "#1f77b4", "tab:orange" or an RGB tuple) and `l
 | `step(x, y)`, `stairs(values)`, `stem(x, y)` | Steps and stems |
 | `errorbar(x, y, yerr=, xerr=, fmt=, capsize=, ecolor=)` | Error bars |
 | `fill_between(x, y1, y2)` | A band |
-| `bar(x, heights, stacked=)`, `barh(...)` | Bars. `x` may be names |
+| `bar(x, heights, stacked=, corner_radius=)`, `barh(...)` | Bars. `x` may be names, `corner_radius` is in pixels |
 | `hist(data, bins=, density=, cumulative=)` | Histogram |
 | `boxplot([a, b])`, `violin_plot([a, b])` | Distributions |
 | `imshow(grid, cmap=, vmin=, vmax=, extent=)` (row `i` at `y = rows - 1 - i`; in `spectra.pyplot` at `y = i`), `heatmap(grid, col_names=, row_names=)` | Grids |
@@ -37,7 +37,7 @@ Each also takes `color=` ("red", "#1f77b4", "tab:orange" or an RGB tuple) and `l
 | `fplot(func, xmin, xmax)` | A Python function |
 | `hline(y)`, `vline(x)` | Reference lines |
 | `plot3(x, y, z)`, `scatter3(x, y, z)`, `surf(X, Y, Z, cmap=, edges=, contours=)` | 3D |
-| `text(x, y, "note")`, `annotate("peak", xy=, xytext=)` | Notes |
+| `text(x, y, "note", bold=)`, `annotate("peak", xy=, xytext=)`, `title("t", bold=)` | Notes, title |
 
 Axes and figures: `title`, `suptitle`, `xlabel`, `ylabel`, `xlim`, `ylim`, `xticks`, `yticks`,
 `xscale("log")`, `yscale`, `grid`, `legend`, `colorbar(label=)`, `twinx()`, `subplot`,

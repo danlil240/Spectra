@@ -1798,6 +1798,23 @@ TEST_F(InspectorImGui, BarWidthIsAShareOfTheBarSpacing)
     EXPECT_FLOAT_EQ(s.bar_width(), 48.0f) << "showing the width must not change it";
 }
 
+TEST_F(InspectorImGui, BarsShowTheirCornerRadius)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f};
+    auto&              s  = ax.bar(x, x).corner_radius(7.0f);
+
+    SelectionContext ctx;
+    ctx.select_series(&fig, &ax, 0, &s, 0);
+    Inspector insp;
+    insp.set_context(ctx);
+    const std::string out = draw(insp, fig);
+    EXPECT_NE(out.find("Corner Radius"), std::string::npos) << out;
+    EXPECT_NE(out.find("7 px"), std::string::npos) << out;
+    EXPECT_EQ(s.corner_radius(), 7.0f);
+}
+
 // The dots of a stem plot are its own: the Marker list said "None" beside
 // them, and nothing could remove them.
 TEST_F(InspectorImGui, StemPlotHasADotsSwitchInsteadOfMarkers)

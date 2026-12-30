@@ -3,12 +3,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <spectra/axes.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series_stats.hpp>
+#include <utility>
 #include <vector>
 
 using namespace spectra;
@@ -426,4 +428,188 @@ TEST(BarLayout, SvgExportUsesTheBarMode)
     EXPECT_NE(overlay, grouped);
     EXPECT_NE(overlay, stacked);
     EXPECT_NE(grouped, stacked);
+}
+
+// ─── Round corners (BarSeries::corner_radius()) ─────────────────────────────
+
+namespace
+{
+
+// Outline of each bar: its points up to the NaN.
+std::vector<std::vector<std::pair<double, double>>> outlines(const BarSeries& b)
+{
+    std::vector<std::vector<std::pair<double, double>>> out(1);
+    for (size_t i = 0; i < b.point_count(); ++i)
+    {
+        if (std::isnan(b.x_data()[i]))
+            out.emplace_back();
+        else
+            out.back().emplace_back(b.x_data()[i], b.y_data()[i]);
+    }
+    out.pop_back();   // after the last NaN
+    return out;
+}
+
+bool has_point(const std::vector<std::pair<double, double>>& outline, double x, double y)
+{
+    return std::any_of(outline.begin(),
+                       outline.end(),
+                       [&](const auto& p)
+                       { return std::abs(p.first - x) < 1e-5 && std::abs(p.second - y) < 1e-5; });
+}
+
+// Area of the filled triangles.
+double fill_area(const BarSeries& b)
+{
+    const auto v    = b.fill_verts();
+    double     area = 0.0;
+    for (size_t i = 0; i + 9 <= v.size(); i += 9)
+        area += 0.5
+                * std::abs((v[i + 3] - v[i]) * (v[i + 7] - v[i + 1])
+                           - (v[i + 6] - v[i]) * (v[i + 4] - v[i + 1]));
+    return area;
+}
+
+constexpr auto LIN = ScaleType::Linear;
+
+}   // namespace
+
+TEST(BarCorners, SquareByDefaultAndWhileTheScaleIsNotKnown)
+{
+    BarSeries plain(kPos, std::vector<float>{1, 2, 3});
+    EXPECT_FALSE(plain.set_pixel_scale(LIN, LIN, 0.01, 0.01, 1.0f));
+    BarSeries round(kPos, std::vector<float>{1, 2, 3});
+    round.corner_radius(8.0f);
+    EXPECT_EQ(round.point_count(), plain.point_count());
+    EXPECT_EQ(round.fill_vertex_count(), plain.fill_vertex_count());
+    round.corner_radius(-3.0f);
+    EXPECT_EQ(round.corner_radius(), 0.0f);
+    round.corner_radius(std::nanf(""));
+    EXPECT_EQ(round.corner_radius(), 0.0f);
+}
+
+TEST(BarCorners, OnlyTheEndIsRoundAndTheRadiusIsInPixels)
+{
+    BarSeries b(std::vector<float>{0.0f, 1.0f}, std::vector<float>{2.0f, -2.0f});
+    b.corner_radius(10.0f);
+    // A bar is 80 px wide and 200 px high: a pixel is not square in data units.
+    ASSERT_TRUE(b.set_pixel_scale(LIN, LIN, 0.01, -0.01, 1.0f));
+    b.rebuild_geometry();
+    const auto bars = outlines(b);
+    ASSERT_EQ(bars.size(), 2u);
+    for (size_t i = 0; i < 2; ++i)
+    {
+        const double x = static_cast<double>(i), end = i == 0 ? 2.0 : -2.0, up = i == 0 ? 1 : -1;
+        for (const double side : {-0.4, 0.4})
+        {
+            EXPECT_TRUE(has_point(bars[i], x + side, 0.0)) << "square at the baseline";
+            EXPECT_FALSE(has_point(bars[i], x + side, end));
+            EXPECT_TRUE(has_point(bars[i], x + side, end - up * 0.1));
+            EXPECT_TRUE(has_point(bars[i], x + side * 0.75, end));
+        }
+        EXPECT_EQ(bars[i].front(), bars[i].back());
+    }
+    // Four corners lost (1 - pi/4) r^2 each; the arcs are polygons.
+    EXPECT_NEAR(fill_area(b), 2 * 1.6 - 4 * (1.0 - 0.7853981) * 0.01, 4e-4);
+    // The same scale again changes nothing, another one does.
+    EXPECT_FALSE(b.set_pixel_scale(LIN, LIN, 0.01, 0.01, 1.0f));
+    EXPECT_TRUE(b.set_pixel_scale(LIN, LIN, 0.02, 0.01, 1.0f));
+}
+
+TEST(BarCorners, ASmallBarGetsTheLargestRadiusThatFits)
+{
+    BarSeries b(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{1.0f, 0.05f, 0.0f});
+    b.corner_radius(1000.0f);
+    b.set_pixel_scale(LIN, LIN, 0.01, 0.01, 1.0f);
+    b.rebuild_geometry();
+    const auto bars = outlines(b);
+    ASSERT_EQ(bars.size(), 3u);
+    EXPECT_TRUE(has_point(bars[0], 0.0, 1.0)) << "half the width: a half circle";
+    EXPECT_TRUE(has_point(bars[1], 1.0 - 0.35, 0.05)) << "the whole height of 5 px";
+    EXPECT_EQ(bars[2].size(), 5u) << "nothing to round";
+    for (const float v : b.fill_verts())
+        EXPECT_TRUE(std::isfinite(v));
+}
+
+TEST(BarCorners, HorizontalBarsAreRoundAtTheirEnd)
+{
+    BarSeries b(std::vector<float>{0.0f}, std::vector<float>{2.0f});
+    b.orientation(BarOrientation::Horizontal).corner_radius(10.0f).gradient(true);
+    b.set_pixel_scale(LIN, LIN, 0.01, 0.01, 1.0f);
+    b.rebuild_geometry();
+    const auto bar = outlines(b).at(0);
+    EXPECT_TRUE(has_point(bar, 0.0, -0.4));
+    EXPECT_TRUE(has_point(bar, 2.0, -0.3));
+    EXPECT_TRUE(has_point(bar, 1.9, 0.4));
+    // The gradient still goes from one side of the bar to the other.
+    const auto v = b.fill_verts();
+    for (size_t i = 0; i + 3 <= v.size(); i += 3)
+        EXPECT_NEAR(v[i + 2], 0.45f + (1.0f - 0.45f) * (v[i + 1] + 0.4f) / 0.8f, 1e-5f);
+}
+
+TEST(BarCorners, OfStackedBarsOnlyTheOutermostIsRound)
+{
+    Axes  ax;
+    auto& a = ax.bar(kPos, std::vector<float>{1, 2, -3}).corner_radius(5.0f);
+    auto& b = ax.bar(kPos, std::vector<float>{3, 0, 1}).corner_radius(5.0f);
+    ax.bar_mode(BarMode::Stacked);
+    ax.sync_bar_layout();
+    using R = BarSeries::Rounded;
+    EXPECT_EQ(a.rounded(0), R::None);
+    EXPECT_EQ(a.rounded(1), R::End) << "a bar of no height does not cover it";
+    EXPECT_EQ(a.rounded(2), R::End) << "it is stacked the other way";
+    EXPECT_EQ(b.rounded(0), R::End);
+    EXPECT_EQ(b.rounded(2), R::End);
+    EXPECT_EQ(b.rounded(1), R::Hidden);
+    EXPECT_EQ(outlines(b).size(), 2u) << "no line across the round end below";
+    ax.bar_mode(BarMode::Grouped);
+    ax.sync_bar_layout();
+    EXPECT_EQ(a.rounded(0), R::End);
+}
+
+TEST(BarCorners, ABarWithItsOwnStartIsRoundAtBothEnds)
+{
+    Axes  ax;
+    auto& b = ax.bar(kPos, std::vector<float>{5, 3, -2}).bottoms({0, 5, 8}).corner_radius(5.0f);
+    ax.sync_bar_layout();
+    EXPECT_EQ(b.rounded(0), BarSeries::Rounded::End) << "it stands on the baseline";
+    EXPECT_EQ(b.rounded(1), BarSeries::Rounded::Both);
+    b.set_pixel_scale(LIN, LIN, 0.01, 0.1, 1.0f);
+    b.rebuild_geometry();
+    const auto bars = outlines(b);
+    EXPECT_FALSE(has_point(bars.at(1), 0.6, 5.0));
+    EXPECT_FALSE(has_point(bars.at(1), 0.6, 8.0));
+    EXPECT_TRUE(has_point(bars.at(1), 0.65, 5.0));
+}
+
+TEST(BarCorners, RoundOnALogAxisAndAwayFromTheOrigin)
+{
+    // Two decades of 100 px each.
+    BarSeries b;
+    b.set_data(std::vector<double>{1.7e9, 1.7e9 + 1.0}, std::vector<double>{100.0, 100.0});
+    b.baseline(1.0f).corner_radius(10.0f);
+    b.set_pixel_scale(LIN, ScaleType::Log10, 0.01, 0.01, 1.0f);
+    b.rebuild_geometry();
+    const auto bar = outlines(b).at(0);
+    EXPECT_NEAR(b.x_offset(), 1.7e9, 2.0);
+    const double x = 1.7e9 - b.x_offset();
+    EXPECT_TRUE(has_point(bar, x - 0.3, 100.0));
+    double side_top = 0.0;
+    for (const auto& [px, py] : bar)
+        if (std::abs(px - (x - 0.4)) < 1e-5)
+            side_top = std::max(side_top, py);
+    EXPECT_NEAR(std::log10(side_top), 1.9, 1e-4);
+}
+
+TEST(BarCorners, AreRoundInSvgFiles)
+{
+    const auto bar_fill = [](float radius)
+    {
+        Figure fig({.width = 400, .height = 300});
+        auto&  ax = fig.subplot(1, 1, 1);
+        ax.bar(kPos, std::vector<float>{1, 2, 3}).corner_radius(radius);
+        fig.compute_layout();
+        return SvgExporter::to_string(fig).size();
+    };
+    EXPECT_GT(bar_fill(8.0f), bar_fill(0.0f) + 500);
 }

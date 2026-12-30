@@ -464,6 +464,8 @@ table AxesState (node: "spectra::Axes")
     fitted_y_reversed: bool = false (save, undo, affects: "view");
     /// Named ranges of x (events), drawn as bands behind the data.
     marked_ranges: [MarkedRange] (save, undo, affects: "style", map: "manual");
+    /// The title in bold.
+    title_bold: bool = false (save, undo, affects: "layout", member: "axis_style().title_bold");
 }
 
 // 3D axes (spectra::Axes3D).  The camera position follows from its orbit
@@ -537,6 +539,8 @@ table Axes3DState (node: "spectra::Axes3D")
     default_marker_size: float = 6 (save, undo, affects: "none", map: "manual");
     /// The grid, border or box, ticks, labels and arrows; not the title or the data.
     axes_visible: bool = true (save, undo, affects: "layout", set: "show_axes");
+    /// The title in bold.
+    title_bold: bool = false (save, undo, affects: "layout", member: "axis_style().title_bold");
 }
 
 // Text on 2D axes (spectra::TextAnnotation), at data coordinates.
@@ -574,6 +578,7 @@ table AnnotationState (node: "spectra::TextAnnotation")
     arrow_y64: double = 0 (save, undo, affects: "style", map: "manual", sample: "none");
     /// Cut off at the edge of the plot area. False = reaches into the margins.
     clip: bool = true (save, undo, affects: "style");
+    bold: bool = false (save, undo, affects: "style");
 }
 
 // ─── Series ──────────────────────────────────────────────────────────────────
@@ -745,6 +750,8 @@ table BarState (node: "spectra::BarSeries")
     categories: [string] (save, undo, affects: "layout");
     /// Where each bar starts; it then ends at its start plus its height. Empty = baseline.
     bottoms: [double] (save, undo, affects: "view");
+    /// Pixels; 0 = square corners.
+    corner_radius: float = 0 (save, undo, affects: "style");
 }
 
 table StemState (node: "spectra::StemSeries")

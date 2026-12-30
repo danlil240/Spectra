@@ -34,7 +34,7 @@ void build(const SeriesView& view, SeriesDraws& out)
 
 // Always a copy: the geometry is generated lazily, whatever the dirty flag says,
 // and a file has no display scale.
-std::unique_ptr<Series> rebuilt_copy(const Series& s)
+std::unique_ptr<Series> rebuilt_copy(const Series& s, const PixelScale&)
 {
     auto copy = std::make_unique<ShapeSeries>(static_cast<const ShapeSeries&>(s));
     copy->set_arrow_head_scale(1.0f);
@@ -42,11 +42,13 @@ std::unique_ptr<Series> rebuilt_copy(const Series& s)
     return copy;
 }
 
-bool set_pixel_scale(Series& s, float data_per_px_x, float data_per_px_y, float stroke_scale)
+bool set_pixel_scale(Series& s, const PixelScale& px)
 {
     auto&      shapes = static_cast<ShapeSeries&>(s);
-    const bool scaled = shapes.set_arrow_head_scale(stroke_scale);
-    return shapes.set_pixel_scale(data_per_px_x, data_per_px_y) || scaled;
+    const bool scaled = shapes.set_arrow_head_scale(px.stroke_scale);
+    return shapes.set_pixel_scale(static_cast<float>(px.data_per_px_x),
+                                  static_cast<float>(px.data_per_px_y))
+           || scaled;
 }
 
 }   // namespace

@@ -23,6 +23,7 @@
 #include "ui/commands/dimension_ops.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/ops_undo.hpp"
+#include "ui/commands/series_transform.hpp"
 #include "ui/commands/undo_manager.hpp"
 
 using namespace spectra;
@@ -440,6 +441,87 @@ TEST(DimensionOps, CurvesOfOtherTimesAreMatched)
     far.add("a", far.t, far.a);
     far.add("b", {100.0, 101.0}, {0.0, 1.0});
     EXPECT_NE(dim::raise_blocked_reason(*far.w.fig, far.ax), "");
+}
+
+// A curve of steps has no values between its own.
+TEST(DimensionOps, StepsAreMatchedAsTheyAreDrawn)
+{
+    const auto z_of = [](DrawStyle style)
+    {
+        Curves k;
+        k.add("a", {0.0, 1.0, 1.5, 2.0, 3.0, 5.0}, {0.0, 1.0, 2.0, 3.0, 4.0, 5.0});
+        k.add("b", {0.0, 2.0, 4.0}, {10.0, 11.0, 12.0}).draw_style(style);
+        Axes3D* made = dim::raise(&k.w.mgr, *k.w.fig, k.ax);
+        if (!made)
+            return std::vector<double>();
+        std::vector<double> z = read(line3_of(*made).z_samples());
+        EXPECT_TRUE(z.size() == 6 && std::isnan(z.back())) << "after the last step";
+        z.pop_back();
+        return z;
+    };
+    EXPECT_EQ(z_of(DrawStyle::StepsPost), (std::vector<double>{10, 10, 10, 11, 11}));
+    EXPECT_EQ(z_of(DrawStyle::StepsPre), (std::vector<double>{10, 11, 11, 11, 12}));
+    EXPECT_EQ(z_of(DrawStyle::StepsMid), (std::vector<double>{10, 11, 11, 11, 12}));
+    EXPECT_EQ(z_of(DrawStyle::Default), (std::vector<double>{10, 10.5, 10.75, 11, 11.5}));
+}
+
+// What changes only the values leaves the points, so the way back to 3D stays.
+TEST(DimensionOps, ATransformKeepsTheThirdCoordinate)
+{
+    const auto spec = [](const char* name)
+    {
+        SeriesTransformSpec out;
+        EXPECT_TRUE(make_registry_transform_spec(name, out)) << name;
+        return out;
+    };
+    for (const bool by_ops : {true, false})
+    {
+        SCOPED_TRACE(by_ops);
+        Window w;
+        w.add_3d();
+        Axes* flat = dim::flatten(&w.mgr, *w.fig, w.ax3(), FlatPlane::XZ);
+        ASSERT_NE(flat, nullptr);
+        SeriesTransformHooks hooks;
+        if (by_ops)
+            hooks.figure_of = [&w](Axes*) { return w.fig; };
+        const std::vector<double> depth = read(depth_samples(line_of(*flat)));
+        ASSERT_EQ(depth.size(), w.p.y.size());
+        const auto apply = [&](const char* name, SeriesTransformMode mode)
+        {
+            return apply_series_transform({{flat, flat->series()[0].get()}},
+                                          spec(name),
+                                          mode,
+                                          &w.mgr,
+                                          hooks);
+        };
+
+        apply("Negate", SeriesTransformMode::Overwrite);
+        EXPECT_EQ(read(depth_samples(line_of(*flat))), depth);
+        ASSERT_TRUE(w.mgr.undo());
+        EXPECT_EQ(read(depth_samples(line_of(*flat))), depth);
+        ASSERT_TRUE(w.mgr.redo());
+        EXPECT_EQ(read(depth_samples(line_of(*flat))), depth);
+
+        const auto made = apply("Abs", SeriesTransformMode::Copy).created;
+        ASSERT_EQ(made.size(), 1u);
+        EXPECT_EQ(read(depth_samples(*made[0])), depth);
+        ASSERT_TRUE(w.mgr.undo());
+
+        // Differences are one point less; undo brings the first ones back.
+        apply("Diff", SeriesTransformMode::Overwrite);
+        EXPECT_FALSE(depth_samples(line_of(*flat)));
+        ASSERT_TRUE(w.mgr.undo());
+        EXPECT_EQ(read(depth_samples(line_of(*flat))), depth);
+
+        Axes3D* back = dim::raise(&w.mgr, *w.fig, *flat);
+        ASSERT_NE(back, nullptr);
+        const LineSeries3D& line = line3_of(*back);
+        expect_near(read(line.y_samples()), w.p.y, "y");
+        std::vector<double> z = w.p.z;
+        for (double& v : z)
+            v = -v;
+        expect_near(read(line.z_samples()), z, "z");
+    }
 }
 
 TEST(DimensionOps, ABarChartStays2D)

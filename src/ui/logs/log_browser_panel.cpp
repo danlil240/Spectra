@@ -4,6 +4,7 @@
 
 #include "core/bidi.hpp"
 #include "core/data_binding.hpp"
+#include "core/datetime_ticks.hpp"
 #include "core/state_slots.hpp"
 #include "core/stored_samples.hpp"
 #include "ui/app/launch_files.hpp"
@@ -149,7 +150,7 @@ size_t points_of(const Series& s)
     return dots3 ? dots3->point_count() : 0;
 }
 
-// The three coordinates of a curve.  Times count from its first one.
+// The three coordinates of a curve; an x that is the time as it was logged.
 struct XyzSamples
 {
     std::vector<double> x;
@@ -181,13 +182,16 @@ std::string read_points(const sl::LogReader& reader, const BoundField& of, XyzSa
     if (of.z)
         if (std::string why = read_z_samples(reader, *of.z, time, out.z); !why.empty())
             return why;
-    const double start = time.front();
-    for (double& t : time)
-        t -= start;
-    if (!of.x)
-        out.x = time;
     if (of.z_is_time)
-        out.z = time;
+    {
+        // As on an x axis (log_time_shift()): dates count from the first one.
+        out.z              = time;
+        const double start = time.front() >= EPOCH_SECONDS_MIN ? time.front() : 0.0;
+        for (double& t : out.z)
+            t -= start;
+    }
+    if (!of.x)
+        out.x = std::move(time);
     return {};
 }
 
@@ -1003,20 +1007,17 @@ std::string LogBrowserPanel::fill_series(const DataBinding& binding, Axes& ax, S
         XyzSamples at;
         if (std::string why = read_points(*file->reader, bound, at); !why.empty())
             return why;
+        auto* line    = dynamic_cast<LineSeries*>(&series);
+        auto* scatter = dynamic_cast<ScatterSeries*>(&series);
+        if (!line && !scatter)
+            return "only lines and scatters can take three fields";
+        const double    shift = bound.x ? 0.0 : log_time_shift(ax, at.x.front());
         const auto      depth = detail::column_of(data::SampleView(std::span<const double>(at.z)));
         const XySamples xy{std::move(at.x), std::move(at.y), {}};
-        if (auto* line = dynamic_cast<LineSeries*>(&series))
-        {
-            set_xy_samples(*line, xy);
-            detail::StoredSamples::set_depth(*line, depth);
-        }
-        else if (auto* scatter = dynamic_cast<ScatterSeries*>(&series))
-        {
-            set_xy_samples(*scatter, xy);
-            detail::StoredSamples::set_depth(*scatter, depth);
-        }
-        else
-            return "only lines and scatters can take three fields";
+        line ? set_xy_samples(*line, xy) : set_xy_samples(*scatter, xy);
+        detail::StoredSamples::set_depth(series, depth);
+        if (!bound.x)
+            move_source_x(series, -shift);
         return {};
     }
     if (bound.x)

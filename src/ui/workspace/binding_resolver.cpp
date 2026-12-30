@@ -15,6 +15,7 @@
 #include "core/data_origin.hpp"
 #include "core/data_binding.hpp"
 #include "core/figure_layout.hpp"
+#include "core/series_columns.hpp"
 #include "core/state_slots.hpp"
 #include "core/stored_samples.hpp"
 #include "core/x_unit.hpp"
@@ -420,16 +421,22 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
                     result = logs_(*binding, series, figure_id, axes_index);
                 if (result.status != BindingStatus::Bound || binding->steps.empty())
                     return result;
-                std::vector<double> x  = absolute(detail::stored_x(series),
+                std::vector<double> x     = absolute(detail::stored_x(series),
                                                  detail::StoredSamples::source_x_offset(series));
-                std::vector<double> y  = absolute(detail::stored_y(series), series.y_offset());
-                const bool          ok = apply_steps(binding->steps, x, y, error);
+                std::vector<double> y     = absolute(detail::stored_y(series), series.y_offset());
+                const auto          depth = detail::column_of(depth_samples(series));
+                const auto          was   = x;
+                const bool          ok    = apply_steps(binding->steps, x, y, error);
                 if (!ok)
                 {
                     x.clear();
                     y.clear();
                 }
                 set_samples(series, x, y);
+                // Steps change the values; the points stay unless their x is another.
+                if (same_samples(data::SampleView(std::span<const double>(was)),
+                                 data::SampleView(std::span<const double>(x))))
+                    detail::StoredSamples::set_depth(series, depth);
                 return ok ? result : unresolved(error);
             }
         }

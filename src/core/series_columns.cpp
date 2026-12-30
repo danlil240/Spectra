@@ -355,6 +355,16 @@ data::SampleView y_samples(const ScatterSeries& s)
     return s.columns().y();
 }
 
+bool same_samples(const data::SampleView& a, const data::SampleView& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (a[i] != b[i] && !(std::isnan(a[i]) && std::isnan(b[i])))
+            return false;
+    return true;
+}
+
 data::SampleView depth_samples(const Series& s)
 {
     if (const auto* line = dynamic_cast<const LineSeries*>(&s))

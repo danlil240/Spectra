@@ -193,6 +193,22 @@ TEST(DimensionTransition, TurnsCurvesThatHadNoIdsYet)
     EXPECT_TRUE(turning.is_active());
 }
 
+// A log scale chosen while it turns: the plot is no plane of the box any more.
+TEST(DimensionTransition, StopsWhenThe2DPlotGetsALogScale)
+{
+    Scene s;
+    s.frame(0.016);
+    ASSERT_NE(dim::flatten(&s.undo, s.fig, s.deep(), FlatPlane::XZ), nullptr);
+    s.frame(0.016);
+    ASSERT_TRUE(s.turning.is_active());
+    s.flat().xscale(ScaleType::Log10);
+    s.frame(0.016, [&](const SeriesLooks*) { EXPECT_TRUE(s.fig.all_axes().empty()); });
+    EXPECT_FALSE(s.turning.is_active());
+    s.flat().xscale(ScaleType::Linear);
+    s.frame(0.016);
+    EXPECT_FALSE(s.turning.is_active());
+}
+
 TEST(DimensionTransition, GoesBackTheSameWay)
 {
     for (const FlatPlane plane : ALL_FLAT_PLANES)

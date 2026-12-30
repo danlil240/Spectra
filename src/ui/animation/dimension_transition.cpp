@@ -458,6 +458,10 @@ void DimensionTransition::observe(Figure& fig, Shown& shown)
             cell.motion = std::move(motion);
         }
 
+        // The 2D plot can stop being a plain plane of it, as with a log scale.
+        if (two && !plane)
+            cell.motion.reset();
+
         cell.axes     = now->instance_id();
         cell.is_3d    = three != nullptr;
         cell.plane    = plane;

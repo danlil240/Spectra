@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <spectra/axes.hpp>
@@ -220,12 +221,8 @@ std::optional<Curve> curve_of(const Series& s)
 
 bool same_x(const Curve& a, const Curve& b)
 {
-    if (a.count != b.count || a.series->x_offset() != b.series->x_offset())
-        return false;
-    for (size_t i = 0; i < a.count; ++i)
-        if (a.x[i] != b.x[i] && !(std::isnan(a.x[i]) && std::isnan(b.x[i])))
-            return false;
-    return true;
+    return a.series->x_offset() == b.series->x_offset()
+           && same_samples(a.x.first(a.count), b.x.first(b.count));
 }
 
 bool x_ascends(const Curve& c)
@@ -235,16 +232,43 @@ bool x_ascends(const Curve& c)
     return line ? line->x_is_sorted() : dots && dots->x_is_sorted();
 }
 
-// The y of @p c at the x of @p base: those of the same points, else the ones between.
+// The y of the steps of @p c at the x of @p base, as they are drawn (see DrawStyle): none
+// before its first point and after its last.
+std::vector<double> on_steps(const Curve& base, const Curve& c, DrawStyle style)
+{
+    std::vector<double> out(base.count, std::numeric_limits<double>::quiet_NaN());
+    const double        by   = base.series->x_offset() - c.series->x_offset();
+    size_t              next = 0;   // the x of both never go back
+    for (size_t i = 0; i < base.count; ++i)
+    {
+        const double x = base.x[i] + by;
+        while (next < c.count && c.x[next] <= x)
+            ++next;
+        if (next == 0 || (next == c.count && c.x[next - 1] < x))
+            continue;
+        const size_t was  = next - 1;
+        const bool   late = c.x[was] < x
+                          && (style == DrawStyle::StepsPre
+                              || (style == DrawStyle::StepsMid && x - c.x[was] >= c.x[next] - x));
+        out[i] = c.y[late ? next : was];
+    }
+    return out;
+}
+
+// The y of @p c at the x of @p base: those of the same points, else what is drawn between.
 std::vector<double> matched(const Curve& base, const Curve& c)
 {
     const double offset = c.series->y_offset();
     if (&base == &c || same_x(base, c))
         return values_of(c.y, base.count, offset);
+    const auto*         line  = dynamic_cast<const LineSeries*>(c.series);
+    const DrawStyle     style = line ? line->draw_style() : DrawStyle::Default;
     std::vector<double> out =
-        values_at_times({c.x.first(c.count), c.y.first(c.count), c.series->x_offset()},
-                        base.x.first(base.count),
-                        base.series->x_offset());
+        style != DrawStyle::Default
+            ? on_steps(base, c, style)
+            : values_at_times({c.x.first(c.count), c.y.first(c.count), c.series->x_offset()},
+                              base.x.first(base.count),
+                              base.series->x_offset());
     for (double& v : out)
         v += offset;
     return out;

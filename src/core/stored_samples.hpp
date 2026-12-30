@@ -56,6 +56,8 @@ struct StoredSamples
     // there is not one per point.
     static void set_depth(LineSeries& s, data::Column depth);
     static void set_depth(ScatterSeries& s, data::Column depth);
+    // The same for a line or a scatter; nothing for another type or an empty column.
+    static void set_depth(Series& s, data::Column depth);
 
     // Append points.  x and y must be of the same length.
     static void append(LineSeries& s, const Values& x, const Values& y);

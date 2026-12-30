@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "core/data_binding.hpp"
+#include "core/series_columns.hpp"
 #include "ui/commands/dimension_ops.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/time_shift.hpp"
@@ -26,6 +27,7 @@
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/logs/log_plots.hpp"
 #include "ui/overlay/visibility_refit.hpp"
+#include "ui/workspace/binding_resolver.hpp"
 #include "ulog_builder.hpp"
 
 using namespace spectra;
@@ -364,6 +366,53 @@ TEST_F(LogXy, ALayoutReadsAPlaneWithItsDepth)
     EXPECT_EQ(read_log_field(logs, *binding, ax, line).status, BindingStatus::Bound);
     EXPECT_EQ(xs(line), (Values{0, 10, 20, 30, 40}));
     EXPECT_EQ(ys(line), (Values{0, 1, 4, 9, 16}));
+    EXPECT_TRUE(dimension_ops::has_depth(ax));
+}
+
+// The times are those of the curves over time beside it: "pos" starts at 1 s.
+TEST_F(LogXy, ALayoutReadsAPlaneOverTimeWhereItWas)
+{
+    const auto read = [&](const std::string& uri) -> const LineSeries&
+    {
+        LineSeries& line    = figure.subplot(2, 1, 2).line();
+        const auto  binding = parse_data_binding(uri);
+        EXPECT_TRUE(binding) << uri;
+        if (binding)
+        {
+            EXPECT_EQ(read_log_field(logs, *binding, figure.subplot(2, 1, 2), line).status,
+                      BindingStatus::Bound)
+                << uri;
+        }
+        return line;
+    };
+    const auto depth = [](const LineSeries& line)
+    {
+        const data::SampleView v = depth_samples(line);
+        Values                 out;
+        for (size_t i = 0; i < v.size(); ++i)
+            out.push_back(v[i]);
+        return out;
+    };
+    const LineSeries& timed = read("ulog://pos.x?z=pos.y");
+    EXPECT_EQ(xs(timed), (Values{1, 2, 3, 4, 5}));
+    EXPECT_EQ(ys(timed), (Values{0, 10, 20, 30, 40}));
+    EXPECT_EQ(depth(timed), (Values{0, 1, 4, 9, 16}));
+    EXPECT_EQ(depth(read("ulog://pos.y?x=pos.x&z=time")), (Values{1, 2, 3, 4, 5}));
+}
+
+// Its transforms leave it the depth.
+TEST_F(LogXy, ALayoutReadsATransformedPlaneWithItsDepth)
+{
+    const BindingResolver resolver(nullptr,
+                                   nullptr,
+                                   nullptr,
+                                   nullptr,
+                                   [this](const DataBinding& b, Series& s, FigureId, uint32_t)
+                                   { return read_log_field(logs, b, ax, s); });
+    LineSeries&           line = ax.line();
+    const auto read = resolver.resolve("ulog://pos.y?x=pos.x&z=pos.z&steps=Scale:2", line, 0, 0);
+    EXPECT_EQ(read.status, BindingStatus::Bound) << read.message;
+    EXPECT_EQ(ys(line), (Values{0, 2, 8, 18, 32}));
     EXPECT_TRUE(dimension_ops::has_depth(ax));
 }
 

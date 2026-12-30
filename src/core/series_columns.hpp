@@ -197,6 +197,9 @@ data::SampleView y_samples(const ScatterSeries& s);
 // flat; empty for any other (SeriesColumns::depth()).
 data::SampleView depth_samples(const Series& s);
 
+// Whether both have the same samples; two NaN are the same.
+bool same_samples(const data::SampleView& a, const data::SampleView& b);
+
 // Where the points of a series are in the stream of its appends.  Equal editions:
 // the points at the same stream index are the same (SeriesColumns::edition()).
 struct StreamPosition

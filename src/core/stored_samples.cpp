@@ -157,6 +157,16 @@ void StoredSamples::set_depth(ScatterSeries& s, data::Column depth)
     s.columns_->set_depth(std::move(depth));
 }
 
+void StoredSamples::set_depth(Series& s, data::Column depth)
+{
+    if (depth.empty())
+        return;
+    if (auto* line = dynamic_cast<LineSeries*>(&s))
+        set_depth(*line, std::move(depth));
+    else if (auto* dots = dynamic_cast<ScatterSeries*>(&s))
+        set_depth(*dots, std::move(depth));
+}
+
 void StoredSamples::set(LineSeries& s, const Values& x, const Values& y)
 {
     set_columns(s, x, y);

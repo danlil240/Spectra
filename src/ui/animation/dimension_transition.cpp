@@ -154,9 +154,9 @@ bool share_curves(const std::vector<Probe>& a, const std::vector<Probe>& b)
     return std::ranges::any_of(a, [&](const Probe& p) { return same_curve(b, p) != nullptr; });
 }
 
-// The plane of the 3D curves @p of on which the 2D ones @p flat are.  XY when it is none: a 3D
-// plot of three curves has another first coordinate than each of them.
-FlatPlane plane_shown(const std::vector<Probe>& flat, const std::vector<Probe>& of)
+// The plane of the 3D curves @p of on which the 2D ones @p flat are.  None for a 3D plot of
+// three curves: it has another first coordinate than each of them.
+std::optional<FlatPlane> plane_shown(const std::vector<Probe>& flat, const std::vector<Probe>& of)
 {
     const auto near = [](double a, double b)
     {
@@ -184,7 +184,7 @@ FlatPlane plane_shown(const std::vector<Probe>& flat, const std::vector<Probe>& 
         if (all)
             return plane;
     }
-    return FlatPlane::XY;
+    return std::nullopt;
 }
 
 const std::string& label_of(const Axes3D& axes, int which)
@@ -441,13 +441,20 @@ void DimensionTransition::observe(Figure& fig, Shown& shown)
             if (turns)
             {
                 motion = std::make_unique<Motion>();
-                motion->was =
-                    cell.plane.value_or(three ? plane_shown(cell.curves, curves) : FlatPlane::XY);
-                motion->from = cell.view ? *cell.view
-                                         : view_of_flat(motion->was, cell.x, cell.y, cell.viewport);
                 const PlotView to =
                     three ? view_of_3d(*three)
                           : view_of_flat(*plane, two->x_limits(), two->y_limits(), two->viewport());
+                const auto was =
+                    cell.plane || !three ? cell.plane : plane_shown(cell.curves, curves);
+                motion->was = was.value_or(FlatPlane::XY);
+                if (cell.view)
+                    motion->from = *cell.view;
+                else if (was || !three)
+                    motion->from = view_of_flat(motion->was, cell.x, cell.y, cell.viewport);
+                // The limits of the 2D plot are of something else, as of the time.
+                else
+                    motion->from =
+                        view_of_flat(motion->was, to.limits[0], to.limits[1], cell.viewport);
                 if (!views_connect(motion->from, to))
                     motion.reset();
             }

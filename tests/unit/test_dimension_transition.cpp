@@ -209,6 +209,50 @@ TEST(DimensionTransition, StopsWhenThe2DPlotGetsALogScale)
     EXPECT_FALSE(s.turning.is_active());
 }
 
+// Three curves over time become a path that has no time: it starts as wide as it is, not with
+// the limits of the time.
+TEST(DimensionTransition, APathOfThreeCurvesStartsWithAllOfItInTheFrame)
+{
+    const Helix         path;
+    std::vector<double> time;
+    for (size_t i = 0; i < path.x.size(); ++i)
+        time.push_back(static_cast<double>(i));
+    Figure fig{{.width = 900, .height = 600}};
+    Axes&  flat = fig.subplot(1, 1, 1);
+    for (const auto* values : {&path.x, &path.y, &path.z})
+        flat.line(std::span<const float>{}, std::span<const float>{})
+            .set_x(std::span<const double>(time))
+            .set_y(std::span<const double>(*values));
+    UndoManager         undo;
+    DimensionTransition turning;
+    const auto          frame = [&](const DimensionTransition::Render& see)
+    {
+        fig.compute_layout();
+        turning.next_frame(0.0007, true);
+        turning.draw(fig, nullptr, see);
+    };
+    frame([](const SeriesLooks*) {});
+    const Rect place = flat.viewport();
+    ASSERT_NE(dim::raise(&undo, fig, flat), nullptr);
+
+    bool drawn = false;
+    frame(
+        [&](const SeriesLooks*)
+        {
+            drawn = true;
+            for (const auto& [x, y] :
+                 pixels(static_cast<const Axes3D&>(*fig.all_axes().at(0)), path))
+            {
+                EXPECT_GE(x, place.x - 1.0);
+                EXPECT_LE(x, place.x + place.w + 1.0);
+                EXPECT_GE(y, place.y - 1.0);
+                EXPECT_LE(y, place.y + place.h + 1.0);
+            }
+        });
+    EXPECT_TRUE(drawn);
+    EXPECT_TRUE(turning.is_active());
+}
+
 TEST(DimensionTransition, GoesBackTheSameWay)
 {
     for (const FlatPlane plane : ALL_FLAT_PLANES)

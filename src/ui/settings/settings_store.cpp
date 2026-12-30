@@ -179,14 +179,14 @@ SeriesTransformMode transform_output_from_key(const std::string& key)
     return SeriesTransformMode::Copy;
 }
 
-// The key of an add-on in the settings: "ROS 2" is "ros_2".
+// The key of an add-on in the settings: its name in lower case, escaped as in the
+// file, where the keys are looked up as they are written.
 std::string addon_key(std::string_view addon)
 {
-    std::string key(addon);
+    std::string key = escape_json(std::string(addon));
     std::ranges::transform(key,
                            key.begin(),
-                           [](unsigned char c)
-                           { return std::isalnum(c) ? static_cast<char>(std::tolower(c)) : '_'; });
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return key;
 }
 
@@ -282,7 +282,7 @@ std::string serialize(const SettingsData& d)
     os << "  \"addon_windows\": [";
     for (bool first = true; const auto& [addon, window] : d.addon_windows)
     {
-        os << (first ? "" : ", ") << '"' << escape_json(addon) << '"';
+        os << (first ? "" : ", ") << '"' << addon << '"';
         first = false;
     }
     os << "],\n";
@@ -401,8 +401,29 @@ SettingsData merge_with_file(const SettingsData& file,
     take(&SettingsData::transform_output);
     take(&SettingsData::last_export_dir);
     take(&SettingsData::export_dialog);
-    take(&SettingsData::disabled_native_plugins);
-    take(&SettingsData::enabled_native_plugins);
+    // The switch of a plugin is one choice kept in two lists.
+    out.disabled_native_plugins = file.disabled_native_plugins;
+    out.enabled_native_plugins  = file.enabled_native_plugins;
+    const auto listed           = [](const std::vector<std::string>& names, const std::string& name)
+    { return std::ranges::find(names, name) != names.end(); };
+    for (const auto* names : {&before.disabled_native_plugins,
+                              &before.enabled_native_plugins,
+                              &now.disabled_native_plugins,
+                              &now.enabled_native_plugins})
+        for (const std::string& name : *names)
+        {
+            const bool off = listed(now.disabled_native_plugins, name);
+            const bool on  = listed(now.enabled_native_plugins, name);
+            if (off == listed(before.disabled_native_plugins, name)
+                && on == listed(before.enabled_native_plugins, name))
+                continue;
+            std::erase(out.disabled_native_plugins, name);
+            std::erase(out.enabled_native_plugins, name);
+            if (off)
+                out.disabled_native_plugins.push_back(name);
+            if (on)
+                out.enabled_native_plugins.push_back(name);
+        }
     take(&SettingsData::plugin_scan_dirs);
     take(&SettingsData::disabled_plugins);
     take(&SettingsData::formula_presets);

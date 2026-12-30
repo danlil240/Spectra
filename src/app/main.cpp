@@ -243,17 +243,12 @@ class ExportAddons
         spectra::ui::settings::SettingsStore settings;
         settings.load();
         loader_.set_disabled_names(settings.data().disabled_native_plugins);
-        // Opt-in ones too: a layout made in spectra-px4 is exported with all its
-        // curves, and there is no window that they could add anything to.
-        std::vector<spectra::BuiltinNativePlugin> builtin = spectra::builtin_native_plugins();
-        for (spectra::BuiltinNativePlugin& b : builtin)
-            b.opt_in = false;
-        loader_.load_builtin(builtin);
+        // A layout made in spectra-px4 is exported with all its curves.
+        loader_.use_all_opt_in();
+        loader_.load_builtin(spectra::builtin_native_plugins());
         std::vector<spectra::NativePluginManifest> manifests = loadable_native_plugins();
         std::erase_if(manifests,
                       [](const spectra::NativePluginManifest& m) { return !m.log_fields; });
-        for (spectra::NativePluginManifest& m : manifests)
-            m.opt_in = false;
         loader_.load(manifests, [](const char* name) -> const char* { return std::getenv(name); });
     }
 

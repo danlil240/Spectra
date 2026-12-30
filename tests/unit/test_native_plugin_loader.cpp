@@ -527,6 +527,28 @@ TEST_F(NativeLoaderTest, ThePluginSpectraWasStartedForIsOn)
     EXPECT_TRUE(loader.status()[0].enabled);
 }
 
+// spectra --export: a layout made with the add-on keeps its curves, whether the
+// add-on was never switched on or switched off again.
+TEST_F(NativeLoaderTest, WithoutAWindowOptInPluginsNeedNoSwitch)
+{
+    const BuiltinNativePlugin builtin{"built in",
+                                      [](NativePluginHost&) -> NativePluginCreateResult
+                                      { return {std::make_unique<IdlePlugin>(), {}}; },
+                                      true};
+    NativePluginManifest      m = mock_manifest();
+    for (const bool opt_in : {true, false})
+    {
+        m.opt_in = opt_in;
+        NativePluginLoader loader(host_);
+        loader.set_disabled_names({"mock", "built in"});
+        loader.use_all_opt_in();
+        loader.load_builtin({builtin});
+        loader.load({m}, no_env());
+        // Another plugin that the user switched off stays off.
+        EXPECT_EQ(loader.loaded_count(), opt_in ? 2u : 1u);
+    }
+}
+
 // The same for one compiled into the program (Windows, macOS, Python wheels):
 // it is listed, so that it can be switched on.
 TEST_F(NativeLoaderTest, OptInBuiltInPluginWaitsForTheUser)

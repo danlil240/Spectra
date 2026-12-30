@@ -425,6 +425,36 @@ TEST(NativePluginSwitch, RemembersTheLastChoice)
     EXPECT_EQ(d.disabled_native_plugins, std::vector<std::string>{"PX4"});
 }
 
+// Two programs that run at once: the choice saved last holds, and the choices for
+// other plugins stay.
+TEST(NativePluginSwitch, TheChoiceSavedLastHolds)
+{
+    using spectra::ui::settings::set_native_plugin_enabled;
+    const auto path = std::filesystem::temp_directory_path() / "spectra_plugin_choices.json";
+    for (const bool last : {false, true})
+    {
+        ASSERT_TRUE(SettingsStore{}.save(path.string()));
+        SettingsStore a;
+        SettingsStore b;
+        ASSERT_TRUE(a.load(path.string()));
+        ASSERT_TRUE(b.load(path.string()));
+        set_native_plugin_enabled(a.data_mut(), "PX4", !last);
+        set_native_plugin_enabled(a.data_mut(), "Other", false);
+        ASSERT_TRUE(a.save());
+        set_native_plugin_enabled(b.data_mut(), "PX4", last);
+        ASSERT_TRUE(b.save());
+
+        SettingsStore back;
+        ASSERT_TRUE(back.load(path.string()));
+        const auto has = [](const std::vector<std::string>& names, const char* name)
+        { return std::find(names.begin(), names.end(), name) != names.end(); };
+        EXPECT_EQ(has(back.data().enabled_native_plugins, "PX4"), last);
+        EXPECT_EQ(has(back.data().disabled_native_plugins, "PX4"), !last);
+        EXPECT_TRUE(has(back.data().disabled_native_plugins, "Other"));
+    }
+    std::filesystem::remove(path);
+}
+
 TEST(DisabledPlugins, RoundTrip)
 {
     const auto path =
@@ -611,6 +641,23 @@ TEST(SettingsFile, AnAddonHasAWindowOfItsOwn)
     // `spectra --addon px4` is the same add-on; without one it is Spectra's.
     EXPECT_EQ(remembered_window(back.data_mut(), "px4").at.rect.w, 1280);
     EXPECT_EQ(remembered_window(back.data_mut(), "").at.rect.w, 800);
+    std::filesystem::remove(path);
+}
+
+TEST(SettingsFile, AddonsWithSimilarNamesHaveWindowsOfTheirOwn)
+{
+    const auto path = std::filesystem::temp_directory_path() / "spectra_settings_names.json";
+    const std::vector<std::string> names{"A-B", "A B", "A_B", "A \"B\"", "A\\B"};
+    SettingsStore                  s;
+    for (size_t i = 0; i < names.size(); ++i)
+        remembered_window(s.data_mut(), names[i]).at.rect = {0, 0, 100 + static_cast<int>(i), 50};
+    ASSERT_TRUE(s.save(path.string()));
+    SettingsStore back;
+    ASSERT_TRUE(back.load(path.string()));
+    for (size_t i = 0; i < names.size(); ++i)
+        EXPECT_EQ(remembered_window(std::as_const(back).data(), names[i]).at.rect.w,
+                  100 + static_cast<int>(i))
+            << names[i];
     std::filesystem::remove(path);
 }
 

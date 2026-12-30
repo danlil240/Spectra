@@ -56,6 +56,9 @@ class NativePluginLoader
     // Call before load() and load_builtin().
     void set_disabled_names(std::vector<std::string> names);
     void set_enabled_names(std::vector<std::string> names);
+    // Opt-in plugins are on, whatever their switch says: for a run without a window,
+    // which they could add nothing to.  Call before load() and load_builtin().
+    void use_all_opt_in() { all_opt_in_ = true; }
     // The Plugins panel switch.  Off: a loaded plugin is detached from every
     // window and not attached to new ones (it stays loaded until the process
     // ends).  On: attached to every window again; a plugin that was not
@@ -119,7 +122,8 @@ class NativePluginLoader
     std::vector<std::string>                  enabled_names_;
     std::vector<std::string>                  builtin_names_;
     std::vector<std::pair<std::string, bool>> requested_;
-    bool                                      shut_down_ = false;
+    bool                                      all_opt_in_ = false;
+    bool                                      shut_down_  = false;
 };
 
 }   // namespace spectra

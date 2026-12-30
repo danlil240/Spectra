@@ -194,7 +194,7 @@ std::string NativePluginLoader::switched_off(const std::string& name, bool opt_i
 {
     const auto listed = [&](const std::vector<std::string>& names)
     { return std::ranges::find(names, name) != names.end(); };
-    if (host_.launch_args(name))
+    if (host_.launch_args(name) || (opt_in && all_opt_in_))
         return {};
     if (listed(disabled_names_))
         return kDisabled;

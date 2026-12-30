@@ -128,6 +128,9 @@ App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(conf
     const bool multiproc = runs_through_backend(config_);
     SPECTRA_LOG_INFO("app", "Runtime mode: " + std::string(multiproc ? "multiproc" : "inproc"));
 
+    if (!config_.addon_args.empty())
+        started_for_addon() = config_.addon_args.front();
+
 #ifdef SPECTRA_USE_SDL3
     // SDL must be initialized before VulkanBackend::init() because
     // SDL_Vulkan_GetInstanceExtensions() is called during Vulkan instance
@@ -801,9 +804,11 @@ void App::init_runtime()
 #ifdef SPECTRA_USE_IMGUI
     if (config_.remember_window && read_user && !config_.headless)
     {
-        rt.window_memory = std::make_unique<WindowMemory>(*rt.settings_store);
-        left_at          = rt.window_memory->left_at();
-        others           = rt.window_memory->others();
+        rt.window_memory = std::make_unique<WindowMemory>(
+            *rt.settings_store,
+            config_.addon_args.empty() ? std::string() : config_.addon_args.front());
+        left_at = rt.window_memory->left_at();
+        others  = rt.window_memory->others();
     }
 #endif
 
@@ -1151,21 +1156,15 @@ void App::init_runtime()
                 []() { WindowManager::wake_from_any_thread(); });
             rt.native_host->set_launch_args(config_.addon_args);
             rt.native_plugins = std::make_unique<NativePluginLoader>(*rt.native_host);
+            if (rt.settings_store)
+            {
+                const auto& settings = rt.settings_store->data();
+                rt.native_plugins->set_disabled_names(settings.disabled_native_plugins);
+                rt.native_plugins->set_enabled_names(settings.enabled_native_plugins);
+            }
             rt.native_plugins->load_builtin(builtin_native_plugins());
             if (load_native)
             {
-                if (rt.settings_store)
-                {
-                    // Started for an add-on: it loads for this run even when it
-                    // is switched off in the Plugins panel.
-                    auto disabled = rt.settings_store->data().disabled_native_plugins;
-                    if (!config_.addon_args.empty())
-                        std::erase_if(disabled,
-                                      [&](const std::string& name) {
-                                          return same_addon_name(name, config_.addon_args.front());
-                                      });
-                    rt.native_plugins->set_disabled_names(std::move(disabled));
-                }
                 rt.native_plugins->load_all(native_plugin_search_dirs(),
                                             [](const char* name) -> const char*
                                             { return std::getenv(name); });
@@ -1656,10 +1655,7 @@ App::StepResult App::run_frame(double idle_wait_s)
         {
             if (!rt.settings_store)
                 continue;
-            auto& names = rt.settings_store->data_mut().disabled_native_plugins;
-            std::erase(names, name);
-            if (!enabled)
-                names.push_back(name);
+            ui::settings::set_native_plugin_enabled(rt.settings_store->data_mut(), name, enabled);
             rt.settings_store->notify_change();
         }
         rt.session.redraw_tracker().mark_dirty("native plugin switched");

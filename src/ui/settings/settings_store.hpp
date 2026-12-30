@@ -3,8 +3,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -88,6 +90,9 @@ struct SettingsData
     // window, and the panels instead of the startup panels above.
     bool             remember_window = true;
     RememberedWindow window;
+    // The same for Spectra started for an add-on (spectra-px4, spectra-ros), whose
+    // panels are not those of Spectra itself.  See remembered_window().
+    std::map<std::string, RememberedWindow> addon_windows;
     // The Spectra app asks GitHub once a day whether there is a newer version
     // (AppConfig::check_for_updates), last at this time (Unix seconds, 0 = never).
     bool    check_for_updates  = true;
@@ -118,6 +123,8 @@ struct SettingsData
     // Native plugins switched off in the Plugins panel (manifest names): not
     // loaded at start.
     std::vector<std::string> disabled_native_plugins;
+    // Those switched on there: opt-in ones (NativePluginManifest::opt_in) load only then.
+    std::vector<std::string> enabled_native_plugins;
     // Plugins panel: custom folders scanned for plugins, also at start.
     std::vector<std::string> plugin_scan_dirs;
     // Plugin files (paths) switched off in the Plugins panel: a scan leaves them out.
@@ -125,6 +132,13 @@ struct SettingsData
     // Custom Formula presets (Save Preset), in the order they were saved.
     std::vector<FormulaPreset> formula_presets;
 };
+
+// The window that Spectra started for @p addon ("" for none) opens as, and is saved to.
+RememberedWindow&       remembered_window(SettingsData& d, std::string_view addon);
+const RememberedWindow& remembered_window(const SettingsData& d, std::string_view addon);
+
+// The Plugins panel's switch of a native plugin, for the next start.
+void set_native_plugin_enabled(SettingsData& d, const std::string& name, bool enabled);
 
 // Longest SettingsData::recent_files list.
 inline constexpr size_t MAX_RECENT_FILES = 8;

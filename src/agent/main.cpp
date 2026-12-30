@@ -859,8 +859,9 @@ int main(int argc, char* argv[])
             agent_plugins->file_handlers,
             []() { spectra::WindowManager::wake_from_any_thread(); });
         agent_plugins->loader = std::make_unique<spectra::NativePluginLoader>(*agent_plugins->host);
-        agent_plugins->loader->load_builtin(spectra::builtin_native_plugins());
         agent_plugins->loader->set_disabled_names(settings_store.data().disabled_native_plugins);
+        agent_plugins->loader->set_enabled_names(settings_store.data().enabled_native_plugins);
+        agent_plugins->loader->load_builtin(spectra::builtin_native_plugins());
         agent_plugins->loader->load(plugin_manifests,
                                     [](const char* name) -> const char*
                                     { return std::getenv(name); });

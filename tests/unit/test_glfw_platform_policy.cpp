@@ -33,6 +33,11 @@ TEST(AppIdentity, FollowsTheProgram)
     EXPECT_EQ(desktop_app_id("spectra-ros"), "spectra-ros");
     EXPECT_EQ(desktop_app_id("spectra-px4"), "spectra-px4");
     EXPECT_EQ(desktop_app_id("python3.13"), "spectra");
+    // On Linux spectra-px4 and spectra-ros start spectra for their add-on.
+    EXPECT_EQ(desktop_app_id("spectra", "PX4"), "spectra-px4");
+    EXPECT_EQ(desktop_app_id("spectra", "px4"), "spectra-px4");
+    EXPECT_EQ(desktop_app_id("spectra", "ROS 2"), "spectra-ros");
+    EXPECT_EQ(desktop_app_id("spectra", "Other"), "spectra");
     EXPECT_EQ(window_class("spectra"), "Spectra");
     EXPECT_EQ(window_class("spectra-ros"), "spectra-ros");
 }

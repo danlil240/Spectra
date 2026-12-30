@@ -15,7 +15,7 @@ namespace spectra
 struct NativePluginStatus
 {
     std::string name;
-    std::string path;      // the manifest
+    std::string path;      // the manifest ("" when built in)
     std::string reason;    // why it is not loaded or not attached ("" when it runs)
     std::string problem;   // NativePlugin::problem() while loaded
     bool        loaded  = false;
@@ -41,18 +41,21 @@ class NativePluginLoader
 
     // Discovers manifests in @p dirs and loads those native_plugin_rejection()
     // accepts; the others get their reason in status().  One with the name of
-    // a built-in plugin that runs is skipped.
+    // a built-in plugin is skipped.
     void load_all(const std::vector<std::string>& dirs, const EnvLookup& env);
     void load(const std::vector<NativePluginManifest>& manifests, const EnvLookup& env);
     // Creates the plugins compiled into the program (see
     // builtin_native_plugins.hpp), on every platform.  They are attached like
-    // loaded ones but have no status() entry and no Plugins panel switch; one
-    // that refuses to start or throws is logged and left out.
+    // loaded ones.  Only opt-in ones have a status() entry and a Plugins panel
+    // switch; another one that refuses to start or throws is logged and left out.
     void load_builtin(const std::vector<BuiltinNativePlugin>& plugins);
 
-    // Plugins switched off in the Plugins panel (by name): load() skips
-    // them.  Call before load().
+    // Plugins switched off in the Plugins panel (by name), and those switched on,
+    // which opt-in ones must be: the others are not started.  The plugin that
+    // Spectra was started for (NativePluginHost::launch_args) is always on.
+    // Call before load() and load_builtin().
     void set_disabled_names(std::vector<std::string> names);
+    void set_enabled_names(std::vector<std::string> names);
     // The Plugins panel switch.  Off: a loaded plugin is detached from every
     // window and not attached to new ones (it stays loaded until the process
     // ends).  On: attached to every window again; a plugin that was not
@@ -85,13 +88,17 @@ class NativePluginLoader
         std::string                   name;
         void*                         handle = nullptr;
         std::unique_ptr<NativePlugin> plugin;
-        size_t                        status_index = 0;   // kNoStatus: built in
+        size_t                        status_index = 0;   // kNoStatus: not listed
         bool                          enabled      = true;
     };
 
     // Calls @p fn on plugins_[index]; on a throw drops that plugin and
     // returns false.
     static constexpr size_t kNoStatus = static_cast<size_t>(-1);
+
+    // Why plugin @p name is switched off, or "" when it is on.
+    std::string switched_off(const std::string& name, bool opt_in) const;
+    void        add_status(NativePluginStatus status);
 
     // Keeps a created plugin and attaches it to the windows attached before
     // it loaded.  Empty, or why it failed (the plugin is dropped then).
@@ -109,6 +116,8 @@ class NativePluginLoader
     std::vector<NativePluginStatus>           status_;
     std::vector<std::string>                  first_reason_;   // per status_ entry, as loaded
     std::vector<std::string>                  disabled_names_;
+    std::vector<std::string>                  enabled_names_;
+    std::vector<std::string>                  builtin_names_;
     std::vector<std::pair<std::string, bool>> requested_;
     bool                                      shut_down_ = false;
 };

@@ -44,6 +44,9 @@ struct NativePluginManifest
     bool window_agent = false;
     // NativePlugin::log_fields() has something to give: `spectra --export` loads it.
     bool log_fields = false;
+    // For a few users only: installed, it stays off until it is switched on in the
+    // Plugins panel, or Spectra is started for it (spectra --addon NAME).
+    bool opt_in = false;
 
     // The library's full path (the manifest's directory + library).
     std::string library_path() const;

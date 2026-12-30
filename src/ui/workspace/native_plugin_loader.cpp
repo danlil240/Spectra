@@ -22,6 +22,9 @@ NativePluginLoader::~NativePluginLoader()
 
 namespace
 {
+constexpr const char* kDisabled = "disabled in the Plugins panel";
+constexpr const char* kNotAdded = "off: check to add it to Spectra";
+
 std::string exception_text(std::exception_ptr e)
 {
     try
@@ -103,10 +106,7 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
     for (const auto& m : manifests)
     {
         // Linked into this program already (load_builtin).
-        if (std::any_of(plugins_.begin(),
-                        plugins_.end(),
-                        [&](const Loaded& l)
-                        { return l.status_index == kNoStatus && l.name == m.name; }))
+        if (std::ranges::find(builtin_names_, m.name) != builtin_names_.end())
         {
             SPECTRA_LOG_INFO("plugin",
                              "Native plugin '{}' is built in: {} not loaded",
@@ -115,14 +115,12 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
             continue;
         }
         NativePluginStatus st{m.name, m.manifest_path, {}, {}, false, true};
-        if (std::find(disabled_names_.begin(), disabled_names_.end(), m.name)
-            != disabled_names_.end())
+        st.reason = switched_off(m.name, m.opt_in);
+        if (!st.reason.empty())
         {
             st.enabled = false;
-            st.reason  = "disabled in the Plugins panel";
             SPECTRA_LOG_INFO("plugin", "Native plugin '{}' not loaded: {}", m.name, st.reason);
-            first_reason_.push_back(st.reason);
-            status_.push_back(std::move(st));
+            add_status(std::move(st));
             continue;
         }
         st.reason = native_plugin_rejection(m, host_.build_id(), env);
@@ -188,9 +186,25 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
                              m.library_path());
         else
             SPECTRA_LOG_INFO("plugin", "Native plugin '{}' not loaded: {}", m.name, st.reason);
-        first_reason_.push_back(st.reason);
-        status_.push_back(std::move(st));
+        add_status(std::move(st));
     }
+}
+
+std::string NativePluginLoader::switched_off(const std::string& name, bool opt_in) const
+{
+    const auto listed = [&](const std::vector<std::string>& names)
+    { return std::ranges::find(names, name) != names.end(); };
+    if (host_.launch_args(name))
+        return {};
+    if (listed(disabled_names_))
+        return kDisabled;
+    return opt_in && !listed(enabled_names_) ? kNotAdded : "";
+}
+
+void NativePluginLoader::add_status(NativePluginStatus status)
+{
+    first_reason_.push_back(status.reason);
+    status_.push_back(std::move(status));
 }
 
 std::string NativePluginLoader::adopt(std::string                   name,
@@ -224,11 +238,26 @@ void NativePluginLoader::load_builtin(const std::vector<BuiltinNativePlugin>& pl
     {
         if (!b.create || shut_down_)
             continue;
-        const bool loaded = std::any_of(plugins_.begin(),
-                                        plugins_.end(),
-                                        [&](const Loaded& l) { return l.name == b.name; });
-        if (loaded)
+        const bool known = std::ranges::find(builtin_names_, b.name) != builtin_names_.end()
+                           || std::ranges::find(plugins_, b.name, &Loaded::name) != plugins_.end();
+        if (known)
             continue;
+        builtin_names_.push_back(b.name);
+        NativePluginStatus st{b.name, {}, {}, {}, false, true};
+        if (b.opt_in)
+        {
+            st.reason = switched_off(b.name, true);
+            if (!st.reason.empty())
+            {
+                st.enabled = false;
+                SPECTRA_LOG_INFO("plugin",
+                                 "Built-in plugin '{}' not started: {}",
+                                 b.name,
+                                 st.reason);
+                add_status(std::move(st));
+                continue;
+            }
+        }
         NativePluginCreateResult created;
         try
         {
@@ -240,21 +269,35 @@ void NativePluginLoader::load_builtin(const std::vector<BuiltinNativePlugin>& pl
         }
         if (!created.plugin)
         {
-            SPECTRA_LOG_WARN(
-                "plugin",
-                "Built-in plugin '{}' did not start: {}",
-                b.name,
-                created.error.empty() ? std::string("no reason given") : created.error);
-            continue;
+            st.reason = "plugin refused to start: "
+                        + (created.error.empty() ? std::string("no reason given") : created.error);
+            SPECTRA_LOG_WARN("plugin", "Built-in plugin '{}': {}", b.name, st.reason);
         }
-        if (adopt(b.name, nullptr, std::move(created.plugin), kNoStatus).empty())
-            SPECTRA_LOG_INFO("plugin", "Built-in plugin '{}' started", b.name);
+        else
+        {
+            const std::string failure = adopt(b.name,
+                                              nullptr,
+                                              std::move(created.plugin),
+                                              b.opt_in ? status_.size() : kNoStatus);
+            st.loaded                 = failure.empty();
+            if (st.loaded)
+                SPECTRA_LOG_INFO("plugin", "Built-in plugin '{}' started", b.name);
+            else
+                st.reason = "plugin failed: " + failure;
+        }
+        if (b.opt_in)
+            add_status(std::move(st));
     }
 }
 
 void NativePluginLoader::set_disabled_names(std::vector<std::string> names)
 {
     disabled_names_ = std::move(names);
+}
+
+void NativePluginLoader::set_enabled_names(std::vector<std::string> names)
+{
+    enabled_names_ = std::move(names);
 }
 
 bool NativePluginLoader::request_enabled(const std::string& name, bool enabled)
@@ -296,9 +339,10 @@ bool NativePluginLoader::set_enabled(const std::string& name, bool enabled)
     if (p == plugins_.end())
     {
         // Not running: the switch decides the next start.
-        const bool was_disabled = first_reason_[index] == "disabled in the Plugins panel";
+        const bool was_disabled =
+            first_reason_[index] == kDisabled || first_reason_[index] == kNotAdded;
         if (!enabled)
-            st->reason = "disabled in the Plugins panel";
+            st->reason = kDisabled;
         else
             st->reason =
                 was_disabled ? "enabled: restart Spectra to load it" : first_reason_[index];

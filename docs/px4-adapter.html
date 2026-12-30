@@ -96,7 +96,8 @@
             Spectra PX4 is an add-on with its own package, and there is nothing to build. From 0.8.0
             on, <code>spectra-px4</code> is the Spectra app started for PX4: the same window and
             menus, with the flight logs and the MAVLink link docked beside the plots. On Ubuntu the
-            package needs Spectra and installs it too. Get the files from the
+            package needs Spectra and installs it too. <code>spectra-px4</code> remembers its own
+            window and panels, apart from those of Spectra. Get the files from the
             <a href="https://github.com/danlil240/Spectra/releases/latest">latest release</a>.
             Separate packages start with version 0.5.2; in 0.5.1 <code>spectra-px4</code> came
             inside the main Spectra download.
@@ -125,10 +126,12 @@ spectra-px4 flight.ulg</code></pre>
 tar -xzf spectra-px4-*-Darwin.tar.gz
 xattr -dr com.apple.quarantine spectra-px4-*-Darwin
 ./spectra-px4-*-Darwin/bin/spectra-px4 flight.ulg</code></pre>
-          <p>The main <code>spectra</code> app opens ULog files too. With the add-on (built in on
-            Windows and macOS, the <code>spectra-px4</code> package on Ubuntu) it shows the same log
-            panel, with flight modes, events, parameters and presets; without it, the plain list of
-            fields.</p>
+          <p>The main <code>spectra</code> app opens ULog files too, with the plain list of their
+            fields. It has nothing else of PX4 until you add the plugin: open
+            <em>View &gt; Panels &gt; Plugins</em>, check <em>PX4</em> and restart Spectra. It then shows the same
+            log panel, with flight modes, events, parameters and presets, and the MAVLink panel. On
+            Ubuntu the plugin comes with the <code>spectra-px4</code> package; on Windows, on macOS and
+            in the AppImage it is in the Spectra download.</p>
           <h3>Build from source</h3>
           <pre><code>cmake -B build -DSPECTRA_USE_PX4=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and the add-on

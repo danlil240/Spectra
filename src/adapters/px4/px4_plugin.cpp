@@ -1080,7 +1080,7 @@ NativePluginCreateResult create_px4_plugin(NativePluginHost& host)
 
 void register_px4_builtin_plugin()
 {
-    register_builtin_native_plugin(kPx4PluginName, &create_px4_plugin);
+    register_builtin_native_plugin(kPx4PluginName, &create_px4_plugin, /*opt_in=*/true);
 }
 
 }   // namespace spectra::px4

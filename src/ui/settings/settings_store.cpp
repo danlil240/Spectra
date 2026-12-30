@@ -3,6 +3,7 @@
 #include "core/json_key.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -178,57 +179,71 @@ SeriesTransformMode transform_output_from_key(const std::string& key)
     return SeriesTransformMode::Copy;
 }
 
-void write_window(std::ostringstream& os, const RememberedWindow& w)
+// The key of an add-on in the settings: "ROS 2" is "ros_2".
+std::string addon_key(std::string_view addon)
+{
+    std::string key(addon);
+    std::ranges::transform(key,
+                           key.begin(),
+                           [](unsigned char c)
+                           { return std::isalnum(c) ? static_cast<char>(std::tolower(c)) : '_'; });
+    return key;
+}
+
+// The keys start with @p prefix: they are looked up in the whole file.
+void write_window(std::ostringstream& os, const RememberedWindow& w, const std::string& prefix = "")
 {
     const auto flag = [](bool v) { return v ? "true" : "false"; };
-    os << "  \"window\": {\n";
-    os << "    \"window_x\": " << w.at.rect.x << ",\n";
-    os << "    \"window_y\": " << w.at.rect.y << ",\n";
-    os << "    \"window_width\": " << w.at.rect.w << ",\n";
-    os << "    \"window_height\": " << w.at.rect.h << ",\n";
-    os << "    \"window_scale\": " << w.at.scale << ",\n";
-    os << "    \"window_positioned\": " << flag(w.at.positioned) << ",\n";
-    os << "    \"window_maximized\": " << flag(w.at.maximized) << ",\n";
-    os << "    \"window_nav_rail\": " << flag(w.nav_rail) << ",\n";
-    os << "    \"window_nav_rail_expanded\": " << flag(w.nav_rail_expanded) << ",\n";
-    os << "    \"window_panels\": [";
+    os << "  \"" << prefix << "window\": {\n";
+    os << "    \"" << prefix << "window_x\": " << w.at.rect.x << ",\n";
+    os << "    \"" << prefix << "window_y\": " << w.at.rect.y << ",\n";
+    os << "    \"" << prefix << "window_width\": " << w.at.rect.w << ",\n";
+    os << "    \"" << prefix << "window_height\": " << w.at.rect.h << ",\n";
+    os << "    \"" << prefix << "window_scale\": " << w.at.scale << ",\n";
+    os << "    \"" << prefix << "window_positioned\": " << flag(w.at.positioned) << ",\n";
+    os << "    \"" << prefix << "window_maximized\": " << flag(w.at.maximized) << ",\n";
+    os << "    \"" << prefix << "window_nav_rail\": " << flag(w.nav_rail) << ",\n";
+    os << "    \"" << prefix << "window_nav_rail_expanded\": " << flag(w.nav_rail_expanded)
+       << ",\n";
+    os << "    \"" << prefix << "window_panels\": [";
     for (size_t i = 0; i < w.panels.size(); ++i)
         os << (i ? ", " : "") << '"' << escape_json(w.panels[i]) << '"';
     os << "],\n";
-    os << "    \"window_data_width\": " << w.data_width << ",\n";
-    os << "    \"window_inspector_width\": " << w.inspector_width << ",\n";
-    os << R"(    "window_docking": ")" << escape_json(w.docking) << "\",\n";
-    os << "    \"window_docking_scale\": " << w.docking_scale << "\n";
+    os << "    \"" << prefix << "window_data_width\": " << w.data_width << ",\n";
+    os << "    \"" << prefix << "window_inspector_width\": " << w.inspector_width << ",\n";
+    os << "    \"" << prefix << R"(window_docking": ")" << escape_json(w.docking) << "\",\n";
+    os << "    \"" << prefix << "window_docking_scale\": " << w.docking_scale << "\n";
     os << "  },\n";
 }
 
-RememberedWindow read_window(const std::string& json)
+RememberedWindow read_window(const std::string& json, const std::string& prefix = "")
 {
     RememberedWindow w;
     // No screen is further away than this.
-    const auto pixels = [&](const char* key)
+    const auto pixels = [&](const std::string& key)
     { return static_cast<int>(std::clamp(read_json_number(json, key, 0.0), -1e6, 1e6)); };
-    const auto width = [&](const char* key)
+    const auto width = [&](const std::string& key)
     { return static_cast<float>(std::clamp(read_json_number(json, key, 0.0), 0.0, 1e4)); };
-    const auto factor = [&](const char* key)
+    const auto factor = [&](const std::string& key)
     {
         const double v = read_json_number(json, key, 1.0);
         return v >= 0.1 && v <= 20.0 ? static_cast<float>(v) : 1.0f;
     };
-    w.at.rect           = {pixels("window_x"),
-                           pixels("window_y"),
-                           std::max(0, pixels("window_width")),
-                           std::max(0, pixels("window_height"))};
-    w.at.scale          = factor("window_scale");
-    w.at.positioned     = read_json_bool(json, "window_positioned", w.at.positioned);
-    w.at.maximized      = read_json_bool(json, "window_maximized", w.at.maximized);
-    w.nav_rail          = read_json_bool(json, "window_nav_rail", w.nav_rail);
-    w.nav_rail_expanded = read_json_bool(json, "window_nav_rail_expanded", w.nav_rail_expanded);
-    w.panels            = read_json_string_array(json, "window_panels");
-    w.data_width        = width("window_data_width");
-    w.inspector_width   = width("window_inspector_width");
-    w.docking           = read_json_string(json, "window_docking");
-    w.docking_scale     = factor("window_docking_scale");
+    w.at.rect       = {pixels(prefix + "window_x"),
+                       pixels(prefix + "window_y"),
+                       std::max(0, pixels(prefix + "window_width")),
+                       std::max(0, pixels(prefix + "window_height"))};
+    w.at.scale      = factor(prefix + "window_scale");
+    w.at.positioned = read_json_bool(json, prefix + "window_positioned", w.at.positioned);
+    w.at.maximized  = read_json_bool(json, prefix + "window_maximized", w.at.maximized);
+    w.nav_rail      = read_json_bool(json, prefix + "window_nav_rail", w.nav_rail);
+    w.nav_rail_expanded =
+        read_json_bool(json, prefix + "window_nav_rail_expanded", w.nav_rail_expanded);
+    w.panels          = read_json_string_array(json, prefix + "window_panels");
+    w.data_width      = width(prefix + "window_data_width");
+    w.inspector_width = width(prefix + "window_inspector_width");
+    w.docking         = read_json_string(json, prefix + "window_docking");
+    w.docking_scale   = factor(prefix + "window_docking_scale");
     return w;
 }
 
@@ -264,6 +279,15 @@ std::string serialize(const SettingsData& d)
     os << R"(    "plot_time_zone": ")" << escape_json(d.plot.time_zone) << "\"\n";
     os << "  },\n";
     write_window(os, d.window);
+    os << "  \"addon_windows\": [";
+    for (bool first = true; const auto& [addon, window] : d.addon_windows)
+    {
+        os << (first ? "" : ", ") << '"' << escape_json(addon) << '"';
+        first = false;
+    }
+    os << "],\n";
+    for (const auto& [addon, window] : d.addon_windows)
+        write_window(os, window, addon + ".");
     // Keys are unique across the file (the reader looks them up by name).
     const ExportDialogSettings& e = d.export_dialog;
     os << "  \"export\": {\n";
@@ -306,6 +330,10 @@ std::string serialize(const SettingsData& d)
     os << "  \"disabled_native_plugins\": [";
     for (size_t i = 0; i < d.disabled_native_plugins.size(); ++i)
         os << (i ? ", " : "") << '"' << escape_json(d.disabled_native_plugins[i]) << '"';
+    os << "],\n";
+    os << "  \"enabled_native_plugins\": [";
+    for (size_t i = 0; i < d.enabled_native_plugins.size(); ++i)
+        os << (i ? ", " : "") << '"' << escape_json(d.enabled_native_plugins[i]) << '"';
     os << "],\n";
     os << "  \"plugin_scan_dirs\": [";
     for (size_t i = 0; i < d.plugin_scan_dirs.size(); ++i)
@@ -356,6 +384,16 @@ SettingsData merge_with_file(const SettingsData& file,
     take(&SettingsData::timeline_visible);
     take(&SettingsData::remember_window);
     take(&SettingsData::window);
+    // Each program writes only the window it was started with.
+    for (const auto& [addon, window] : file.addon_windows)
+    {
+        const auto was = before.addon_windows.find(addon);
+        const auto is  = now.addon_windows.find(addon);
+        if (is == now.addon_windows.end()
+                ? was == before.addon_windows.end()
+                : was != before.addon_windows.end() && was->second == is->second)
+            out.addon_windows[addon] = window;
+    }
     take(&SettingsData::check_for_updates);
     take(&SettingsData::updates_checked_at);
     take(&SettingsData::ui_scale);
@@ -364,6 +402,7 @@ SettingsData merge_with_file(const SettingsData& file,
     take(&SettingsData::last_export_dir);
     take(&SettingsData::export_dialog);
     take(&SettingsData::disabled_native_plugins);
+    take(&SettingsData::enabled_native_plugins);
     take(&SettingsData::plugin_scan_dirs);
     take(&SettingsData::disabled_plugins);
     take(&SettingsData::formula_presets);
@@ -410,6 +449,27 @@ StartupTheme resolve_startup_theme(const SettingsData* user,
 
 // ─── SettingsStore ───────────────────────────────────────────────────────────
 
+RememberedWindow& remembered_window(SettingsData& d, std::string_view addon)
+{
+    return addon.empty() ? d.window : d.addon_windows[addon_key(addon)];
+}
+
+const RememberedWindow& remembered_window(const SettingsData& d, std::string_view addon)
+{
+    static const RememberedWindow none;
+    if (addon.empty())
+        return d.window;
+    const auto it = d.addon_windows.find(addon_key(addon));
+    return it == d.addon_windows.end() ? none : it->second;
+}
+
+void set_native_plugin_enabled(SettingsData& d, const std::string& name, bool enabled)
+{
+    std::erase(d.disabled_native_plugins, name);
+    std::erase(d.enabled_native_plugins, name);
+    (enabled ? d.enabled_native_plugins : d.disabled_native_plugins).push_back(name);
+}
+
 std::string SettingsStore::default_path()
 {
     std::filesystem::path dir = user_config_dir();
@@ -448,10 +508,14 @@ bool SettingsStore::load(const std::string& path)
     // Not the legacy "inspector_visible" key (see SettingsData).
     data_.inspector_visible =
         read_json_bool(json, "startup_inspector_visible", data_.inspector_visible);
-    data_.nav_rail_visible   = read_json_bool(json, "nav_rail_visible", data_.nav_rail_visible);
-    data_.timeline_visible   = read_json_bool(json, "timeline_visible", data_.timeline_visible);
-    data_.remember_window    = read_json_bool(json, "remember_window", data_.remember_window);
-    data_.window             = read_window(json);
+    data_.nav_rail_visible = read_json_bool(json, "nav_rail_visible", data_.nav_rail_visible);
+    data_.timeline_visible = read_json_bool(json, "timeline_visible", data_.timeline_visible);
+    data_.remember_window  = read_json_bool(json, "remember_window", data_.remember_window);
+    data_.window           = read_window(json);
+    data_.addon_windows.clear();
+    for (const std::string& name : read_json_string_array(json, "addon_windows"))
+        if (const std::string addon = addon_key(name); !addon.empty())
+            data_.addon_windows[addon] = read_window(json, addon + ".");
     data_.check_for_updates  = read_json_bool(json, "check_for_updates", data_.check_for_updates);
     data_.updates_checked_at = static_cast<int64_t>(
         std::clamp(read_json_number(json, "updates_checked_at", 0.0), 0.0, 1e15));
@@ -540,15 +604,17 @@ bool SettingsStore::load(const std::string& path)
             data_.recent_files.push_back(f);
     }
 
-    data_.disabled_native_plugins.clear();
-    for (const std::string& name : read_json_string_array(json, "disabled_native_plugins"))
+    for (auto* names : {&data_.disabled_native_plugins, &data_.enabled_native_plugins})
     {
-        if (!name.empty()
-            && std::find(data_.disabled_native_plugins.begin(),
-                         data_.disabled_native_plugins.end(),
-                         name)
-                   == data_.disabled_native_plugins.end())
-            data_.disabled_native_plugins.push_back(name);
+        names->clear();
+        for (const std::string& name : read_json_string_array(
+                 json,
+                 names == &data_.disabled_native_plugins ? "disabled_native_plugins"
+                                                         : "enabled_native_plugins"))
+        {
+            if (!name.empty() && std::ranges::find(*names, name) == names->end())
+                names->push_back(name);
+        }
     }
 
     data_.plugin_scan_dirs.clear();

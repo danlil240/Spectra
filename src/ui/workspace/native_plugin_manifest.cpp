@@ -111,6 +111,8 @@ std::optional<NativePluginManifest> load_native_plugin_manifest(const std::strin
         m.window_agent = agent->get<bool>();
     if (const auto fields = j.find("log_fields"); fields != j.end() && fields->is_boolean())
         m.log_fields = fields->get<bool>();
+    if (const auto opt_in = j.find("opt_in"); opt_in != j.end() && opt_in->is_boolean())
+        m.opt_in = opt_in->get<bool>();
     return m;
 }
 

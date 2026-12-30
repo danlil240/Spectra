@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
-# Checks the installed spectra and spectra-px4 packages together: spectra
-# and spectra-window load the PX4 plugin, and spectra and spectra-px4 open a
-# flight log in the plugin's view.  The packages embed their C++ runtime, so this needs a stock Ubuntu.  Run it as
-# root in a throw-away container:
+# Checks the installed spectra and spectra-px4 packages together: spectra-px4
+# opens a flight log in the PX4 plugin's view, and spectra and spectra-window
+# load the plugin only once it is switched on.  The packages embed their C++
+# runtime, so this needs a stock Ubuntu.  Run it as root in a throw-away
+# container:
 #   docker run --rm -v "$PWD:/w" ubuntu:22.04 bash /w/packaging/px4/smoke-test.sh DEB_DIR LOG.ulg
 
 set -euo pipefail
@@ -47,16 +48,23 @@ start() {
 }
 loaded="Native plugin 'PX4' loaded"
 
-SPECTRA_NO_DAEMON_DISCOVERY=1 start /tmp/app.log spectra "$log_file"
-grep -q "$loaded" /tmp/app.log || fail "spectra did not load the PX4 plugin"
-grep -q "Opened $(basename "$log_file") (ULog" /tmp/app.log || fail "spectra did not open the log"
-# Said when no plugin shows the file.
-if grep -q "spectra-px4 add-on" /tmp/app.log; then fail "the PX4 view did not open"; fi
+# The plugin is installed, but nobody added it to Spectra itself.
+SPECTRA_NO_DAEMON_DISCOVERY=1 start /tmp/plain.log spectra "$log_file"
+if grep -q "$loaded" /tmp/plain.log; then fail "spectra loaded the PX4 plugin unasked"; fi
+grep -q "Opened $(basename "$log_file") (ULog" /tmp/plain.log || fail "spectra did not open the log"
 
 # spectra-px4 is spectra started for the add-on.
 SPECTRA_NO_DAEMON_DISCOVERY=1 start /tmp/px4.log spectra-px4 "$log_file"
 grep -q "$loaded" /tmp/px4.log || fail "spectra-px4 did not start spectra with the PX4 plugin"
 grep -q "Opened $(basename "$log_file") (ULog" /tmp/px4.log || fail "spectra-px4 did not open the log"
+
+# Switched on in the Plugins panel.
+echo '{"enabled_native_plugins": ["PX4"]}' > "$SPECTRA_CONFIG_DIR/settings.json"
+SPECTRA_NO_DAEMON_DISCOVERY=1 start /tmp/app.log spectra "$log_file"
+grep -q "$loaded" /tmp/app.log || fail "spectra did not load the PX4 plugin that is switched on"
+grep -q "Opened $(basename "$log_file") (ULog" /tmp/app.log || fail "spectra did not open the log"
+# Said when no plugin shows the file.
+if grep -q "spectra-px4 add-on" /tmp/app.log; then fail "the PX4 view did not open"; fi
 
 # A window of the multi-process runtime (Python, Rust, a running backend).
 socket="$XDG_RUNTIME_DIR/smoke.sock"

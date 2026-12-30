@@ -76,6 +76,7 @@ TEST_F(NativeManifestTest, ParsesFullManifest)
         "opens_directories": true,
         "window_agent": true,
         "log_fields": true,
+        "opt_in": true,
         "description": "ROS 2 topics, TF, 3D scene, bags, parameters and services"
     })");
     const auto m    = load_native_plugin_manifest(path.string());
@@ -95,6 +96,7 @@ TEST_F(NativeManifestTest, ParsesFullManifest)
     EXPECT_TRUE(m->opens_directories);
     EXPECT_TRUE(m->window_agent);
     EXPECT_TRUE(m->log_fields);
+    EXPECT_TRUE(m->opt_in);
     EXPECT_EQ(m->description, "ROS 2 topics, TF, 3D scene, bags, parameters and services");
     EXPECT_EQ(fs::path(m->manifest_path), path);
     EXPECT_EQ(fs::path(m->library_path()), path.parent_path() / "libspectra_ros.so");
@@ -106,6 +108,7 @@ TEST_F(NativeManifestTest, WindowAgentIsOptIn)
     ASSERT_TRUE(m.has_value());
     EXPECT_FALSE(m->window_agent);
     EXPECT_FALSE(m->log_fields);
+    EXPECT_FALSE(m->opt_in);
 }
 
 TEST_F(NativeManifestTest, RejectsNonNativeAndIncomplete)

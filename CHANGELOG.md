@@ -11,6 +11,26 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+**Before you update:** if you use the PX4 tools in Spectra itself, and not through `spectra-px4`, switch them on once:
+**View > Panels > Plugins**, check **PX4**, and restart Spectra.
+
+### Changed
+
+- **Spectra has no PX4 tools unless you add them.** The flight-log view, flight modes, events, presets and the MAVLink
+  panel are off in `spectra` until you check **PX4** in the Plugins panel. That holds with the `spectra-px4` package
+  installed, and on Windows, macOS, in the AppImage and in the windows of Python programs, where they were always on.
+  The switch in Spectra is also the one for the windows of Python programs.
+  Spectra still opens and plots ULog files, and `spectra-px4` works as before. `spectra --export` still draws every
+  curve of a layout that was made with PX4.
+- `spectra-px4` and `spectra-ros` remember a window and panels of their own. They shared them with Spectra, so each
+  opened with the panels of the one closed last. They start once with their usual panels; if Spectra still shows
+  panels of theirs, **View > Reset Layout** puts them away.
+
+### Fixed
+
+- Linux: the desktop shows `spectra-px4` and `spectra-ros` as apps of their own in the dock and the window list, not as
+  Spectra.
+
 ## [0.9.2] - 2026-12-29
 
 Spectra plots one field of a log over another, such as a track from above, and the app says when there is a

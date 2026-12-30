@@ -138,6 +138,7 @@ FigureDoc {
                     fitted_y_reversed: false,
                     marked_ranges: None,
                     title_bold: false,
+                    flat_view: None,
                 },
                 cell: 0,
                 twin_of: -1,
@@ -314,6 +315,7 @@ FigureDoc {
                     fitted_y_reversed: false,
                     marked_ranges: None,
                     title_bold: false,
+                    flat_view: None,
                 },
                 cell: 1,
                 twin_of: -1,
@@ -605,6 +607,8 @@ samples 0 append false: SeriesData {
         ),
         x64: None,
         y64: None,
+        z: None,
+        z64: None,
     },
 }
 samples 1 append false: SeriesData {
@@ -628,6 +632,8 @@ samples 1 append false: SeriesData {
         ),
         x64: None,
         y64: None,
+        z: None,
+        z64: None,
     },
 }
 samples 2 append false: SeriesData {
@@ -658,6 +664,8 @@ samples 2 append false: SeriesData {
         ),
         x64: None,
         y64: None,
+        z: None,
+        z64: None,
     },
 }
 samples 3 append false: SeriesData {

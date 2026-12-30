@@ -843,7 +843,10 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     //   2. build_ui / tooltips can still read series data
     // Now that all reads are done, perform the actual destruction.
     if (imgui_ui)
+    {
         imgui_ui->flush_deferred_series_removals();
+        imgui_ui->flush_deferred_figure_changes();
+    }
     // Undo and redo of structure steps (ui/commands/ops_undo.hpp) waited
     // for this point too: nothing reads the figures' series now.
     if (ui_ctx.ops_undo && ui_ctx.ops_undo->apply_deferred())

@@ -18,6 +18,7 @@
 #include "doc/doc_state.hpp"
 #include "math/expression_points.hpp"
 #include "ui/commands/doc_edit.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "ui/data/xy_plot.hpp"
 
 namespace spectra::dimension_ops
@@ -611,6 +612,37 @@ Axes3D* raise_with(UndoManager*       undo,
                        made = raise_flat(fig, axes, *cell, gone);
                        set_label(*made, hidden, label);
                    });
+    return made;
+}
+
+std::string plane_blocked_reason(const Figure& fig, const AxesBase& axes, FlatPlane plane)
+{
+    if (const auto* a3 = dynamic_cast<const Axes3D*>(&axes))
+        return flatten_blocked_reason(fig, *a3);
+    const auto* flat = dynamic_cast<const Axes*>(&axes);
+    if (!flat || !flat->flat_view())
+        return "The plot is no plane of a 3D plot";
+    if (flat->flat_view()->plane == plane)
+        return std::string("The plot shows ") + flat_plane_name(plane);
+    return raise_blocked_reason(fig, *flat);
+}
+
+Axes* show_plane(UndoManager*  undo,
+                 Figure&       fig,
+                 AxesBase&     axes,
+                 FlatPlane     plane,
+                 const GoneFn& gone)
+{
+    if (!plane_blocked_reason(fig, axes, plane).empty())
+        return nullptr;
+    if (auto* a3 = dynamic_cast<Axes3D*>(&axes))
+        return flatten(undo, fig, *a3, plane, gone);
+    if (undo)
+        undo->begin_group(std::string("Show in 2D: ") + flat_plane_name(plane));
+    Axes3D* between = raise(undo, fig, static_cast<Axes&>(axes), {}, gone);
+    Axes*   made    = between ? flatten(undo, fig, *between, plane, gone) : nullptr;
+    if (undo)
+        undo->end_group();
     return made;
 }
 

@@ -16,6 +16,7 @@
     #include <unordered_map>
     #include <vector>
 
+    #include "core/flat_view.hpp"
     #include "core/live_objects.hpp"
     #include "render/backend.hpp"
     #include "render/text_fit.hpp"
@@ -1064,6 +1065,26 @@ class ImGuiIntegration
 
     bool has_pending_series_removals() const { return !pending_series_removals_.empty(); }
 
+    // Runs @p change after build_ui(), when nothing holds the figures' axes any more: for
+    // changes that take axes away.
+    void defer_figure_change(std::function<void()> change)
+    {
+        deferred_figure_changes_.push_back(std::move(change));
+    }
+    // Called by WindowRuntime::update() after flush_deferred_series_removals().
+    void flush_deferred_figure_changes();
+
+    // ── 2D and 3D form of a plot (ui/commands/dimension_ops.hpp) ────────
+    // The plot of @p fig that a command changes: the one the keyboard acts on, else the
+    // first that has the other form.  Null when there is none.
+    AxesBase* dimension_target(Figure& fig, bool to_2d) const;
+    // Show @p axes as a 2D plot of a plane, or in 3D, at the end of the frame.
+    void show_in_2d(Figure& fig, AxesBase* axes, FlatPlane plane);
+    void show_in_3d(Figure& fig, AxesBase* axes);
+    // Why that cannot be done, "" when it can.
+    std::string show_in_2d_blocked(const Figure& fig, const AxesBase* axes, FlatPlane plane) const;
+    std::string show_in_3d_blocked(const Figure& fig, const AxesBase* axes) const;
+
     // Shared shell framework.
     void populate_status_bar(ui::shell::StatusBar& bar);
     void render_menubar_menu(const char* label, const MenuItemsFn& items);
@@ -1225,6 +1246,16 @@ class ImGuiIntegration
 
     // Deferred series removal queue (flushed after on_frame callback)
     std::vector<PendingSeriesRemoval> pending_series_removals_;
+    std::vector<std::function<void()>> deferred_figure_changes_;
+
+    // The selected series that are alive, in the order they were selected.
+    std::vector<const Series*> selected_curves() const;
+    // Makes the other form of @p axes and returns it.
+    using DimensionChange = std::function<AxesBase*(UndoManager*,
+                                                    Figure&,
+                                                    AxesBase&,
+                                                    const std::function<void(AxesBase&)>& gone)>;
+    void defer_dimension_change(Figure& fig, AxesBase* axes, DimensionChange change);
 
     // Panel state
     bool panel_open_                = false;

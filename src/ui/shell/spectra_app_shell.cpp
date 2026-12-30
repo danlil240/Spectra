@@ -1610,6 +1610,11 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         view3d.submenu.push_back(
             command("Toggle Perspective / Orthographic", "view.3d_toggle_projection"));
         view3d.submenu.push_back(command("Equal Aspect", "view.3d_equal_aspect"));
+        view3d.submenu.push_back({.separator = true});
+        view3d.submenu.push_back(command("Show XY in 2D", "view.show_xy"));
+        view3d.submenu.push_back(command("Show XZ in 2D", "view.show_xz"));
+        view3d.submenu.push_back(command("Show YZ in 2D", "view.show_yz"));
+        view3d.submenu.push_back(command("Show in 3D", "view.show_3d"));
         view.add(std::move(view3d));
     }
     // Crosshair readouts: the compare-at-X tooltip and how it reads the series.

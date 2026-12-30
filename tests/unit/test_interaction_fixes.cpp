@@ -749,6 +749,98 @@ TEST_F(OpsUndoUiFixture, UndoThatDropsAnAxesLeavesNoPointerToIt)
     frame_sync();
 }
 
+// A 3D plot becomes a real 2D one and comes back at the end of the frame, each in one undo
+// step, and no part of the UI keeps the axes that went.
+TEST_F(OpsUndoUiFixture, A3DPlotIsShownIn2DAndBack)
+{
+    auto&             input = ui_->input_handler;
+    auto&             undo  = ui_->undo_mgr;
+    const std::string label = "track";
+    figure_->axes_mut().clear();
+    Axes3D& from = figure_->subplot3d(1, 1, 1);
+    from.line3d(std::vector<float>{0, 1, 2}, std::vector<float>{3, 5, 4}, std::vector<float>{6, 7, 9})
+        .label(label);
+    figure_->compute_layout();
+    input.set_active_axes_base(&from);
+    ui_->imgui_ui->selection_context().axes_base = &from;
+    const auto frame_end = [&]
+    {
+        ui_->imgui_ui->flush_deferred_series_removals();
+        ui_->imgui_ui->flush_deferred_figure_changes();
+        ui_->ops_undo->apply_deferred();
+        input.drop_dead_targets();
+    };
+    const auto reason = [&](const char* id)
+    { return ui_->cmd_registry.find(id)->unavailable_reason(); };
+    const size_t steps = undo.undo_count();
+
+    EXPECT_EQ(reason("view.show_xz"), "");
+    EXPECT_EQ(reason("view.show_3d"), "The figure has no 2D plot");
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.show_xz"));
+    EXPECT_EQ(figure_->all_axes().size(), 1u) << "not before the frame ends";
+    frame_end();
+    ASSERT_EQ(figure_->axes().size(), 1u);
+    EXPECT_TRUE(figure_->all_axes().empty());
+    EXPECT_EQ(undo.undo_count(), steps + 1);
+    EXPECT_EQ(input.active_axes_base(), top());
+    EXPECT_EQ(ui_->imgui_ui->selection_context().axes_base, top());
+    EXPECT_EQ(reason("view.show_xz"), "The plot shows XZ");
+
+    // Another plane, in one step.
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.show_yz"));
+    frame_end();
+    ASSERT_NE(top()->flat_view(), nullptr);
+    EXPECT_EQ(top()->flat_view()->plane, FlatPlane::YZ);
+    EXPECT_EQ(undo.undo_count(), steps + 2);
+    undo.undo();
+    frame_end();
+    ASSERT_NE(top()->flat_view(), nullptr);
+    EXPECT_EQ(top()->flat_view()->plane, FlatPlane::XZ);
+
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.show_3d"));
+    frame_end();
+    EXPECT_TRUE(figure_->axes().empty());
+    ASSERT_EQ(figure_->all_axes().size(), 1u);
+    EXPECT_EQ(figure_->all_axes()[0]->series()[0]->label(), label);
+    for (int i = 0; i < 2; ++i)
+    {
+        undo.undo();
+        frame_end();
+    }
+    ASSERT_EQ(figure_->all_axes().size(), 1u);
+    EXPECT_TRUE(figure_->axes().empty());
+}
+
+// Two curves of an ordinary 2D plot make a 3D one; one curve says what is missing.
+TEST_F(OpsUndoUiFixture, A2DPlotWithASecondCurveIsShownIn3D)
+{
+    const auto reason = [&]
+    { return ui_->cmd_registry.find("view.show_3d")->unavailable_reason(); };
+    top()->clear_series();
+    top()->line(std::vector<float>{0, 1, 2}, std::vector<float>{3, 5, 4}).label("a");
+    EXPECT_EQ(reason(), "The plot needs a second curve for the third axis");
+    top()->line(std::vector<float>{0, 1, 2}, std::vector<float>{6, 7, 9}).label("b");
+    EXPECT_EQ(reason(), "");
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.show_3d"));
+    ui_->imgui_ui->flush_deferred_figure_changes();
+    ASSERT_EQ(figure_->all_axes().size(), 1u);
+    const auto* line = dynamic_cast<const LineSeries3D*>(figure_->all_axes()[0]->series()[0].get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(line->z_samples()[2], 9.0);
+}
+
+// A figure that closes before the frame ends takes the change with it.
+TEST_F(OpsUndoUiFixture, AChangeOfAPlotThatWentDoesNothing)
+{
+    top()->clear_series();
+    top()->line(std::vector<float>{0, 1}, std::vector<float>{3, 5});
+    top()->line(std::vector<float>{0, 1}, std::vector<float>{6, 7});
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.show_3d"));
+    figure_->axes_mut().clear();
+    ui_->imgui_ui->flush_deferred_figure_changes();
+    EXPECT_TRUE(figure_->all_axes().empty());
+}
+
 // B2: y_axis_ops::move_to_side() destroys a right axis the last series leaves:
 // its axes_detached hook drops the bookkeeping keyed by it (axis links), and
 // the UI's own references resolve by ID and drop at their cleanup points, as

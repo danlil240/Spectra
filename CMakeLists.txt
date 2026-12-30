@@ -947,6 +947,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/imgui/imgui_selection.cpp
         src/ui/imgui/imgui_plot_types.cpp
         src/ui/imgui/imgui_dialogs.cpp
+        src/ui/imgui/imgui_dimension.cpp
         src/ui/imgui/imgui_preview.cpp
         src/ui/imgui/imgui_file_model.cpp
     )

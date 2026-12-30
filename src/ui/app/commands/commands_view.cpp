@@ -11,6 +11,7 @@
 
 #include "core/axes_data_extent.hpp"
 #include "core/axis_scale.hpp"
+#include "core/flat_view.hpp"
 #include "core/time_zone.hpp"
 #include "doc/doc_state.hpp"
 #include "ui/app/window_ui_context.hpp"
@@ -1043,6 +1044,39 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                          return ax3d->equal_aspect();
              return false;
          }});
+
+    // ─── 2D and 3D form of a plot ────────────────────────────────────────
+    for (const FlatPlane plane : ALL_FLAT_PLANES)
+    {
+        const std::string name  = flat_plane_name(plane);
+        std::string       lower = name;
+        std::ranges::transform(lower, lower.begin(), [](char c) { return char(c - 'A' + 'a'); });
+        cmds.push_back({"view.show_" + lower,
+                        "Show in 2D: " + name,
+                        "",
+                        "View",
+                        0,
+                        [&, plane]()
+                        {
+                            if (!active_figure || !imgui_ui)
+                                return;
+                            AxesBase* ax = imgui_ui->dimension_target(*active_figure, true);
+                            if (ax)
+                                imgui_ui->show_in_2d(*active_figure, ax, plane);
+                        }});
+    }
+    cmds.push_back({"view.show_3d",
+                    "Show in 3D",
+                    "",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        if (!active_figure || !imgui_ui)
+                            return;
+                        if (AxesBase* ax = imgui_ui->dimension_target(*active_figure, false))
+                            imgui_ui->show_in_3d(*active_figure, ax);
+                    }});
 
     // ─── View history (Back / Forward) ───────────────────────────────────
     // Walk the view states of the figure under the pointer (else the active

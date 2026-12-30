@@ -124,6 +124,47 @@ TEST(AxesContextMenu, SingleAxesNoSelectionHasUsefulActions)
     EXPECT_EQ(find_kind(items, AxesMenuItemKind::PasteSeries), nullptr);
 }
 
+// The other form of the plot: planes for a 3D one, 3D for a 2D one that has what it takes.
+TEST(AxesContextMenu, OffersTheOtherDimension)
+{
+    CommandRegistry reg;
+    register_menu_commands(reg);
+    for (const char* id : {"view.show_xy", "view.show_xz", "view.show_yz", "view.show_3d"})
+        reg.register_command(id, id, []() {});
+
+    auto items = build_axes_context_menu({}, &reg);
+    EXPECT_EQ(find_command(items, "view.show_3d"), nullptr);
+    EXPECT_EQ(find_command(items, "view.show_xy"), nullptr);
+
+    AxesContextMenuState st;
+    st.is_3d            = true;
+    st.show_2d          = true;
+    items               = build_axes_context_menu(st, &reg);
+    const auto* flatten = find_submenu(items, "Show in 2D");
+    ASSERT_NE(flatten, nullptr);
+    EXPECT_EQ(flatten->children.size(), 3u);
+    EXPECT_EQ(find_command(items, "view.show_3d"), nullptr);
+    expect_well_formed_separators(items);
+
+    st            = {};
+    st.show_2d    = true;
+    st.flat_plane = 1;
+    st.show_3d    = true;
+    items         = build_axes_context_menu(st, &reg);
+    ASSERT_NE(find_command(items, "view.show_3d"), nullptr);
+    EXPECT_EQ(find_command(items, "view.show_3d")->blocked, "");
+    EXPECT_NE(find_command(items, "view.show_xy"), nullptr);
+    EXPECT_EQ(find_command(items, "view.show_xz"), nullptr) << "it shows that one";
+    EXPECT_NE(find_command(items, "view.show_yz"), nullptr);
+
+    st                 = {};
+    st.show_3d         = true;
+    st.show_3d_blocked = "why";
+    items              = build_axes_context_menu(st, &reg);
+    ASSERT_NE(find_command(items, "view.show_3d"), nullptr);
+    EXPECT_EQ(find_command(items, "view.show_3d")->blocked, "why");
+}
+
 TEST(AxesContextMenu, CommandItemsCarryRegistryShortcuts)
 {
     CommandRegistry reg;

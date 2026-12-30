@@ -47,6 +47,7 @@ struct AxesMenuItem
     bool                      danger  = false;   // Destructive action (drawn in red)
     int                       value   = 0;       // Argument of a submenu choice
     bool                      checked = false;   // Current choice (drawn with a check mark)
+    std::string               blocked{};         // Why it cannot run (greyed, as a tooltip)
     std::vector<AxesMenuItem> children{};        // Only for AxesMenuItemKind::Submenu
 };
 
@@ -71,6 +72,14 @@ struct AxesContextMenuState
     // Auto stands for with this series' axis label ("ms").
     int         spectrum_time_unit = 0;
     std::string spectrum_auto_unit = "s";
+    // The other form of the plot: planes of a 3D plot (FlatPlane, also on a 2D plot made of
+    // one), and 3D for a 2D plot with a third coordinate or enough curves.  With why it
+    // cannot be done now.
+    bool        show_2d = false;
+    std::string show_2d_blocked;
+    int         flat_plane = -1;   // the plane a 2D plot shows, -1: none
+    bool        show_3d    = false;
+    std::string show_3d_blocked;
     // The figure is a spectrum / spectrogram tab: offer Spectrum Options...
     bool spectrum_figure = false;
     // The menu opened on a series (its own items are drawn above the list):

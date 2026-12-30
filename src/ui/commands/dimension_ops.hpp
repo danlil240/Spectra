@@ -45,6 +45,15 @@ Axes* flatten(UndoManager*  undo,
               FlatPlane     plane,
               const GoneFn& gone = {});
 
+// The same for any plot: a 3D one, or a 2D one that shows another plane of the 3D plot it was
+// (one undo step).
+std::string plane_blocked_reason(const Figure& fig, const AxesBase& axes, FlatPlane plane);
+Axes*       show_plane(UndoManager*  undo,
+                       Figure&       fig,
+                       AxesBase&     axes,
+                       FlatPlane     plane,
+                       const GoneFn& gone = {});
+
 // Whether @p axes has a third coordinate to show.
 bool has_depth(const Axes& axes);
 // The curves that make the 3D one of a plot without a third coordinate, in this order: those

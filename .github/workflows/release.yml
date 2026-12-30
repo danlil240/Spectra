@@ -912,14 +912,17 @@ jobs:
             `spectra-px4-${{ steps.version.outputs.version }}-win64.exe` on Windows (Start menu entry,
             opens `.ulg` files), `sudo apt install spectra-px4` from the APT repo or the
             `spectra-px4_*.deb` assets on Ubuntu, and `spectra-px4-*-Darwin.tar.gz` on macOS.
-            It runs on its own and does not need Spectra installed.
+            It starts Spectra with the PX4 tools, so install Spectra of the same version too (`apt` does
+            that for you). On macOS, unpack both archives into one folder; see the
+            [PX4 guide](https://danlil240.github.io/Spectra/px4-adapter.html).
 
             **Spectra ROS**, ROS 2 topic plotting and bag playback, has packages for ROS 2 Jazzy on
             Ubuntu 24.04 and ROS 2 Lyrical on Ubuntu 26.04: `sudo apt install spectra-ros` from the APT
             repo or the `spectra-ros_*.deb` asset for your Ubuntu, with the
             [ROS 2 package source](https://danlil240.github.io/Spectra/ros2-adapter.html#install-apt)
-            set up. It adds the `spectra-ros` app and a ROS menu in Spectra. For other ROS 2 distros,
-            build it from source; see the [ROS 2 adapter guide](https://danlil240.github.io/Spectra/ros2-adapter.html).
+            set up. It adds the `spectra-ros` app, and a ROS menu in Spectra once you check **ROS 2** in
+            **View > Panels > Plugins**. For other ROS 2 distros, build it from source; see the
+            [ROS 2 adapter guide](https://danlil240.github.io/Spectra/ros2-adapter.html).
 
             **From source:**
             ```

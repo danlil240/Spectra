@@ -338,15 +338,14 @@ Spectra itself is a general plotting library. Tools for specific fields come as 
 its own package, so you only install what you use:
 
 - **Spectra PX4** — `spectra-px4` for PX4 ULog flight logs and live MAVLink telemetry.
-  Spectra itself has no PX4 tools unless you add them: open **View > Panels > Plugins**, check **PX4** and restart
-  Spectra (on Linux with the `spectra-px4` package installed). Install the
-  `spectra-px4` package: `spectra-px4-<version>-win64.exe` from the
-  [releases](https://github.com/danlil240/Spectra/releases/latest) on Windows,
-  `sudo apt install spectra-px4` on Ubuntu (with the APT repo above), or the `spectra-px4` macOS
-  archive. It runs on its own
+  Install it next to Spectra, in the same version: `sudo apt install spectra-px4` on Ubuntu (with the APT repo
+  above), or `spectra-px4-<version>-win64.exe` for Windows and the `spectra-px4` archive for macOS from the
+  [releases](https://github.com/danlil240/Spectra/releases/latest). `spectra-px4` then starts Spectra with the PX4
+  tools. Spectra itself has none of them until you open **View > Panels > Plugins**, check **PX4** and restart it
   ([PX4 docs](https://danlil240.github.io/Spectra/px4-adapter.html)).
 - **Spectra ROS** — live ROS 2 topic plotting, bag playback and recording, TF tree and node
-  graph: a ROS menu in Spectra while ROS 2 is sourced, and `spectra-ros`, which starts it. From
+  graph, on Linux. `spectra-ros` starts Spectra with them; Spectra itself has none of them until you check
+  **ROS 2** in **View > Panels > Plugins** and restart it with ROS 2 sourced. From
   Spectra 0.8.0 on, `sudo apt install spectra-ros` installs it for ROS 2 Jazzy on Ubuntu 24.04, and
   from Spectra 0.9.2 on also for ROS 2 Lyrical on Ubuntu 26.04 (with the APT repo above and
   the ROS 2 package source); otherwise build it with `-DSPECTRA_USE_ROS2=ON`. The pip

@@ -1,8 +1,8 @@
 #pragma once
 
 // Built-in native plugins: add-ons compiled into a program instead of loaded
-// from a shared library (the PX4 add-on in the spectra and spectra-window
-// programs).  They use the same interface as loaded ones (native_plugin.hpp),
+// from a shared library (the PX4 add-on in the programs of Python
+// wheels).  They use the same interface as loaded ones (native_plugin.hpp),
 // are created in-process on every platform, and attach to every window like
 // them.  The Plugins panel lists only the opt-in ones, which are off until the
 // user switches them on there; the others are part of the program.

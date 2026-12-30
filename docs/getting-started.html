@@ -316,7 +316,7 @@ sudo cmake --install build --prefix /usr/local</code></pre>
             </tbody>
           </table>
           <p>The <code>.deb</code>, the <code>.rpm</code> and the Windows packages of Spectra hold the programs; the C++ library is in <code>spectra-dev</code> (<code>spectra-devel</code> as <code>.rpm</code>). The <code>.tar.gz</code> archives hold both.</p>
-          <p>Spectra's own packages hold only Spectra. Add-on packages are built from the same build with a flavor: <code>cpack -D SPECTRA_CPACK_FLAVOR=px4</code> gives the <code>spectra-px4</code> packages (the viewer and, on Linux, the PX4 plugin of Spectra), and <code>cpack -D SPECTRA_CPACK_FLAVOR=ros</code> (from a ROS 2 build) gives <code>spectra-ros</code>.</p>
+          <p>Spectra's own packages hold only Spectra. Add-on packages are built from the same build with a flavor: <code>cpack -D SPECTRA_CPACK_FLAVOR=px4</code> gives the <code>spectra-px4</code> packages (the PX4 plugin and <code>spectra-px4</code>, which starts Spectra with it), and <code>cpack -D SPECTRA_CPACK_FLAVOR=ros</code> (from a ROS 2 build) gives <code>spectra-ros</code>.</p>
 
           <h3 style="margin-top:1.5rem">Additional Package Formats</h3>
           <div class="grid cards-3">

@@ -1,10 +1,10 @@
 #pragma once
 
 // The PX4 add-on as a native plugin of the main app (and of the window agent
-// that Python and Rust programs open windows with).  On Linux it is a library
-// they load (plugin/, package spectra-px4); on platforms without a plugin
-// loader, and in Python wheels, spectra and spectra-window link it and register
-// it at start (register_px4_builtin_plugin).  Either way it is opt-in: Spectra
+// that Python and Rust programs open windows with).  It is a library they
+// load (plugin/, package spectra-px4); in Python wheels, which have no add-on
+// package, spectra and spectra-window link it and register it at start
+// (register_px4_builtin_plugin).  Either way it is opt-in: Spectra
 // has nothing of PX4 until the user switches the plugin on in the Plugins panel,
 // or starts Spectra for it (spectra-px4).  Per window it adds, through the
 // WindowHost:

@@ -309,6 +309,7 @@ struct SnapshotAnnotationState
     float                halo_width      = 2.0f;
     float                rotation        = 0.0f;   // degrees, counter-clockwise
     bool                 clip            = true;   // cut off at the plot area
+    bool                 bold            = false;
 
     bool operator==(const SnapshotAnnotationState&) const = default;
 };

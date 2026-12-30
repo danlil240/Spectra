@@ -63,6 +63,7 @@ struct SeriesSnapshot
     BarOrientation           bar_orientation = BarOrientation::Vertical;
     std::vector<std::string> bar_categories;
     std::vector<double>      bar_bottoms;
+    float                    bar_corner_radius = 0.0f;
     // HistogramSeries
     int  hist_bins       = 30;
     bool hist_cumulative = false;

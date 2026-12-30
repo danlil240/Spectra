@@ -1786,6 +1786,42 @@ TEST(SvgExport, FontIsNotEmbeddedByDefault)
     EXPECT_EQ(SvgExporter::to_string(fig).find("@font-face"), std::string::npos);
 }
 
+TEST(SvgExport, BoldTextIsSetInInterBold)
+{
+    if (!inter_metrics_available())
+        GTEST_SKIP() << "Inter not embedded in this build";
+    // A face of its own: wider, on the same line.
+    EXPECT_GT(inter_text_width("Revenue", 100.0f, true),
+              inter_text_width("Revenue", 100.0f) + 5.0f);
+    EXPECT_FLOAT_EQ(inter_font_metrics(true).ascent, inter_font_metrics(false).ascent);
+    EXPECT_FLOAT_EQ(inter_font_metrics(true).descent, inter_font_metrics(false).descent);
+
+    auto     fig = make_line_figure();
+    SvgStyle st;
+    st.embed_font           = true;
+    const std::string plain = SvgExporter::to_string(fig, st);
+    EXPECT_EQ(plain.find("font-weight=\"700\""), std::string::npos);
+    EXPECT_EQ(plain.find("font-weight:700"), std::string::npos);
+
+    Axes& ax                   = *fig.axes()[0];
+    ax.axis_style().title_bold = true;
+    ax.text(1.0, 1.0, "note").bold(true);
+    ax.text(1.0, 1.0, "$x^2$").bold(true);
+    const std::string svg = SvgExporter::to_string(fig, st);
+    size_t            n   = 0;
+    for (size_t at = svg.find("font-weight=\"700\""); at != std::string::npos;
+         at        = svg.find("font-weight=\"700\"", at + 1))
+        ++n;
+    EXPECT_EQ(n, 3u);
+    EXPECT_NE(svg.find("font-weight:400"), std::string::npos);
+    EXPECT_NE(svg.find("font-weight:700"), std::string::npos);
+    const size_t note = svg.rfind("<text", svg.find(">note<"));
+    ASSERT_NE(note, std::string::npos);
+    EXPECT_NEAR(attr_or_nan(svg.substr(note, svg.find('>', note) - note + 1), "textLength"),
+                inter_text_width("note", inter_em_px(14), true),
+                0.1);
+}
+
 TEST(SvgExport, EmbeddedFontIsAnInterSubsetOfTheUsedGlyphs)
 {
     if (!inter_metrics_available())

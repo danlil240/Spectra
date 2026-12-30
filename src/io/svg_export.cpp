@@ -374,14 +374,21 @@ class SvgWriter final : public VectorWriter
         body_ += " fill=\"" + hex(t.color) + "\"" + opacity_attr("fill-opacity", t.color.a);
         if (t.cls.empty() && t.anchor != VectorAnchor::Start)
             body_ += std::string(" text-anchor=\"") + anchor_name(t.anchor) + "\"";
-        text_length_attr(t.text, em);
-        if (t.medium_weight)
-            body_ += " font-weight=\"500\"";
+        text_length_attr(t.text, em, t.bold);
+        weight_attr(t);
         halo_attrs(t);
         if (t.rotated)
             body_ += " transform=\"rotate(" + num(t.rot_deg) + " " + num(t.rot_x) + " "
                      + num(t.rot_y) + ")\"";
         body_ += ">" + xml_escape(t.text) + "</text>\n";
+    }
+
+    void weight_attr(const VectorText& t)
+    {
+        if (t.bold)
+            body_ += " font-weight=\"700\"";
+        else if (t.medium_weight)
+            body_ += " font-weight=\"500\"";
     }
 
     // Halo: the glyph outlines stroked in the halo colour, painted under the
@@ -401,7 +408,7 @@ class SvgWriter final : public VectorWriter
     {
         const float                em = inter_em_px(t.font_px);
         std::vector<mathtext::Run> runs;
-        const float                width = inter_mathtext_layout(t.text, em, runs);
+        const float                width = inter_mathtext_layout(t.text, em, runs, t.bold);
         if (runs.empty())
             return;
         if (runs.size() == 1 && runs[0].scale == 1.0f && runs[0].shift == 0.0f)
@@ -420,8 +427,7 @@ class SvgWriter final : public VectorWriter
         class_attr(t.cls);
         body_ += " x=\"" + num(x0) + "\" y=\"" + num(t.y) + "\" font-size=\"" + num(em) + "\"";
         body_ += " fill=\"" + hex(t.color) + "\"" + opacity_attr("fill-opacity", t.color.a);
-        if (t.medium_weight)
-            body_ += " font-weight=\"500\"";
+        weight_attr(t);
         halo_attrs(t);
         if (t.rotated)
             body_ += " transform=\"rotate(" + num(t.rot_deg) + " " + num(t.rot_x) + " "
@@ -436,7 +442,7 @@ class SvgWriter final : public VectorWriter
                      + num(t.y - static_cast<double>(r.shift) * t.font_px) + "\"";
             if (r.scale != 1.0f)
                 body_ += " font-size=\"" + num(px) + "\"";
-            text_length_attr(r.text, px);
+            text_length_attr(r.text, px, t.bold);
             body_ += ">" + xml_escape(r.text) + "</tspan>";
         }
         body_ += "</text>\n";
@@ -469,19 +475,24 @@ class SvgWriter final : public VectorWriter
         std::string       defs = defs_;
         for (const size_t at : defs_ids_)
             defs.replace(at, ID_TAG_LEN, tag);
-        if (style_.embed_font && !codepoints_.empty())
+        // The used glyphs of Inter as "Inter": an @font-face family shadows an
+        // installed font of the same name, so every viewer sets the same face.
+        std::string faces;
+        for (const bool bold : {false, true})
         {
-            // The used glyphs of Inter as "Inter": an @font-face family shadows an
-            // installed font of the same name, so every viewer sets the same face.
-            const std::vector<uint8_t> font = inter_font_subset(codepoints_);
+            const std::vector<uint32_t>& used = used_[bold ? 1 : 0].codepoints;
+            if (!style_.embed_font || used.empty())
+                continue;
+            const std::vector<uint8_t> font = inter_font_subset(used, bold);
             if (font.empty())
                 SPECTRA_LOG_WARN("svg", "SVG export: Inter is unavailable, font not embedded");
             else
-                defs =
-                    "    <style>@font-face{font-family:'Inter';font-style:normal;font-weight:400;"
-                    "src:url(data:font/ttf;base64,"
-                    + base64_encode(font) + ") format('truetype');}</style>\n" + defs;
+                faces += "@font-face{font-family:'Inter';font-style:normal;font-weight:"
+                         + std::string(bold ? "700" : "400") + ";src:url(data:font/ttf;base64,"
+                         + base64_encode(font) + ") format('truetype');}";
         }
+        if (!faces.empty())
+            defs = "    <style>" + faces + "</style>\n" + defs;
         if (!defs.empty())
             svg += "  <defs>\n" + defs + "  </defs>\n";
         if (!style_.transparent_background)
@@ -613,42 +624,48 @@ class SvgWriter final : public VectorWriter
         body_ += "/>\n";
     }
 
-    void note_text(std::string_view text)
+    void note_text(std::string_view text, bool bold)
     {
+        UsedText& used = used_[bold ? 1 : 0];
         for (const uint32_t cp : utf8_codepoints(text))
         {
             if (cp < 128)
             {
-                if (ascii_seen_[cp])
+                if (used.ascii_seen[cp])
                     continue;
-                ascii_seen_[cp] = true;
+                used.ascii_seen[cp] = true;
             }
-            codepoints_.push_back(cp);
+            used.codepoints.push_back(cp);
         }
     }
 
     // ` textLength=".." lengthAdjust="spacingAndGlyphs"` pinning `text` to the Inter
     // advance the layout used, so fallback fonts cannot overflow fitted space.
     // Nothing for text Inter does not fully cover: its width is only an estimate.
-    void text_length_attr(std::string_view text, float em_px)
+    void text_length_attr(std::string_view text, float em_px, bool bold)
     {
-        note_text(text);
-        if (!style_.fit_text_length || !inter_covers(text))
+        note_text(text, bold);
+        if (!style_.fit_text_length || !inter_covers(text, bold))
             return;
-        const float w = inter_text_width(text, em_px);
+        const float w = inter_text_width(text, em_px, bold);
         if (w > 0.0f)
             body_ += " textLength=\"" + num(w) + "\" lengthAdjust=\"spacingAndGlyphs\"";
     }
 
-    const SvgStyle&       style_;
-    std::string           defs_;
-    std::string           body_;
-    std::vector<size_t>   defs_ids_;   // where the tag of an id goes, see put_id()
-    std::vector<size_t>   body_ids_;
-    int                   next_id_ = 0;
-    std::vector<int>      group_indents_;
-    std::vector<uint32_t> codepoints_;   // every codepoint of emitted <text> content
-    std::array<bool, 128> ascii_seen_{};
+    const SvgStyle&     style_;
+    std::string         defs_;
+    std::string         body_;
+    std::vector<size_t> defs_ids_;   // where the tag of an id goes, see put_id()
+    std::vector<size_t> body_ids_;
+    int                 next_id_ = 0;
+    std::vector<int>    group_indents_;
+    // Every codepoint of emitted <text> content.
+    struct UsedText
+    {
+        std::vector<uint32_t> codepoints;
+        std::array<bool, 128> ascii_seen{};
+    };
+    std::array<UsedText, 2> used_;   // regular, bold
 };
 
 }   // anonymous namespace

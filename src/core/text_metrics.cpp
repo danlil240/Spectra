@@ -29,6 +29,10 @@
     #include "inter_font_embedded.hpp"
     #define SPECTRA_HAS_EMBEDDED_INTER 1
 #endif
+#if __has_include("inter_bold_font_embedded.hpp")
+    #include "inter_bold_font_embedded.hpp"
+    #define SPECTRA_HAS_EMBEDDED_INTER_BOLD 1
+#endif
 
 namespace spectra
 {
@@ -45,9 +49,9 @@ struct InterMetrics
     float          em_scale = 0.0f;   // font units -> em
     float          ascii_em[128]{};
 
-    InterMetrics()
+    explicit InterMetrics(bool bold)
     {
-        const auto font = embedded_inter_font();
+        const auto font = embedded_inter_font(bold);
         if (font.empty())
             return;
         const int offset = stbtt_GetFontOffsetForIndex(font.data(), 0);
@@ -73,9 +77,14 @@ struct InterMetrics
     }
 };
 
-const InterMetrics& inter_metrics()
+const InterMetrics& inter_metrics(bool bold = false)
 {
-    static const InterMetrics m;
+    if (bold)
+    {
+        static const InterMetrics b(true);
+        return b;
+    }
+    static const InterMetrics m(false);
     return m;
 }
 
@@ -115,8 +124,15 @@ uint32_t next_codepoint(std::string_view s, size_t& i)
 
 }   // namespace
 
-std::span<const uint8_t> embedded_inter_font()
+std::span<const uint8_t> embedded_inter_font(bool bold)
 {
+#ifdef SPECTRA_HAS_EMBEDDED_INTER_BOLD
+    if (bold)
+        return {InterBoldFont_ttf_data, static_cast<size_t>(InterBoldFont_ttf_size)};
+#else
+    if (bold)
+        return {};
+#endif
 #ifdef SPECTRA_HAS_EMBEDDED_INTER
     return {InterFont_ttf_data, static_cast<size_t>(InterFont_ttf_size)};
 #else
@@ -129,9 +145,9 @@ bool inter_metrics_available()
     return inter_metrics().ok;
 }
 
-float inter_text_width(std::string_view text, float font_px)
+float inter_text_width(std::string_view text, float font_px, bool bold)
 {
-    const InterMetrics& m  = inter_metrics();
+    const InterMetrics& m  = inter_metrics(bold);
     float               em = 0.0f;
     size_t              i  = 0;
     while (i < text.size())
@@ -145,25 +161,28 @@ float inter_text_width(std::string_view text, float font_px)
     return em * font_px;
 }
 
-float inter_mathtext_layout(std::string_view text, float font_px, std::vector<mathtext::Run>& runs)
+float inter_mathtext_layout(std::string_view            text,
+                            float                       font_px,
+                            std::vector<mathtext::Run>& runs,
+                            bool                        bold)
 {
     runs = mathtext::parse(text);
     return mathtext::layout(runs,
-                            [font_px](std::string_view run, float scale)
-                            { return inter_text_width(run, font_px * scale); });
+                            [font_px, bold](std::string_view run, float scale)
+                            { return inter_text_width(run, font_px * scale, bold); });
 }
 
-float inter_mathtext_width(std::string_view text, float font_px)
+float inter_mathtext_width(std::string_view text, float font_px, bool bold)
 {
     if (!mathtext::has_markup(text))
-        return inter_text_width(text, font_px);
+        return inter_text_width(text, font_px, bold);
     std::vector<mathtext::Run> runs;
-    return inter_mathtext_layout(text, font_px, runs);
+    return inter_mathtext_layout(text, font_px, runs, bold);
 }
 
-bool inter_covers(std::string_view text)
+bool inter_covers(std::string_view text, bool bold)
 {
-    const InterMetrics& m = inter_metrics();
+    const InterMetrics& m = inter_metrics(bold);
     if (!m.ok)
         return false;
     size_t i = 0;
@@ -186,9 +205,9 @@ uint16_t inter_glyph_index(uint32_t cp)
     return g > 0 && g <= 0xFFFF ? static_cast<uint16_t>(g) : 0;
 }
 
-float inter_glyph_advance_em(uint16_t glyph)
+float inter_glyph_advance_em(uint16_t glyph, bool bold)
 {
-    const InterMetrics& m = inter_metrics();
+    const InterMetrics& m = inter_metrics(bold);
     if (!m.ok)
         return 0.0f;
     int advance = 0, lsb = 0;
@@ -196,9 +215,9 @@ float inter_glyph_advance_em(uint16_t glyph)
     return static_cast<float>(advance) * m.em_scale;
 }
 
-InterFontMetrics inter_font_metrics()
+InterFontMetrics inter_font_metrics(bool bold)
 {
-    const InterMetrics& m = inter_metrics();
+    const InterMetrics& m = inter_metrics(bold);
     InterFontMetrics    out;
     if (!m.ok)
         return out;
@@ -235,9 +254,9 @@ std::vector<uint32_t> utf8_codepoints(std::string_view text)
     return out;
 }
 
-std::vector<uint8_t> inter_font_subset(std::span<const uint32_t> codepoints)
+std::vector<uint8_t> inter_font_subset(std::span<const uint32_t> codepoints, bool bold)
 {
-    const InterMetrics& m = inter_metrics();
+    const InterMetrics& m = inter_metrics(bold);
     if (!m.ok)
         return {};
     std::vector<FontSubsetGlyph> glyphs;
@@ -248,7 +267,7 @@ std::vector<uint8_t> inter_font_subset(std::span<const uint32_t> codepoints)
         if (g > 0)
             glyphs.push_back({cp, static_cast<uint16_t>(g)});
     }
-    return subset_truetype(embedded_inter_font(), glyphs);
+    return subset_truetype(embedded_inter_font(bold), glyphs);
 }
 
 }   // namespace spectra

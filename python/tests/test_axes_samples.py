@@ -77,6 +77,19 @@ def test_bar_names_orientation_and_fill_style():
     assert _vec(m, 1) == [1.0, 2.5, 0.0]          # heights
 
 
+def test_bar_corner_radius():
+    sess = _Session()
+    ax = Axes(sess, 5, 0)
+    ax.bar([0, 1], [1, 2], corner_radius=6)
+    ax.bar([0, 1], [1, 2])
+    first, second = _kind_changes(sess, "BarState")
+    assert first["values"]["corner_radius"] == pytest.approx(6.0)
+    assert "corner_radius" not in second["values"]
+    for bad in (-1, float("nan")):
+        with pytest.raises(ValueError):
+            ax.bar([0, 1], [1, 2], corner_radius=bad)
+
+
 def test_bar_positions_horizontal_and_defaults():
     sess = _Session()
     ax = Axes(sess, 5, 0)

@@ -96,6 +96,7 @@ ax.properties()    # {name: type}, for the object at hand
 | `keep_y_fitted` | bool | `False` | The automatic y range fits the samples inside the x range, not all; drops y_limits. |
 | `fitted_y_reversed` | bool | `False` | The range of keep_y_fitted runs from high to low. |
 | `marked_ranges` | list of dict of start, end, name, note, color, id or None | `[]` | Named ranges of x (events), drawn as bands behind the data. |
+| `title_bold` | bool | `False` | The title in bold. |
 
 ## 3D axes
 
@@ -137,6 +138,7 @@ ax.properties()    # {name: type}, for the object at hand
 | `default_line_width` | number | `2.0` | Of series added later. |
 | `default_marker_size` | number | `6.0` | Of series added later. |
 | `axes_visible` | bool | `True` | The grid, border or box, ticks, labels and arrows; not the title or the data. |
+| `title_bold` | bool | `False` | The title in bold. |
 
 ## Text annotation
 
@@ -157,6 +159,7 @@ ax.properties()    # {name: type}, for the object at hand
 | `halo_width` | number | `2.0` |  |
 | `rotation` | number | `0.0` | Degrees, counter-clockwise. |
 | `clip` | bool | `True` | Cut off at the edge of the plot area. False = reaches into the margins. |
+| `bold` | bool | `False` |  |
 
 ## Every series
 
@@ -211,6 +214,7 @@ These, and the ones of the series' type below.
 | `edge_color` | colour or None | `None` | Absent = a shade of the fill. |
 | `categories` | list of strings | `[]` | One name per bar. |
 | `bottoms` | list of numbers | `[]` | Where each bar starts; it then ends at its start plus its height. Empty = baseline. |
+| `corner_radius` | number | `0.0` | Pixels; 0 = square corners. |
 
 ## `histogram` series
 

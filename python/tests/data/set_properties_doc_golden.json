@@ -44,6 +44,7 @@
       "tick_length": 5.0,
       "tick_size": 0.0,
       "title": "t",
+      "title_bold": false,
       "title_size": 18.0,
       "x_datetime": false,
       "x_limits": {
@@ -286,6 +287,7 @@
       "tick_length": 5.0,
       "tick_size": 0.0,
       "title": "t",
+      "title_bold": false,
       "title_size": 18.0,
       "x_datetime": false,
       "x_limits": {
@@ -538,6 +540,7 @@
        "r": 0.0
       },
       "tick_size": 0.0,
+      "title_bold": false,
       "title_size": 18.0,
       "x_limits": {
        "lower": -4.0,

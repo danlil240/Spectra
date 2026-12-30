@@ -10,6 +10,7 @@
       },
       "arrow_x64": 0.0,
       "arrow_y64": 0.0,
+      "bold": false,
       "box": {
        "edge": {
         "a": 1.0,
@@ -49,6 +50,7 @@
      {
       "arrow_x64": 0.0,
       "arrow_y64": 0.0,
+      "bold": false,
       "clip": true,
       "font_size": 14.0,
       "halign": "Left",
@@ -106,6 +108,7 @@
       "tick_direction": "Out",
       "tick_length": 5.0,
       "tick_size": 0.0,
+      "title_bold": false,
       "title_size": 18.0,
       "x_datetime": true,
       "x_tick_labels_visible": true,
@@ -140,6 +143,7 @@
      {
       "arrow_x64": 0.0,
       "arrow_y64": 0.0,
+      "bold": false,
       "clip": true,
       "font_size": 0.0,
       "halign": "Left",
@@ -197,6 +201,7 @@
       "tick_length": 5.0,
       "tick_size": 0.0,
       "title": "bt",
+      "title_bold": false,
       "title_size": 18.0,
       "x_datetime": false,
       "x_limits": {
@@ -419,6 +424,7 @@
        "a",
        "b"
       ],
+      "corner_radius": 0.0,
       "edge_width": 1.0,
       "fill_alpha": 0.8799999952316284,
       "gradient": false,
@@ -548,6 +554,7 @@
        "r": 0.0
       },
       "tick_size": 0.0,
+      "title_bold": false,
       "title_size": 14.0,
       "z_limits": {
        "lower": -1.0,

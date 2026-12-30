@@ -36,7 +36,12 @@ enum class FontSize : uint8_t
     Tick  = 0,   // 13px — tick labels
     Label = 1,   // 14px — axis labels
     Title = 2,   // 18px — plot title
-    Count = 3,
+    // The same sizes in bold, not baked at init: drawn from the font of
+    // TextRenderer::set_bold_font().
+    TickBold  = 3,
+    LabelBold = 4,
+    TitleBold = 5,
+    Count     = 6,
 };
 
 struct GlyphInfo
@@ -73,6 +78,10 @@ class TextRenderer
 
     // Convenience: load TTF from file path
     bool init_from_file(Backend& backend, const std::string& ttf_path);
+
+    // The font of bold text (see scaled_font()), copied.  Without one, or with one that
+    // is no font, bold text is drawn in the font passed to init().  Call after init().
+    bool set_bold_font(const uint8_t* font_data, size_t font_data_size);
 
     // Destroy GPU resources
     void shutdown(Backend& backend);
@@ -122,7 +131,7 @@ class TextRenderer
         FontSize preset = FontSize::Label;
         float    scale  = 1.0f;
     };
-    static ScaledFont scaled_font(float pixel_size);
+    static ScaledFont scaled_font(float pixel_size, bool bold = false);
 
     // Measure text dimensions without drawing
     struct TextExtent

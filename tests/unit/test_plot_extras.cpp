@@ -743,6 +743,23 @@ TEST(AnnotationIpc, ClipOffRoundTripsAndIsOnWhereItIsMissing)
     EXPECT_TRUE(back.clip);
 }
 
+TEST(AnnotationIpc, BoldRoundTripsWithEitherClip)
+{
+    for (const bool clip : {true, false})
+    {
+        TextAnnotation a(1, 2, "loud");
+        a.bold(true).clip(clip);
+        const auto                   st = ipc::annotation_to_state(a);
+        ipc::SnapshotAnnotationState back;
+        ASSERT_TRUE(ipc::unpack_annotation(ipc::pack_annotation(st), "loud", back));
+        EXPECT_EQ(back, st);
+        TextAnnotation t(0, 0, "");
+        ipc::apply_annotation_state(t, back);
+        EXPECT_TRUE(t.bold());
+        EXPECT_EQ(t.clip(), clip);
+    }
+}
+
 TEST(AnnotationIpc, BadStyleValuesFallBack)
 {
     auto st   = ipc::annotation_to_state(styled_annotation());

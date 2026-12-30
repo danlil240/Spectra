@@ -48,7 +48,7 @@ void rebuild(Series& s)
 }
 
 template <typename T>
-std::unique_ptr<Series> rebuilt_copy(const Series& s)
+std::unique_ptr<Series> rebuilt_copy(const Series& s, const PixelScale&)
 {
     if (!s.is_dirty())
         return nullptr;

@@ -157,7 +157,7 @@ void hash_kind(Hasher& h, const Series& series)
     {
         h.values(s->bar_width(), s->baseline(), s->orientation(), s->gradient());
         h.values(s->fill_alpha(), s->edge_width(), s->edge_color(), s->categories());
-        h.values(s->bottoms());
+        h.values(s->bottoms(), s->corner_radius());
     }
     else if (const auto* s = dynamic_cast<const StemSeries*>(&series))
     {
@@ -199,7 +199,7 @@ void hash_annotation(Hasher& h, const TextAnnotation& a)
 {
     h.values(a.x(), a.y(), a.text(), a.color(), a.font_size(), a.halign(), a.valign());
     h.values(a.visible(), a.rotation(), a.halo(), a.halo_color(), a.halo_width());
-    h.values(a.clip(), a.has_arrow());
+    h.values(a.clip(), a.bold(), a.has_arrow());
     if (a.has_arrow())
         h.values(a.arrow_x(), a.arrow_y());
     const auto& box = a.bbox();
@@ -220,7 +220,7 @@ void hash_axes(Hasher& h, const AxesBase& ax)
     h.values(ax.get_title(), ax.grid_enabled(), ax.axes_visible());
     const auto& st = ax.axis_style();
     h.values(st.tick_color, st.label_color, st.grid_color, st.tick_length, st.label_size);
-    h.values(st.title_size, st.grid_width, st.tick_size);
+    h.values(st.title_size, st.title_bold, st.grid_width, st.tick_size);
     h.values(ax.default_line_width(), ax.default_marker_size());
     // Left out: limits, the live window's edge and the camera.  Panning,
     // zooming, orbiting and new data change them (see view_state.hpp).

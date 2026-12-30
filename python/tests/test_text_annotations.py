@@ -40,6 +40,22 @@ def test_text_appends_with_defaults():
     assert v["clip"] is True
 
 
+def test_bold_text_and_title():
+    session, ax = _axes()
+    ax.text(0, 1, "plain")
+    assert session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]["bold"] is False
+    ann = ax.text(0, 1, "loud", bold=True)
+    assert session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]["bold"] is True
+    ann.set_text("other")
+    assert session.changes[-1]["values"]["bold"] is True
+    ax.annotate("peak", (1, 1), (2, 2), bold=True)
+    assert session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]["bold"] is True
+    ax.set_title("t")   # keeps the weight it has
+    assert session.changes[-1]["values"] == {"title": "t"}
+    ax.set_title("t", bold=True)
+    assert session.changes[-1]["values"] == {"title": "t", "title_bold": True}
+
+
 def test_text_may_leave_the_plot():
     session, ax = _axes()
     ann = ax.text(0, 1.1, "subtitle", clip=False)

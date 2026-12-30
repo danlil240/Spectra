@@ -178,5 +178,13 @@ def test_pyplot_text_maps_matplotlib_kwargs(fake):
     assert v["clip"] is True
     plt.text(1, 2, "subtitle", clip_on=False)
     assert session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]["clip"] is False
+    for weight, bold in [("bold", True), ("semibold", True), (700, True), ("normal", False),
+                         (400, False), ("medium", False)]:
+        plt.text(1, 2, "w", fontweight=weight)
+        assert session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]["bold"] is bold
+    with pytest.raises(ValueError):
+        plt.text(1, 2, "w", weight="bald")
+    plt.title("t", fontweight="bold")
+    assert session.changes[-1]["values"] == {"title": "t", "title_bold": True}
     plt.annotate("pt", (1, 1), (2, 2), rotation=15)
     assert session.of_type(P.REQ_ADD_ANNOTATION)[-1]["values"]["rotation"] == pytest.approx(15.0)

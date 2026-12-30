@@ -8,6 +8,7 @@
 #include <limits>
 #include <stdexcept>
 
+#include "axis_scale.hpp"
 #include "data_origin.hpp"
 
 namespace spectra
@@ -913,18 +914,161 @@ bool BarSeries::set_layout(float                offset,
                            float                width,
                            std::vector<float>   bases,
                            bool                 stacked,
-                           std::optional<float> origin)
+                           std::optional<float> origin,
+                           std::vector<uint8_t> covered)
 {
     if (offset == layout_offset_ && width == layout_width_ && stacked == layout_stacked_
-        && origin == layout_origin_ && bases == layout_bases_)
+        && origin == layout_origin_ && bases == layout_bases_ && covered == layout_covered_)
         return false;
     layout_offset_  = offset;
     layout_width_   = width;
     layout_bases_   = std::move(bases);
     layout_stacked_ = stacked;
     layout_origin_  = origin;
+    layout_covered_ = std::move(covered);
     dirty_.restyle();
     rebuild_geometry();
+    return true;
+}
+
+BarSeries::Rounded BarSeries::rounded(size_t i) const
+{
+    if (!(corner_radius_ > 0.0f))
+        return Rounded::None;
+    if (layout_stacked_ && i < heights_.size() && heights_[i] == 0.0f)
+        return Rounded::Hidden;
+    if (i < layout_covered_.size() && layout_covered_[i] != 0)
+        return Rounded::None;
+    return !bottoms_.empty() && bar_base(i) != baseline_ ? Rounded::Both : Rounded::End;
+}
+
+bool BarSeries::set_pixel_scale(ScaleType xscale,
+                                ScaleType yscale,
+                                double    x_per_px,
+                                double    y_per_px,
+                                float     stroke_scale)
+{
+    x_per_px = std::abs(x_per_px);   // the axis may be reversed
+    y_per_px = std::abs(y_per_px);
+    if (!(x_per_px > 0.0) || !(y_per_px > 0.0) || !std::isfinite(x_per_px)
+        || !std::isfinite(y_per_px) || !(stroke_scale > 0.0f) || !std::isfinite(stroke_scale))
+        return false;
+    const auto same = [](double a, double b) { return std::abs(a - b) <= 1e-4 * std::abs(b); };
+    if (xscale == xscale_ && yscale == yscale_ && stroke_scale == stroke_scale_
+        && same(x_per_px, x_per_px_) && same(y_per_px, y_per_px_))
+        return false;
+    xscale_       = xscale;
+    yscale_       = yscale;
+    x_per_px_     = x_per_px;
+    y_per_px_     = y_per_px;
+    stroke_scale_ = stroke_scale;
+    return corner_radius_ > 0.0f;
+}
+
+// The fill and outline of bar @p i with round corners, or nothing for a hidden one; false,
+// adding nothing, when its corners are square.
+bool BarSeries::add_rounded_bar(size_t i)
+{
+    const Rounded ends = rounded(i);
+    if (ends == Rounded::Hidden)
+        return true;
+    if (ends == Rounded::None || !(x_per_px_ > 0.0) || !(y_per_px_ > 0.0))
+        return false;
+
+    // Points along an axis, in pixels from its origin and back.  The arcs are round there
+    // and not in data units.
+    struct Axis
+    {
+        ScaleType scale;
+        double    offset;
+        double    per_px;
+
+        [[nodiscard]] double to_px(double v) const
+        {
+            return (is_nonlinear_scale(scale) ? to_axis_space(scale, v + offset) : v) / per_px;
+        }
+        [[nodiscard]] double from_px(double px) const
+        {
+            const double a = px * per_px;
+            return is_nonlinear_scale(scale) ? from_axis_space(scale, a) - offset : a;
+        }
+    };
+    const bool upright = orientation_ == BarOrientation::Vertical;
+    const Axis x_axis{xscale_, x_offset_, x_per_px_};
+    const Axis y_axis{yscale_, y_offset_, y_per_px_};
+    const Axis across = upright ? x_axis : y_axis;
+    const Axis along  = upright ? y_axis : x_axis;
+
+    const float  hw  = drawn_width() * 0.5f;
+    const float  pos = positions_[i] + layout_offset_;
+    const float  side[2]{pos - hw, pos + hw};
+    const float  end[2]{bar_base(i), bar_top(i)};
+    const double side_px[2]{across.to_px(side[0]), across.to_px(side[1])};
+    const double end_px[2]{along.to_px(end[0]), along.to_px(end[1])};
+    const double thickness = side_px[1] - side_px[0];
+    const double length    = std::abs(end_px[1] - end_px[0]);
+    const bool   both      = ends == Rounded::Both;
+    const double r         = std::min({static_cast<double>(corner_radius_) * stroke_scale_,
+                                       thickness * 0.5,
+                               both ? length * 0.5 : length});
+    if (!(r >= 0.5) || !std::isfinite(length) || !std::isfinite(thickness))
+        return false;
+
+    struct Point
+    {
+        float x, y, alpha;
+    };
+    std::vector<Point> outline;
+    const float        dim = gradient_ ? 0.45f : 1.0f;
+    // As emit_filled_quad(): vertical bars dim to the right, horizontal ones downwards.
+    const float alpha[2]{upright ? 1.0f : dim, upright ? dim : 1.0f};
+    const auto  add = [&](float s, float e, double across_px)
+    {
+        const auto t = static_cast<float>((across_px - side_px[0]) / thickness);
+        outline.push_back({upright ? s : e, upright ? e : s, alpha[0] + (alpha[1] - alpha[0]) * t});
+    };
+    // Around the bar: up side 0, over the end, down side 1.
+    const int    steps  = std::clamp(static_cast<int>(std::ceil(2.2 * std::sqrt(r))), 3, 16);
+    const double up     = end_px[1] >= end_px[0] ? 1.0 : -1.0;
+    const auto   corner = [&](int s, int e, bool along_first)
+    {
+        if (e == 0 && !both)
+        {
+            add(side[s], end[e], side_px[s]);
+            return;
+        }
+        const double centre_s = side_px[s] + (s == 0 ? r : -r);
+        const double centre_e = end_px[e] + (e == 0 ? up : -up) * r;
+        const double out_s    = s == 0 ? -r : r;
+        const double out_e    = (e == 0 ? -up : up) * r;
+        for (int k = 0; k <= steps; ++k)
+        {
+            // From the side to the end, or back.
+            const int    step  = along_first ? k : steps - k;
+            const double angle = 1.5707963267948966 * step / steps;
+            const double s_px  = centre_s + out_s * std::cos(angle);
+            const double e_px  = centre_e + out_e * std::sin(angle);
+            add(step == 0 ? side[s] : static_cast<float>(across.from_px(s_px)),
+                step == steps ? end[e] : static_cast<float>(along.from_px(e_px)),
+                s_px);
+        }
+    };
+    corner(0, 0, false);
+    corner(0, 1, true);
+    corner(1, 1, false);
+    corner(1, 0, true);
+
+    for (size_t k = 1; k + 1 < outline.size(); ++k)
+        for (const Point& p : {outline[0], outline[k], outline[k + 1]})
+            emit_vert(fill_verts_, p.x, p.y, p.alpha);
+    outline.push_back(outline.front());
+    for (const Point& p : outline)
+    {
+        line_x_.push_back(p.x);
+        line_y_.push_back(p.y);
+    }
+    line_x_.push_back(NAN_BREAK);
+    line_y_.push_back(NAN_BREAK);
     return true;
 }
 
@@ -939,6 +1083,9 @@ void BarSeries::rebuild_geometry()
 
     for (size_t i = 0; i < n; ++i)
     {
+        if (corner_radius_ > 0.0f && add_rounded_bar(i))
+            continue;
+
         float pos  = positions_[i] + layout_offset_;
         float base = bar_base(i);
         float h    = bar_top(i);

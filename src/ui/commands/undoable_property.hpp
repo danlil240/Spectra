@@ -55,7 +55,7 @@ inline void undoable_axis_style(UndoManager*       mgr,
         && same_color(before.grid_color, after.grid_color)
         && before.tick_length == after.tick_length && before.label_size == after.label_size
         && before.title_size == after.title_size && before.grid_width == after.grid_width
-        && before.tick_size == after.tick_size;
+        && before.tick_size == after.tick_size && before.title_bold == after.title_bold;
     if (!mgr || unchanged)
     {
         ax.axis_style() = after;

@@ -292,6 +292,8 @@ extern "C"
     void spectra_series_set_bar_baseline(SpectraSeries* s, float baseline);
     void spectra_series_set_bar_orientation(SpectraSeries* s, int orientation);
     void spectra_series_set_bar_gradient(SpectraSeries* s, int enabled);
+    /* Radius of the corners at the end of each bar, in pixels (0 = square). */
+    void spectra_series_set_bar_corner_radius(SpectraSeries* s, float radius);
 
     /* ── Histogram series options ──────────────────────────────── */
 
@@ -573,6 +575,7 @@ extern "C"
                                            float        b,
                                            float        a);
     void spectra_axes_annotation_set_font_size(SpectraAxes* ax, int index, float font_size);
+    void spectra_axes_annotation_set_bold(SpectraAxes* ax, int index, int enabled);
     /* halign: SPECTRA_HALIGN_*, valign: SPECTRA_VALIGN_*. */
     void spectra_axes_annotation_set_align(SpectraAxes* ax, int index, int halign, int valign);
     void spectra_axes_annotation_set_visible(SpectraAxes* ax, int index, int visible);

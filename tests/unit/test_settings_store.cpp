@@ -680,6 +680,32 @@ TEST(SettingsFile, AddonWindowsOfTwoProgramsAreBothKept)
     std::filesystem::remove(path);
 }
 
+// Reset All Settings in one program holds when another one saves later, and a window
+// that is moved after it is remembered again.
+TEST(SettingsFile, AnAddonWindowForgottenElsewhereStaysForgotten)
+{
+    const auto    path = std::filesystem::temp_directory_path() / "spectra_settings_addons3.json";
+    SettingsStore first;
+    remembered_window(first.data_mut(), "PX4").at.rect   = {0, 0, 800, 600};
+    remembered_window(first.data_mut(), "ROS 2").at.rect = {0, 0, 640, 480};
+    ASSERT_TRUE(first.save(path.string()));
+    SettingsStore a;
+    SettingsStore b;
+    ASSERT_TRUE(a.load(path.string()));
+    ASSERT_TRUE(b.load(path.string()));
+    a.data_mut().addon_windows.clear();
+    ASSERT_TRUE(a.save());
+    b.data_mut().last_export_dir                     = "/plots";
+    remembered_window(b.data_mut(), "ROS 2").at.rect = {0, 0, 700, 500};
+    ASSERT_TRUE(b.save());
+    SettingsStore back;
+    ASSERT_TRUE(back.load(path.string()));
+    EXPECT_FALSE(remembered_window(std::as_const(back).data(), "PX4"));
+    EXPECT_EQ(remembered_window(std::as_const(back).data(), "ROS 2").at.rect.w, 700);
+    EXPECT_EQ(back.data().last_export_dir, "/plots");
+    std::filesystem::remove(path);
+}
+
 // A file that was edited by hand, or by a program that went wrong.
 TEST(SettingsFile, NonsenseForTheWindowDoesNotReachTheScreen)
 {

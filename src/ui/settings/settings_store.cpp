@@ -384,14 +384,16 @@ SettingsData merge_with_file(const SettingsData& file,
     take(&SettingsData::timeline_visible);
     take(&SettingsData::remember_window);
     take(&SettingsData::window);
-    // Each program writes only the window it was started with.
-    for (const auto& [addon, window] : file.addon_windows)
+    // Of the windows of add-ons only those that changed here: another program writes
+    // its own, or forgets them all.
+    out.addon_windows = file.addon_windows;
+    for (const auto& [addon, window] : before.addon_windows)
+        if (!now.addon_windows.contains(addon))
+            out.addon_windows.erase(addon);
+    for (const auto& [addon, window] : now.addon_windows)
     {
         const auto was = before.addon_windows.find(addon);
-        const auto is  = now.addon_windows.find(addon);
-        if (is == now.addon_windows.end()
-                ? was == before.addon_windows.end()
-                : was != before.addon_windows.end() && was->second == is->second)
+        if (was == before.addon_windows.end() || was->second != window)
             out.addon_windows[addon] = window;
     }
     take(&SettingsData::check_for_updates);

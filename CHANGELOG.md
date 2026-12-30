@@ -11,6 +11,23 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+**Before you update:** if you compile C++ programs that use Spectra from the `.deb` or `.rpm` package, also install
+the new package `spectra-dev` (`.rpm`: `spectra-devel`).
+
+### Changed
+
+- **The Linux packages are much smaller**: the download of `spectra` for Ubuntu 24.04 is 9 MB instead of 52 MB, and
+  it takes up 25 MB instead of 137 MB. The AppImage has 14 MB instead of 51 MB. `spectra`, `spectra-backend` and
+  `spectra-window` share one library instead of each holding all of Spectra, and the C++ library (static libraries,
+  headers and CMake package) is now in `spectra-dev`. `.tar.gz` archives still hold everything.
+- `cmake --install build --component Unspecified` no longer installs the C++ library; it is in the component `dev`.
+  `cmake --install build` installs both, as before.
+
+### Fixed
+
+- `pkg-config --libs spectra` works with the Linux packages. It named the folder `/usr/local` and left out zstd and
+  lz4, so programs did not link.
+
 ## [0.9.2] - 2026-12-29
 
 Spectra plots one field of a log over another, such as a track from above, and the app says when there is a

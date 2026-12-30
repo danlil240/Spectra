@@ -32,6 +32,15 @@ if ls "$BUILD_DIR"/plugins/*spectra_px4* > /dev/null 2>&1; then
     cp "$BUILD_DIR"/plugins/*spectra_px4* "$APPDIR/usr/lib/spectra/plugins/"
 fi
 
+# linuxdeploy collects the libraries of the programs in usr/lib and looks for them
+# there at run time.  The one they share has to be in that folder already, or the
+# AppImage would hold it twice.
+if [ -f "$APPDIR/usr/lib/spectra/libspectra_runtime.so" ]; then
+    mv "$APPDIR/usr/lib/spectra/libspectra_runtime.so" "$APPDIR/usr/lib/"
+    LD_LIBRARY_PATH="$(cd "$APPDIR/usr/lib" && pwd)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export LD_LIBRARY_PATH
+fi
+
 # 2. Copy desktop file and icon to expected locations
 mkdir -p "$APPDIR/usr/share/applications"
 mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"

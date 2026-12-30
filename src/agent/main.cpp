@@ -15,6 +15,7 @@
 #include <spectra/window_defaults.hpp>
 
 #include "../anim/frame_scheduler.hpp"
+#include "../app/program_main.hpp"
 #include "../ipc/codec.hpp"
 #include "../ipc/figure_document.hpp"
 #include "agent/socket_watcher.hpp"
@@ -252,7 +253,7 @@ std::unique_ptr<spectra::Figure> build_listed(const spectra::ipc::SnapshotFigure
 
 }   // namespace
 
-int main(int argc, char* argv[])
+SPECTRA_PROGRAM_MAIN(int argc, char* argv[])
 {
 #ifdef SPECTRA_WITH_PX4_PLUGIN
     // The PX4 add-on (ULog flight-log view, live MAVLink), built in.

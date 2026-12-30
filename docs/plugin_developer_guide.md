@@ -714,7 +714,9 @@ spectra_native_plugin_usage(my_native_plugin)   # Spectra headers, no Spectra li
 
 The plugin links no Spectra library. Third-party code compiled into Spectra
 (stb, tinyfiledialogs) stays local to the executable, so a plugin that needs it
-compiles its own copy with hidden visibility. An executable that loads native
+compiles its own copy with hidden visibility. (In a normal Linux build the code of
+`spectra` is in `libspectra_runtime.so`, which the executable links, and that library
+exports the symbols: `SPECTRA_SHARED_RUNTIME`.) An executable that loads native
 plugins (the app, a test) calls `spectra_export_host_symbols(<target>)`.
 
 ### Manifest

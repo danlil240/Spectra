@@ -225,6 +225,22 @@ endif()
 option(SPECTRA_PX4_PLUGIN_LOADABLE
        "Build the PX4 plugin as a library the apps load instead of linking it in (Linux)"
        ${_spectra_px4_loadable_default})
+# Linux: spectra, spectra-backend and spectra-window share one private library
+# (lib/spectra/libspectra_runtime.so) instead of each holding all of Spectra.
+# The Python wheel has a shared runtime of its own (spectra_wheel).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT SPECTRA_PYTHON_WHEEL AND NOT BUILD_SHARED_LIBS)
+    set(_spectra_shared_runtime_default ON)
+else()
+    set(_spectra_shared_runtime_default OFF)
+endif()
+option(SPECTRA_SHARED_RUNTIME
+       "Put the code of the Spectra programs into one library they share (Linux)"
+       ${_spectra_shared_runtime_default})
+if(SPECTRA_SHARED_RUNTIME AND (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux"
+                               OR SPECTRA_PYTHON_WHEEL OR BUILD_SHARED_LIBS))
+    message(FATAL_ERROR "SPECTRA_SHARED_RUNTIME=ON is for Linux builds with static Spectra "
+                        "libraries that are not Python wheels")
+endif()
 option(SPECTRA_USE_WEBGPU  "Enable WebGPU/wasm rendering backend (requires Dawn or wgpu-native)" OFF)
 option(SPECTRA_BUILD_EXAMPLES "Build example programs"            ${SPECTRA_IS_TOP_LEVEL})
 option(SPECTRA_BUILD_QT_EXAMPLE "Build the Qt6 embed example"     OFF)
@@ -857,7 +873,7 @@ if(SPECTRA_USE_SDL3)
             endif()
         endforeach()
         install(TARGETS ${_sdl3_export_targets} EXPORT spectraTargets
-            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT dev
         )
     endif()
 endif()
@@ -1336,10 +1352,71 @@ spectra_write_build_id("${_spectra_imgui_header}")
 set_source_files_properties(src/ui/workspace/native_plugin_manifest.cpp
     PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
+# The programs with a shared runtime: libspectra_runtime.so holds all of Spectra
+# and the code of the programs, which are stubs that call it.  Native plugins
+# resolve their Spectra symbols from the library, as they otherwise do from the
+# executable (spectra_export_host_symbols).  Only the multi-process runtime has
+# more than one program.
+set(SPECTRA_HOST_TARGET spectra-app)   # what exports Spectra to native plugins
+if(SPECTRA_SHARED_RUNTIME AND SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc"
+   AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
+    set(SPECTRA_HOST_TARGET spectra_runtime)
+    add_library(spectra_runtime SHARED
+        $<TARGET_OBJECTS:spectra>
+        $<TARGET_OBJECTS:spectra-core>
+        src/daemon/agent_message_handler.cpp
+    )
+    target_link_libraries(spectra_runtime PRIVATE spectra)
+    spectra_link_px4_plugin(spectra_runtime)
+    target_compile_features(spectra_runtime PRIVATE cxx_std_20)
+    target_compile_definitions(spectra_runtime PRIVATE SPECTRA_AGENT_LOADS_PLUGINS)
+    target_include_directories(spectra_runtime PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_BINARY_DIR}/generated
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/flatbuffers   # document state (src/doc)
+        ${imgui_SOURCE_DIR}
+        ${imgui_SOURCE_DIR}/backends
+    )
+    target_include_directories(spectra_runtime SYSTEM PRIVATE ${SPECTRA_FLATBUFFERS_INCLUDE_DIRS})
+    add_dependencies(spectra_runtime spectra_flatbuffers_gen)
+    if(SPECTRA_USE_GLFW AND DEFINED _spectra_glfw_link)
+        target_link_libraries(spectra_runtime PRIVATE ${_spectra_glfw_link})
+    endif()
+    if(SPECTRA_USE_SDL3)
+        target_include_directories(spectra_runtime PRIVATE
+            $<TARGET_PROPERTY:${SPECTRA_SDL3_TARGET},INTERFACE_INCLUDE_DIRECTORIES>)
+    endif()
+    # -Bsymbolic-functions: calls inside the library stay direct, as in a program.
+    set(_spectra_runtime_map "${CMAKE_CURRENT_SOURCE_DIR}/cmake/spectra_app_exports.map")
+    target_link_options(spectra_runtime PRIVATE
+        "LINKER:-Bsymbolic-functions" "LINKER:--version-script=${_spectra_runtime_map}")
+    set_property(TARGET spectra_runtime APPEND PROPERTY LINK_DEPENDS "${_spectra_runtime_map}")
+
+    file(RELATIVE_PATH _spectra_runtime_rel
+        "/prefix/${CMAKE_INSTALL_BINDIR}" "/prefix/${CMAKE_INSTALL_LIBDIR}/spectra")
+    function(spectra_add_runtime_program _target _source _entry)
+        set_source_files_properties(${_source} PROPERTIES
+            COMPILE_DEFINITIONS "SPECTRA_PROGRAM_ENTRY=${_entry}")
+        target_sources(spectra_runtime PRIVATE ${_source})
+        add_executable(${_target} src/app/program_stub.c)
+        target_compile_definitions(${_target} PRIVATE SPECTRA_PROGRAM_ENTRY=${_entry})
+        target_link_libraries(${_target} PRIVATE spectra_runtime)
+        # Linked as C++, so that CMAKE_CXX_FLAGS="-fsanitize=..." alone still does.
+        set_target_properties(${_target} PROPERTIES
+            LINKER_LANGUAGE CXX
+            INSTALL_RPATH "$ORIGIN/${_spectra_runtime_rel}")
+    endfunction()
+    spectra_add_runtime_program(spectra-app src/app/main.cpp spectra_app_main)
+    set_target_properties(spectra-app PROPERTIES OUTPUT_NAME spectra)
+    spectra_add_runtime_program(spectra-backend src/daemon/main.cpp spectra_backend_main)
+    spectra_add_runtime_program(spectra-window src/agent/main.cpp spectra_window_main)
+endif()
+
 # spectra — main application executable (welcome screen, no initial figure)
 # Not in the Windows wheel, where nothing is shared and each program adds its full size.
 if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
    AND NOT (SPECTRA_PYTHON_WHEEL AND WIN32)
+   AND NOT TARGET spectra_runtime
    AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/main.cpp)
     add_executable(spectra-app src/app/main.cpp)
     target_link_libraries(spectra-app PRIVATE ${_app_runtime})
@@ -1376,7 +1453,7 @@ if(SPECTRA_PX4_PLUGIN AND SPECTRA_PX4_PLUGIN_LOADABLE AND TARGET spectra_px4 AND
 endif()
 
 # Multi-process daemon + window agent binaries
-if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
+if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc" AND NOT TARGET spectra_runtime)
     # spectra-backend daemon
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/daemon/main.cpp)
         add_executable(spectra-backend
@@ -1453,16 +1530,18 @@ endif()
 
 if(SPECTRA_INSTALL)
 
-# Library
+# What only C++ programs that use the library need (static libraries, headers,
+# CMake and pkg-config files) is the "dev" install component: a package of its
+# own as .deb and .rpm (spectra-dev, spectra-devel; cmake/CPackFlavors.cmake.in).
 install(TARGETS ${_spectra_export_targets} EXPORT spectraTargets
-    ARCHIVE  DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY  DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    ARCHIVE  DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT dev
+    LIBRARY  DESTINATION ${CMAKE_INSTALL_LIBDIR} NAMELINK_COMPONENT dev
     RUNTIME  DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
 if(_spectra_bundled_glfw)
     install(TARGETS glfw EXPORT spectraTargets
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/spectra
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/spectra COMPONENT dev
     )
 endif()
 
@@ -1476,6 +1555,7 @@ if(NOT SPECTRA_USE_EIGEN)
 endif()
 install(DIRECTORY include/spectra/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/spectra
+    COMPONENT dev
     FILES_MATCHING
         PATTERN "*.hpp"
         PATTERN "*.h"
@@ -1485,7 +1565,13 @@ install(DIRECTORY include/spectra/
 # Generated version header
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/generated/public/spectra/version.hpp
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/spectra
+    COMPONENT dev
 )
+
+# The library the programs share, private to them and to native plugins.
+if(TARGET spectra_runtime)
+    install(TARGETS spectra_runtime LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/spectra)
+endif()
 
 # Main application binary (inproc mode)
 if(TARGET spectra-app)
@@ -1658,6 +1744,7 @@ install(EXPORT spectraTargets
     FILE spectraTargets.cmake
     NAMESPACE spectra::
     DESTINATION ${SPECTRA_CMAKE_PACKAGE_DIR}
+    COMPONENT dev
 )
 
 # Build-tree package: find_package(spectra) also works with
@@ -1713,6 +1800,7 @@ if(SPECTRA_INSTALL)
         ${CMAKE_CURRENT_BINARY_DIR}/spectraConfig.cmake
         ${CMAKE_CURRENT_BINARY_DIR}/spectraConfigVersion.cmake
         DESTINATION ${SPECTRA_CMAKE_PACKAGE_DIR}
+        COMPONENT dev
     )
 endif()
 
@@ -1739,6 +1827,12 @@ if(SPECTRA_USE_SDL3)
         string(APPEND SPECTRA_PC_REQUIRES " sdl3")
     endif()
 endif()
+if(SPECTRA_USE_MCAP AND SPECTRA_ZSTD_LIBRARY AND SPECTRA_ZSTD_INCLUDE_DIR)
+    string(APPEND SPECTRA_PC_LIBS_PRIVATE " -lzstd")
+endif()
+if(SPECTRA_USE_MCAP AND SPECTRA_LZ4_LIBRARY AND SPECTRA_LZ4_INCLUDE_DIR)
+    string(APPEND SPECTRA_PC_LIBS_PRIVATE " -llz4")
+endif()
 if(UNIX)
     string(APPEND SPECTRA_PC_LIBS_PRIVATE " -lpthread -ldl -lm")
 endif()
@@ -1747,11 +1841,14 @@ if(NOT BUILD_SHARED_LIBS)
     string(APPEND SPECTRA_PC_LIBS "${SPECTRA_PC_LIBS_PRIVATE}")
     set(SPECTRA_PC_LIBS_PRIVATE "")
 endif()
+# Relative to the file: CPack and `cmake --install --prefix` install to another
+# prefix than the one that was configured.
+file(RELATIVE_PATH SPECTRA_PC_PREFIX "/prefix/${CMAKE_INSTALL_LIBDIR}/pkgconfig" "/prefix")
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/spectra.pc.in
                ${CMAKE_CURRENT_BINARY_DIR}/spectra.pc @ONLY)
 if(SPECTRA_INSTALL)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/spectra.pc
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig COMPONENT dev)
 endif()
 
 # Namespaced aliases so add_subdirectory()/FetchContent consumers can use the
@@ -1775,31 +1872,46 @@ set(CPACK_RESOURCE_FILE_README  ${CMAKE_CURRENT_SOURCE_DIR}/README.md)
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_PACKAGE_SECTION "science")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
-# SHLIBDEPS only scans executables and shared libraries, not static
-# libraries.  With the bundled GLFW (SPECTRA_USE_SYSTEM_GLFW=OFF, recommended
-# for release packages) libspectra.a's GLFW symbols are satisfied by the
-# installed spectra::glfw archive; with a system GLFW, find_package(spectra)
-# consumers need its development package.  Eigen3 is re-found by
-# spectraConfig.cmake only when Spectra was built with it.
+# dpkg-shlibdeps looks here for the library the programs share, which no
+# package names.
+if(TARGET spectra_runtime)
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS ${CMAKE_CURRENT_BINARY_DIR})
+endif()
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "libvulkan1 (>= 1.3.204.0)")
-set(_spectra_deb_recommends)
+# gzip, the default of CPack, makes the packages about half as large again.
+set(CPACK_DEBIAN_COMPRESSION_TYPE "xz")
+set(CPACK_RPM_COMPRESSION_TYPE "xz")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(CPACK_STRIP_FILES ON)   # not the static libraries: CMake leaves them alone
+endif()
+
+# What spectra-dev needs: the development packages of the libraries that
+# spectraConfig.cmake looks for and libspectra.a links.  SHLIBDEPS does not scan
+# static libraries.  With the bundled GLFW (SPECTRA_USE_SYSTEM_GLFW=OFF,
+# recommended for release packages) the GLFW symbols of libspectra.a are in the
+# installed spectra::glfw archive.
+set(_spectra_dev_deps "libvulkan-dev")
+set(_spectra_dev_recommends)
+set(SPECTRA_RPM_DEV_REQUIRES "vulkan-loader-devel")
 if(SPECTRA_CONFIG_SYSTEM_GLFW)
-    list(APPEND _spectra_deb_recommends "libglfw3-dev")
+    list(APPEND _spectra_dev_deps "libglfw3-dev")
+    string(APPEND SPECTRA_RPM_DEV_REQUIRES ", glfw-devel")
 endif()
 if(SPECTRA_USE_EIGEN)
-    list(APPEND _spectra_deb_recommends "libeigen3-dev")
+    list(APPEND _spectra_dev_recommends "libeigen3-dev")
 endif()
-# libspectra-core.a reads compressed MCAP chunks through the system zstd/lz4:
-# programs that link the static library need their development packages (the
-# executables' runtime libraries are found by SHLIBDEPS).
+# libspectra-core.a reads compressed MCAP chunks through the system zstd/lz4.
 if(SPECTRA_USE_MCAP AND SPECTRA_ZSTD_LIBRARY AND SPECTRA_ZSTD_INCLUDE_DIR)
-    list(APPEND _spectra_deb_recommends "libzstd-dev")
+    list(APPEND _spectra_dev_deps "libzstd-dev")
+    string(APPEND SPECTRA_RPM_DEV_REQUIRES ", libzstd-devel")
 endif()
 if(SPECTRA_USE_MCAP AND SPECTRA_LZ4_LIBRARY AND SPECTRA_LZ4_INCLUDE_DIR)
-    list(APPEND _spectra_deb_recommends "liblz4-dev")
+    list(APPEND _spectra_dev_deps "liblz4-dev")
+    string(APPEND SPECTRA_RPM_DEV_REQUIRES ", lz4-devel")
 endif()
-string(REPLACE ";" ", " CPACK_DEBIAN_PACKAGE_RECOMMENDS "${_spectra_deb_recommends}")
-set(CPACK_DEBIAN_PACKAGE_SUGGESTS "libvulkan-dev, pkg-config, cmake")
+# Read by cmake/CPackFlavors.cmake.in.
+string(REPLACE ";" ", " SPECTRA_DEB_DEV_DEPENDS "${_spectra_dev_deps}")
+string(REPLACE ";" ", " SPECTRA_DEB_DEV_RECOMMENDS "${_spectra_dev_recommends}")
 if(SPECTRA_PKG_DISTRO_CODENAME)
     set(CPACK_DEBIAN_PACKAGE_RELEASE "1~${SPECTRA_PKG_DISTRO_CODENAME}")
 endif()

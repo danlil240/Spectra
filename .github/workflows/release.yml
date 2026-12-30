@@ -196,12 +196,16 @@ jobs:
           # RPM must build: a broken RPM fails the release instead of silently
           # disappearing from the assets (CI builds it on ubuntu-22.04 too).
           cpack -G RPM
+          # The C++ library: spectra-dev (.deb), spectra-devel (.rpm).
+          cpack -G DEB -D SPECTRA_CPACK_FLAVOR=dev
+          cpack -G RPM -D SPECTRA_CPACK_FLAVOR=dev
           # PX4 is an add-on with its own packages (spectra-px4): the viewer
           # and the plugin of the spectra app.
           cpack -G "TGZ;DEB;RPM" -D SPECTRA_CPACK_FLAVOR=px4
           if dpkg-deb -c spectra_*.deb | grep -E "spectra[-_](px4|ros)"; then
             echo "::error::spectra .deb contains add-on files"; exit 1
           fi
+          bash ../packaging/linux/check-deb-size.sh spectra_*.deb
           EOF
           )"
           # The container wrote it as root.
@@ -238,6 +242,8 @@ jobs:
           docker build -f /tmp/Dockerfile.deb-test -t spectra-deb-smoke build/
           docker run --rm -v "$PWD:/w:ro" "ubuntu:${{ matrix.docker_tag }}" \
             bash /w/packaging/px4/smoke-test.sh /w/build /w/tests/data/ulog/px4_fixture.ulg
+          docker run --rm -v "$PWD:/w:ro" "ubuntu:${{ matrix.docker_tag }}" \
+            bash /w/packaging/linux/dev-smoke-test.sh /w/build
 
       - name: Build AppImage
         run: |
@@ -673,6 +679,8 @@ jobs:
 
       - name: Configure + Build (multiproc)
         run: |
+          # The archive holds the two programs and nothing else, so each has to
+          # work without a library beside it (SPECTRA_SHARED_RUNTIME=OFF).
           python_args=()
           if [ -n "${PYTHON_VENV:-}" ]; then
             python_args=(-DPython3_EXECUTABLE:FILEPATH="$PYTHON_VENV")
@@ -694,7 +702,8 @@ jobs:
             "${toolchain_args[@]}" \
             -DSPECTRA_BUILD_TESTS=OFF \
             -DSPECTRA_BUILD_EXAMPLES=OFF \
-            -DSPECTRA_RUNTIME_MODE=multiproc
+            -DSPECTRA_RUNTIME_MODE=multiproc \
+            -DSPECTRA_SHARED_RUNTIME=OFF
           cmake --build build --config ${{ env.BUILD_TYPE }} -j4
         shell: bash
 
@@ -873,6 +882,9 @@ jobs:
             # or:
             sudo apt install -y ./spectra_${{ steps.version.outputs.version }}_amd64_ubuntu26.04.deb
             ```
+
+            C++ programs that use the library also need `spectra-dev` (`sudo apt install spectra-dev`
+            from the APT repo, or the `spectra-dev_*.deb` asset for your Ubuntu).
 
             **Linux (AppImage):** `Spectra-${{ steps.version.outputs.version }}-x86_64.AppImage` runs on
             distributions with glibc 2.35 or newer (Ubuntu 22.04 and later); make it executable and start it.

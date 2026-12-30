@@ -234,7 +234,8 @@ echo "deb [signed-by=/etc/apt/keyrings/spectra.gpg] https://danlil240.github.io/
 
 # 3. Install
 sudo apt update
-sudo apt install spectra
+sudo apt install spectra       # the programs
+sudo apt install spectra-dev   # also the C++ library, for programs of your own
 ```
 
 Each [GitHub release](https://github.com/danlil240/Spectra/releases) also ships `.deb`, `.rpm`,
@@ -272,7 +273,7 @@ packages and CMake options, including the optional ROS2, PX4, Qt, WebGPU, Eigen 
 integrations, is in [`BUILD_ENVIRONMENT.md`](https://github.com/danlil240/Spectra/blob/main/BUILD_ENVIRONMENT.md) and the
 [Getting Started guide](https://danlil240.github.io/Spectra/getting-started.html).
 
-To use Spectra from your own CMake project after `cmake --install build`:
+To use Spectra from your own CMake project after `cmake --install build` or `sudo apt install spectra-dev`:
 
 ```cmake
 find_package(spectra REQUIRED)

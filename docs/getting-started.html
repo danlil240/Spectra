@@ -276,7 +276,10 @@ echo "deb [signed-by=/etc/apt/keyrings/spectra.gpg] https://danlil240.github.io/
 
 # Install
 sudo apt update
-sudo apt install spectra</code></pre>
+sudo apt install spectra
+
+# Also the C++ library, for programs of your own
+sudo apt install spectra-dev</code></pre>
           <div class="callout">Supported codenames: <strong>jammy</strong> (22.04) and <strong>noble</strong> (24.04). The <code>$(lsb_release -cs)</code> command auto-detects the correct one.</div>
 
           <h3 style="margin-top:1.5rem">Install from Source</h3>
@@ -303,6 +306,7 @@ sudo cmake --install build --prefix /usr/local</code></pre>
             <thead><tr><th>Format</th><th>Command</th><th>Output</th></tr></thead>
             <tbody>
               <tr><td>Debian</td><td><code>cpack -G DEB</code></td><td><code>spectra_&lt;version&gt;_amd64.deb</code></td></tr>
+              <tr><td>Debian, C++ library</td><td><code>cpack -G DEB -D SPECTRA_CPACK_FLAVOR=dev</code></td><td><code>spectra-dev_&lt;version&gt;_amd64.deb</code></td></tr>
               <tr><td>RPM</td><td><code>cpack -G RPM</code></td><td><code>spectra-&lt;version&gt;-1.x86_64.rpm</code></td></tr>
               <tr><td>Tarball</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Linux.tar.gz</code></td></tr>
               <tr><td>Windows</td><td><code>cpack -G NSIS</code></td><td><code>spectra-&lt;version&gt;-win64.exe</code></td></tr>
@@ -310,6 +314,7 @@ sudo cmake --install build --prefix /usr/local</code></pre>
               <tr><td>macOS</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Darwin.tar.gz</code></td></tr>
             </tbody>
           </table>
+          <p>The <code>.deb</code> and <code>.rpm</code> of Spectra hold the programs; the C++ library is in <code>spectra-dev</code> (<code>spectra-devel</code> as <code>.rpm</code>). The other formats hold both.</p>
           <p>Spectra's own packages hold only Spectra. Add-on packages are built from the same build with a flavor: <code>cpack -D SPECTRA_CPACK_FLAVOR=px4</code> gives the <code>spectra-px4</code> packages (the viewer and, on Linux, the PX4 plugin of Spectra), and <code>cpack -D SPECTRA_CPACK_FLAVOR=ros</code> (from a ROS 2 build) gives <code>spectra-ros</code>.</p>
 
           <h3 style="margin-top:1.5rem">Additional Package Formats</h3>
@@ -404,7 +409,7 @@ cmake --build build-asan &amp;&amp; cd build-asan &amp;&amp; ctest --output-on-f
           <h3 style="margin-top:1.5rem">Release Pipeline</h3>
           <p>Triggered on <code>v*</code> tag push (<code>.github/workflows/release.yml</code>):</p>
           <ol>
-            <li><strong>package-linux</strong> — <code>.deb</code>, <code>.rpm</code>, <code>.tar.gz</code> and AppImage for Ubuntu 22.04, 24.04 and 26.04, plus the <code>spectra-px4</code> add-on <code>.deb</code>, <code>.rpm</code> and <code>.tar.gz</code></li>
+            <li><strong>package-linux</strong> — <code>.deb</code>, <code>.rpm</code>, <code>.tar.gz</code> and AppImage for Ubuntu 22.04, 24.04 and 26.04, plus <code>spectra-dev</code> (<code>.deb</code>, <code>.rpm</code>) and the <code>spectra-px4</code> add-on <code>.deb</code>, <code>.rpm</code> and <code>.tar.gz</code></li>
             <li><strong>package-macos</strong> — <code>.tar.gz</code> for ARM64, plus the <code>spectra-px4</code> archive</li>
             <li><strong>package-windows</strong> — installer (<code>.exe</code>) and <code>.zip</code> for Spectra and for <code>spectra-px4</code>, each installed silently and checked in CI</li>
             <li><strong>python-wheels</strong> — one <code>py3-none</code> wheel per platform (Linux x86_64, macOS ARM64 and Intel) via <code>cibuildwheel</code>, tested on Python 3.9–3.13</li>

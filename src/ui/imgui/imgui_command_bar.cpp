@@ -1705,6 +1705,49 @@ void ImGuiIntegration::open_transform_dialog()
         resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot()));
 }
 
+// Native plugins: loaded at start-up only, shown with why one is not.
+bool ImGuiIntegration::draw_native_plugins()
+{
+    const std::vector<NativePluginStatus> native =
+        native_status_provider_ ? native_status_provider_() : std::vector<NativePluginStatus>{};
+    if (native.empty())
+        return false;
+    ImGui::SeparatorText("Native plugins");
+    const auto&  c = ui::theme();
+    const ImVec4 muted =
+        ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, c.text_secondary.a);
+    const auto rows = plugins_panel_native_rows(native);
+    for (size_t i = 0; i < native.size(); ++i)
+    {
+        ImGui::PushID(static_cast<int>(i));
+        if (native_enable_handler_)
+        {
+            // Off: detached from every window now, not loaded on the
+            // next start.
+            bool enabled = native[i].enabled;
+            if (ui::widgets::checkbox_field("##native_enabled", enabled))
+                native_enable_handler_(native[i].name, enabled);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s",
+                                  enabled ? "Enabled: uncheck to turn this plugin off"
+                                          : "Disabled: check to turn this plugin on");
+            ImGui::SameLine();
+        }
+        // Reasons can be long (a dlopen error with its path): wrap them.
+        const bool dim = !native[i].loaded || !native[i].enabled;
+        if (dim)
+            ImGui::PushStyleColor(ImGuiCol_Text, muted);
+        ImGui::TextWrapped("%s", rows[i].c_str());
+        if (dim)
+            ImGui::PopStyleColor();
+        if (!native[i].path.empty() && ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", native[i].path.c_str());
+        ImGui::PopID();
+    }
+    ImGui::Separator();
+    return true;
+}
+
 void ImGuiIntegration::draw_plugins_panel()
 {
     if (!show_plugins_panel_)
@@ -1731,7 +1774,9 @@ void ImGuiIntegration::draw_plugins_panel()
 
     if (!plugin_manager_)
     {
-        ImGui::TextUnformatted("Plugin manager is not available in this runtime.");
+        // The windows of Python and Rust programs: only native plugins.
+        if (!draw_native_plugins())
+            ImGui::TextUnformatted("Plugin manager is not available in this runtime.");
         ImGui::End();
         return;
     }
@@ -1793,49 +1838,7 @@ void ImGuiIntegration::draw_plugins_panel()
 
     ImGui::Separator();
 
-    // Native plugins: loaded at start-up only, shown with why one is not.
-    if (native_status_provider_)
-    {
-        const std::vector<NativePluginStatus> native = native_status_provider_();
-        if (!native.empty())
-        {
-            ImGui::SeparatorText("Native plugins");
-            const auto&  c     = ui::theme();
-            const ImVec4 muted = ImVec4(c.text_secondary.r,
-                                        c.text_secondary.g,
-                                        c.text_secondary.b,
-                                        c.text_secondary.a);
-            const auto   rows  = plugins_panel_native_rows(native);
-            for (size_t i = 0; i < native.size(); ++i)
-            {
-                ImGui::PushID(static_cast<int>(i));
-                if (native_enable_handler_)
-                {
-                    // Off: detached from every window now, not loaded on the
-                    // next start.
-                    bool enabled = native[i].enabled;
-                    if (ui::widgets::checkbox_field("##native_enabled", enabled))
-                        native_enable_handler_(native[i].name, enabled);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s",
-                                          enabled ? "Enabled: uncheck to turn this plugin off"
-                                                  : "Disabled: check to turn this plugin on");
-                    ImGui::SameLine();
-                }
-                // Reasons can be long (a dlopen error with its path): wrap them.
-                const bool dim = !native[i].loaded || !native[i].enabled;
-                if (dim)
-                    ImGui::PushStyleColor(ImGuiCol_Text, muted);
-                ImGui::TextWrapped("%s", rows[i].c_str());
-                if (dim)
-                    ImGui::PopStyleColor();
-                if (!native[i].path.empty() && ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s", native[i].path.c_str());
-                ImGui::PopID();
-            }
-            ImGui::Separator();
-        }
-    }
+    draw_native_plugins();
 
     auto plugins = plugin_manager_->plugins();
 

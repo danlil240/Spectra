@@ -30,7 +30,8 @@ the new version: **View > Panels > Plugins**, check **PX4**, and restart Spectra
 - **Spectra has no PX4 tools unless you add them.** The flight-log view, flight modes, events, presets and the MAVLink
   panel are off in `spectra` until you check **PX4** in the Plugins panel. That holds with the `spectra-px4` package
   installed, and on Windows, macOS, in the AppImage and in the windows of Python programs, where they were always on.
-  The switch in Spectra is also the one for the windows of Python programs.
+  The windows of Python programs have the switch in their Plugins panel too; it is the same one, and counts for the
+  windows opened after it.
   Spectra still opens and plots ULog files, and `spectra-px4` works as before. `spectra --export` still draws every
   curve of a layout that was made with PX4.
 - `spectra-px4` and `spectra-ros` remember a window and panels of their own. They shared them with Spectra, so each

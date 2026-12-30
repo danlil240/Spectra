@@ -1128,6 +1128,7 @@ class ImGuiIntegration
     // this window, with room for the rows that its controls need.
     float timeline_panel_height(float unscaled) const;
     void  draw_plugins_panel();
+    bool  draw_native_plugins();   // part of it; false when there are none
     void  draw_knobs_panel();
     void  draw_csv_dialog();
     void  draw_custom_transform_dialog();

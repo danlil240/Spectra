@@ -42,6 +42,8 @@ pub enum AnnotationProp {
     Rotation(f32),
     /// `clip`, default `true`. Cut off at the edge of the plot area. False = reaches into the margins.
     Clip(bool),
+    /// `bold`, default `false`.
+    Bold(bool),
 }
 
 impl Prop for AnnotationProp {
@@ -63,6 +65,7 @@ impl Prop for AnnotationProp {
             Self::HaloWidth(v) => Field::new("halo_width", doc::AnnotationState::VT_HALO_WIDTH, Value::Float(*v), None),
             Self::Rotation(v) => Field::new("rotation", doc::AnnotationState::VT_ROTATION, Value::Float(*v), None),
             Self::Clip(v) => Field::new("clip", doc::AnnotationState::VT_CLIP, Value::Bool(*v), None),
+            Self::Bold(v) => Field::new("bold", doc::AnnotationState::VT_BOLD, Value::Bool(*v), None),
         }
     }
 }
@@ -143,6 +146,8 @@ pub enum Axes3dProp {
     DefaultMarkerSize(f32),
     /// `axes_visible`, default `true`. The grid, border or box, ticks, labels and arrows; not the title or the data.
     AxesVisible(bool),
+    /// `title_bold`, default `false`. The title in bold.
+    TitleBold(bool),
 }
 
 impl Prop for Axes3dProp {
@@ -185,6 +190,7 @@ impl Prop for Axes3dProp {
             Self::DefaultLineWidth(v) => Field::new("default_line_width", doc::Axes3DState::VT_DEFAULT_LINE_WIDTH, Value::Float(*v), None),
             Self::DefaultMarkerSize(v) => Field::new("default_marker_size", doc::Axes3DState::VT_DEFAULT_MARKER_SIZE, Value::Float(*v), None),
             Self::AxesVisible(v) => Field::new("axes_visible", doc::Axes3DState::VT_AXES_VISIBLE, Value::Bool(*v), None),
+            Self::TitleBold(v) => Field::new("title_bold", doc::Axes3DState::VT_TITLE_BOLD, Value::Bool(*v), None),
         }
     }
 }
@@ -277,6 +283,8 @@ pub enum AxesProp {
     KeepYFitted(bool),
     /// `fitted_y_reversed`, default `false`. The range of keep_y_fitted runs from high to low.
     FittedYReversed(bool),
+    /// `title_bold`, default `false`. The title in bold.
+    TitleBold(bool),
 }
 
 impl Prop for AxesProp {
@@ -325,6 +333,7 @@ impl Prop for AxesProp {
             Self::AxesVisible(v) => Field::new("axes_visible", doc::AxesState::VT_AXES_VISIBLE, Value::Bool(*v), None),
             Self::KeepYFitted(v) => Field::new("keep_y_fitted", doc::AxesState::VT_KEEP_Y_FITTED, Value::Bool(*v), None),
             Self::FittedYReversed(v) => Field::new("fitted_y_reversed", doc::AxesState::VT_FITTED_Y_REVERSED, Value::Bool(*v), None),
+            Self::TitleBold(v) => Field::new("title_bold", doc::AxesState::VT_TITLE_BOLD, Value::Bool(*v), None),
         }
     }
 }
@@ -374,6 +383,8 @@ pub enum BarProp {
     Categories(Vec<String>),
     /// `bottoms`, default empty. Where each bar starts; it then ends at its start plus its height. Empty = baseline.
     Bottoms(Vec<f64>),
+    /// `corner_radius`, default `0`. Pixels; 0 = square corners.
+    CornerRadius(f32),
 }
 
 impl Prop for BarProp {
@@ -389,6 +400,7 @@ impl Prop for BarProp {
             Self::EdgeColor(v) => Field::new("edge_color", doc::BarState::VT_EDGE_COLOR, Value::Color(*v), None),
             Self::Categories(v) => Field::new("categories", doc::BarState::VT_CATEGORIES, Value::Strs(v), None),
             Self::Bottoms(v) => Field::new("bottoms", doc::BarState::VT_BOTTOMS, Value::Doubles(v), None),
+            Self::CornerRadius(v) => Field::new("corner_radius", doc::BarState::VT_CORNER_RADIUS, Value::Float(*v), None),
         }
     }
 }

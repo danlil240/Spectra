@@ -467,6 +467,10 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
 - **Text outside the plot**: `text()` and `annotate()` cut off what lies outside the plot area. With `clip=False`
   (`clip_on=False` in `spectra.pyplot`) the text is drawn wherever its anchor is in the figure, for example
   `sp.text(0, 1.08, "a subtitle", clip=False)` above a plot whose y axis ends at 1.
+- **Bold text**: `title("Sales", bold=True)`, `text(..., bold=True)` and `annotate(..., bold=True)`; in
+  `spectra.pyplot` it is `fontweight="bold"`.
+- **Round bars**: `bar(names, values, corner_radius=6)` rounds the end of each bar, by at most 6 pixels. Of stacked
+  bars give each `bar()` the same radius: only the outermost bar is rounded.
 - A series with a `label=` shows the legend; no `legend()` call is needed.
 - `savefig` also takes a binary file object (`io.BytesIO()`), and string x values
   (`plt.plot(["mon", "tue"], [1, 3])`) become category ticks.

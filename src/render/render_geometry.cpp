@@ -94,9 +94,11 @@ static void set_pc_color_geom(float dst[4], const ui::Color& src, const ui::Plot
 
 // Font of a text inside the plot area: as the caller set it (<= 0: Label), times the
 // text scale of its axes (AxesBase::text_scale()).
-static TextRenderer::ScaledFont annotation_font(float font_size, float text_scale)
+static TextRenderer::ScaledFont annotation_font(float font_size,
+                                                float text_scale,
+                                                bool  bold = false)
 {
-    TextRenderer::ScaledFont font = TextRenderer::scaled_font(font_size);
+    TextRenderer::ScaledFont font = TextRenderer::scaled_font(font_size, bold);
     font.scale *= text_scale;
     return font;
 }
@@ -203,7 +205,7 @@ void Renderer::render_plot_text(Figure& figure)
         // The title is fitted at sizes no larger than its own (AxisTextMetrics::title_font_px).
         const LabelWidthFn title_measure = [&](const std::string& t, LabelFont f)
         {
-            const auto sf = TextRenderer::scaled_font(tm.title_font_px(f));
+            const auto sf = TextRenderer::scaled_font(tm.title_font_px(f), as.title_bold);
             return text_renderer_.measure_text(t, sf.preset, sf.scale).width;
         };
 
@@ -319,7 +321,7 @@ void Renderer::render_plot_text(Figure& figure)
                                                    tick_text.y_offset_reserve,
                                                    title_measure,
                                                    label_ellipsis);
-            auto              sf  = TextRenderer::scaled_font(tm.title_font_px(fit.font));
+            auto sf = TextRenderer::scaled_font(tm.title_font_px(fit.font), as.title_bold);
             sf.scale *= fit.scale;
             auto  ext = text_renderer_.measure_text(fit.text, sf.preset, sf.scale);
             float cx  = centered_label_x(vp.x, vp.w, slot, ext.width);
@@ -520,7 +522,7 @@ void Renderer::render_plot_text(Figure& figure)
                 }
                 // Drawn at exactly font_size() pixels (a baked preset scaled), not
                 // snapped to the nearest preset; 0 keeps the Label preset.
-                const auto sf     = annotation_font(ann->font_size(), ts);
+                const auto sf     = annotation_font(ann->font_size(), ts, ann->bold());
                 const auto halign = static_cast<TextAlign>(ann->halign());
                 const auto valign = static_cast<TextVAlign>(ann->valign());
                 // Rotation is counter-clockwise; the text renderer turns clockwise.
@@ -583,6 +585,9 @@ void Renderer::render_plot_text(Figure& figure)
             const auto ext = text_renderer_.measure_text(t, f.preset, f.scale);
             return {ext.width, ext.height};
         };
+        const auto title_font3 = [&](LabelFont f) {
+            return TextRenderer::scaled_font(tm3.title_font_px(f), axes3d->axis_style().title_bold);
+        };
         const Axes3DView view = axes3d_view(*axes3d);
         // Labels may use the margins of this subplot's cell, like 2D tick labels.
         const Rect         cell = axes3d_cell_rect(view.viewport,
@@ -590,16 +595,15 @@ void Renderer::render_plot_text(Figure& figure)
                                            static_cast<float>(figure.width()),
                                            static_cast<float>(figure.height()),
                                            tm3.scale);
-        const Axes3DLabels text =
-            axes3d_labels(*axes3d,
-                          view,
-                          axes3d_ticks(*axes3d),
-                          cell,
-                          {[&](const std::string& t) { return measure(t, tf3); },
-                           [&](const std::string& t) { return measure(t, lf3); },
-                           [&](const std::string& t, LabelFont f)
-                           { return measure(t, TextRenderer::scaled_font(tm3.title_font_px(f))); },
-                           label_ellipsis});
+        const Axes3DLabels text = axes3d_labels(
+            *axes3d,
+            view,
+            axes3d_ticks(*axes3d),
+            cell,
+            {[&](const std::string& t) { return measure(t, tf3); },
+             [&](const std::string& t) { return measure(t, lf3); },
+             [&](const std::string& t, LabelFont f) { return measure(t, title_font3(f)); },
+             label_ellipsis});
 
         // Tick and arrow labels are covered by what is in front of them.
         auto draw_depth =
@@ -627,7 +631,7 @@ void Renderer::render_plot_text(Figure& figure)
 
         if (!text.title.text.empty())
         {
-            const auto sf = TextRenderer::scaled_font(tm3.title_font_px(text.title.font));
+            const auto sf = title_font3(text.title.font);
             text_renderer_.draw_text(text.title.text,
                                      text.title_rect.x + text.title_rect.w * 0.5f,
                                      text.title_rect.y,
@@ -1230,7 +1234,7 @@ void Renderer::render_annotation_arrows(Axes& axes, uint32_t slot, float fw, flo
         float h = 0.0f;
         if (text_renderer_.is_initialized() && !ann->text().empty())
         {
-            const auto sf  = annotation_font(ann->font_size(), ts);
+            const auto sf  = annotation_font(ann->font_size(), ts, ann->bold());
             auto       ext = text_renderer_.measure_text(ann->text(), sf.preset, sf.scale);
             w              = ext.width;
             h              = ext.height;

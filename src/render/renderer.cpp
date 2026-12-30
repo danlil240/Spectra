@@ -742,6 +742,11 @@ bool Renderer::init()
     {
         SPECTRA_LOG_WARN("renderer", "TextRenderer init failed — plot text will not be rendered");
     }
+    else if (const auto bold = embedded_inter_font(true);
+             !text_renderer_.set_bold_font(bold.data(), bold.size()))
+    {
+        SPECTRA_LOG_WARN("renderer", "No bold font — bold text is drawn in the regular one");
+    }
 
     return true;
 }
@@ -1613,7 +1618,7 @@ void Renderer::render_axes(AxesBase&   axes,
                                || gpu.plugin_state_released || gpu.upload_xscale != xscale
                                || gpu.upload_yscale != yscale;
 
-            // Parts sized in screen pixels (shape arrowheads): rebuild them when
+            // Parts sized in screen pixels (arrowheads, round bar corners): rebuild them when
             // the data-per-pixel scale changes (zoom, pan across limits, resize).
             // The entry may be another series' that lived at this address (see
             // upload_series_data), hence the matches().
@@ -1621,12 +1626,17 @@ void Renderer::render_axes(AxesBase&   axes,
                 gpu.type == SeriesType::Unknown ? find_series_module(*series_ptr) : gpu.module;
             if (axes2d && module && module->set_pixel_scale && module->matches(*series_ptr))
             {
-                const auto& agpu = axes_gpu_data_[&axes];
-                const auto  dppx =
-                    static_cast<float>((agpu.cached_xlim_max - agpu.cached_xlim_min) / viewport.w);
-                const auto dppy =
-                    static_cast<float>((agpu.cached_ylim_max - agpu.cached_ylim_min) / viewport.h);
-                if (module->set_pixel_scale(*series_ptr, dppx, dppy, stroke_scale_))
+                const auto&      agpu = axes_gpu_data_[&axes];
+                const PixelScale px{
+                    .xscale        = xscale,
+                    .yscale        = yscale,
+                    .x_per_px      = 2.0 * half_rx / viewport.w,
+                    .y_per_px      = 2.0 * half_ry / viewport.h,
+                    .data_per_px_x = (agpu.cached_xlim_max - agpu.cached_xlim_min) / viewport.w,
+                    .data_per_px_y = (agpu.cached_ylim_max - agpu.cached_ylim_min) / viewport.h,
+                    .stroke_scale  = stroke_scale_,
+                };
+                if (module->set_pixel_scale(*series_ptr, px))
                     need_upload = true;
             }
             // A decimated line was built for one view: rebuild it when the

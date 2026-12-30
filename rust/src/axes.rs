@@ -332,6 +332,8 @@ pub struct BarOptions {
     pub label: String,
     /// Fill styling.
     pub fill: FillStyle,
+    /// Radius of the corners at the end of each bar, in pixels (default 0: square).
+    pub corner_radius: f32,
 }
 
 impl Default for BarOptions {
@@ -342,6 +344,7 @@ impl Default for BarOptions {
             horizontal: false,
             label: String::new(),
             fill: FillStyle::default(),
+            corner_radius: 0.0,
         }
     }
 }
@@ -940,6 +943,9 @@ impl Axes {
             }),
         ];
         props.extend(fill_props!(BarProp, opts.fill));
+        if opts.corner_radius > 0.0 {
+            props.push(BarProp::CornerRadius(opts.corner_radius));
+        }
         props.extend(names.map(|ns| BarProp::Categories(names_of(ns))));
         let s = self.stats_series(
             SeriesKind::Bar,

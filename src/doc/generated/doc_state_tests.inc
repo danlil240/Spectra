@@ -352,6 +352,13 @@ TEST(DocStateAnnotation, Clip)
     check_property(s, AnnotationProp::Clip);
 }
 
+TEST(DocStateAnnotation, Bold)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.bold = true;
+    check_property(s, AnnotationProp::Bold);
+}
+
 TEST(DocStateAnnotation, AllProperties)
 {
     spectra::doc::fb::AnnotationStateT s;
@@ -374,6 +381,7 @@ TEST(DocStateAnnotation, AllProperties)
     s.halo_width = 3.5f;
     s.rotation = 1.5f;
     s.clip = false;
+    s.bold = true;
     check_state(s);
 }
 
@@ -399,6 +407,7 @@ TEST(DocStateAnnotation, ResetsToDefaults)
     s.halo_width = 3.5f;
     s.rotation = 1.5f;
     s.clip = false;
+    s.bold = true;
     check_reset(s);
 }
 
@@ -665,6 +674,13 @@ TEST(DocStateAxes3D, AxesVisible)
     check_property(s, Axes3DProp::AxesVisible);
 }
 
+TEST(DocStateAxes3D, TitleBold)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.title_bold = true;
+    check_property(s, Axes3DProp::TitleBold);
+}
+
 TEST(DocStateAxes3D, AllProperties)
 {
     spectra::doc::fb::Axes3DStateT s;
@@ -704,6 +720,7 @@ TEST(DocStateAxes3D, AllProperties)
     s.default_line_width = 3.5f;
     s.default_marker_size = 7.5f;
     s.axes_visible = false;
+    s.title_bold = true;
     check_state(s);
 }
 
@@ -746,6 +763,7 @@ TEST(DocStateAxes3D, ResetsToDefaults)
     s.default_line_width = 3.5f;
     s.default_marker_size = 7.5f;
     s.axes_visible = false;
+    s.title_bold = true;
     check_reset(s);
 }
 
@@ -1078,6 +1096,13 @@ TEST(DocStateAxes, MarkedRanges)
     check_property(s, AxesProp::MarkedRanges);
 }
 
+TEST(DocStateAxes, TitleBold)
+{
+    spectra::doc::fb::AxesStateT s;
+    s.title_bold = true;
+    check_property(s, AxesProp::TitleBold);
+}
+
 TEST(DocStateAxes, AllProperties)
 {
     spectra::doc::fb::AxesStateT s;
@@ -1140,6 +1165,7 @@ TEST(DocStateAxes, AllProperties)
     s.marked_ranges.back()->note = "note";
     s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     s.marked_ranges.back()->id = 1;
+    s.title_bold = true;
     check_state(s);
 }
 
@@ -1205,6 +1231,7 @@ TEST(DocStateAxes, ResetsToDefaults)
     s.marked_ranges.back()->note = "note";
     s.marked_ranges.back()->color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     s.marked_ranges.back()->id = 1;
+    s.title_bold = true;
     check_reset(s);
 }
 
@@ -1332,6 +1359,13 @@ TEST(DocStateBar, Bottoms)
     check_property(s, BarProp::Bottoms);
 }
 
+TEST(DocStateBar, CornerRadius)
+{
+    spectra::doc::fb::BarStateT s;
+    s.corner_radius = 1.5f;
+    check_property(s, BarProp::CornerRadius);
+}
+
 TEST(DocStateBar, AllProperties)
 {
     spectra::doc::fb::BarStateT s;
@@ -1344,6 +1378,7 @@ TEST(DocStateBar, AllProperties)
     s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     s.categories = {"categories0", "categories1"};
     s.bottoms = {0.25, 0.5};
+    s.corner_radius = 1.5f;
     check_state(s);
 }
 
@@ -1359,6 +1394,7 @@ TEST(DocStateBar, ResetsToDefaults)
     s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     s.categories = {"categories0", "categories1"};
     s.bottoms = {0.25, 0.5};
+    s.corner_radius = 1.5f;
     check_reset(s);
 }
 

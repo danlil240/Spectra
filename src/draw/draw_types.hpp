@@ -104,6 +104,7 @@ struct VectorText
     VectorAnchor     anchor = VectorAnchor::Start;
     std::string_view cls;   // non-empty: annotation text (SVG attribute order differs)
     bool             medium_weight = false;   // font-weight 500 (titles)
+    bool             bold          = false;   // Inter Bold; medium_weight does not count then
     // Rotation (degrees, SVG sense: positive = clockwise on screen) about (rot_x, rot_y).
     bool   rotated = false;
     double rot_deg = 0.0;

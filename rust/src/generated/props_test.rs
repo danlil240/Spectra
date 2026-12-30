@@ -46,6 +46,7 @@ impl Sampled for AnnotationProp {
             (12, Self::HaloWidth(3.5)),
             (13, Self::Rotation(1.5)),
             (18, Self::Clip(false)),
+            (19, Self::Bold(true)),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -65,6 +66,7 @@ impl Sampled for AnnotationProp {
             Self::HaloWidth(v) => v.same(s.halo_width()),
             Self::Rotation(v) => v.same(s.rotation()),
             Self::Clip(v) => v.same(s.clip()),
+            Self::Bold(v) => v.same(s.bold()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {
@@ -115,6 +117,7 @@ impl Sampled for Axes3dProp {
             (33, Self::DefaultLineWidth(3.5)),
             (34, Self::DefaultMarkerSize(7.5)),
             (35, Self::AxesVisible(false)),
+            (36, Self::TitleBold(true)),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -155,6 +158,7 @@ impl Sampled for Axes3dProp {
             Self::DefaultLineWidth(v) => v.same(s.default_line_width()),
             Self::DefaultMarkerSize(v) => v.same(s.default_marker_size()),
             Self::AxesVisible(v) => v.same(s.axes_visible()),
+            Self::TitleBold(v) => v.same(s.title_bold()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {
@@ -211,6 +215,7 @@ impl Sampled for AxesProp {
             (39, Self::AxesVisible(false)),
             (40, Self::KeepYFitted(true)),
             (41, Self::FittedYReversed(true)),
+            (43, Self::TitleBold(true)),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -257,6 +262,7 @@ impl Sampled for AxesProp {
             Self::AxesVisible(v) => v.same(s.axes_visible()),
             Self::KeepYFitted(v) => v.same(s.keep_y_fitted()),
             Self::FittedYReversed(v) => v.same(s.fitted_y_reversed()),
+            Self::TitleBold(v) => v.same(s.title_bold()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {
@@ -304,6 +310,7 @@ impl Sampled for BarProp {
             (6, Self::EdgeColor(Some(Color::rgba(0.25, 0.5, 0.75, 1.0)))),
             (7, Self::Categories(vec!["categories0".into(), "categories1".into()])),
             (8, Self::Bottoms(vec![1.5, 2.5])),
+            (9, Self::CornerRadius(1.5)),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -317,6 +324,7 @@ impl Sampled for BarProp {
             Self::EdgeColor(v) => v.same(s.edge_color()),
             Self::Categories(v) => v.same(s.categories()),
             Self::Bottoms(v) => v.same(s.bottoms()),
+            Self::CornerRadius(v) => v.same(s.corner_radius()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {

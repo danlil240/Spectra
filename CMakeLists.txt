@@ -117,6 +117,13 @@ else()
         VARIABLE InterFont_ttf
     )
 endif()
+if(NOT EXISTS ${CMAKE_CURRENT_BINARY_DIR}/generated/inter_bold_font_embedded.hpp)
+    embed_binary_file(
+        INPUT  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/Inter-Bold.ttf
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/inter_bold_font_embedded.hpp
+        VARIABLE InterBoldFont_ttf
+    )
+endif()
 
 # Embed Spectra logo icon into C array for the start page and the window icon.
 # They show it at 256 pixels at most: spectra_icon_256.png is spectra_icon.png in
@@ -1688,6 +1695,7 @@ if(SPECTRA_INSTALL)
 # Data assets (fonts, icons)
 install(FILES
     third_party/Inter-Regular.ttf
+    third_party/Inter-Bold.ttf
     DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/fonts
 )
 if(SPECTRA_HICOLOR_ICONS_GENERATED)

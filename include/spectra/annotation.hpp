@@ -83,6 +83,14 @@ class TextAnnotation
         return *this;
     }
 
+    /// @brief Draw the text in bold (default: regular weight).
+    bool            bold() const { return bold_; }
+    TextAnnotation& bold(bool on)
+    {
+        bold_ = on;
+        return *this;
+    }
+
     HAlign          halign() const { return halign_; }
     TextAnnotation& halign(HAlign a)
     {
@@ -199,6 +207,7 @@ class TextAnnotation
     float                halo_width_ = 2.0f;
     float                rotation_   = 0.0f;
     bool                 clip_       = true;
+    bool                 bold_       = false;
 };
 
 }   // namespace spectra

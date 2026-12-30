@@ -12,6 +12,7 @@ using FigureId = uint64_t;
 inline constexpr FigureId INVALID_FIGURE_ID = ~FigureId{0};
 
 enum class LegendPosition;   // <spectra/figure.hpp>
+enum class ScaleType;        // <spectra/axes.hpp>
 
 class App;
 class Figure;

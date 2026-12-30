@@ -4,6 +4,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_stats.hpp>
 #include <spectra/series_states.hpp>
 #include <string>
 #include <thread>
@@ -161,6 +162,17 @@ TEST(SeriesClipboard, CopyStoresData)
     ASSERT_NE(snap, nullptr);
     EXPECT_EQ(snap->label, "my_series");
     EXPECT_EQ(snap->x_data.size(), 2u);
+}
+
+TEST(SeriesClipboard, PastedBarsKeepTheirRoundCorners)
+{
+    const std::vector<float> x = {0, 1};
+    Axes                     ax;
+    SeriesClipboard          clipboard;
+    clipboard.copy(ax.bar(x, x).corner_radius(6.0f));
+    const auto* pasted = dynamic_cast<const BarSeries*>(clipboard.paste(ax));
+    ASSERT_NE(pasted, nullptr);
+    EXPECT_EQ(pasted->corner_radius(), 6.0f);
 }
 
 TEST(SeriesClipboard, CutSetsFlag)

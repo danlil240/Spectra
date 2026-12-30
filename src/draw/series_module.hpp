@@ -9,6 +9,7 @@
 
 #include <memory>
 #include <span>
+#include <spectra/axes.hpp>
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
 #include <vector>
@@ -78,6 +79,22 @@ struct SeriesView
     }
 };
 
+// What a pixel is on 2D axes, for parts sized in pixels.
+struct PixelScale
+{
+    ScaleType xscale = ScaleType::Linear;
+    ScaleType yscale = ScaleType::Linear;
+    // Units per pixel, those in which the axis is linear (core/axis_scale.hpp): data
+    // units on a linear axis, decades on a log one.  0: not known.
+    double x_per_px = 0.0;
+    double y_per_px = 0.0;
+    // Data units per pixel, on average over a nonlinear axis.
+    double data_per_px_x = 0.0;
+    double data_per_px_y = 0.0;
+    // Pixels per pixel of size (Renderer::stroke_scale).
+    float stroke_scale = 1.0f;
+};
+
 struct SeriesModule
 {
     const char* name;
@@ -95,16 +112,12 @@ struct SeriesModule
     // Regenerates geometry() from the series' data.
     void (*rebuild)(Series&) = nullptr;
     // A copy with regenerated geometry when the series' own may be stale (an
-    // export can run before the first render), else null.
-    std::unique_ptr<Series> (*rebuilt_copy)(const Series&) = nullptr;
+    // export can run before the first render) or is for another scale, else null.
+    std::unique_ptr<Series> (*rebuilt_copy)(const Series&, const PixelScale&) = nullptr;
     // Accent highlight drawn under the selected series; view.color is the accent.
     void (*halo)(const SeriesView&, SeriesDraws&) = nullptr;
-    // Data units per pixel, and pixels per pixel of size (Renderer::stroke_scale),
-    // for parts sized in pixels.  True: rebuild.
-    bool (*set_pixel_scale)(Series&,
-                            float data_per_px_x,
-                            float data_per_px_y,
-                            float stroke_scale) = nullptr;
+    // The scale the series is drawn at, for parts sized in pixels.  True: rebuild.
+    bool (*set_pixel_scale)(Series&, const PixelScale&) = nullptr;
 };
 
 // The points of `series` to draw in a view from x_min to x_max.

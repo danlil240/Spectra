@@ -131,6 +131,7 @@ class Axes:
         edge_color: Optional[Sequence[float]] = None,
         stacked: Optional[bool] = None,
         bottoms: Union[List[float], "object", None] = None,
+        corner_radius: Optional[float] = None,
     ) -> Series:
         """Add a native bar series (filled bars, legend swatch).
 
@@ -145,6 +146,10 @@ class Axes:
         ``bottoms`` gives each bar a start of its own, for a waterfall or Gantt
         chart: bar ``i`` then runs from ``bottoms[i]`` to ``bottoms[i] +
         heights[i]``, and stays in its place beside other bar series.
+
+        ``corner_radius`` (pixels, default 0) rounds the corners at the end of each
+        bar, of stacked bars only those of the outermost one.  A bar that does not
+        start at ``bottom`` is rounded at both ends.
         """
         names = _category_names(x)
         hv = _floats(heights)
@@ -154,6 +159,11 @@ class Axes:
         kind_values = {"bar_width": float(width), "baseline": float(bottom),
                        "orientation": "Horizontal" if horizontal else "Vertical"}
         kind_values.update(_fill_style(fill_alpha, edge_width, edge_color))
+        if corner_radius is not None:
+            radius = float(corner_radius)
+            if not (math.isfinite(radius) and radius >= 0.0):
+                raise ValueError(f"corner_radius must be >= 0, got {corner_radius!r}")
+            kind_values["corner_radius"] = radius
         if names is not None:
             kind_values["categories"] = [n.replace("\x1f", " ") for n in names]
         offsets = {}
@@ -680,11 +690,12 @@ class Axes:
     def set_ylabel(self, label: str) -> None:
         self._set_properties({"ylabel": label})
 
-    def set_title(self, title: str) -> None:
+    def set_title(self, title: str, bold: Optional[bool] = None) -> None:
+        """Set the title; ``bold`` True or False also sets its weight."""
         if self._twin_host is not None:   # the host draws the x axis and title
-            self._twin_host.set_title(title)
+            self._twin_host.set_title(title, bold)
             return
-        self._set_properties({"title": title})
+        self._set_properties(_title_values(title, bold))
 
     def set_xscale(self, scale: str) -> None:
         """Set the x axis scale: "linear", "log" (log10), "log2" or "sqrt"."""
@@ -864,6 +875,7 @@ class Axes:
         halo=None,
         rotation: float = 0.0,
         clip: bool = True,
+        bold: bool = False,
     ) -> "TextAnnotation":
         """Place text with its anchor at data coordinates (x, y) (2D axes only).
 
@@ -878,7 +890,7 @@ class Axes:
 
         What lies outside the plot area is cut off; ``clip=False`` draws the
         text wherever its anchor is in the figure, such as a subtitle above the
-        plot.
+        plot.  ``bold`` sets the text in bold.
         """
         ann = TextAnnotation(self, len(self._annotations), x, y, s)
         ann._color = tuple(color) if color is not None else None
@@ -887,6 +899,7 @@ class Axes:
         ann._valign = _parse_align(va, _VALIGN, "va")
         ann._set_style(bbox, halo, rotation)
         ann._clip = bool(clip)
+        ann._bold = bool(bold)
         ann._send(append=True)
         self._annotations.append(ann)
         return ann
@@ -903,15 +916,16 @@ class Axes:
         halo=None,
         rotation: float = 0.0,
         clip: bool = True,
+        bold: bool = False,
     ) -> "TextAnnotation":
         """Place text centred at ``xytext`` with an arrow pointing to ``xy``.
 
         Without ``xytext`` the text sits at ``xy`` and no arrow is drawn.
-        ``bbox``, ``halo``, ``rotation`` and ``clip`` are as in :meth:`text`.
+        ``bbox``, ``halo``, ``rotation``, ``clip`` and ``bold`` are as in :meth:`text`.
         """
         if xytext is None:
             return self.text(xy[0], xy[1], s, color=color, fontsize=fontsize, bbox=bbox,
-                             halo=halo, rotation=rotation, clip=clip)
+                             halo=halo, rotation=rotation, clip=clip, bold=bold)
         ann = TextAnnotation(self, len(self._annotations), xytext[0], xytext[1], s)
         ann._color = tuple(color) if color is not None else None
         ann._font_size = float(fontsize)
@@ -920,6 +934,7 @@ class Axes:
         ann._arrow = (_coord(xy[0]), _coord(xy[1]))
         ann._set_style(bbox, halo, rotation)
         ann._clip = bool(clip)
+        ann._bold = bool(bold)
         ann._send(append=True)
         self._annotations.append(ann)
         return ann
@@ -1026,6 +1041,13 @@ _SCALES = {"linear": 0, "log": 1, "log10": 1, "log2": 2, "sqrt": 3}
 def _float32(value: float) -> float:
     """@p value rounded to a C++ float, as the backend's float arguments are."""
     return struct.unpack("f", struct.pack("f", value))[0]
+
+
+def _title_values(title: str, bold: Optional[bool]) -> dict:
+    values = {"title": title}
+    if bold is not None:
+        values["title_bold"] = bool(bold)
+    return values
 
 
 def scale_to_wire(scale: str) -> int:
@@ -1265,6 +1287,7 @@ class TextAnnotation:
         "_halo_width",
         "_rotation",
         "_clip",
+        "_bold",
     )
 
     def __init__(self, axes: Axes, index: int, x: float, y: float, text: str) -> None:
@@ -1286,6 +1309,7 @@ class TextAnnotation:
         self._halo_width = 2.0
         self._rotation = 0.0
         self._clip = True
+        self._bold = False
 
     def _set_style(self, bbox, halo, rotation) -> None:
         """Store bbox / halo / rotation arguments (see Axes.text)."""
@@ -1394,6 +1418,7 @@ class TextAnnotation:
             "halo_width": 2.0,
             "rotation": 0.0,
             "clip": self._clip,
+            "bold": self._bold,
         }
         if packed[2]:
             values["color"] = tuple(packed[3:7])
@@ -1569,8 +1594,8 @@ class _AxesBatchContext:
     def set_ylabel(self, label: str) -> None:
         self._add({"ylabel": label})
 
-    def set_title(self, title: str) -> None:
-        self._add({"title": title})
+    def set_title(self, title: str, bold: Optional[bool] = None) -> None:
+        self._add(_title_values(title, bold))
 
     def grid(self, visible: bool = True) -> None:
         self._add({"grid": bool(visible)})

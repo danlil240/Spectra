@@ -59,6 +59,8 @@ restart Spectra.
 
 ### Fixed
 
+- macOS on Apple Silicon: Spectra opens its window with the Vulkan loader of Homebrew. It stopped with "Vulkan not
+  supported".
 - Linux: the desktop shows `spectra-px4` and `spectra-ros` as apps of their own in the dock and the window list, not as
   Spectra.
 - `pkg-config --libs spectra` works with the Linux packages. It named the folder `/usr/local` and left out zstd and

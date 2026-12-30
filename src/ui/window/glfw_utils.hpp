@@ -54,6 +54,11 @@ inline void configure_glfw_platform()
             case GlfwPlatformPreference::Automatic:
                 break;
         }
+        #ifdef __APPLE__
+        // The Vulkan loader that Spectra is linked to.  GLFW looks for one by its
+        // bare name, which does not find that of Homebrew on Apple Silicon.
+        glfwInitVulkanLoader(vkGetInstanceProcAddr);
+        #endif
     #endif
         return true;
     }();

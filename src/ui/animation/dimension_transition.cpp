@@ -11,7 +11,6 @@
 #include <utility>
 
 #include "ui/commands/dimension_ops.hpp"
-#include "ui/commands/doc_edit.hpp"
 
 namespace spectra
 {
@@ -92,7 +91,8 @@ float opacity_of_flat(float flat)
 // A few points of a curve, to know it again on another plane.
 struct Probe
 {
-    std::uint64_t                        node  = 0;
+    std::uint64_t                        node  = 0;   // 0: not named yet, as before the first edit
+    size_t                               index = 0;   // in the axes
     size_t                               count = 0;
     std::array<std::array<double, 3>, 3> at{};
 };
@@ -117,12 +117,14 @@ std::vector<Probe> probes_of(const AxesBase& axes)
 {
     std::vector<Probe> out;
     out.reserve(axes.series().size());
-    for (const auto& s : axes.series())
+    for (size_t i = 0; i < axes.series().size(); ++i)
     {
-        if (!s || s->node_id() == 0)
+        const auto& s = axes.series()[i];
+        if (!s)
             continue;
         Probe p;
-        p.node = s->node_id();
+        p.node  = s->node_id();
+        p.index = i;
         if (const auto* line = dynamic_cast<const LineSeries*>(s.get()))
             sample(*line, p);
         else if (const auto* dots = dynamic_cast<const ScatterSeries*>(s.get()))
@@ -141,7 +143,8 @@ std::vector<Probe> probes_of(const AxesBase& axes)
 const Probe* same_curve(const std::vector<Probe>& in, const Probe& as)
 {
     for (const Probe& p : in)
-        if (p.node == as.node)
+        if (p.node != 0 && as.node != 0 ? p.node == as.node
+                                        : p.index == as.index && p.count == as.count)
             return &p;
     return nullptr;
 }
@@ -406,18 +409,7 @@ void DimensionTransition::observe(Figure& fig, Shown& shown)
     const auto& flat = fig.axes();
     const auto& deep = fig.all_axes();
     const bool  seen = shown.frame + 1 == frame_;
-    // Curves are known again by their node IDs, which a program's figure gets with its first
-    // edit: too late here.
-    bool named = true;
-    fig.for_each_axes(
-        [&](const AxesBase* a)
-        {
-            for (const auto& s : a->series())
-                named = named && (!s || s->node_id() != 0);
-        });
-    if (!named)
-        name_nodes(fig, {}, {});
-    shown.frame = frame_;
+    shown.frame      = frame_;
     shown.cells.resize(std::max(flat.size(), deep.size()));
     for (size_t i = 0; i < shown.cells.size(); ++i)
     {

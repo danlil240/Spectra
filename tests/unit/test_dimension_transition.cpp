@@ -170,6 +170,29 @@ TEST(DimensionTransition, StartsAtThe3DPlotAndEndsOnThePixelsOfThe2DPlot)
     }
 }
 
+// As in a program's figure before its first edit.
+TEST(DimensionTransition, TurnsCurvesThatHadNoIdsYet)
+{
+    const Helix         data;
+    Figure              fig{{.width = 900, .height = 600}};
+    UndoManager         undo;
+    DimensionTransition turning;
+    auto&               deep = fig.subplot3d(1, 1, 1);
+    auto&               line = deep.line3d(data.x, data.y, data.z);
+    const auto          draw = [&]
+    {
+        fig.compute_layout();
+        turning.next_frame(0.016, true);
+        turning.draw(fig, nullptr, [](const SeriesLooks*) {});
+    };
+    draw();
+    draw();
+    EXPECT_EQ(line.node_id(), 0u) << "drawing gives none";
+    ASSERT_NE(dim::flatten(&undo, fig, deep, FlatPlane::XZ), nullptr);
+    draw();
+    EXPECT_TRUE(turning.is_active());
+}
+
 TEST(DimensionTransition, GoesBackTheSameWay)
 {
     for (const FlatPlane plane : ALL_FLAT_PLANES)

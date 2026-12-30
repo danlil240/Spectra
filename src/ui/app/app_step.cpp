@@ -40,6 +40,7 @@
 #include "window_png_export.hpp"
 #include "core/data_binding.hpp"
 #include "ui/workspace/plugin_api.hpp"
+#include "ui/workspace/native_library.hpp"
 #include "ui/workspace/native_plugin_loader.hpp"
 #include "ui/workspace/plugin_ui_registry.hpp"
 #include "ui/workspace/host_build_id.hpp"
@@ -102,9 +103,6 @@
 #include <filesystem>
 #include <map>
 #include <memory>
-#ifdef __linux__
-    #include <dlfcn.h>
-#endif
 
 namespace spectra
 {
@@ -262,22 +260,6 @@ App::~App()
         SDL_Quit();
 #endif
 }
-
-// ─── Native plugin host ──────────────────────────────────────────────────────
-namespace
-{
-// Native plugins resolve Spectra's symbols from the executable, so only an
-// executable that exports them can host one (the spectra app and the window
-// agent do; the adapters' own executables do not).
-bool host_exports_spectra_symbols()
-{
-#ifdef __linux__
-    return dlsym(RTLD_DEFAULT, "spectra_host_build_id") != nullptr;
-#else
-    return false;
-#endif
-}
-}   // namespace
 
 // ─── AppRuntime: all state that lives across frames ──────────────────────────
 struct App::AppRuntime
@@ -1149,7 +1131,7 @@ void App::init_runtime()
         };
         // Built-in plugins (compiled into this program, e.g. the PX4 add-on)
         // run everywhere; loaded ones need the exported Spectra symbols.
-        const bool load_native = host_exports_spectra_symbols();
+        const bool load_native = program_hosts_native_plugins();
         if (!config_.headless && (load_native || !builtin_native_plugins().empty()))
         {
             rt.native_host = std::make_unique<AppNativePluginHost>(

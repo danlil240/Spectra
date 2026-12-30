@@ -9,6 +9,8 @@
         #define WIN32_LEAN_AND_MEAN
     #endif
     #include <windows.h>
+    // After windows.h.
+    #include <shobjidl.h>
 
     #include <algorithm>
     #include <cstddef>
@@ -58,6 +60,11 @@ std::wstring quoted_argument(const std::wstring& arg)
     }
     out.append(backslashes, L'\\');
     return out + L'"';
+}
+
+void set_taskbar_identity(const std::string& id)
+{
+    ::SetCurrentProcessExplicitAppUserModelID(path_from_utf8(id).c_str());
 }
 
 ChildProcess start_program(const std::filesystem::path& program, std::span<const std::string> args)

@@ -1,8 +1,8 @@
 # Installs one NSIS installer silently into a temp folder, checks what it
 # should and should not contain, then uninstalls it.
 #   Spectra:      spectra.exe and its Start menu entry, no PX4 add-on.
-#   Spectra PX4:  spectra-px4.exe, its Start menu entry and the .ulg
-#                 association, which uninstalling removes again.
+#   Spectra PX4:  spectra-px4.exe, the plugin, its Start menu entry and the
+#                 .ulg association, which uninstalling removes again.
 #   usage: test_windows_installer.ps1 -Installer <path\to\setup.exe> -Flavor spectra|px4
 param(
     [Parameter(Mandatory = $true)][string]$Installer,
@@ -24,6 +24,8 @@ $errors = @()
 foreach ($exe in $want) {
     if (-not (Test-Path (Join-Path $dir "bin\$exe"))) { $errors += "missing bin\$exe" }
 }
+$plugin = Join-Path $dir "lib\spectra\plugins\libspectra_px4.dll"
+if ((Test-Path $plugin) -ne ($Flavor -eq "px4")) { $errors += "the PX4 plugin belongs in the px4 installer only" }
 foreach ($exe in $unwanted) {
     if (Test-Path (Join-Path $dir "bin\$exe")) { $errors += "bin\$exe should not be in the $Flavor installer" }
 }

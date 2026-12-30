@@ -1,5 +1,5 @@
 // Native plugin manifests: parsing, discovery order and the reasons a plugin
-// is not loaded (checked before any dlopen).
+// is not loaded (checked before any library is opened).
 
 #include <gtest/gtest.h>
 
@@ -17,6 +17,18 @@ using namespace spectra;
 
 namespace
 {
+// Lists of folders are separated as in PATH.
+#ifdef _WIN32
+constexpr const char* kSeparator   = ";";
+constexpr const char* kLibraryPath = "PATH";
+#elif defined(__APPLE__)
+constexpr const char* kSeparator   = ":";
+constexpr const char* kLibraryPath = "DYLD_LIBRARY_PATH";
+#else
+constexpr const char* kSeparator   = ":";
+constexpr const char* kLibraryPath = "LD_LIBRARY_PATH";
+#endif
+
 class NativeManifestTest : public ::testing::Test
 {
    protected:
@@ -128,7 +140,8 @@ TEST_F(NativeManifestTest, RejectsNonNativeAndIncomplete)
 
 TEST(NativePluginSearch, SearchOrderEnvThenInstallThenBuild)
 {
-    const auto dirs = native_plugin_search_dirs("/x/bin", "/a::/b", "/home/me/.config/spectra");
+    const std::string list = std::string("/a") + kSeparator + kSeparator + "/b";
+    const auto dirs = native_plugin_search_dirs("/x/bin", list.c_str(), "/home/me/.config/spectra");
     ASSERT_EQ(dirs.size(), 5u);
     EXPECT_EQ(fs::path(dirs[0]), fs::path("/a"));
     EXPECT_EQ(fs::path(dirs[1]), fs::path("/b"));
@@ -177,7 +190,18 @@ NativePluginManifest loadable(const fs::path& dir)
 }
 }   // namespace
 
-#ifdef __linux__
+TEST(NativePluginSwitch, OptInPluginsAreOffUntilSwitchedOn)
+{
+    EXPECT_EQ(native_plugin_switched_off("ROS 2", false, {}, {}), "");
+    EXPECT_EQ(native_plugin_switched_off("ROS 2", true, {}, {"PX4"}),
+              "off: check to add it to Spectra");
+    EXPECT_EQ(native_plugin_switched_off("ROS 2", true, {}, {"ROS 2"}), "");
+    EXPECT_EQ(native_plugin_switched_off("ROS 2", true, {"ROS 2"}, {"ROS 2"}),
+              "disabled in the Plugins panel");
+    EXPECT_EQ(native_plugin_switched_off("ROS 2", false, {"ROS 2"}, {}),
+              "disabled in the Plugins panel");
+}
+
 TEST_F(NativeManifestTest, OkWhenAllMatch)
 {
     EXPECT_EQ(native_plugin_rejection(loadable(root_), "B1", env_of({{"ROS_DISTRO", "jazzy"}})),
@@ -219,15 +243,15 @@ TEST_F(NativeManifestTest, LibraryNamedByAVariableMustBeThere)
     m.env_libraries = {{"RMW_IMPLEMENTATION", "lib*.so"}};
     const auto why  = [&](std::map<std::string, std::string> env)
     { return native_plugin_rejection(m, "B1", env_of(std::move(env))); };
-    const std::string path = "/not/here::" + root_.string();
+    const std::string path = std::string("/not/here") + kSeparator + kSeparator + root_.string();
     EXPECT_EQ(why({}), "");
     EXPECT_EQ(why({{"RMW_IMPLEMENTATION", ""}}), "");
-    EXPECT_EQ(why({{"RMW_IMPLEMENTATION", "rmw_a"}, {"LD_LIBRARY_PATH", path}}),
+    EXPECT_EQ(why({{"RMW_IMPLEMENTATION", "rmw_a"}, {kLibraryPath, path}}),
               "RMW_IMPLEMENTATION=rmw_a, but librmw_a.so is not installed");
     EXPECT_EQ(why({{"RMW_IMPLEMENTATION", "rmw_a"}}),
               "RMW_IMPLEMENTATION=rmw_a, but librmw_a.so is not installed");
     std::ofstream(root_ / "librmw_a.so") << "x";
-    EXPECT_EQ(why({{"RMW_IMPLEMENTATION", "rmw_a"}, {"LD_LIBRARY_PATH", path}}), "");
+    EXPECT_EQ(why({{"RMW_IMPLEMENTATION", "rmw_a"}, {kLibraryPath, path}}), "");
 }
 
 TEST_F(NativeManifestTest, MissingLibraryIsAReasonNotACrash)
@@ -237,10 +261,3 @@ TEST_F(NativeManifestTest, MissingLibraryIsAReasonNotACrash)
     EXPECT_EQ(native_plugin_rejection(m, "B1", env_of({{"ROS_DISTRO", "jazzy"}})),
               "could not load: " + (root_ / "libgone.so").string() + " not found");
 }
-#else
-TEST_F(NativeManifestTest, LinuxOnly)
-{
-    EXPECT_EQ(native_plugin_rejection(loadable(root_), "B1", env_of({{"ROS_DISTRO", "jazzy"}})),
-              "native plugins are supported on Linux only");
-}
-#endif

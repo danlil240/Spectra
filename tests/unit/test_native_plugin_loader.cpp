@@ -1,10 +1,9 @@
 // Native plugin loader: loading a same-build plugin from its manifest,
 // attaching it to every window, detaching and shutting down, and the reasons
-// a plugin is not loaded.  Linux only (native plugins are).
+// a plugin is not loaded.
 
 #include <gtest/gtest.h>
 
-#include <dlfcn.h>
 #include <spectra/figure_registry.hpp>
 
 #include <cstdlib>
@@ -33,6 +32,7 @@
 #include "ui/shell/panel_registry.hpp"
 #include "ui/shell/spectra_app_shell.hpp"
 #include "ui/theme/theme.hpp"
+#include "ui/workspace/native_library.hpp"
 #include "ui/workspace/native_plugin_loader.hpp"
 #include "io/logs/log_reader_registry.hpp"
 #include "ui/window/window_manager.hpp"
@@ -118,15 +118,19 @@ std::string plugin_dir()
     return SPECTRA_TEST_NATIVE_PLUGIN_DIR;
 }
 
+// The mock plugin's library when it is loaded, else null.
+void* mock_library(const char* name)
+{
+    return find_native_library(plugin_dir() + "/lib" + name + SPECTRA_TEST_LIBRARY_SUFFIX);
+}
+
 int counter(const char* name)
 {
-    void* h = dlopen((plugin_dir() + "/libmock_native_plugin.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
+    void* h = mock_library("mock_native_plugin");
     if (!h)
         return -1;
-    auto fn  = reinterpret_cast<int (*)()>(dlsym(h, name));
-    int  out = fn ? fn() : -1;
-    dlclose(h);   // drops only the reference RTLD_NOLOAD took
-    return out;
+    auto fn = reinterpret_cast<int (*)()>(native_library_symbol(h, name));
+    return fn ? fn() : -1;
 }
 
 EnvLookup no_env()
@@ -294,10 +298,7 @@ TEST_F(NativeLoaderTest, NoDlcloseLibraryStaysMapped)
         loader.load({mock_manifest()}, no_env());
         ASSERT_EQ(loader.loaded_count(), 1u);
     }
-    void* h = dlopen((plugin_dir() + "/libmock_native_plugin.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
-    EXPECT_NE(h, nullptr);
-    if (h)
-        dlclose(h);
+    EXPECT_NE(mock_library("mock_native_plugin"), nullptr);
 }
 
 TEST_F(NativeLoaderTest, FileHandlerReachesPlugin)
@@ -320,6 +321,13 @@ TEST_F(NativeLoaderTest, UnresolvedSymbolIsAReason)
     ASSERT_EQ(st.size(), 1u);
     EXPECT_FALSE(st[0].loaded);
     EXPECT_EQ(st[0].reason.rfind("could not load:", 0), 0u) << st[0].reason;
+    EXPECT_NE(st[0].reason.find("spectra_missing_symbol_for_test"), std::string::npos)
+        << st[0].reason;
+}
+
+TEST_F(NativeLoaderTest, ThisProgramHostsPlugins)
+{
+    EXPECT_TRUE(program_hosts_native_plugins());
 }
 
 TEST_F(NativeLoaderTest, WrongBuildIdNeverDlopens)
@@ -330,8 +338,7 @@ TEST_F(NativeLoaderTest, WrongBuildIdNeverDlopens)
     const auto st = loader.status();
     ASSERT_EQ(st.size(), 1u);
     EXPECT_EQ(st[0].reason, "built for another Spectra build");
-    void* h = dlopen((plugin_dir() + "/libmock_native_other.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
-    EXPECT_EQ(h, nullptr);
+    EXPECT_EQ(mock_library("mock_native_other"), nullptr);
 }
 
 // A plugin that throws never takes the app down: it is dropped with a reason.
@@ -404,8 +411,7 @@ TEST_F(NativeLoaderTest, DisabledAtStartNeverDlopens)
     EXPECT_FALSE(st[0].loaded);
     EXPECT_FALSE(st[0].enabled);
     EXPECT_EQ(st[0].reason, "disabled in the Plugins panel");
-    void* h = dlopen((plugin_dir() + "/libmock_native_other.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
-    EXPECT_EQ(h, nullptr);
+    EXPECT_EQ(mock_library("mock_native_other"), nullptr);
 }
 
 TEST_F(NativeLoaderTest, DisableDetachesEverywhereAndStopsAttaching)
@@ -496,8 +502,7 @@ TEST_F(NativeLoaderTest, OptInPluginWaitsForTheUser)
     ASSERT_EQ(loader.status().size(), 1u);
     EXPECT_FALSE(loader.status()[0].enabled);
     EXPECT_EQ(loader.status()[0].reason, "off: check to add it to Spectra");
-    void* h = dlopen((plugin_dir() + "/libmock_native_other.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
-    EXPECT_EQ(h, nullptr);
+    EXPECT_EQ(mock_library("mock_native_other"), nullptr);
 
     ASSERT_TRUE(loader.set_enabled("mock_other", true));
     EXPECT_EQ(loader.status()[0].reason, "enabled: restart Spectra to load it");
@@ -614,14 +619,14 @@ TEST_F(NativeLoaderTest, ProblemShowsInTheRow)
 {
     NativePluginLoader loader(host_);
     loader.load({mock_manifest()}, no_env());
-    void* h = dlopen((plugin_dir() + "/libmock_native_plugin.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
+    void* h = mock_library("mock_native_plugin");
     ASSERT_NE(h, nullptr);
-    auto set_problem = reinterpret_cast<void (*)(const char*)>(dlsym(h, "mock_native_set_problem"));
+    auto set_problem = reinterpret_cast<void (*)(const char*)>(
+        native_library_symbol(h, "mock_native_set_problem"));
     ASSERT_NE(set_problem, nullptr);
     set_problem("rclcpp died");
     const auto rows = plugins_panel_native_rows(loader.status());
     set_problem("");
-    dlclose(h);
     ASSERT_EQ(rows.size(), 1u);
     EXPECT_EQ(rows[0], "mock — loaded, but: rclcpp died");
 }

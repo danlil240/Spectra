@@ -221,16 +221,15 @@ else()
 endif()
 option(SPECTRA_PX4_PLUGIN "Build the PX4 add-on as a plugin of the Spectra apps"
        ${_spectra_px4_plugin_default})
-# On Linux it is a library the apps load (plugins/libspectra_px4.so, package
-# spectra-px4).  Elsewhere, and in Python wheels, which have no add-on package,
-# it is linked into them.
-if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND NOT SPECTRA_PYTHON_WHEEL)
+# It is a library the apps load (plugins/libspectra_px4, package spectra-px4).
+# In Python wheels, which have no add-on package, it is linked into them.
+if(NOT EMSCRIPTEN AND NOT SPECTRA_PYTHON_WHEEL)
     set(_spectra_px4_loadable_default ON)
 else()
     set(_spectra_px4_loadable_default OFF)
 endif()
 option(SPECTRA_PX4_PLUGIN_LOADABLE
-       "Build the PX4 plugin as a library the apps load instead of linking it in (Linux)"
+       "Build the PX4 plugin as a library the apps load instead of linking it in"
        ${_spectra_px4_loadable_default})
 option(SPECTRA_USE_WEBGPU  "Enable WebGPU/wasm rendering backend (requires Dawn or wgpu-native)" OFF)
 option(SPECTRA_BUILD_EXAMPLES "Build example programs"            ${SPECTRA_IS_TOP_LEVEL})
@@ -1004,6 +1003,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/workspace/plugin_manifest.cpp
         src/ui/workspace/plugin_ui_registry.cpp
         src/ui/workspace/host_build_id.cpp
+        src/ui/workspace/native_library.cpp
         src/ui/workspace/native_plugin_manifest.cpp
         src/ui/workspace/native_plugin_loader.cpp
         src/ui/workspace/builtin_native_plugins.cpp
@@ -1363,7 +1363,7 @@ if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
     set_target_properties(spectra-app PROPERTIES OUTPUT_NAME spectra)
     spectra_windows_utf8(spectra-app)
     # Linux wheels export the plugin API from the private runtime instead.
-    if(NOT TARGET spectra_wheel)
+    if(NOT TARGET spectra_wheel AND NOT (SPECTRA_PYTHON_WHEEL AND (APPLE OR WIN32)))
         spectra_export_host_symbols(spectra-app)
     endif()
 endif()
@@ -1411,7 +1411,7 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
         target_link_libraries(spectra-window PRIVATE ${_app_runtime})
         spectra_link_px4_plugin(spectra-window)
         # It loads the native plugins whose manifest says "window_agent".
-        if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND NOT TARGET spectra_wheel)
+        if(NOT EMSCRIPTEN AND NOT SPECTRA_PYTHON_WHEEL)
             spectra_export_host_symbols(spectra-window)
             target_compile_definitions(spectra-window PRIVATE SPECTRA_AGENT_LOADS_PLUGINS)
         endif()

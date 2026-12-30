@@ -1,6 +1,5 @@
-// The entry point of libspectra_px4.so, the PX4 add-on as a loadable plugin
-// (Linux).  Where native plugins cannot be loaded the add-on is built in
-// instead (register_px4_builtin_plugin).
+// The entry point of libspectra_px4, the PX4 add-on as a loadable plugin.  In
+// Python wheels the add-on is built in instead (register_px4_builtin_plugin).
 
 #include "adapters/px4/px4_plugin.hpp"
 #include "spectra/build_id.hpp"

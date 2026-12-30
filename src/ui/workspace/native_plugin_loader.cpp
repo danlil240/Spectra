@@ -4,11 +4,8 @@
 #include <exception>
 
 #include "spectra/logger.hpp"
+#include "ui/workspace/native_library.hpp"
 #include "ui/workspace/plugin_manifest.hpp"
-
-#ifdef __linux__
-    #include <dlfcn.h>
-#endif
 
 namespace spectra
 {
@@ -22,9 +19,6 @@ NativePluginLoader::~NativePluginLoader()
 
 namespace
 {
-constexpr const char* kDisabled = "disabled in the Plugins panel";
-constexpr const char* kNotAdded = "off: check to add it to Spectra";
-
 std::string exception_text(std::exception_ptr e)
 {
     try
@@ -124,7 +118,6 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
             continue;
         }
         st.reason = native_plugin_rejection(m, host_.build_id(), env);
-#ifdef __linux__
         if (st.reason.empty())
         {
             const std::string why = incomplete_library_reason(m.library_path());
@@ -133,17 +126,15 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
         }
         if (st.reason.empty())
         {
-            const std::string lib    = m.library_path();
-            void*             handle = dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
+            const std::string lib = m.library_path();
+            std::string       error;
+            void*             handle = open_native_library(lib, error);
             if (!handle)
-            {
-                const char* err = dlerror();
-                st.reason       = std::string("could not load: ") + (err ? err : lib);
-            }
+                st.reason = "could not load: " + error;
             else
             {
                 auto entry_fn = reinterpret_cast<SpectraNativePluginEntryFn>(
-                    dlsym(handle, kNativePluginEntrySymbol));
+                    native_library_symbol(handle, kNativePluginEntrySymbol));
                 const SpectraNativePluginEntry* entry = entry_fn ? entry_fn() : nullptr;
                 if (!entry || !entry->create)
                     st.reason = "could not load: no spectra_native_plugin_entry in " + lib;
@@ -174,11 +165,10 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
                             st.reason = "plugin failed: " + failure;
                     }
                 }
-                // No dlclose, even on failure: RTLD_NODELETE keeps the library
-                // mapped, and its static destructors must not run mid-session.
+                // Not closed, even on failure: its static destructors must not
+                // run mid-session.
             }
         }
-#endif
         if (st.loaded)
             SPECTRA_LOG_INFO("plugin",
                              "Native plugin '{}' loaded from {}",
@@ -192,13 +182,9 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
 
 std::string NativePluginLoader::switched_off(const std::string& name, bool opt_in) const
 {
-    const auto listed = [&](const std::vector<std::string>& names)
-    { return std::ranges::find(names, name) != names.end(); };
     if (host_.launch_args(name) || (opt_in && all_opt_in_))
         return {};
-    if (listed(disabled_names_))
-        return kDisabled;
-    return opt_in && !listed(enabled_names_) ? kNotAdded : "";
+    return native_plugin_switched_off(name, opt_in, disabled_names_, enabled_names_);
 }
 
 size_t NativePluginLoader::status_slot(const std::string& name) const
@@ -356,10 +342,10 @@ bool NativePluginLoader::set_enabled(const std::string& name, bool enabled)
     if (p == plugins_.end())
     {
         // Not running: the switch decides the next start.
-        const bool was_disabled =
-            first_reason_[index] == kDisabled || first_reason_[index] == kNotAdded;
+        const bool was_disabled = first_reason_[index] == kNativePluginDisabled
+                                  || first_reason_[index] == kNativePluginNotAdded;
         if (!enabled)
-            st->reason = kDisabled;
+            st->reason = kNativePluginDisabled;
         else
             st->reason =
                 was_disabled ? "enabled: restart Spectra to load it" : first_reason_[index];
@@ -466,7 +452,7 @@ void NativePluginLoader::shutdown()
     for (auto& p : plugins_)
         call_quietly(p.name, "shutdown", [&] { p.plugin->shutdown(); });
     // Destroy the plugin objects while their code is still mapped (it always
-    // is: RTLD_NODELETE).
+    // is: libraries are never closed).
     for (auto& p : plugins_)
         call_quietly(p.name, "its destructor", [&] { p.plugin.reset(); });
     plugins_.clear();

@@ -278,6 +278,7 @@ set(SPECTRA_UNIT_TESTS
     test_panel_docking
     test_file_open_handlers
     test_native_plugin_manifest
+    test_coff_functions
     test_app_native_plugin_host
     test_shell_menu_bar
     test_shell_nav_rail
@@ -2923,8 +2924,9 @@ endif()
 
 # Native plugin loader: mock same-build plugins (no Spectra library linked;
 # they resolve Spectra from the test executable, which exports it like the
-# spectra executable does).  Linux only.
-if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+# spectra executable does).
+if(NOT EMSCRIPTEN AND SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR AND TARGET spectra-app
+   AND NOT SPECTRA_PYTHON_WHEEL)
     set(_native_dir ${CMAKE_CURRENT_BINARY_DIR}/native_plugins)
     foreach(_mock mock_native_plugin mock_native_plugin_bad mock_native_other
                   mock_native_throw mock_native_throw_create)
@@ -2939,15 +2941,34 @@ if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND SPECTRA_USE_IMGUI AND DEFINED imgui
             add_library(${_mock} MODULE unit/${_mock}.cpp)
         endif()
         spectra_native_plugin_usage(${_mock})
-        set_target_properties(${_mock} PROPERTIES PREFIX "lib" LIBRARY_OUTPUT_DIRECTORY ${_native_dir})
+        set_target_properties(${_mock} PROPERTIES PREFIX "lib" LIBRARY_OUTPUT_DIRECTORY $<1:${_native_dir}>)
     endforeach()
+    # mock_native_plugin_bad uses a function that no program has.  The linker of
+    # Linux lets that pass; the others have to be told.
+    if(APPLE)
+        target_link_options(mock_native_plugin_bad PRIVATE
+            "LINKER:-U,_spectra_missing_symbol_for_test")
+    elseif(WIN32)
+        file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/missing_symbol.def
+            "LIBRARY spectra.exe\nEXPORTS\n    spectra_missing_symbol_for_test\n")
+        add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/missing_symbol.lib
+            COMMAND ${CMAKE_AR} /NOLOGO /DEF:${CMAKE_CURRENT_BINARY_DIR}/missing_symbol.def
+                    /OUT:${CMAKE_CURRENT_BINARY_DIR}/missing_symbol.lib
+                    /MACHINE:${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}
+            DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/missing_symbol.def
+            VERBATIM)
+        add_custom_target(missing_symbol_lib DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/missing_symbol.lib)
+        add_dependencies(mock_native_plugin_bad missing_symbol_lib)
+        target_link_libraries(mock_native_plugin_bad PRIVATE
+            ${CMAKE_CURRENT_BINARY_DIR}/missing_symbol.lib)
+    endif()
     foreach(_m IN ITEMS "mock|mock_native_plugin" "mock_bad|mock_native_plugin_bad" "mock_other|mock_native_other"
             "mock_throw|mock_native_throw" "mock_throw_create|mock_native_throw_create")
         string(REPLACE "|" ";" _m "${_m}")
         list(GET _m 0 _file)
         list(GET _m 1 _lib)
         file(CONFIGURE OUTPUT ${_native_dir}/${_file}.plugin.json
-            CONTENT "{\"name\": \"${_file}\", \"kind\": \"native\", \"library\": \"lib${_lib}.so\", \"version\": \"1.0\", \"build_id\": \"${SPECTRA_BUILD_ID}\"}
+            CONTENT "{\"name\": \"${_file}\", \"kind\": \"native\", \"library\": \"lib${_lib}${CMAKE_SHARED_MODULE_SUFFIX}\", \"version\": \"1.0\", \"build_id\": \"${SPECTRA_BUILD_ID}\"}
 ")
     endforeach()
 
@@ -2955,7 +2976,8 @@ if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND SPECTRA_USE_IMGUI AND DEFINED imgui
     target_link_libraries(unit_test_native_plugin_loader PRIVATE ${CMAKE_DL_LIBS})
     target_include_directories(unit_test_native_plugin_loader SYSTEM PRIVATE ${imgui_SOURCE_DIR})
     target_compile_definitions(unit_test_native_plugin_loader PRIVATE
-        SPECTRA_TEST_NATIVE_PLUGIN_DIR="${_native_dir}")
+        SPECTRA_TEST_NATIVE_PLUGIN_DIR="${_native_dir}"
+        SPECTRA_TEST_LIBRARY_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}")
     spectra_export_host_symbols(unit_test_native_plugin_loader)
     if(CMAKE_EXE_LINKER_FLAGS MATCHES "static-libstdc")
         # The executable carries its own C++ runtime (release builds): an
@@ -2980,10 +3002,13 @@ if(TARGET spectra_px4_plugin)
         SPECTRA_TEST_PX4_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")
     spectra_export_host_symbols(unit_test_px4_plugin)
     add_dependencies(unit_test_px4_plugin spectra_px4_plugin)
-    add_test(NAME px4_plugin_no_spectra_copy
-        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_plugin_no_spectra_copy.sh
-                $<TARGET_FILE:spectra-app> $<TARGET_FILE:spectra_px4_plugin>)
-    set_tests_properties(unit_test_px4_plugin px4_plugin_no_spectra_copy PROPERTIES LABELS "px4")
+    set_tests_properties(unit_test_px4_plugin PROPERTIES LABELS "px4")
+    if(UNIX AND NOT APPLE)
+        add_test(NAME px4_plugin_no_spectra_copy
+            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_plugin_no_spectra_copy.sh
+                    $<TARGET_FILE:spectra-app> $<TARGET_FILE:spectra_px4_plugin>)
+        set_tests_properties(px4_plugin_no_spectra_copy PROPERTIES LABELS "px4")
+    endif()
 endif()
 
 # The main app's ROS 2 plugin, loaded from its manifest as the app loads it.

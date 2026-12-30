@@ -494,6 +494,10 @@ jobs:
             "-DSPECTRA_BUILD_EXAMPLES=OFF"
           cmake --build build --config ${{ env.BUILD_TYPE }} -j $env:NUMBER_OF_PROCESSORS
 
+      # The installers are tested below.
+      - name: Install lavapipe
+        uses: ./.github/actions/install-lavapipe-windows
+
       - name: Package
         shell: pwsh
         run: |

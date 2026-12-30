@@ -49,7 +49,7 @@
 namespace spectra
 {
 
-class Axes;
+class AxesBase;
 class Figure;
 class Series;
 class UndoManager;
@@ -247,10 +247,10 @@ bool keep_op_points(const Figure& fig, const ipc::SeriesOp& op, ipc::FigureDocum
 // A Points op applies only while its points are the ones the step left there:
 // in a stream that dropped samples since, or a series given other data, they
 // are other samples, and stay as they are.
-bool flip_ops(Figure&                             fig,
-              std::vector<ipc::SeriesOp>&         ops,
-              std::string*                        why       = nullptr,
-              std::vector<std::unique_ptr<Axes>>* dropped   = nullptr,
-              StepRevisions*                      revisions = nullptr);
+bool flip_ops(Figure&                                 fig,
+              std::vector<ipc::SeriesOp>&             ops,
+              std::string*                            why       = nullptr,
+              std::vector<std::unique_ptr<AxesBase>>* dropped   = nullptr,
+              StepRevisions*                          revisions = nullptr);
 
 }   // namespace spectra

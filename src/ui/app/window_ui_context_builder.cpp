@@ -409,7 +409,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 [ctx = ui.get(), registry = options.registry, wm = options.window_manager](
                     FigureId                       id,
                     std::span<const Series* const> series,
-                    std::span<Axes* const>         axes)
+                    std::span<AxesBase* const>     axes)
                 {
                     Figure* fig = registry->get(id);
                     if (!fig)
@@ -591,16 +591,16 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 auto& sel = ctx->imgui_ui->selection_context();
                 if (sel.axes_base == axes || sel.axes == axes)
                     sel.clear();
-                auto* a2 = dynamic_cast<Axes*>(axes);
-                if (!a2)
-                    return;
-                ctx->axis_link_mgr.remove_from_all(a2);
+                if (auto* a3 = dynamic_cast<Axes3D*>(axes))
+                    ctx->axis_link_mgr.remove_from_all_3d(a3);
+                else
+                    ctx->axis_link_mgr.remove_from_all(static_cast<Axes*>(axes));
                 Figure* fig = registry       ? registry->get(id)
                               : ctx->fig_mgr ? ctx->fig_mgr->get_figure(id)
                                              : nullptr;
                 if (!fig)
                     return;
-                Axes* const gone[] = {a2};
+                AxesBase* const gone[] = {axes};
                 ctx->forget_nodes(*fig, {}, gone);
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
                 if (wm)

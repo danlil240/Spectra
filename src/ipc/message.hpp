@@ -540,7 +540,7 @@ struct SeriesOp
     // Create: a doc::fb::SeriesEntry buffer (its `axes` field is not used) and
     // doc::encode_samples() buffers in the order they apply (the first
     // replaces, the rest append).  Layout: a doc::fb::FigureDoc buffer with
-    // only grid_rows, grid_cols and the figure's 2D axes after the change
+    // only grid_rows, grid_cols and the figure's axes after the change
     // (ipc::layout_op()): an entry with a state is a new axes, one without
     // keeps its state, an axes not listed is removed.  Samples: the series'
     // samples as Create's (one buffer at least; the first replaces them all).

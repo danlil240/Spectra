@@ -1760,12 +1760,12 @@ bool FigureStore::apply_ops(uint64_t                       figure_id,
                 if (const auto* c = dynamic_cast<const ContourSeries*>(s);
                     c && s->node_id() == op.series && c->explicit_coordinates())
                     had_coords.push_back(op.series);
-    std::vector<std::unique_ptr<Axes>> dropped;
+    std::vector<std::unique_ptr<AxesBase>> dropped;
     if (!ipc::apply_ops(*fd->live, ops, ipc::OpsMode::Strict, why, &dropped))
         return false;
     // A Layout op rearranged the figure's axes: the ones it removed go null
     // here (their client number stays taken; calls on them fail as on an
-    // unknown axes), and the 2D axes it added follow at the end, in document
+    // unknown axes), and the axes it added follow at the end, in document
     // order.  Before the commit below: live_series() and axes_index_of() must
     // find series the ops created into a new axes.
     for (AxesBase*& ax : fd->axes)
@@ -1775,7 +1775,7 @@ bool FigureStore::apply_ops(uint64_t                       figure_id,
                 ax = nullptr;
                 break;
             }
-    auto append = [&](Axes* ax)
+    auto append = [&](AxesBase* ax)
     {
         if (!ax || fd->axes.size() >= MAX_AXES)
             return;
@@ -1784,9 +1784,11 @@ bool FigureStore::apply_ops(uint64_t                       figure_id,
         if (!known)
             fd->axes.push_back(ax);
     };
-    for (size_t i = 0; i < fd->live->axes().size(); ++i)
+    for (size_t i = 0; i < std::max(fd->live->axes().size(), fd->live->all_axes().size()); ++i)
     {
-        Axes* host = fd->live->axes()[i].get();
+        if (i < fd->live->all_axes().size())
+            append(fd->live->all_axes()[i].get());
+        Axes* host = i < fd->live->axes().size() ? fd->live->axes()[i].get() : nullptr;
         if (!host)
             continue;
         append(host);

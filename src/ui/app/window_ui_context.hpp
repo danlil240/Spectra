@@ -318,11 +318,14 @@ struct WindowUIContext
     // are alive while this runs.
     void forget_nodes(Figure&                        fig,
                       std::span<const Series* const> series,
-                      std::span<Axes* const>         axes)
+                      std::span<AxesBase* const>     axes)
     {
 #ifdef SPECTRA_USE_IMGUI
-        for (Axes* ax : axes)
-            axis_link_mgr.remove_from_all(ax);
+        for (AxesBase* ax : axes)
+            if (auto* a3 = dynamic_cast<Axes3D*>(ax))
+                axis_link_mgr.remove_from_all_3d(a3);
+            else
+                axis_link_mgr.remove_from_all(static_cast<Axes*>(ax));
         if (fig_mgr)
             for (const FigureId id : fig_mgr->figure_ids())
                 if (fig_mgr->get_figure(id) == &fig)
@@ -332,8 +335,9 @@ struct WindowUIContext
                     // limits go.  The axes are alive here; the series may be
                     // destroyed already, so nothing reads them.
                     FigureState& st = fig_mgr->state(id);
-                    for (Axes* ax : axes)
-                        st.forget_home(ax);
+                    for (AxesBase* ax : axes)
+                        if (auto* a2 = dynamic_cast<Axes*>(ax))
+                            st.forget_home(a2);
                 }
 #endif
         (void)fig;

@@ -188,7 +188,7 @@ void WindowManager::clear_figure_caches(Figure* fig)
 
 void WindowManager::forget_nodes(Figure&                        fig,
                                  std::span<const Series* const> series,
-                                 std::span<Axes* const>         axes,
+                                 std::span<AxesBase* const>     axes,
                                  const WindowUIContext*         skip)
 {
     for (auto* wctx : active_ptrs_)

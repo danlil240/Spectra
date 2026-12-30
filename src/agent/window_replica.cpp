@@ -167,7 +167,7 @@ bool apply_live(Figure&                        live,
     const std::unordered_map<const Series*, Where> had =
         tell ? series_of(live) : std::unordered_map<const Series*, Where>{};
     // An op the figure shows already (this window's own) is skipped.
-    std::vector<std::unique_ptr<Axes>> dropped;
+    std::vector<std::unique_ptr<AxesBase>> dropped;
     const bool applied = ipc::apply_ops(live, ops, ipc::OpsMode::Lenient, &why, &dropped);
     if (tell)
     {

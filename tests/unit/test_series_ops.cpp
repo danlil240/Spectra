@@ -358,13 +358,14 @@ TEST(SeriesOps, UndoMoveToNewSubplotWithDeferredRemovalAndSharedX)
     AxesBase*  detached = nullptr;
     const auto ops      = OpsUndo::install(
         f.undo,
-        OpsUndo::Figures{f.host.figure_ids,
-                         f.host.figure,
-                         [&](FigureId, std::span<const Series* const>, std::span<Axes* const> axes)
-                         {
-                             if (!axes.empty())
-                                 detached = axes.front();
-                         }});
+        OpsUndo::Figures{
+            f.host.figure_ids,
+            f.host.figure,
+            [&](FigureId, std::span<const Series* const>, std::span<AxesBase* const> axes)
+            {
+                if (!axes.empty())
+                    detached = axes.front();
+            }});
     ops->set_deferred(true);
 
     Axes* made = series_ops::transfer_to_new_subplot(f.host, {f.ref(1), &a}, false, "Move");

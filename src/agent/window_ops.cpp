@@ -236,12 +236,11 @@ size_t WindowOps::layout(uint64_t                 figure_id,
 {
     if (local_figures_.count(figure_id))
         return 0;
+    // The figure's axes; the ones made here get node IDs of this window's.
+    std::vector<AxesBase*> axes;
     for (const auto& a : figure.all_axes())
         if (a)
-            return 0;   // 3D axes: the layout stays local
-
-    // The figure's 2D axes; the ones made here get node IDs of this window's.
-    std::vector<Axes*> axes;
+            axes.push_back(a.get());
     for (const auto& a : figure.axes())
         if (a)
         {
@@ -249,7 +248,7 @@ size_t WindowOps::layout(uint64_t                 figure_id,
             if (Axes* twin = a->twin())
                 axes.push_back(twin);
         }
-    for (Axes* a : axes)
+    for (AxesBase* a : axes)
         if (a->node_id() == 0)
         {
             const uint64_t id = new_node_id(figure);
@@ -266,7 +265,7 @@ size_t WindowOps::layout(uint64_t                 figure_id,
         return 0;
 
     std::unordered_set<uint64_t> now;   // the figure's axes
-    for (const Axes* a : axes)
+    for (const AxesBase* a : axes)
         now.insert(a->node_id());
     std::unordered_set<uint64_t> known;   // base's axes
     for (const auto& e : before->axes)
@@ -305,7 +304,7 @@ size_t WindowOps::layout(uint64_t                 figure_id,
 
     // Then the series of new axes, and dropped ones the figure shows on an
     // axes it keeps: moved there when the backend has them, else created.
-    for (Axes* a : axes)
+    for (AxesBase* a : axes)
     {
         const bool fresh = !known.count(a->node_id());
         size_t     index = 0;

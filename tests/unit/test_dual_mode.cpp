@@ -736,6 +736,69 @@ TEST(DualMode, StructureUndoRedo)
     d.expect_same("redo delete");
 }
 
+// A 2D plot becomes a 3D one in its cell, beside another plot, and back: a
+// new axes takes the old one's cell and the series keeps its node ID.  Undo
+// and redo go through both.
+TEST(DualMode, CellTurnsInto3DAndBack)
+{
+    Dual           d;
+    const uint32_t ax0 = d.subplot(1, 2, 1);
+    const uint32_t ax1 = d.subplot(1, 2, 2);
+    d.plot(ax0, line_spec("other"));
+    d.plot(ax1, line_spec("curve"));
+    d.expect_same("start");
+
+    const auto to_3d = [](Ui& u)
+    {
+        edit_structure(&u.undo,
+                       u.figure,
+                       "To 3D",
+                       [&](StructureChange&)
+                       {
+                           Series* s = u.series("curve");
+                           ASSERT_NE(s, nullptr);
+                           keep_samples(*s);
+                           auto line = std::make_unique<LineSeries3D>(X, Y, X);
+                           line->label("curve").color(colors::blue);
+                           line->set_node_id(s->node_id());
+                           u.figure.axes_mut()[1].reset();
+                           u.figure.subplot3d(1, 2, 2).adopt_series(std::move(line));
+                       });
+    };
+    const auto to_2d = [](Ui& u)
+    {
+        edit_structure(&u.undo,
+                       u.figure,
+                       "To 2D",
+                       [&](StructureChange&)
+                       {
+                           Series* s = u.series("curve");
+                           ASSERT_NE(s, nullptr);
+                           keep_samples(*s);
+                           auto line = std::make_unique<LineSeries>(X, Y);
+                           line->label("curve").color(colors::blue);
+                           line->set_node_id(s->node_id());
+                           u.figure.all_axes_mut()[1].reset();
+                           u.figure.subplot(1, 2, 2).adopt_series(std::move(line));
+                       });
+    };
+    d.ui(to_3d);
+    d.expect_same("3D");
+    d.ui(to_2d);
+    d.expect_same("2D again");
+    for (int i = 0; i < 2; ++i)
+    {
+        d.ui([](Ui& u) { EXPECT_TRUE(u.undo.undo()); });
+        d.expect_same("undo to 3D");
+        d.ui([](Ui& u) { EXPECT_TRUE(u.undo.undo()); });
+        d.expect_same("undo to 2D");
+        d.ui([](Ui& u) { EXPECT_TRUE(u.undo.redo()); });
+        d.expect_same("redo to 3D");
+        d.ui([](Ui& u) { EXPECT_TRUE(u.undo.redo()); });
+        d.expect_same("redo to 2D");
+    }
+}
+
 // A data editor cell edit (a Points op) and a transform's overwrite (a
 // Samples op) reach the backend and every window, and undo/redo agree
 // everywhere.

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <memory>
 #include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
@@ -107,16 +108,16 @@ std::vector<std::vector<uint64_t>> ids_per_axes(const doc::fb::FigureDocT& d)
 // result: the bytes of the built figure's capture must match it (else the
 // decoded IDs, cells, twin hosts and series axes are compared).  @p dropped
 // takes the axes the layout removes.
-void layout_on_built_figure(const ipc::FigureDocument&          d,
-                            const ipc::SeriesOp&                op,
-                            std::vector<std::unique_ptr<Axes>>* dropped)
+void layout_on_built_figure(const ipc::FigureDocument&              d,
+                            const ipc::SeriesOp&                    op,
+                            std::vector<std::unique_ptr<AxesBase>>* dropped)
 {
     std::string         why;
     ipc::FigureDocument expected = d;
     ASSERT_TRUE(ipc::apply_ops(expected, std::vector<ipc::SeriesOp>{op}, &why)) << why;
     auto built = ipc::build_figure(d);
     ASSERT_TRUE(built);
-    std::vector<std::unique_ptr<Axes>> built_dropped;
+    std::vector<std::unique_ptr<AxesBase>> built_dropped;
     ASSERT_TRUE(ipc::apply_ops(*built,
                                std::vector<ipc::SeriesOp>{op},
                                ipc::OpsMode::Strict,
@@ -141,7 +142,8 @@ void layout_on_built_figure(const ipc::FigureDocument&          d,
         }
         EXPECT_EQ(ids_per_axes(*g), ids_per_axes(*e));
     }
-    *dropped = std::move(built_dropped);
+    if (dropped)
+        *dropped = std::move(built_dropped);
 }
 
 // The kept samples grouped by series, in series order: each series' blocks
@@ -1027,17 +1029,101 @@ TEST(FigureOps, LayoutRefusals)
     no_grid.grid_cols = 1;
     refused(no_grid);
 
-    // A 3D axes in the layout.
-    doc::fb::FigureDocT three_d;
-    three_d.grid_rows = 1;
-    three_d.grid_cols = 1;
-    auto e3           = std::make_unique<doc::fb::AxesEntryT>();
-    e3->id            = 999003;
-    e3->cell          = 0;
-    e3->twin_of       = -1;
-    e3->axes.Set(doc::fb::Axes3DStateT{});
-    three_d.axes.push_back(std::move(e3));
-    refused(three_d);
+    // Two 3D axes in one cell, and a twin of a 3D axes.
+    const auto entry_3d = [](uint64_t id)
+    {
+        auto e     = std::make_unique<doc::fb::AxesEntryT>();
+        e->id      = id;
+        e->cell    = 0;
+        e->twin_of = -1;
+        e->axes.Set(doc::fb::Axes3DStateT{});
+        return e;
+    };
+    doc::fb::FigureDocT two_3d;
+    two_3d.grid_rows = 1;
+    two_3d.grid_cols = 1;
+    two_3d.axes.push_back(entry_3d(999003));
+    two_3d.axes.push_back(entry_3d(999004));
+    refused(two_3d);
+    doc::fb::FigureDocT twin_3d;
+    twin_3d.grid_rows = 1;
+    twin_3d.grid_cols = 1;
+    twin_3d.axes.push_back(entry_3d(999003));
+    auto twin     = std::make_unique<doc::fb::AxesEntryT>();
+    twin->id      = 999004;
+    twin->cell    = -1;
+    twin->twin_of = 0;
+    twin->axes.Set(doc::fb::AxesStateT{});
+    twin_3d.axes.push_back(std::move(twin));
+    refused(twin_3d);
+}
+
+// The Layout op carries 3D axes too: one added beside a 2D axes, one that
+// takes a 2D axes' cell, one moved to another cell and one taken out.
+TEST(FigureOps, LayoutWith3DAxes)
+{
+    {   // added
+        Figure fig;
+        build(fig);
+        auto d = ipc::capture_figure_document(fig, 1);
+        ASSERT_TRUE(d);
+        Axes3D& n = fig.subplot3d(2, 1, 2);
+        n.set_node_id(12345);
+        n.zlabel("z");
+        n.camera().azimuth = 12.0f;
+        ipc::SeriesOp op;
+        ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+        layout_on_built_figure(*d, op, nullptr);
+    }
+    {   // a 2D axes makes place for a 3D one in its cell
+        Figure fig;
+        fig.subplot(2, 1, 1).title("stays");
+        fig.subplot(2, 1, 2).title("goes");
+        auto d = ipc::capture_figure_document(fig, 1);
+        ASSERT_TRUE(d);
+        const uint64_t gone = fig.axes()[1]->node_id();
+        fig.axes_mut()[1].reset();
+        fig.subplot3d(2, 1, 2).set_node_id(12345);
+        ipc::SeriesOp op;
+        ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+        std::vector<std::unique_ptr<AxesBase>> dropped;
+        layout_on_built_figure(*d, op, &dropped);
+        ASSERT_EQ(dropped.size(), 1u);
+        EXPECT_EQ(dropped[0]->node_id(), gone);
+    }
+    {   // and back: the 3D axes goes, a 2D one comes
+        Figure fig;
+        fig.subplot(2, 1, 1).title("stays");
+        fig.subplot3d(2, 1, 2).title("goes");
+        auto d = ipc::capture_figure_document(fig, 1);
+        ASSERT_TRUE(d);
+        const uint64_t gone = fig.all_axes()[1]->node_id();
+        fig.all_axes_mut()[1].reset();
+        fig.subplot(2, 1, 2).set_node_id(12345);
+        ipc::SeriesOp op;
+        ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+        std::vector<std::unique_ptr<AxesBase>> dropped;
+        layout_on_built_figure(*d, op, &dropped);
+        ASSERT_EQ(dropped.size(), 1u);
+        EXPECT_EQ(dropped[0]->node_id(), gone);
+    }
+    {   // a 3D axes that stays moves to another cell
+        Figure fig;
+        fig.subplot(1, 2, 1);
+        fig.subplot3d(1, 2, 2).title("moves");
+        auto d = ipc::capture_figure_document(fig, 1);
+        ASSERT_TRUE(d);
+        auto a = std::move(fig.all_axes_mut()[1]);
+        fig.all_axes_mut().clear();
+        fig.set_grid(2, 2);
+        fig.all_axes_mut().resize(4);
+        fig.all_axes_mut()[3] = std::move(a);
+        ipc::SeriesOp op;
+        ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+        std::vector<std::unique_ptr<AxesBase>> dropped;
+        layout_on_built_figure(*d, op, &dropped);
+        EXPECT_TRUE(dropped.empty());
+    }
 }
 
 // The Layout op applied to a Figure: a subplot below, a column added with the
@@ -1055,7 +1141,7 @@ TEST(FigureOps, LayoutAppliesToAFigure)
         n.xlabel("x");
         ipc::SeriesOp op;
         ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
-        std::vector<std::unique_ptr<Axes>> dropped;
+        std::vector<std::unique_ptr<AxesBase>> dropped;
         layout_on_built_figure(*d, op, &dropped);
         EXPECT_TRUE(dropped.empty());
     }
@@ -1080,7 +1166,7 @@ TEST(FigureOps, LayoutAppliesToAFigure)
 
         ipc::SeriesOp op;
         ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
-        std::vector<std::unique_ptr<Axes>> dropped;
+        std::vector<std::unique_ptr<AxesBase>> dropped;
         layout_on_built_figure(*d, op, &dropped);
         EXPECT_TRUE(dropped.empty());
     }
@@ -1093,7 +1179,7 @@ TEST(FigureOps, LayoutAppliesToAFigure)
         host.twinx().set_node_id(424242);
         ipc::SeriesOp op;
         ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
-        std::vector<std::unique_ptr<Axes>> dropped;
+        std::vector<std::unique_ptr<AxesBase>> dropped;
         layout_on_built_figure(*d, op, &dropped);
         EXPECT_TRUE(dropped.empty());
     }
@@ -1107,7 +1193,7 @@ TEST(FigureOps, LayoutAppliesToAFigure)
         host.remove_twin();
         ipc::SeriesOp op;
         ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
-        std::vector<std::unique_ptr<Axes>> dropped;
+        std::vector<std::unique_ptr<AxesBase>> dropped;
         layout_on_built_figure(*d, op, &dropped);
         ASSERT_EQ(dropped.size(), 1u);
         EXPECT_EQ(dropped.at(0)->node_id(), 424242u);
@@ -1130,7 +1216,7 @@ TEST(FigureOps, LayoutStrictRefusesAndKeepsTheFigure)
     op.entry = doc::encode(empty);
     const std::vector<ipc::SeriesOp>   ops{op};
     std::string                        why;
-    std::vector<std::unique_ptr<Axes>> dropped;
+    std::vector<std::unique_ptr<AxesBase>> dropped;
     EXPECT_FALSE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why, &dropped));
     EXPECT_FALSE(why.empty());
     EXPECT_TRUE(dropped.empty());

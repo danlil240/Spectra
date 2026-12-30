@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 #include <spectra/color.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
@@ -720,19 +721,28 @@ TEST(WindowOps, AnotherWindowsLayoutAppliesLive)
     EXPECT_NE(std::find(ids.begin(), ids.end(), fresh_id), ids.end());
 }
 
-// A figure with a 3D axes keeps its layout local: bridge() queues no Layout
-// op.
-TEST(WindowOps, A3DFigureSendsNoLayout)
+// A 3D axes the window adds reaches the backend, as a 2D one does: bridge()
+// queues its Layout op.
+TEST(WindowOps, A3DAxesIsSentInTheLayout)
 {
     Built b;
     build(b, 1);
-    b.fig.subplot3d(2, 1, 2);
+    Axes3D&          a3 = b.fig.subplot3d(2, 1, 2);
     agent::WindowOps ops;
-    EXPECT_EQ(ops.bridge(FIG, b.fig, b.cache), 0u);
-    auto reqs = ops.take();
-    for (const auto& r : reqs)
+    ops.set_client(SELF);
+    EXPECT_GT(ops.bridge(FIG, b.fig, b.cache), 0u);
+    size_t layouts = 0;
+    for (const auto& r : ops.take())
         for (const auto& op : r.ops)
-            EXPECT_NE(op.kind, ipc::SeriesOp::Kind::Layout);
+            if (op.kind == ipc::SeriesOp::Kind::Layout)
+            {
+                ++layouts;
+                std::string why;
+                EXPECT_TRUE(ipc::apply_ops(b.cache, std::vector<ipc::SeriesOp>{op}, &why)) << why;
+            }
+    EXPECT_EQ(layouts, 1u);
+    const auto ids = cache_axes(b.cache);
+    EXPECT_NE(std::find(ids.begin(), ids.end(), a3.node_id()), ids.end());
 }
 
 // Another window's structure ops (Create, Remove, Move, Layout) apply to the

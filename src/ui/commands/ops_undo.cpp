@@ -197,8 +197,8 @@ void OpsUndo::flip(Step& step)
     const auto had =
         figures_.dropped ? series_of(*fig) : std::unordered_map<const Series*, Where>{};
 
-    std::string                        why;
-    std::vector<std::unique_ptr<Axes>> dropped;
+    std::string                            why;
+    std::vector<std::unique_ptr<AxesBase>> dropped;
     if (!flip_ops(*fig, step.ops, &why, &dropped, &step.revisions))
         SPECTRA_LOG_WARN("undo", "figure {}: undo step does not flip: {}", step.figure, why);
     step.bytes = ipc::ops_bytes(step.ops);
@@ -209,13 +209,13 @@ void OpsUndo::flip(Step& step)
     for (const auto& [s, where] : had)
         if (const auto it = now.find(s); it == now.end() || it->second != where)
             gone_series.push_back(s);
-    std::vector<Axes*> gone_axes;
+    std::vector<AxesBase*> gone_axes;
     for (const auto& axes : dropped)
         if (axes)
         {
             gone_axes.push_back(axes.get());
-            if (Axes* twin = axes->twin())
-                gone_axes.push_back(twin);
+            if (auto* host = dynamic_cast<Axes*>(axes.get()); host && host->twin())
+                gone_axes.push_back(host->twin());
         }
     if (!gone_series.empty() || !gone_axes.empty())
         figures_.dropped(step.figure, gone_series, gone_axes);

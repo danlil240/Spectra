@@ -60,7 +60,7 @@ struct Gone
     // they had: keys to drop, never to read (most are destroyed already).
     std::vector<const Series*> series;
     // The axes a Layout took out: alive while the hook runs, destroyed after.
-    std::vector<Axes*> axes;
+    std::vector<AxesBase*> axes;
 
     bool empty() const { return series.empty() && axes.empty(); }
 };

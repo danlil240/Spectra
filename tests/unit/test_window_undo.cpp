@@ -495,7 +495,7 @@ TEST(WindowUndo, AStructureFlipWaitsForThePassEnd)
     w.undo->apply_deferred();
     EXPECT_TRUE(w.undo->take_rebuild().empty()) << "the Layout applies in place";
     ASSERT_EQ(heard.size(), 1u);
-    EXPECT_EQ(heard[0].axes, std::vector<Axes*>{added});
+    EXPECT_EQ(heard[0].axes, std::vector<AxesBase*>{added});
     EXPECT_EQ(w.b.fig.axes()[0].get(), first) << "the axes that stays is the same";
     EXPECT_EQ(w.ops.bridge(FIG, w.b.fig, w.b.cache), 0u) << "the bridge finds nothing";
     const auto undone = answer(w.ops, w.b, 8);

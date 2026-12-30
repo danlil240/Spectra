@@ -153,14 +153,18 @@ struct LogXy : ::testing::Test
                 later = [this, &axes, depths = std::move(depths), label, done]
                 {
                     if (auto* deep = dynamic_cast<Axes3D*>(&axes))
+                    {
                         EXPECT_TRUE(dimension_ops::fill_z(&undo, figure, *deep, depths, label));
+                    }
                     else
+                    {
                         EXPECT_NE(dimension_ops::raise_with(&undo,
                                                             figure,
                                                             dynamic_cast<Axes&>(axes),
                                                             depths,
                                                             label),
                                   nullptr);
+                    }
                     done();
                 };
             });
@@ -280,7 +284,9 @@ TEST_F(LogXy, AFieldOnItsPlotIsTheZ)
     EXPECT_EQ(zs(curve), (Values{0, -1, -2, -3, -4}));
     EXPECT_EQ(curve.data_binding(), "ulog://pos.y?x=pos.x&z=pos.z&file=" + log_source(a));
     if (node != 0)
+    {
         EXPECT_EQ(curve.node_id(), node);
+    }
     EXPECT_EQ(deep()->get_xlabel(), "pos/x");
     EXPECT_EQ(deep()->get_ylabel(), "pos/y");
     EXPECT_EQ(deep()->get_zlabel(), "pos/z");

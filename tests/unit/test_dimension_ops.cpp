@@ -186,7 +186,9 @@ TEST_P(EveryPlane, AFlatPlotIsAReal2DPlotOfTheTwoAxes)
     EXPECT_FLOAT_EQ(line.color().r, 0.8f);
     EXPECT_NE(line.node_id(), 0u);
     if (id != 0)
+    {
         EXPECT_EQ(line.node_id(), id);
+    }
     const auto& dots = dynamic_cast<const ScatterSeries&>(*ax->series()[1]);
     EXPECT_FLOAT_EQ(dots.size(), 9.0f);
     EXPECT_EQ(dots.colormap(), ColormapType::Plasma);

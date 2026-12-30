@@ -11,8 +11,15 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
-**Before you update:** if you compile C++ programs that use Spectra from the `.deb` or `.rpm` package, also install
-the new package `spectra-dev` (`.rpm`: `spectra-devel`). On Windows, unpack `spectra-dev-<version>-win64.zip`.
+## [0.10.0] - 2026-12-30
+
+The tools for PX4 and ROS 2 are now plugins that you switch on, so Spectra itself has only what everyone needs. The
+packages for Linux and Windows are much smaller, and there is bold text and bars with round corners. Files of 0.9.2
+open as before; the versions of the file formats, the IPC protocol (2.0) and the plugin API (2.3) are the same.
+
+**Before you update:** programs that use the C++ library must be compiled again. If you compile them with Spectra from
+the `.deb` or `.rpm` package, also install the new package `spectra-dev` (`.rpm`: `spectra-devel`). On Windows, unpack
+`spectra-dev-<version>-win64.zip`.
 
 On Windows and macOS, `spectra-px4` now needs Spectra of the same version: install both packages.
 
@@ -2256,7 +2263,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/danlil240/Spectra/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/danlil240/Spectra/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/danlil240/Spectra/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/danlil240/Spectra/compare/v0.8.1...v0.9.0

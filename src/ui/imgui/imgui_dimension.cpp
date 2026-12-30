@@ -1,7 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
-    // Showing a 3D plot as a real 2D one of a plane, and a 2D plot in 3D, from the menus and
-    // commands (ui/commands/dimension_ops.hpp).
+// Showing a 3D plot as a real 2D one of a plane, and a 2D plot in 3D, from the menus and
+// commands (ui/commands/dimension_ops.hpp).
 
     #include <algorithm>
     #include <functional>
@@ -142,7 +142,7 @@ void ImGuiIntegration::defer_dimension_change(Figure& fig, AxesBase* axes, Dimen
         {
             // The figure may be closed and the axes gone by now.
             const series_ops::AxesRef ref = series_ops::find_axes(series_ops_host_, axes);
-            Figure* f = ref.axes ? series_ops_host_.figure(ref.figure) : nullptr;
+            Figure*                   f = ref.axes ? series_ops_host_.figure(ref.figure) : nullptr;
             if (!f || f != wanted)
                 return;
             const bool inspected = selection_ctx_.axes_base == ref.axes;

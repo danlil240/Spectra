@@ -1255,16 +1255,14 @@ class ImGuiIntegration
     void        draw_spectrum_options_dialog();
 
     // Deferred series removal queue (flushed after on_frame callback)
-    std::vector<PendingSeriesRemoval> pending_series_removals_;
+    std::vector<PendingSeriesRemoval>  pending_series_removals_;
     std::vector<std::function<void()>> deferred_figure_changes_;
 
     // The selected series that are alive, in the order they were selected.
     std::vector<const Series*> selected_curves() const;
     // Makes the other form of @p axes and returns it.
-    using DimensionChange = std::function<AxesBase*(UndoManager*,
-                                                    Figure&,
-                                                    AxesBase&,
-                                                    const std::function<void(AxesBase&)>& gone)>;
+    using DimensionChange = std::function<
+        AxesBase*(UndoManager*, Figure&, AxesBase&, const std::function<void(AxesBase&)>& gone)>;
     void defer_dimension_change(Figure& fig, AxesBase* axes, DimensionChange change);
 
     // Panel state
@@ -1426,7 +1424,7 @@ class ImGuiIntegration
     std::optional<std::uint64_t> legend_edit_revision_;
 
     // Mode transition (not owned)
-    ModeTransition* mode_transition_ = nullptr;
+    ModeTransition*            mode_transition_      = nullptr;
     const DimensionTransition* dimension_transition_ = nullptr;
 
     // (text_renderer_ removed — plot text now rendered by Renderer::render_plot_text)

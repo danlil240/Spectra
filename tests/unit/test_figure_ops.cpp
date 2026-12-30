@@ -1214,8 +1214,8 @@ TEST(FigureOps, LayoutStrictRefusesAndKeepsTheFigure)
     ipc::SeriesOp op;
     op.kind  = ipc::SeriesOp::Kind::Layout;
     op.entry = doc::encode(empty);
-    const std::vector<ipc::SeriesOp>   ops{op};
-    std::string                        why;
+    const std::vector<ipc::SeriesOp>       ops{op};
+    std::string                            why;
     std::vector<std::unique_ptr<AxesBase>> dropped;
     EXPECT_FALSE(ipc::apply_ops(fig, ops, ipc::OpsMode::Strict, &why, &dropped));
     EXPECT_FALSE(why.empty());

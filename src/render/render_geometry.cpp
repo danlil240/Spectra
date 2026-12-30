@@ -203,11 +203,11 @@ void Renderer::render_plot_text(Figure& figure)
         // AxisStyle font sizes / colours (unset → theme) and the axes' text
         // scale (UI scale on screen), shared with the layout and the SVG/PDF
         // exporter (core/axis_text_style).
-        const auto&           as  = axes.axis_style();
-        const AxisTextMetrics tm  = axis_text_metrics(axes);
-        const float           tl  = tm.tick_length;
-        const float           pad = tm.px(tick_padding);
-        const auto            tf  = TextRenderer::scaled_font(tm.tick_px);
+        const auto&           as          = axes.axis_style();
+        const AxisTextMetrics tm          = axis_text_metrics(axes);
+        const float           tl          = tm.tick_length;
+        const float           pad         = tm.px(tick_padding);
+        const auto            tf          = TextRenderer::scaled_font(tm.tick_px);
         const uint32_t        ax_tick_col = faded(
             axis_color_is_set(as.tick_color) ? color_to_rgba(to_ui_color(as.tick_color)) : tick_col,
             shown);
@@ -598,10 +598,10 @@ void Renderer::render_plot_text(Figure& figure)
             continue;
 
         // AxisStyle sizes / tick colour and the UI text scale, as for 2D axes.
-        const AxisTextMetrics tm3       = axis_text_metrics(*axes3d);
-        const auto            tf3       = TextRenderer::scaled_font(tm3.tick_px);
-        const auto            lf3       = TextRenderer::scaled_font(tm3.label_px);
-        const float           shown     = frame_opacity(*axes3d);
+        const AxisTextMetrics tm3   = axis_text_metrics(*axes3d);
+        const auto            tf3   = TextRenderer::scaled_font(tm3.tick_px);
+        const auto            lf3   = TextRenderer::scaled_font(tm3.label_px);
+        const float           shown = frame_opacity(*axes3d);
         if (!(shown > 0.0f))
             continue;
         const uint32_t tick_col3 =

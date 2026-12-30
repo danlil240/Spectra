@@ -758,12 +758,14 @@ TEST_F(OpsUndoUiFixture, A3DPlotIsShownIn2DAndBack)
     const std::string label = "track";
     figure_->axes_mut().clear();
     Axes3D& from = figure_->subplot3d(1, 1, 1);
-    from.line3d(std::vector<float>{0, 1, 2}, std::vector<float>{3, 5, 4}, std::vector<float>{6, 7, 9})
+    from.line3d(std::vector<float>{0, 1, 2},
+                std::vector<float>{3, 5, 4},
+                std::vector<float>{6, 7, 9})
         .label(label);
     figure_->compute_layout();
     input.set_active_axes_base(&from);
     ui_->imgui_ui->selection_context().axes_base = &from;
-    const auto frame_end = [&]
+    const auto frame_end                         = [&]
     {
         ui_->imgui_ui->flush_deferred_series_removals();
         ui_->imgui_ui->flush_deferred_figure_changes();

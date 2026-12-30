@@ -1217,13 +1217,13 @@ std::optional<PointArrays> point_arrays(std::span<const uint8_t> bytes)
     switch (p.type)
     {
         case fb::SeriesSamples::LineData:
-            p.x = x_of(d->samples_as_LineData());
-            p.y = y_of(d->samples_as_LineData());
+            p.x     = x_of(d->samples_as_LineData());
+            p.y     = y_of(d->samples_as_LineData());
             p.depth = depth_of(d->samples_as_LineData());
             break;
         case fb::SeriesSamples::ScatterData:
-            p.x = x_of(d->samples_as_ScatterData());
-            p.y = y_of(d->samples_as_ScatterData());
+            p.x     = x_of(d->samples_as_ScatterData());
+            p.y     = y_of(d->samples_as_ScatterData());
             p.depth = depth_of(d->samples_as_ScatterData());
             break;
         case fb::SeriesSamples::Line3DData:

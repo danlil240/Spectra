@@ -223,27 +223,25 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
     for (const auto& [id, plane] : {std::pair{"view.show_xy", FlatPlane::XY},
                                     std::pair{"view.show_xz", FlatPlane::XZ},
                                     std::pair{"view.show_yz", FlatPlane::YZ}})
-        registry.set_unavailable(
-            id,
-            [ui, figure, plane]() -> Reason
-            {
-                Figure* fig = figure();
-                if (!fig)
-                    return "No figure is open";
-                return ui->imgui_ui->show_in_2d_blocked(
-                    *fig,
-                    ui->imgui_ui->dimension_target(*fig, true),
-                    plane);
-            });
+        registry.set_unavailable(id,
+                                 [ui, figure, plane]() -> Reason
+                                 {
+                                     Figure* fig = figure();
+                                     if (!fig)
+                                         return "No figure is open";
+                                     return ui->imgui_ui->show_in_2d_blocked(
+                                         *fig,
+                                         ui->imgui_ui->dimension_target(*fig, true),
+                                         plane);
+                                 });
     set({"view.show_3d"},
         [ui, figure]() -> Reason
         {
             Figure* fig = figure();
             if (!fig)
                 return "No figure is open";
-            return ui->imgui_ui->show_in_3d_blocked(
-                *fig,
-                ui->imgui_ui->dimension_target(*fig, false));
+            return ui->imgui_ui->show_in_3d_blocked(*fig,
+                                                    ui->imgui_ui->dimension_target(*fig, false));
         });
 
     set({"series.copy", "series.cut", "series.delete"},

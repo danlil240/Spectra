@@ -302,13 +302,13 @@ class Axes3D : public AxesBase
     std::string zlabel_;
 
     std::unique_ptr<Camera> camera_;
-    int                     grid_planes_        = static_cast<int>(GridPlane::All);
-    BoxStyle                box_style_          = BoxStyle::Back;
-    BoxStyle                visible_box_style_  = BoxStyle::Back;
-    vec3                    light_dir_          = {1.0f, 1.0f, 1.0f};   // Default: top-right-front
-    bool                    lighting_enabled_   = true;
-    LightMode               light_mode_         = LightMode::Fixed;
-    float                   fog_                = 0.0f;
+    int                     grid_planes_       = static_cast<int>(GridPlane::All);
+    BoxStyle                box_style_         = BoxStyle::Back;
+    BoxStyle                visible_box_style_ = BoxStyle::Back;
+    vec3                    light_dir_         = {1.0f, 1.0f, 1.0f};   // Default: top-right-front
+    bool                    lighting_enabled_  = true;
+    LightMode               light_mode_        = LightMode::Fixed;
+    float                   fog_               = 0.0f;
     Turn                    turn_;
     bool                    equal_aspect_       = false;
     AxisArrowHover          hovered_axis_arrow_ = AxisArrowHover::None;

@@ -201,11 +201,11 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
         static constexpr std::string_view STEPS = "?steps=";
         static constexpr std::string_view FROM  = "file=";
 
-        std::string_view                  path  = rest.substr(dot + 1);
-        std::string_view                  after = {};
-        std::string_view                  from  = {};
-        std::string_view                  over  = {};
-        std::string_view                  depth = {};
+        std::string_view path  = rest.substr(dot + 1);
+        std::string_view after = {};
+        std::string_view from  = {};
+        std::string_view over  = {};
+        std::string_view depth = {};
         // The steps come first: versions that do not know "file" find them there.
         if (const auto q = path.rfind(FROM);
             q != std::string_view::npos && q > 0 && (path[q - 1] == '?' || path[q - 1] == '&'))

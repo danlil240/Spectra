@@ -2279,9 +2279,9 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             menu_state.show_2d = true;
             if (ax_2d)
                 menu_state.flat_plane = static_cast<int>(ax_2d->flat_view()->plane);
-            const FlatPlane other =
-                menu_state.flat_plane == static_cast<int>(FlatPlane::XY) ? FlatPlane::XZ
-                                                                         : FlatPlane::XY;
+            const FlatPlane other      = menu_state.flat_plane == static_cast<int>(FlatPlane::XY)
+                                             ? FlatPlane::XZ
+                                             : FlatPlane::XY;
             menu_state.show_2d_blocked = show_in_2d_blocked(figure, ax_base, other);
         }
         if (ax_2d && !ax_2d->is_twin())

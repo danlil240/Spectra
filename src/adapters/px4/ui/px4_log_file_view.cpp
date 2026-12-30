@@ -116,6 +116,19 @@ LineSeries* Px4LogFileView::plot_field(const std::string& topic,
         browser_.set_status("No plot to add " + topic + "." + path + " to", true);
         return nullptr;
     }
+    if (const auto* file = browser_.find_file(file_id_);
+        file && file->reader && browser_.takes_z(*ax))
+    {
+        // It is the z of the curves there.
+        const auto field = file->reader->find_field(
+            multi_id == 0 ? topic : topic + "[" + std::to_string(multi_id) + "]",
+            path);
+        if (field)
+        {
+            browser_.plot_z(file_id_, *field, *ax);
+            return nullptr;
+        }
+    }
     if (shows_xy(*ax))
     {
         browser_.set_status(

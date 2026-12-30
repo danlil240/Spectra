@@ -29,6 +29,7 @@
     #include "ui/figures/tab_title_fit.hpp"
     #include "ui/input/input.hpp"
     #include "ui/input/plot_cursor.hpp"
+    #include "ui/commands/dimension_ops.hpp"
     #include "ui/commands/series_combine.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
     #include "ui/overlay/filter_dialog.hpp"
@@ -1075,6 +1076,12 @@ class ImGuiIntegration
     }
     // Called by WindowRuntime::update() after flush_deferred_series_removals().
     void flush_deferred_figure_changes();
+    // Gives curves of @p axes their third coordinate at the end of the frame, which shows a 2D
+    // plot in 3D (dimension_ops::raise_with(), fill_z()), then calls @p done.
+    void set_depth(AxesBase&                         axes,
+                   std::vector<dimension_ops::Depth> depths,
+                   const std::string&                label,
+                   const std::function<void()>&      done);
 
     // ── 2D and 3D form of a plot (ui/commands/dimension_ops.hpp) ────────
     // The plot of @p fig that a command changes: the one the keyboard acts on, else the
@@ -1200,7 +1207,8 @@ class ImGuiIntegration
         Figure&                                                            figure,
         const char*                                                        payload_type,
         const char*                                                        window_id,
-        const std::function<void(const ImGuiPayload*, const CanvasSpot&)>& on_drop);
+        const std::function<void(const ImGuiPayload*, const CanvasSpot&)>& on_drop,
+        const std::function<const char*(const CanvasSpot&)>&               hint = {});
     // The 2D axes a drop at `spot` plots into: the hovered one, else the
     // first of the spot's figure (nullptr when it has none).
     static Axes* drop_axes(const CanvasSpot& spot);

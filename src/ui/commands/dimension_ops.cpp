@@ -628,6 +628,36 @@ Axes3D* raise_with(UndoManager*       undo,
     return made;
 }
 
+bool fill_z(UndoManager*       undo,
+            Figure&            fig,
+            Axes3D&            axes,
+            std::vector<Depth> depths,
+            const std::string& label)
+{
+    if (depths.empty() || !cell_of(fig.all_axes(), axes) || !busy_reason(fig, axes).empty())
+        return false;
+    edit_structure(undo,
+                   fig,
+                   "Set z",
+                   [&](StructureChange& told)
+                   {
+                       for (Depth& d : depths)
+                       {
+                           keep_samples(*d.series);
+                           const std::span<const double> z(d.values);
+                           if (auto* line = dynamic_cast<LineSeries3D*>(d.series))
+                               line->set_z(z);
+                           else if (auto* dots = dynamic_cast<ScatterSeries3D*>(d.series))
+                               dots->set_z(z);
+                           d.series->set_data_binding(d.binding);
+                           told.resampled.push_back(d.series);
+                       }
+                       if (axes.zlabel().empty())
+                           axes.zlabel(label);
+                   });
+    return true;
+}
+
 std::string plane_blocked_reason(const Figure& fig, const AxesBase& axes, FlatPlane plane)
 {
     if (const auto* a3 = dynamic_cast<const Axes3D*>(&axes))

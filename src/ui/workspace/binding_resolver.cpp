@@ -404,8 +404,8 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
         case BindingScheme::Log:
         {
             // An add-on reads fields over time only.
-            const bool px4 =
-                ulog_ && binding->scheme == BindingScheme::Ulog && binding->x_source.empty();
+            const bool px4 = ulog_ && binding->scheme == BindingScheme::Ulog
+                             && binding->x_source.empty() && binding->z_field.empty();
             if (!px4 && !logs_)
                 return unresolved("no log is open in this window");
             {

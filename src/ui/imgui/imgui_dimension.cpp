@@ -99,6 +99,41 @@ void ImGuiIntegration::show_in_3d(Figure& fig, AxesBase* axes)
         });
 }
 
+void ImGuiIntegration::set_depth(AxesBase&                         axes,
+                                 std::vector<dimension_ops::Depth> depths,
+                                 const std::string&                label,
+                                 const std::function<void()>&      done)
+{
+    const series_ops::AxesRef at = series_ops::find_axes(series_ops_host_, &axes);
+    if (Figure* f = at.axes ? series_ops_host_.figure(at.figure) : nullptr)
+        defer_dimension_change(
+            *f,
+            &axes,
+            [depths = std::move(depths), label](UndoManager*                 undo,
+                                                Figure&                      f,
+                                                AxesBase&                    a,
+                                                const dimension_ops::GoneFn& gone) -> AxesBase*
+            {
+                auto here = depths;
+                std::erase_if(here,
+                              [&](const dimension_ops::Depth& d) {
+                                  return std::ranges::none_of(a.series(),
+                                                              [&](const auto& s)
+                                                              { return s.get() == d.series; });
+                              });
+                if (auto* solid = dynamic_cast<Axes3D*>(&a))
+                    return dimension_ops::fill_z(undo, f, *solid, std::move(here), label) ? &a
+                                                                                          : nullptr;
+                return dimension_ops::raise_with(undo,
+                                                 f,
+                                                 static_cast<Axes&>(a),
+                                                 std::move(here),
+                                                 label,
+                                                 gone);
+            });
+    defer_figure_change(done);
+}
+
 void ImGuiIntegration::defer_dimension_change(Figure& fig, AxesBase* axes, DimensionChange change)
 {
     const Figure* const wanted = &fig;

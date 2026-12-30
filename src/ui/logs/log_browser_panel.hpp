@@ -29,11 +29,13 @@
 #include "core/live_objects.hpp"
 #include "io/logs/log_reader.hpp"
 #include "io/logs/log_reader_registry.hpp"
+#include "ui/commands/dimension_ops.hpp"
 #include "ui/logs/log_file_view.hpp"
 
 namespace spectra
 {
 class Axes;
+class AxesBase;
 class Figure;
 class UndoManager;
 class LineSeries;
@@ -121,6 +123,13 @@ class LogBrowserPanel
                                       const std::string&           label,
                                       const std::function<void()>& change)>;
     void set_edit_recorder(EditFn fn) { edit_ = std::move(fn); }
+    // Gives the curves of `axes` their third coordinate, called `label`, as an undo step, when
+    // nothing uses the axes any more: 2D ones are replaced by 3D ones.  Calls `done` then.
+    using RaiseFn = std::function<void(AxesBase&                         axes,
+                                       std::vector<dimension_ops::Depth> depths,
+                                       const std::string&                label,
+                                       std::function<void()>             done)>;
+    void set_raise(RaiseFn fn) { raise_ = std::move(fn); }
     // Opens the Shift in Time window for the curves of the file at `path`; `can`: whether
     // there are any.
     void set_shift_file(std::function<void(const std::string& path)> open,
@@ -197,6 +206,13 @@ class LogBrowserPanel
     // track, a phase plot (read_xy_samples()).  `target` should have no curves over the time
     // (has_only_xy()).  Null (with status() set) on failure.
     LineSeries* plot_xy(uint32_t file_id, size_t x_field, size_t y_field, Axes* target = nullptr);
+    // Whether a field on `ax` is a coordinate of its curves, no curve of its own: they are of
+    // fields over each other.  plot_signal() on such a plot is plot_z().
+    static bool takes_z(const AxesBase& ax);
+    // Gives the curves of `ax` that have none the field as their z, which shows a 2D plot in
+    // 3D (set_raise()): those of the field's topic, or when there are none all of its file.
+    // Matched by time.  False (with status() set) when it cannot.
+    bool plot_z(uint32_t file_id, size_t field_index, AxesBase& ax);
     // plot_signal() of a dropped field, as an undo step.
     Series* plot_payload(const LogFieldDragPayload& payload, Axes* target = nullptr);
     // `names` are the states of the numbers of the field that `binding`
@@ -336,6 +352,8 @@ class LogBrowserPanel
 
     AxesProvider  axes_provider_;
     EditFn        edit_;
+    RaiseFn       raise_;
+    std::uint64_t raising_ = 0;   // AxesBase::instance_id() of axes that wait for raise_
     OpenDialogFn  open_dialog_cb_;
     FigureFactory figure_factory_;
     FigureListFn  figure_list_;

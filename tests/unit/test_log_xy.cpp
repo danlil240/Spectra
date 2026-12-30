@@ -7,12 +7,15 @@
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
 #include <string>
 #include <vector>
 
 #include "core/data_binding.hpp"
+#include "ui/commands/dimension_ops.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/time_shift.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -136,7 +139,51 @@ struct LogXy : ::testing::Test
         return logs.plot_xy(id, x, y, on ? on : &ax);
     }
     LineSeries* track() { return plot(field("pos", "x"), field("pos", "y")); }
+    // As in a window: 3D plots come when nothing uses the axes any more (finish()).
+    void raise_later()
+    {
+        logs.set_raise(
+            [this](AxesBase&                         axes,
+                   std::vector<dimension_ops::Depth> depths,
+                   const std::string&                label,
+                   std::function<void()>             done)
+            {
+                later = [this, &axes, depths = std::move(depths), label, done]
+                {
+                    if (auto* deep = dynamic_cast<Axes3D*>(&axes))
+                        EXPECT_TRUE(dimension_ops::fill_z(&undo, figure, *deep, depths, label));
+                    else
+                        EXPECT_NE(dimension_ops::raise_with(&undo,
+                                                            figure,
+                                                            dynamic_cast<Axes&>(axes),
+                                                            depths,
+                                                            label),
+                                  nullptr);
+                    done();
+                };
+            });
+    }
+    std::function<void()> later;
+    void                  finish()
+    {
+        ASSERT_TRUE(later) << logs.status();
+        std::exchange(later, {})();
+    }
+    Axes3D* deep()
+    {
+        return figure.all_axes().empty() ? nullptr
+                                         : dynamic_cast<Axes3D*>(figure.all_axes()[0].get());
+    }
 };
+
+std::vector<double> zs(const Series& s)
+{
+    std::vector<double> out;
+    const auto&         line = dynamic_cast<const LineSeries3D&>(s);
+    for (size_t i = 0; i < line.point_count(); ++i)
+        out.push_back(line.z_samples()[i]);
+    return out;
+}
 
 }   // namespace
 
@@ -205,6 +252,116 @@ TEST_F(LogXy, AFieldOverTimeDoesNotGoOnItsPlot)
     EXPECT_EQ(plot(field("pos", "x"), field("pos", "y"), &below), nullptr);
     EXPECT_NE(logs.status().find("new subplot"), std::string::npos) << logs.status();
     EXPECT_EQ(below.series().size(), 1u);
+}
+
+TEST_F(LogXy, AFieldOnItsPlotIsTheZ)
+{
+    raise_later();
+    LineSeries* line = track();
+    ASSERT_NE(line, nullptr);
+    const uint64_t node = line->node_id();
+    EXPECT_EQ(logs.plot_signal(id, field("pos", "z"), &ax), nullptr) << "no curve more";
+    EXPECT_FALSE(logs.status_is_error()) << logs.status();
+    EXPECT_NE(logs.status().find("pos/z"), std::string::npos) << logs.status();
+    EXPECT_EQ(ax.series().size(), 1u) << "the caller may still use the plot";
+
+    // Not two of them at a time.
+    EXPECT_EQ(logs.plot_signal(id, field("bat", "v"), &ax), nullptr);
+    EXPECT_TRUE(logs.status_is_error());
+
+    finish();
+    ASSERT_NE(deep(), nullptr);
+    ASSERT_EQ(deep()->series().size(), 1u);
+    const Series& curve = *deep()->series()[0];
+    EXPECT_EQ(zs(curve), (Values{0, -1, -2, -3, -4}));
+    EXPECT_EQ(curve.data_binding(), "ulog://pos.y?x=pos.x&z=pos.z&file=" + log_source(a));
+    if (node != 0)
+        EXPECT_EQ(curve.node_id(), node);
+    EXPECT_EQ(deep()->get_xlabel(), "pos/x");
+    EXPECT_EQ(deep()->get_ylabel(), "pos/y");
+    EXPECT_EQ(deep()->get_zlabel(), "pos/z");
+
+    // Full: the next one does not go there.
+    EXPECT_FALSE(logs.plot_z(id, field("bat", "v"), *deep()));
+    EXPECT_NE(logs.status().find("new subplot"), std::string::npos) << logs.status();
+
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(deep(), nullptr);
+    ASSERT_NE(figure.axes()[0], nullptr);
+    EXPECT_EQ(figure.axes()[0]->series().size(), 1u);
+}
+
+// Fields over time go on being stacked.
+TEST_F(LogXy, AFieldOnAPlotOverTimeIsACurveMore)
+{
+    raise_later();
+    ASSERT_NE(logs.plot_signal(id, field("pos", "x"), &ax), nullptr);
+    ASSERT_NE(logs.plot_signal(id, field("pos", "y"), &ax), nullptr);
+    ASSERT_NE(logs.plot_signal(id, field("pos", "z"), &ax), nullptr);
+    EXPECT_EQ(ax.series().size(), 3u);
+    EXPECT_FALSE(later);
+}
+
+TEST_F(LogXy, AZOfAnotherTopicIsMatchedByTime)
+{
+    raise_later();
+    ASSERT_NE(track(), nullptr);
+    logs.plot_payload({id, static_cast<uint32_t>(field("bat", "v"))}, &ax);
+    finish();
+    ASSERT_NE(deep(), nullptr);
+    EXPECT_EQ(zs(*deep()->series()[0]), (Values{1, 2, 3, 4, 5}));
+}
+
+// The height of one position is not that of another one.
+TEST_F(LogXy, TheCurvesOfItsTopicGetTheZAndTheOthersTheirsLater)
+{
+    raise_later();
+    ASSERT_NE(track(), nullptr);
+    ASSERT_NE(plot(field("pos", "x"), field("bat", "v")), nullptr);
+    logs.plot_signal(id, field("pos", "z"), &ax);
+    finish();
+    ASSERT_NE(deep(), nullptr);
+    ASSERT_EQ(deep()->series().size(), 2u);
+    EXPECT_EQ(zs(*deep()->series()[0]), (Values{0, -1, -2, -3, -4}));
+    for (const double z : zs(*deep()->series()[1]))
+        EXPECT_EQ(z, 0.0);
+
+    ASSERT_TRUE(LogBrowserPanel::takes_z(*deep()));
+    ASSERT_TRUE(logs.plot_z(id, field("bat", "v"), *deep())) << logs.status();
+    finish();
+    EXPECT_EQ(zs(*deep()->series()[0]), (Values{0, -1, -2, -3, -4}));
+    EXPECT_EQ(zs(*deep()->series()[1]), (Values{1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5}));
+    ASSERT_TRUE(undo.undo());
+    ASSERT_NE(deep(), nullptr);
+    EXPECT_EQ(zs(*deep()->series()[1]).back(), 0.0);
+}
+
+TEST_F(LogXy, WhatIsNoZSaysWhy)
+{
+    raise_later();
+    ASSERT_NE(track(), nullptr);
+    for (const size_t no : {field("mode", "word"), field("late", "v"), size_t{9999}})
+    {
+        EXPECT_FALSE(logs.plot_z(id, no, ax));
+        EXPECT_TRUE(logs.status_is_error());
+    }
+    const std::string b = write_flight("b.ulg");
+    ASSERT_TRUE(logs.open_file(b));
+    EXPECT_FALSE(logs.plot_z(logs.files().back().id, field("pos", "z"), ax));
+    EXPECT_FALSE(later);
+    std::filesystem::remove(b);
+}
+
+// A plane of the 3D plot, as a layout has it: with the third field to go back to.
+TEST_F(LogXy, ALayoutReadsAPlaneWithItsDepth)
+{
+    LineSeries& line    = ax.line();
+    const auto  binding = parse_data_binding("ulog://pos.y?x=pos.x&z=pos.z");
+    ASSERT_TRUE(binding);
+    EXPECT_EQ(read_log_field(logs, *binding, ax, line).status, BindingStatus::Bound);
+    EXPECT_EQ(xs(line), (Values{0, 10, 20, 30, 40}));
+    EXPECT_EQ(ys(line), (Values{0, 1, 4, 9, 16}));
+    EXPECT_TRUE(dimension_ops::has_depth(ax));
 }
 
 // Undo leaves no name of a field on the x of what is plotted next.
@@ -472,6 +629,25 @@ TEST_F(SidebarXy, ItIsPlottedWhereNoCurveIsOverTime)
     EXPECT_FALSE(model.status_is_error());
     // It is no curve of the field over time, which the rows are marked with.
     EXPECT_EQ(model.plotted_count(model.fields_of(model.selected_fields())), 0u);
+}
+
+TEST_F(SidebarXy, OneFieldMoreIsTheZ)
+{
+    raise_later();
+    ASSERT_NE(track(), nullptr);
+    model.select(row("pos", "z"));
+    const auto fields = model.fields_of(model.selected_fields());
+    const auto result = model.plot_fields(fields, model.current_target());
+    EXPECT_TRUE(result.ok) << result.message;
+    EXPECT_FALSE(model.status_is_error());
+    finish();
+    ASSERT_NE(deep(), nullptr);
+
+    // On the 3D plot itself, which has one.
+    PlotTarget there;
+    there.solid = deep();
+    EXPECT_FALSE(model.plot_fields(fields, there).ok);
+    EXPECT_EQ(deep()->series().size(), 1u);
 }
 
 TEST_F(SidebarXy, BesideCurvesOverTimeItGetsANewSubplot)

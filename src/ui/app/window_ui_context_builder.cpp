@@ -278,6 +278,12 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
                                            { return registry.get(made); });
             undo->end_group();
         });
+    // A field on a plot of fields over each other is their z.
+    log_panel.set_raise([imgui = ui.imgui_ui.get()](AxesBase&                         axes,
+                                                    std::vector<dimension_ops::Depth> depths,
+                                                    const std::string&                label,
+                                                    const std::function<void()>&      done)
+                        { imgui->set_depth(axes, std::move(depths), label, done); });
     log_panel.set_save_path_callback(
         [ui_ctx = &ui](const std::string&                      default_name,
                        std::function<void(const std::string&)> on_path)

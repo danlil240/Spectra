@@ -90,6 +90,12 @@ Axes3D* raise_with(UndoManager*       undo,
                    std::vector<Depth> depths,
                    const std::string& label,
                    const GoneFn&      gone = {});
+// The same for curves of a 3D plot that have no z yet.
+bool fill_z(UndoManager*       undo,
+            Figure&            fig,
+            Axes3D&            axes,
+            std::vector<Depth> depths,
+            const std::string& label);
 
 }   // namespace dimension_ops
 

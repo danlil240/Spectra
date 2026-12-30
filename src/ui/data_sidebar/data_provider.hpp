@@ -83,6 +83,8 @@ struct PlotTarget
     Axes*    axes       = nullptr;
     uint64_t figure_id  = 0;
     uint32_t axes_index = 0;
+    // The 3D plot that the field was dropped on, if any: it can be the z of its curves.
+    AxesBase* solid = nullptr;
 };
 
 struct PlotResult

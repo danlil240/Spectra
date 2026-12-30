@@ -107,6 +107,8 @@ Axes3D::pan_limits  pans by changing the limits, which are saved
 Axes::set_viewport  plot area from the layout (derived)
 Axes::set_tick_labels_inner  which labels a neighbour of the grid has, from the layout (derived)
 Axes3D::set_viewport  plot area from the layout (derived)
+AxesBase::place_plot_area  plot area of one frame while a plot turns (runtime)
+Axes3D::set_turn  how far a plot has turned between 2D and 3D, set per frame (runtime)
 AxesBase::set_text_scale  export and headless text scale, set per render (derived)
 AxesBase::set_shown_legend  where a window shows the legend, given to the copy an export renders (runtime)
 Figure::set_suptitle_rect  suptitle area from the layout (derived)

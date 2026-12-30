@@ -69,12 +69,23 @@ if (-not $said.Contains($opened)) { throw "spectra-px4 did not open the log" }
 $said = Run "$app\bin\spectra.exe" $opened 60
 if (-not $said.Contains($loaded)) { throw "spectra did not load the PX4 plugin that is switched on" }
 
-Start-Process -FilePath "$addon\Uninstall.exe" -ArgumentList "/S" -Wait
-Start-Sleep -Seconds 5   # the NSIS uninstaller copies itself and returns early
-if (Test-Path "$addon\lib\spectra\plugins") { throw "the PX4 plugin is left after uninstall" }
-$left = Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\spectra-plot\Plugins" -ErrorAction SilentlyContinue
-if ($left -and $left.PX4) { throw "the PX4 plugin is left in the registry after uninstall" }
+function Uninstall($dir) {
+    Start-Process -FilePath "$dir\Uninstall.exe" -ArgumentList "/S" -Wait
+    Start-Sleep -Seconds 5   # the NSIS uninstaller copies itself and returns early
+    if (Test-Path "$dir\lib\spectra\plugins") { throw "the PX4 plugin is left after uninstall" }
+}
+function RegisteredFolder {
+    $key = Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\spectra-plot\Plugins" -ErrorAction SilentlyContinue
+    if ($key) { return $key.PX4 }
+}
+# A newer version in another folder stays known when the old one goes.
+Install $Px4 "$addon new"
+Uninstall $addon
+if ((RegisteredFolder) -ne "$addon new\lib\spectra\plugins") { throw "registered PX4 folder: '$(RegisteredFolder)'" }
+Uninstall "$addon new"
+if (RegisteredFolder) { throw "the PX4 plugin is left in the registry after uninstall" }
 $said = Run "$app\bin\spectra.exe" $opened 60
 if ($said.Contains("'PX4'")) { throw "spectra still knows the PX4 plugin after uninstall" }
 Start-Process -FilePath "$app\Uninstall.exe" -ArgumentList "/S" -Wait
 Write-Host "Spectra and the PX4 add-on together OK"
+exit 0   # not what taskkill returned

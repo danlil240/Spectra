@@ -100,7 +100,8 @@ elseif(SPECTRA_CPACK_FLAVOR STREQUAL "px4" OR SPECTRA_CPACK_FLAVOR STREQUAL "ros
             MessageBox MB_OK|MB_ICONINFORMATION 'Spectra PX4 is an add-on: install Spectra ${CPACK_PACKAGE_VERSION} too.' /SD IDOK
         ")
         # Double-clicking a .ulg log opens it in spectra-px4. The uninstaller
-        # removes the .ulg entry only while it still points at us.
+        # removes the .ulg and Plugins entries only while they still point at us:
+        # a newer version may be installed in another folder.
         set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "
             WriteRegStr SHCTX 'Software\\${CPACK_PACKAGE_VENDOR}\\Plugins' 'PX4' '$INSTDIR\\lib\\spectra\\plugins'
             WriteRegStr HKCR '.ulg' '' 'Spectra.ULog'
@@ -110,6 +111,8 @@ elseif(SPECTRA_CPACK_FLAVOR STREQUAL "px4" OR SPECTRA_CPACK_FLAVOR STREQUAL "ros
             System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
         ")
         set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "
+            ReadRegStr $0 SHCTX 'Software\\${CPACK_PACKAGE_VENDOR}\\Plugins' 'PX4'
+            StrCmp $0 '$INSTDIR\\lib\\spectra\\plugins' 0 +2
             DeleteRegValue SHCTX 'Software\\${CPACK_PACKAGE_VENDOR}\\Plugins' 'PX4'
             DeleteRegKey /ifempty SHCTX 'Software\\${CPACK_PACKAGE_VENDOR}\\Plugins'
             ReadRegStr $0 HKCR '.ulg' ''

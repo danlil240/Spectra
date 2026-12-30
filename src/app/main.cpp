@@ -11,6 +11,7 @@
 #include <spectra/logger.hpp>
 
 #include "adapters/data_source_registry.hpp"
+#include "app/program_main.hpp"
 #include "io/logs/log_reader_registry.hpp"
 #include "ipc/codec.hpp"
 #include "ipc/message.hpp"
@@ -262,7 +263,7 @@ class ExportAddons
 
 }   // namespace
 
-int main(int argc, char* argv[])
+SPECTRA_PROGRAM_MAIN(int argc, char* argv[])
 {
     spectra::init_native_dialog_policy(argc, argv);
 

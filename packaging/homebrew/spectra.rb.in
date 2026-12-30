@@ -36,6 +36,7 @@ class Spectra < Formula
     system "cmake", "-B", "build", *std_cmake_args, *args
     system "cmake", "--build", "build"
     system "cmake", "--install", "build", "--component", "Unspecified"
+    system "cmake", "--install", "build", "--component", "dev"
   end
 
   test do

@@ -14,6 +14,9 @@ sudo apt update
 sudo apt install spectra
 ```
 
+`spectra` holds the programs. To compile C++ programs that use Spectra, also install `spectra-dev`: the
+static libraries, the headers and the CMake package. Up to 0.9.2 they were part of `spectra`.
+
 The add-ons are in the same repository: `spectra-px4` for all three Ubuntu versions, and `spectra-ros` for
 Ubuntu 24.04 (noble) with ROS 2 Jazzy and Ubuntu 26.04 (resolute) with ROS 2 Lyrical. `spectra-ros` also
 needs the ROS 2 package source, see

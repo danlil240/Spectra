@@ -1,9 +1,9 @@
 #!/bin/sh
 # Checks that a native plugin carries no copy of Spectra: it links no Spectra
-# library, and none of its strongly defined symbols is one the spectra
-# executable already exports (a second copy of Spectra code in the plugin
+# library, and none of its strongly defined symbols is one that the spectra
+# executable (or libspectra_runtime.so, which it links) already exports (a second copy of Spectra code in the plugin
 # would run with its own statics, beside the executable's).
-# usage: check_plugin_no_spectra_copy.sh <spectra executable> <plugin library>
+# usage: check_plugin_no_spectra_copy.sh <spectra executable or libspectra_runtime.so> <plugin library>
 bin="$1"
 plugin="$2"
 for f in "$bin" "$plugin"; do

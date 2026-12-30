@@ -11,6 +11,9 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+**Before you update:** if you compile C++ programs that use Spectra from the `.deb` or `.rpm` package, also install
+the new package `spectra-dev` (`.rpm`: `spectra-devel`). On Windows, unpack `spectra-dev-<version>-win64.zip`.
+
 ### Added
 
 - Bold text, drawn with the bold face of Inter and not with a thickened regular one: `title("...", bold=True)` and
@@ -21,6 +24,22 @@ summarise the main changes rather than listing every commit.
   `BarOptions::corner_radius` in Rust, and **Corner Radius** in the inspector. The radius is in pixels and stays the same
   when you zoom. The end away from the baseline is round, of stacked bars only the outermost one. A bar with a start of
   its own (`bottoms`) is round at both ends.
+
+### Changed
+
+- **The Linux packages are much smaller**: the download of `spectra` for Ubuntu 24.04 is 9 MB instead of 52 MB, and
+  it takes up 25 MB instead of 137 MB. The AppImage has 14 MB instead of 51 MB. `spectra`, `spectra-backend` and
+  `spectra-window` share one library instead of each holding all of Spectra, and the C++ library (static libraries,
+  headers and CMake package) is now in `spectra-dev`. `.tar.gz` archives still hold everything.
+- **The Windows installer is about half as large** (15 MB instead of 32 MB) and takes up 44 MB instead of 197 MB. The
+  C++ library is no longer in it or in the `.zip`, but in `spectra-dev-<version>-win64.zip`.
+- `cmake --install build --component Unspecified` no longer installs the C++ library; it is in the component `dev`.
+  `cmake --install build` installs both, as before.
+
+### Fixed
+
+- `pkg-config --libs spectra` works with the Linux packages. It named the folder `/usr/local` and left out zstd and
+  lz4, so programs did not link.
 
 ## [0.9.2] - 2026-12-29
 

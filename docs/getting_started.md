@@ -60,6 +60,8 @@ sudo apt update
 sudo apt install ./spectra_<version>_amd64.deb
 ```
 
+To compile C++ programs that use Spectra, also install `spectra-dev_<version>_amd64.deb`.
+
 Do not preinstall `libvulkan-dev`, `libglfw3-dev`, or other `-dev` packages for `.deb` installation. Those are source-build dependencies. The Debian package metadata is expected to pull runtime libraries automatically.
 
 ### AppImage

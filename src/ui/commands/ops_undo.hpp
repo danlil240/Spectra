@@ -68,8 +68,9 @@ class OpsUndo : public std::enable_shared_from_this<OpsUndo>
         // had: keys to drop, never to read (most are destroyed already; a
         // Move makes its series again).  The axes (a Layout's, twins too)
         // are alive while it runs and destroyed after.  May be empty.
-        std::function<
-            void(FigureId id, std::span<const Series* const> series, std::span<Axes* const> axes)>
+        std::function<void(FigureId                       id,
+                           std::span<const Series* const> series,
+                           std::span<AxesBase* const>     axes)>
             dropped = {};
     };
 

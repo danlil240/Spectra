@@ -28,6 +28,7 @@
     #include "ui/overlay/live_status.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/readout_format.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/shell/status_bar.hpp"
     #include "ui/theme/glass_draw.hpp"
@@ -1707,6 +1708,15 @@ void ImGuiIntegration::draw_topic_drop_target(Figure& figure)
         });
 }
 
+// What a field of a log does on a plot of fields over each other, null on others.
+static const char* z_hint(const ImGuiIntegration::CanvasSpot& spot)
+{
+    if (!spot.axes || !ui::logs::LogBrowserPanel::lacks_z(*spot.axes))
+        return nullptr;
+    return dynamic_cast<const Axes3D*>(spot.axes) ? "Drop: z of its curves"
+                                                  : "Drop: z, shown in 3D";
+}
+
 // Log-field drop target: a field dragged from the Log Browser onto a 2D axes
 // is plotted there; dropped elsewhere on the canvas it goes to the first axes.
 void ImGuiIntegration::draw_log_field_drop_target(Figure& figure)
@@ -1714,17 +1724,25 @@ void ImGuiIntegration::draw_log_field_drop_target(Figure& figure)
     if (!log_browser_panel_ || !log_browser_panel_->has_axes_provider())
         return;
 
-    draw_canvas_drop_overlay(figure,
-                             ui::logs::LOG_FIELD_DRAG_TYPE,
-                             "##log_field_drop_overlay",
-                             [this](const ImGuiPayload* p, const CanvasSpot& spot)
-                             {
-                                 if (p->DataSize != sizeof(ui::logs::LogFieldDragPayload))
-                                     return;
-                                 const auto& dp =
-                                     *static_cast<const ui::logs::LogFieldDragPayload*>(p->Data);
-                                 log_browser_panel_->plot_payload(dp, drop_axes(spot));
-                             });
+    draw_canvas_drop_overlay(
+        figure,
+        ui::logs::LOG_FIELD_DRAG_TYPE,
+        "##log_field_drop_overlay",
+        [this](const ImGuiPayload* p, const CanvasSpot& spot)
+        {
+            if (p->DataSize != sizeof(ui::logs::LogFieldDragPayload))
+                return;
+            const auto& dp = *static_cast<const ui::logs::LogFieldDragPayload*>(p->Data);
+            // On a 3D plot it is a coordinate of its curves.
+            if (dynamic_cast<Axes3D*>(spot.axes) && ui::logs::LogBrowserPanel::takes_z(*spot.axes))
+                log_browser_panel_->plot_z(dp.file_id, dp.field_index, *spot.axes);
+            else
+                log_browser_panel_->plot_payload(dp, drop_axes(spot));
+            // The panel that says why may be closed.
+            if (toasts_ && log_browser_panel_->status_is_error())
+                toasts_->warning("The field was not plotted", log_browser_panel_->status());
+        },
+        z_hint);
 }
 
 namespace
@@ -1765,10 +1783,12 @@ void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
     const auto target_at = [this, &figure](const CanvasSpot& spot)
     {
         ui::data_sidebar::PlotTarget target = data_sidebar_->model().current_target();
-        Axes*                        ax     = drop_axes(spot);
+        target.solid                        = dynamic_cast<Axes3D*>(spot.axes);
+        Axes* ax                            = drop_axes(spot);
         // A figure of another pane without a 2D plot gets one, as the
         // active figure does from current_target().
-        if (!ax && spot.figure != &figure)
+        if (!ax && spot.figure != &figure
+            && !(target.solid && ui::logs::LogBrowserPanel::takes_z(*target.solid)))
             ax = &first_plot_or_new(undo_manager_, *spot.figure);
         if (ax)
         {
@@ -1797,6 +1817,19 @@ void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
                 model.plot_fields_apart(fields, target);
             else
                 model.plot_fields(fields, target);
+        },
+        [this](const CanvasSpot& spot) -> const char*
+        {
+            const auto  fields = dropped_fields(*ImGui::GetDragDropPayload());
+            const auto* from   = fields.size() == 1
+                                     ? data_sidebar_->model().provider(fields[0].provider_index)
+                                     : nullptr;
+            return from && !ImGui::GetIO().KeyShift
+                           && from->can_plot_xy(fields[0].source_key,
+                                                fields[0].field_key,
+                                                fields[0].field_key)
+                       ? z_hint(spot)
+                       : nullptr;
         });
     draw_canvas_drop_overlay(figure,
                              ui::data_sidebar::XY_FIELDS_DRAG_TYPE,
@@ -1977,7 +2010,8 @@ void ImGuiIntegration::draw_canvas_drop_overlay(
     Figure&                                                            figure,
     const char*                                                        payload_type,
     const char*                                                        window_id,
-    const std::function<void(const ImGuiPayload*, const CanvasSpot&)>& on_drop)
+    const std::function<void(const ImGuiPayload*, const CanvasSpot&)>& on_drop,
+    const std::function<const char*(const CanvasSpot&)>&               hint)
 {
     if (!layout_manager_)
         return;
@@ -2011,6 +2045,17 @@ void ImGuiIntegration::draw_canvas_drop_overlay(
                                 220);
         dl->AddRectFilled(ImVec2(vp.x, vp.y), ImVec2(vp.x + vp.w, vp.y + vp.h), fill, 4.0f);
         dl->AddRect(ImVec2(vp.x, vp.y), ImVec2(vp.x + vp.w, vp.y + vp.h), border, 4.0f, 0, 2.0f);
+        if (const char* text = hint ? hint(spot) : nullptr)
+        {
+            const ImVec2 size = ImGui::CalcTextSize(text);
+            const ImVec2 pad  = ImGui::GetStyle().FramePadding;
+            const ImVec2 at(vp.x + 0.5f * (vp.w - size.x), vp.y + 2.0f * pad.y + size.y);
+            dl->AddRectFilled(ImVec2(at.x - 2.0f * pad.x, at.y - pad.y),
+                              ImVec2(at.x + size.x + 2.0f * pad.x, at.y + size.y + pad.y),
+                              ImGui::GetColorU32(ImGuiCol_PopupBg),
+                              4.0f);
+            dl->AddText(at, ImGui::GetColorU32(ImGuiCol_Text), text);
+        }
     }
 
     // Invisible drop-target window covering the canvas.  Inputs are enabled

@@ -10,6 +10,7 @@
 
 #include "command_context.hpp"
 #include "core/figure_layout.hpp"
+#include "core/flat_view.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/camera/view_presets.hpp"
 #include "ui/commands/command_registry.hpp"
@@ -218,6 +219,30 @@ void bind_command_availability(CommandRegistry& registry, const CommandContext& 
     for (const ViewPresetInfo& info : VIEW_PRESETS)
         registry.set_unavailable(info.command_id, needs_3d);
     set({"view.3d_toggle_projection", "view.3d_equal_aspect"}, needs_3d);
+
+    for (const auto& [id, plane] : {std::pair{"view.show_xy", FlatPlane::XY},
+                                    std::pair{"view.show_xz", FlatPlane::XZ},
+                                    std::pair{"view.show_yz", FlatPlane::YZ}})
+        registry.set_unavailable(id,
+                                 [ui, figure, plane]() -> Reason
+                                 {
+                                     Figure* fig = figure();
+                                     if (!fig)
+                                         return "No figure is open";
+                                     return ui->imgui_ui->show_in_2d_blocked(
+                                         *fig,
+                                         ui->imgui_ui->dimension_target(*fig, true),
+                                         plane);
+                                 });
+    set({"view.show_3d"},
+        [ui, figure]() -> Reason
+        {
+            Figure* fig = figure();
+            if (!fig)
+                return "No figure is open";
+            return ui->imgui_ui->show_in_3d_blocked(*fig,
+                                                    ui->imgui_ui->dimension_target(*fig, false));
+        });
 
     set({"series.copy", "series.cut", "series.delete"},
         [ui]() -> Reason

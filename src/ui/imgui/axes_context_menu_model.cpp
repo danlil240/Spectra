@@ -24,7 +24,7 @@ class MenuBuilder
 
     // Adds a registry command; `label` overrides the registry label when the
     // generic command name reads oddly in an axes-scoped menu.
-    void command(const char* id, const char* label = nullptr)
+    void command(const char* id, const char* label = nullptr, const std::string& blocked = {})
     {
         const Command* cmd = registry_ ? registry_->find(id) : nullptr;
         if (!cmd)
@@ -35,6 +35,7 @@ class MenuBuilder
         item.shortcut   = cmd->shortcut;
         item.command_id = id;
         item.checked    = cmd->checked && cmd->checked();
+        item.blocked    = blocked;
         items_.push_back(std::move(item));
     }
 
@@ -168,6 +169,22 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
         m.submenu("Y Scale", scale_choices(AxesMenuItemKind::YScale, state.y_log));
         m.submenu("X Scale", scale_choices(AxesMenuItemKind::XScale, state.x_log));
         m.submenu("Legend", legend_choices(state));
+    }
+    m.separator();
+
+    // ── 2D or 3D ─────────────────────────────────────────────────────────
+    if (state.show_3d)
+        m.command("view.show_3d", "Show in 3D", state.show_3d_blocked);
+    if (state.show_2d)
+    {
+        static constexpr const char* IDS[]    = {"view.show_xy", "view.show_xz", "view.show_yz"};
+        static constexpr const char* LABELS[] = {"XY", "XZ", "YZ"};
+        MenuBuilder                  planes(registry);
+        for (int i = 0; i < 3; ++i)
+            if (i != state.flat_plane)
+                planes.command(IDS[i], LABELS[i], state.show_2d_blocked);
+        if (std::vector<AxesMenuItem> children = planes.finish(); !children.empty())
+            m.submenu(state.is_3d ? "Show in 2D" : "Show Another Plane", std::move(children));
     }
     m.separator();
 

@@ -378,6 +378,23 @@ table FigureState (node: "spectra::Figure")
     time_zone: string (save, undo, affects: "layout");
 }
 
+// The 3D plot that a 2D plot shows flat, for the way back: which plane it shows and
+// the 3D axes as they were.  The third coordinate of the points is in their samples
+// (LineData.z, ScatterData.z).
+table FlatView
+{
+    plane: ubyte = 0;        // 0 xy, 1 xz, 2 yz (spectra::FlatPlane)
+    axes: Axes3DState;
+    curves: [FlatCurve];
+}
+// What only the 3D form of a series has.
+table FlatCurve
+{
+    id: ulong;               // SeriesEntry.id
+    blend_mode: BlendMode = Alpha;
+    depth_shade: bool = false;
+}
+
 // 2D axes (spectra::Axes).  Its annotations, twin and grid cell are in
 // AxesEntry.  Not here yet: the live-data follow settings (presented buffer,
 // topic auto-zoom), which should become a third autoscale mode.  Derived
@@ -466,6 +483,8 @@ table AxesState (node: "spectra::Axes")
     marked_ranges: [MarkedRange] (save, undo, affects: "style", map: "manual");
     /// The title in bold.
     title_bold: bool = false (save, undo, affects: "layout", member: "axis_style().title_bold");
+    // Absent = not a 3D plot shown flat.
+    flat_view: FlatView (save, undo, affects: "none", map: "manual", sample: "none");
 }
 
 // 3D axes (spectra::Axes3D).  The camera position follows from its orbit
@@ -895,7 +914,17 @@ table FigureDoc
 
 // Lines and scatters: an axis whose samples a float cannot hold exactly comes in
 // x64 / y64, and its x / y is absent.  A reader takes x64 when it is there.
-table LineData { x: [float]; y: [float]; x64: [double]; y64: [double]; }
+// z / z64: the third coordinate of points that a 3D plot shown flat keeps, one per
+// point, or neither.
+table LineData
+{
+    x: [float];
+    y: [float];
+    x64: [double];
+    y64: [double];
+    z: [float];
+    z64: [double];
+}
 // color_values: n or none.
 table ScatterData
 {
@@ -904,6 +933,8 @@ table ScatterData
     color_values: [float];
     x64: [double];
     y64: [double];
+    z: [float];
+    z64: [double];
 }
 // A chunked line may come in several buffers, appended in order.
 table ChunkedLineData { x: [float]; y: [float]; x64: [double]; y64: [double]; }

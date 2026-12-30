@@ -25,6 +25,7 @@
     #include "axes_context_menu_model.hpp"
     #include "ui/app/stdin_spool.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
+    #include "ui/commands/dimension_ops.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/y_axis_ops.hpp"
     #include "ui/overlay/inspector_undo.hpp"
@@ -2273,6 +2274,22 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             menu_state.x_log = axis_scale_is_log(ax_2d->xscale());
             menu_state.y_log = axis_scale_is_log(ax_2d->yscale());
         }
+        if (ax_3d || (ax_2d && ax_2d->flat_view()))
+        {
+            menu_state.show_2d = true;
+            if (ax_2d)
+                menu_state.flat_plane = static_cast<int>(ax_2d->flat_view()->plane);
+            const FlatPlane other      = menu_state.flat_plane == static_cast<int>(FlatPlane::XY)
+                                             ? FlatPlane::XZ
+                                             : FlatPlane::XY;
+            menu_state.show_2d_blocked = show_in_2d_blocked(figure, ax_base, other);
+        }
+        if (ax_2d && !ax_2d->is_twin())
+        {
+            menu_state.show_3d_blocked = show_in_3d_blocked(figure, ax_2d);
+            menu_state.show_3d         = menu_state.show_3d_blocked.empty()
+                                 || dimension_ops::curves_to_raise(*ax_2d, {}).size() > 1;
+        }
         menu_state.legend_visible  = figure.legend().visible;
         menu_state.legend_position = static_cast<int>(figure.legend().position);
         // On a series the subplot's items fold into one "Subplot 1" submenu.
@@ -2949,7 +2966,11 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 const bool picked =
                     ImGui::MenuItem(child.label.c_str(),
                                     child.shortcut.empty() ? nullptr : child.shortcut.c_str(),
-                                    child.checked);
+                                    child.checked,
+                                    child.blocked.empty());
+                if (!child.blocked.empty()
+                    && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("%s", child.blocked.c_str());
                 if (child.danger)
                     ImGui::PopStyleColor();
                 if (!picked)
@@ -2997,8 +3018,14 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             const ui::Color& tc = it.danger ? colors.error : colors.text_primary;
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(tc.r, tc.g, tc.b, 1.0f));
             const std::string id = it.label + "##axes_ctx_" + std::to_string(i);
-            const bool clicked   = ImGui::Selectable(id.c_str(), false, 0, ImVec2(item_w, item_h));
+            const bool        clicked =
+                ImGui::Selectable(id.c_str(),
+                                  false,
+                                  it.blocked.empty() ? 0 : ImGuiSelectableFlags_Disabled,
+                                  ImVec2(item_w, item_h));
             ImGui::PopStyleColor();
+            if (!it.blocked.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s", it.blocked.c_str());
 
             const ImVec2 rmin = ImGui::GetItemRectMin();
             const ImVec2 rmax = ImGui::GetItemRectMax();

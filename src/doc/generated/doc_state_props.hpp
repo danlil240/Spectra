@@ -619,9 +619,10 @@ enum class AxesProp : uint16_t
     FittedYReversed = 41,
     MarkedRanges = 42,
     TitleBold = 43,
+    FlatView = 44,
 };
 
-inline constexpr std::array<PropInfo, 44> AXES_PROPS = {{
+inline constexpr std::array<PropInfo, 45> AXES_PROPS = {{
     {0, "title", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {1, "xlabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "ylabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
@@ -666,6 +667,7 @@ inline constexpr std::array<PropInfo, 44> AXES_PROPS = {{
     {41, "fitted_y_reversed", PROP_SAVE | PROP_UNDO, Affects::View},
     {42, "marked_ranges", PROP_SAVE | PROP_UNDO, Affects::Style},
     {43, "title_bold", PROP_SAVE | PROP_UNDO, Affects::Layout},
+    {44, "flat_view", PROP_SAVE | PROP_UNDO, Affects::None},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -760,6 +762,8 @@ inline std::vector<AxesProp> diff(const spectra::doc::fb::AxesStateT& a, const s
         out.push_back(AxesProp::MarkedRanges);
     if (!detail::same_value(a.title_bold, b.title_bold))
         out.push_back(AxesProp::TitleBold);
+    if (!detail::same_value(a.flat_view, b.flat_view))
+        out.push_back(AxesProp::FlatView);
     return out;
 }
 
@@ -902,6 +906,9 @@ inline void copy_props(spectra::doc::fb::AxesStateT& dst, const spectra::doc::fb
             break;
         case AxesProp::TitleBold:
             detail::copy_value(dst.title_bold, src.title_bold);
+            break;
+        case AxesProp::FlatView:
+            detail::copy_value(dst.flat_view, src.flat_view);
             break;
         }
     }

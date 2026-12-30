@@ -21,9 +21,8 @@
 // had on a dropped axes and the figure shows elsewhere.  Then a Set for
 // every saved property that differs.  added() brings the layout up to date
 // first, so a series moved into a new subplot follows its axes.
-// What does not fit in one message, figures with 3D axes (their layout) and
-// annotations the UI adds stay in this window, as before: the next rebuild
-// from the cache drops them.
+// What does not fit in one message and annotations the UI adds stay in this
+// window, as before: the next rebuild from the cache drops them.
 //
 // The window changes its own figure at once and keeps that change until the
 // backend answers.  Every STATE_OPS goes to the window's cache.  Its own
@@ -131,10 +130,10 @@ class WindowOps
     size_t bridge(uint64_t figure_id, Figure& figure, const ipc::FigureDocument& cache);
 
     // Queues the Layout op that brings document @p base (a shadow()) to the
-    // 2D axes of @p figure, with the series ops it needs (see the top of this
+    // axes of @p figure, with the series ops it needs (see the top of this
     // file); axes with node ID 0 get one of this window's first.  Nothing
-    // when the layout is the same, the figure has 3D axes, or no node ID can
-    // be given.  @p adding (a series added() handles) and series whose Remove
+    // when the layout is the same or no node ID can be given.
+    // @p adding (a series added() handles) and series whose Remove
     // of this step is queued (their added() comes) are left to added().
     // Returns the number of ops queued.
     size_t layout(uint64_t                 figure_id,

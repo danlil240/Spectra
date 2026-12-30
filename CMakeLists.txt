@@ -454,6 +454,7 @@ foreach(_ui_src
     src/ui/data/axis_link.cpp
     src/ui/data/axis_link_state.cpp
     src/ui/animation/mode_transition.cpp
+    src/ui/animation/dimension_transition.cpp
     src/ui/window/window_manager.cpp
     src/ui/window/window_glfw_callbacks.cpp
     src/ui/window/window_panel_input.cpp
@@ -497,6 +498,7 @@ foreach(_ui_src
     src/ui/commands/time_shift.cpp
     src/ui/commands/y_axis_ops.cpp
     src/ui/commands/plot_kind.cpp
+    src/ui/commands/dimension_ops.cpp
     src/ui/overlay/data_editor.cpp
     src/ui/overlay/custom_transform_dialog.cpp
     src/ui/overlay/plot_overlay_dialog.cpp
@@ -946,6 +948,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/imgui/imgui_selection.cpp
         src/ui/imgui/imgui_plot_types.cpp
         src/ui/imgui/imgui_dialogs.cpp
+        src/ui/imgui/imgui_dimension.cpp
         src/ui/imgui/imgui_preview.cpp
         src/ui/imgui/imgui_file_model.cpp
     )

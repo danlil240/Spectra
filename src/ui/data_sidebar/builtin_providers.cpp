@@ -237,10 +237,18 @@ PlotResult LogFileProvider::plot_field(uint64_t source_key, uint64_t field_key, 
         if (const auto& left_out = file->reader->left_out(); i < left_out.size())
             return {false, left_out[i].path + " is " + left_out[i].reason};
     }
+    if (t.solid && panel_->takes_z(*t.solid))
+    {
+        const bool ok = panel_->plot_z(static_cast<uint32_t>(source_key),
+                                       static_cast<size_t>(field_key),
+                                       *t.solid);
+        return {ok, panel_->status()};
+    }
     Series* s = panel_->plot_signal(static_cast<uint32_t>(source_key),
                                     static_cast<size_t>(field_key),
                                     t.axes);
-    return {s != nullptr, panel_->status(), s};
+    // A z adds no curve.
+    return {!panel_->status_is_error(), panel_->status(), s};
 }
 
 bool LogFileProvider::can_plot_xy(uint64_t source_key, uint64_t x_field, uint64_t y_field) const

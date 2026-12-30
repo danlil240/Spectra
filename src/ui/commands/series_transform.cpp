@@ -16,6 +16,7 @@
 #include <spectra/series_states.hpp>
 
 #include "core/data_origin.hpp"
+#include "core/series_columns.hpp"
 #include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
 #include "series_clipboard.hpp"
@@ -67,17 +68,20 @@ SeriesSnapshot result_of(const Series& source)
     return SeriesClipboard::snapshot(line);
 }
 
-void set_series_data(Series&           s,
-                     const SampleCopy& x,
-                     const SampleCopy& y,
-                     double            x_off,
-                     double            y_off,
-                     double            time_shift)
+// `depth`: the third coordinate of the points, for a plane of a 3D plot.
+void set_series_data(Series&             s,
+                     const SampleCopy&   x,
+                     const SampleCopy&   y,
+                     const data::Column& depth,
+                     double              x_off,
+                     double              y_off,
+                     double              time_shift)
 {
     if (auto* ls = dynamic_cast<LineSeries*>(&s))
         detail::StoredSamples::set(*ls, x.values(), y.values());
     else if (auto* sc = dynamic_cast<ScatterSeries*>(&s))
         detail::StoredSamples::set(*sc, x.values(), y.values());
+    detail::StoredSamples::set_depth(s, depth);
     if (s.time_shift() != time_shift || s.x_offset() != x_off)
         s.time_shift(time_shift).x_offset(x_off);
     s.y_offset(y_off);
@@ -268,13 +272,14 @@ void fit_y_in_range(Axes& ax)
 
 struct OverwriteRecord
 {
-    Axes*       axes   = nullptr;
-    Series*     series = nullptr;
-    SampleCopy  old_x, old_y, new_x, new_y;
-    double      old_x_off = 0.0, old_y_off = 0.0, new_x_off = 0.0, new_y_off = 0.0;
-    double      old_shift = 0.0, new_shift = 0.0;   // Series::time_shift()
-    std::string old_label, new_label;
-    std::string old_binding, new_binding;
+    Axes*        axes   = nullptr;
+    Series*      series = nullptr;
+    SampleCopy   old_x, old_y, new_x, new_y;
+    data::Column old_depth, new_depth;
+    double       old_x_off = 0.0, old_y_off = 0.0, new_x_off = 0.0, new_y_off = 0.0;
+    double       old_shift = 0.0, new_shift = 0.0;   // Series::time_shift()
+    std::string  old_label, new_label;
+    std::string  old_binding, new_binding;
 };
 
 struct CopyRecord
@@ -283,6 +288,7 @@ struct CopyRecord
     Series*        source  = nullptr;
     Series*        current = nullptr;   // the live copy, null while undone
     SeriesSnapshot snap;
+    data::Column   depth;
     double         x_off = 0.0;
     double         y_off = 0.0;
     std::string    binding;
@@ -330,7 +336,13 @@ void undo_state(TransformState& st)
     {
         if (!o.axes || !index_of(*o.axes, o.series))
             continue;
-        set_series_data(*o.series, o.old_x, o.old_y, o.old_x_off, o.old_y_off, o.old_shift);
+        set_series_data(*o.series,
+                        o.old_x,
+                        o.old_y,
+                        o.old_depth,
+                        o.old_x_off,
+                        o.old_y_off,
+                        o.old_shift);
         o.series->label(o.old_label);
         o.series->set_data_binding(o.old_binding);
     }
@@ -352,7 +364,13 @@ void redo_state(TransformState& st)
     {
         if (!o.axes || !index_of(*o.axes, o.series))
             continue;
-        set_series_data(*o.series, o.new_x, o.new_y, o.new_x_off, o.new_y_off, o.new_shift);
+        set_series_data(*o.series,
+                        o.new_x,
+                        o.new_y,
+                        o.new_depth,
+                        o.new_x_off,
+                        o.new_y_off,
+                        o.new_shift);
         o.series->label(o.new_label);
         o.series->set_data_binding(o.new_binding);
     }
@@ -361,6 +379,8 @@ void redo_state(TransformState& st)
         if (c.current || !c.axes)
             continue;
         c.current = create_copy(*c.axes, c.source, c.snap, c.x_off, c.y_off, c.binding);
+        if (c.current)
+            detail::StoredSamples::set_depth(*c.current, c.depth);
     }
     for (auto& a : st.axes)
     {
@@ -801,6 +821,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         size_t                index = 0;
         SampleCopy            x;
         SampleCopy            y;
+        data::Column          depth;         // when the points are still the same
         double                y_off = 0.0;   // value = y_off + y
         std::string           step;
     };
@@ -861,6 +882,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         const size_t n = std::min(x.size(), y.size());
         x.resize(n);
         y.resize(n);
+        if (!named && same_samples(xs, data::SampleView(std::span<const double>(x))))
+            p.depth = detail::column_of(depth_samples(*t.series));
         // Sample by sample: values that had a value and lost it.  One named
         // result has samples of its own: all that have no value.
         if (named)
@@ -1025,6 +1048,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 o.series    = &src;
                 o.old_x     = SampleCopy(detail::stored_x(src));
                 o.old_y     = SampleCopy(detail::stored_y(src));
+                o.old_depth = detail::column_of(depth_samples(src));
                 o.old_x_off = src.x_offset();
                 o.old_y_off = src.y_offset();
                 o.old_shift = src.time_shift();
@@ -1032,6 +1056,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 o.old_label = src.label();
                 o.new_x     = std::move(p.x);
                 o.new_y     = std::move(p.y);
+                o.new_depth = std::move(p.depth);
                 o.new_x_off = x_off;
                 o.new_y_off = p.y_off;
                 o.new_label = name;
@@ -1040,7 +1065,13 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 o.new_binding =
                     file_binding_with_step(o.old_binding, p.step).value_or(o.old_binding);
                 keep_samples(src);   // the undo's Samples op holds them
-                set_series_data(src, o.new_x, o.new_y, o.new_x_off, o.new_y_off, o.new_shift);
+                set_series_data(src,
+                                o.new_x,
+                                o.new_y,
+                                o.new_depth,
+                                o.new_x_off,
+                                o.new_y_off,
+                                o.new_shift);
                 src.label(o.new_label);
                 src.set_data_binding(o.new_binding);
                 told.resampled.push_back(&src);
@@ -1058,13 +1089,17 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 c.x_off        = x_off;
                 c.y_off        = p.y_off;
                 c.binding      = copy_binding(p);
+                c.depth        = std::move(p.depth);
                 if (named)
                     style_as_new_series(c.snap, *c.axes);
                 else
                     make_distinguishable(c.snap, *c.axes);
                 c.current = create_copy(*c.axes, c.source, c.snap, c.x_off, c.y_off, c.binding);
                 if (c.current)
+                {
+                    detail::StoredSamples::set_depth(*c.current, c.depth);
                     result.created.push_back(c.current);
+                }
                 state->copies.push_back(std::move(c));
             }
             ++result.applied;

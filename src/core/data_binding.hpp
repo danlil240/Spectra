@@ -25,7 +25,11 @@
 // "read" of a CSV file says how to read it where the user chose that:
 // csv://<file name>?read=header:6;separator:tab#<column> (csv_options_text()).
 // "x" of a log is the field that is on x, of the same file:
-// ulog://<topic>.<field>?x=<topic>.<field>. Without it x is the time. "steps" holds the transforms
+// ulog://<topic>.<field>?x=<topic>.<field>. Without it x is the time. "z" is the third
+// coordinate of a point, in the same way, or "time": ulog://<topic>.<field>?x=<topic>.<field>
+// &z=<topic>.<field>.  A 2D plot that shows a 3D one flat has it too: "x" is the field on its x
+// axis, the first one that on its y axis and "z" the one that it does not show
+// (core/flat_view.hpp).  "steps" holds the transforms
 // applied to the data since it was read (ui/commands/transform_steps.hpp): csv://<file
 // name>?x=<column>&steps=Scale:2#<column>, ulog://<topic>.<field>?steps=Scale:2.
 //
@@ -74,6 +78,12 @@ struct DataBinding
     std::string file{};
     // ulog, log: the topic of the field on x.  "" = x is the time.
     std::string x_source{};
+    // ulog, log: the field that is the third coordinate and its topic.  "" = none; the field
+    // Z_TIME without a topic = the time.
+    std::string z_field{};
+    std::string z_source{};
+
+    static constexpr const char* Z_TIME = "time";
 
     bool operator==(const DataBinding&) const = default;
 };

@@ -152,11 +152,13 @@ bool is_time_label(const std::string& label)
     return label == "Time (s)";
 }
 
-// A spectrum, or a field over another one.
+// A spectrum, a field over another one, or a plane of a 3D plot.
 bool x_is_no_time(const Series& line)
 {
     const auto b = parse_data_binding(line.data_binding());
-    return b && (b->steps.find("FFT") != std::string::npos || !b->x_source.empty());
+    return b
+           && (b->steps.find("FFT") != std::string::npos || !b->x_source.empty()
+               || !b->z_field.empty());
 }
 
 // The factor of a field that bind_to_log() named; 1 for one that was changed otherwise.

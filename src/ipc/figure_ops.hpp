@@ -43,10 +43,10 @@ namespace spectra::ipc
 //    is empty, an ID that is not one of the node's table's, or a state that
 //    does not verify.
 //  - Layout: `entry` does not verify as a FigureDoc, a grid side outside
-//    1..256, a 3D axes of the document or of the entry, an ID that is 0,
+//    1..256, an ID that is 0,
 //    listed twice, or taken by an axes or series of the document, a host
-//    outside the grid or twice in one cell, a twin_of that does not name a
-//    host, two twins of one axes, an axes the document does not have, an
+//    outside the grid, two 2D or two 3D hosts in one cell, a twin_of that does
+//    not name a 2D host, two twins of one axes, an axes the document does not have, an
 //    axes that changes between host and twin or to another host, or a series
 //    on an axes the layout removes.
 //  - Samples, Points: no series has that ID, or the buffers do not verify
@@ -106,18 +106,18 @@ enum class OpsMode
 // created there again from its own entry and samples, keeping its node ID.
 // A Set op sets the properties on the node with its ID; refused the way a
 // document's Set is refused (Strict), skipped when the node is not in the
-// figure (Lenient).  A Layout op rearranges the figure's 2D axes as the op
+// figure (Lenient).  A Layout op rearranges the figure's axes as the op
 // lists them: hosts to their cells (the grid set to the op's), new axes made
 // with their state, annotations and node ID, twins made with twinx() or
 // released; the axes it removes go to @p dropped (unshared) when given.
 // Samples and Points ops change the series in place (doc::replace_samples(),
 // doc::apply_points()): it keeps its object; a box plot or violin with data
 // refuses Samples.
-bool apply_ops(Figure&                             figure,
-               std::span<const SeriesOp>           ops,
-               OpsMode                             mode,
-               std::string*                        error   = nullptr,
-               std::vector<std::unique_ptr<Axes>>* dropped = nullptr);
+bool apply_ops(Figure&                                 figure,
+               std::span<const SeriesOp>               ops,
+               OpsMode                                 mode,
+               std::string*                            error   = nullptr,
+               std::vector<std::unique_ptr<AxesBase>>* dropped = nullptr);
 
 // Gives each Points op of @p ops with `was` the index where its series in
 // @p figure holds those points now: a stream that drops points at the front
@@ -136,11 +136,11 @@ bool create_op_for(const Figure& figure, const Series& series, SeriesOp& out, bo
 // axes has no node ID.
 bool move_op_for(const Figure& figure, const Series& series, SeriesOp& out);
 
-// The Layout op that brings document @p base's 2D axes structure (grid, axes
+// The Layout op that brings document @p base's axes structure (grid, axes
 // by node ID, cells, twins) to @p figure's: an axes base does not have goes
 // with its state and annotations, the others by ID only.  False when the two
-// have the same structure, when base does not decode, when either has a 3D
-// axes, or when an axes of the figure has node ID 0 (the caller gives it one).
+// have the same structure, when base does not decode, or when an axes of the
+// figure has node ID 0 (the caller gives it one).
 bool layout_op(const Figure& figure, std::span<const uint8_t> base, SeriesOp& out);
 
 // The property changes that bring document @p base to @p figure: one Set op
@@ -184,15 +184,15 @@ struct StructureDiff
 // The ops that bring document @p before (with the samples of the series it
 // removes, resamples or rewrites points of) to @p figure, in order: a
 // Remove for each series it no longer shows, whose kind changed, or which
-// is on an axes the layout drops; the Layout op of its 2D axes
+// is on an axes the layout drops; the Layout op of its axes
 // (layout_op()); then, in the figure's order, a Create for each series the
 // document does not have and a Move for each one at another axes or place;
 // then a Samples op for each StructureDiff::resampled series whose samples
 // differ and a Points op for each StructureDiff::points; then the property
 // changes (property_ops()).  Applied to @p before they give the figure's
 // structure.  False (reason in @p error) when a node of the figure has node
-// ID 0 (the caller names it first), the axes of a figure with 3D axes
-// changed, a series' samples do not fit in a message, points are not of a
+// ID 0 (the caller names it first), a series' samples do not fit in a
+// message, points are not of a
 // line or scatter (2D or 3D) or reach past its last point, or the ops do
 // not apply to @p before.
 bool structure_ops(const Figure&          figure,

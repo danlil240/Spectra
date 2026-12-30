@@ -901,6 +901,7 @@ void Renderer::render_figure_content(Figure& figure, const SeriesLooks* looks)
     // render_text()).
     render_annotations(figure);
 
+    looks_       = nullptr;
     plot_colors_ = nullptr;
     cvd_preview_ = ui::CVDType::None;
 }
@@ -909,6 +910,11 @@ SeriesLook Renderer::look_of(const Series& series) const
 {
     return looks_ ? looks_->look_of(series)
                   : SeriesLook{series.visible(), series.color(), series.opacity()};
+}
+
+float Renderer::frame_opacity(const AxesBase& axes) const
+{
+    return looks_ ? looks_->frame_opacity(axes) : 1.0f;
 }
 
 Color Renderer::series_view_color(const Color& c) const
@@ -1073,6 +1079,10 @@ void Renderer::set_depth_cue(FrameUBO& ubo, const Axes3D& axes)
     mat4 view_m;
     std::memcpy(view_m.m, ubo.view, sizeof(ubo.view));
     axes3d_box::depth_cue_range(view_m, ubo.depth_cue_near, ubo.depth_cue_far);
+    // Weaker: the full strength is reached further away.
+    if (const float part = axes.turn().depth_cue; part < 1.0f)
+        ubo.depth_cue_far =
+            ubo.depth_cue_near + (ubo.depth_cue_far - ubo.depth_cue_near) / std::max(part, 1e-6f);
 }
 
 void unpremultiply_rgba(uint8_t* rgba, size_t pixel_count)
@@ -1205,6 +1215,7 @@ void Renderer::render_axes(AxesBase&   axes,
                                       ubo.projection);
         }
 
+        ubo.projection[0] *= axes3d->turn().stretch;
         if (wider)
             keep_place_in_viewport(ubo.projection, viewport, drawn, backend_.clip_y_down());
 

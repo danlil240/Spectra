@@ -63,6 +63,7 @@ panes refer to figures by position in the file, not by this session's ids.
 | `ulog://<topic>.<field>` | Field of the PX4 ULog that is open, e.g. `ulog://vehicle_attitude.q[0]`; another instance of a topic: `ulog://sensor_gps/1.alt` |
 | `log://<topic>.<field>` | Field of another recording that is open (MCAP, ROS 2 bag), e.g. `log:///imu.angular_velocity.x` |
 | `ulog://<topic>.<field>?x=<topic>.<field>` | Field of a log over another field of it instead of over time, e.g. `ulog://vehicle_local_position.x?x=vehicle_local_position.y`; also for `log://`. 0.9.1 and older leave such a curve empty |
+| `ulog://<topic>.<field>?x=<topic>.<field>&z=<topic>.<field>` | The same with the third coordinate of a [plot that can be shown in 3D](using_the_app.md#between-2d-and-3d); `z=time` is the time of the log. 0.10.0 and older leave such a curve empty |
 
 When the plots show several logs, each `ulog://` and `log://` binding also names its own,
 relative to the layout file: `ulog://sensor_gps.alt?file=flights/monday.ulg`. Without
@@ -227,7 +228,8 @@ written by a script. Opened next to existing figures it only adds tabs.
   daemon is running). `spectra --layout` stays in-process; in a multi-process
   `spectra-window`, topic bindings are reported as unresolved.
 - Only 2D line and scatter series are rebuilt; 3D, surface, mesh and bar
-  series in a layout are skipped.
+  series in a layout are skipped. Show a 3D plot of a log in 2D before you save the
+  layout: its curves keep the third field, and **Show in 3D** works after opening.
 - Transforms are saved for data from CSV files and logs, not for live topics: a transformed
   topic opens with its values as they are published.
 - The ROS2 app keeps its own session format (`ros_session.hpp`); it does not

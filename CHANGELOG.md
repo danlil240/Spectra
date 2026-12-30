@@ -11,6 +11,17 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- **From 3D to 2D and back.** Right-click a 3D plot of lines or points > **Show in 2D** > **XY**, **XZ** or **YZ**: the view
+  turns until it looks straight on, and what is left is a real 2D plot, with cursors, transforms and everything else.
+  **Show in 3D** turns it back, also after saving and opening the file. Both are in the View menu and the command
+  palette too.
+- **Show in 3D** for any 2D plot with two curves over one x (x, first, second) or three curves (first, second, third).
+  With more curves, select the ones to use.
+- A field of a log dropped on a plot of one field over another is the z, and the plot turns to 3D: drag x and y onto a
+  plot with the right button, then drop z on it. Plots over time go on stacking what you drop.
+
 ## [0.10.0] - 2026-12-30
 
 The tools for PX4 and ROS 2 are now plugins that you switch on, so Spectra itself has only what everyone needs. The

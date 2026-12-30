@@ -480,6 +480,7 @@ class Renderer
     // null: every series as it is.
     const SeriesLooks* looks_ = nullptr;
     SeriesLook         look_of(const Series& series) const;
+    float              frame_opacity(const AxesBase& axes) const;   // SeriesLooks
 
     // Colours of the figure's plot surface for the current render_figure_content()
     // call (PlotTheme::plot_surface_colors()); null outside of it.

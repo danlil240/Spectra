@@ -27,6 +27,8 @@ struct AxesShareGroup;
 
 namespace detail
 {
+struct FlatView;   // core/flat_view.hpp
+
 // Keeps one AxesBase in the process-wide live table of src/core/live_objects.hpp
 // while the AxesBase::live_ member lives: its constructor registers (axes, id),
 // its destructor erases id.  Every constructor registers through the default
@@ -182,6 +184,8 @@ class AxesBase
     /// (see outside_legend_area()).
     virtual void set_viewport(const Rect& r, float outside_legend_width = 0.0f);
     const Rect&  viewport() const { return viewport_; }
+    /// Internal: moves the plot area alone, for one drawing.
+    void place_plot_area(const Rect& area) { viewport_ = area; }
     /// Strip reserved right of the plot area (and colorbar) for an outside
     /// legend; zero-sized when none is reserved.
     const Rect& outside_legend_area() const { return outside_legend_area_; }
@@ -496,6 +500,11 @@ class Axes : public AxesBase
     /// @brief Replace them all. Ranges without a finite start and end are left out; an end
     /// before its start is swapped with it.
     void marked_ranges(std::vector<MarkedRange> ranges);
+
+    // The 3D plot that this one shows flat, to go back to; null for any other plot
+    // (src/core/flat_view.hpp).
+    const std::shared_ptr<const detail::FlatView>& flat_view() const { return flat_view_; }
+    void flat_view(std::shared_ptr<const detail::FlatView> view) { flat_view_ = std::move(view); }
 
     // Axis configuration
     /// @brief Set fixed x-axis limits (disables x autoscale).
@@ -931,6 +940,7 @@ class Axes : public AxesBase
 
     std::vector<std::unique_ptr<TextAnnotation>> annotations_;
     std::vector<MarkedRange>                     marked_ranges_;
+    std::shared_ptr<const detail::FlatView>      flat_view_;
 
     std::string               xlabel_;
     std::string               ylabel_;

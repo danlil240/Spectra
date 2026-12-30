@@ -278,6 +278,12 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
                                            { return registry.get(made); });
             undo->end_group();
         });
+    // A field on a plot of fields over each other is their z.
+    log_panel.set_raise([imgui = ui.imgui_ui.get()](AxesBase&                         axes,
+                                                    std::vector<dimension_ops::Depth> depths,
+                                                    const std::string&                label,
+                                                    const std::function<void()>&      done)
+                        { imgui->set_depth(axes, std::move(depths), label, done); });
     log_panel.set_save_path_callback(
         [ui_ctx = &ui](const std::string&                      default_name,
                        std::function<void(const std::string&)> on_path)
@@ -409,7 +415,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 [ctx = ui.get(), registry = options.registry, wm = options.window_manager](
                     FigureId                       id,
                     std::span<const Series* const> series,
-                    std::span<Axes* const>         axes)
+                    std::span<AxesBase* const>     axes)
                 {
                     Figure* fig = registry->get(id);
                     if (!fig)
@@ -563,6 +569,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             ui->imgui_ui->set_shared_tool_mode(options.shared_tool_mode);
         ui->imgui_ui->set_timeline_editor(&ui->timeline_editor);
         ui->imgui_ui->set_mode_transition(&ui->mode_transition);
+        ui->imgui_ui->set_dimension_transition(&ui->dimension_transition);
         ui->imgui_ui->set_knob_manager(&ui->knob_manager);
         ui->imgui_ui->set_overlay_registry(ui->overlay_registry);
         ui->imgui_ui->set_plugin_manager(ui->plugin_manager);
@@ -591,16 +598,16 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 auto& sel = ctx->imgui_ui->selection_context();
                 if (sel.axes_base == axes || sel.axes == axes)
                     sel.clear();
-                auto* a2 = dynamic_cast<Axes*>(axes);
-                if (!a2)
-                    return;
-                ctx->axis_link_mgr.remove_from_all(a2);
+                if (auto* a3 = dynamic_cast<Axes3D*>(axes))
+                    ctx->axis_link_mgr.remove_from_all_3d(a3);
+                else
+                    ctx->axis_link_mgr.remove_from_all(static_cast<Axes*>(axes));
                 Figure* fig = registry       ? registry->get(id)
                               : ctx->fig_mgr ? ctx->fig_mgr->get_figure(id)
                                              : nullptr;
                 if (!fig)
                     return;
-                Axes* const gone[] = {a2};
+                AxesBase* const gone[] = {axes};
                 ctx->forget_nodes(*fig, {}, gone);
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
                 if (wm)

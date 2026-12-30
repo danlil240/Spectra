@@ -63,7 +63,16 @@ pub(crate) fn line(x: &[f64], y: &[f64], x_offset: f64, y_offset: f64) -> Vec<u8
     let mut fbb = FlatBufferBuilder::with_capacity(128 + 8 * (x.len() + y.len()));
     let (x, x64) = axis(&mut fbb, x);
     let (y, y64) = axis(&mut fbb, y);
-    let data = fb::LineData::create(&mut fbb, &fb::LineDataArgs { x, y, x64, y64 });
+    let data = fb::LineData::create(
+        &mut fbb,
+        &fb::LineDataArgs {
+            x,
+            y,
+            x64,
+            y64,
+            ..Default::default()
+        },
+    );
     finish(
         fbb,
         fb::SeriesSamples::LineData,
@@ -94,6 +103,7 @@ pub(crate) fn scatter(
             color_values: colors,
             x64,
             y64,
+            ..Default::default()
         },
     );
     finish(

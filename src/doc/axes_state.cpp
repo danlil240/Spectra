@@ -2,7 +2,10 @@
 // fields the schema marks manual; generated/doc_state_mapping.cpp does the rest.
 
 #include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 
+#include "core/flat_view.hpp"
+#include "doc/doc_state.hpp"
 #include "doc/generated/doc_state_mapping.hpp"
 #include "doc/state_util.hpp"
 
@@ -52,6 +55,40 @@ std::vector<MarkedRange> ranges_of(const std::vector<std::unique_ptr<fb::MarkedR
     return out;
 }
 
+std::unique_ptr<fb::FlatViewT> flat_view_state(const spectra::detail::FlatView* flat)
+{
+    if (!flat || !flat->axes)
+        return nullptr;
+    auto out   = std::make_unique<fb::FlatViewT>();
+    out->plane = static_cast<uint8_t>(flat->plane);
+    out->axes  = std::make_unique<fb::Axes3DStateT>(capture(*flat->axes));
+    out->curves.reserve(flat->curves.size());
+    for (const spectra::detail::FlatCurve& c : flat->curves)
+    {
+        auto o         = std::make_unique<fb::FlatCurveT>();
+        o->id          = c.id;
+        o->blend_mode  = static_cast<fb::BlendMode>(c.blend_mode);
+        o->depth_shade = c.depth_shade;
+        out->curves.push_back(std::move(o));
+    }
+    return out;
+}
+
+std::shared_ptr<const spectra::detail::FlatView> flat_view_of(const fb::FlatViewT* state)
+{
+    if (!state || !state->axes || state->plane > static_cast<uint8_t>(FlatPlane::YZ))
+        return nullptr;
+    auto axes = std::make_shared<Axes3D>();
+    apply(*state->axes, *axes);
+    auto out   = std::make_shared<spectra::detail::FlatView>();
+    out->plane = static_cast<FlatPlane>(state->plane);
+    out->axes  = std::move(axes);
+    for (const auto& o : state->curves)
+        if (o)
+            out->curves.push_back({o->id, static_cast<BlendMode>(o->blend_mode), o->depth_shade});
+    return out;
+}
+
 }   // namespace
 
 fb::AxesStateT capture(const Axes& axes)
@@ -72,6 +109,7 @@ fb::AxesStateT capture(const Axes& axes)
     s.readout_slope         = axes.readout().slope;
     s.live_window           = axes.presented_buffer_seconds();
     s.marked_ranges         = ranges_state(axes.marked_ranges());
+    s.flat_view             = flat_view_state(axes.flat_view().get());
     if (const auto edge = axes.presented_buffer_right_edge())
         s.live_window_edge = std::make_unique<fb::Coordinate>(*edge);
     return s;
@@ -117,6 +155,7 @@ void apply(const fb::AxesStateT& s, Axes& axes)
     axes.set_series_defaults(s.default_line_width, s.default_marker_size);
     axes.readout({s.readout_x_name, s.readout_y_name, s.readout_slope});
     axes.marked_ranges(ranges_of(s.marked_ranges));
+    axes.flat_view(flat_view_of(s.flat_view.get()));
 }
 
 }   // namespace spectra::doc

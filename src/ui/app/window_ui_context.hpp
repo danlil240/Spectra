@@ -28,6 +28,7 @@
     #include "ui/figures/figure_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/overlay/knob_manager.hpp"
+    #include "ui/animation/dimension_transition.hpp"
     #include "ui/animation/mode_transition.hpp"
     #include "ui/overlay/overlay_registry.hpp"
     #include "ui/commands/shortcut_config.hpp"
@@ -111,6 +112,8 @@ struct WindowUIContext
     FigureId timeline_figure_id = INVALID_FIGURE_ID;
 
     ModeTransition mode_transition;
+    // Plots that became 2D or 3D turn into it on the screen.
+    DimensionTransition dimension_transition;
     // NOTE: per-figure home_limits live on FigureViewModel
     // to FigureViewModel (per-figure state).  Access via fig_mgr->state(id)
     // or fig_mgr->active_state().
@@ -318,11 +321,14 @@ struct WindowUIContext
     // are alive while this runs.
     void forget_nodes(Figure&                        fig,
                       std::span<const Series* const> series,
-                      std::span<Axes* const>         axes)
+                      std::span<AxesBase* const>     axes)
     {
 #ifdef SPECTRA_USE_IMGUI
-        for (Axes* ax : axes)
-            axis_link_mgr.remove_from_all(ax);
+        for (AxesBase* ax : axes)
+            if (auto* a3 = dynamic_cast<Axes3D*>(ax))
+                axis_link_mgr.remove_from_all_3d(a3);
+            else
+                axis_link_mgr.remove_from_all(static_cast<Axes*>(ax));
         if (fig_mgr)
             for (const FigureId id : fig_mgr->figure_ids())
                 if (fig_mgr->get_figure(id) == &fig)
@@ -332,8 +338,9 @@ struct WindowUIContext
                     // limits go.  The axes are alive here; the series may be
                     // destroyed already, so nothing reads them.
                     FigureState& st = fig_mgr->state(id);
-                    for (Axes* ax : axes)
-                        st.forget_home(ax);
+                    for (AxesBase* ax : axes)
+                        if (auto* a2 = dynamic_cast<Axes*>(ax))
+                            st.forget_home(a2);
                 }
 #endif
         (void)fig;

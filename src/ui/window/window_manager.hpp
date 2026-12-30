@@ -188,7 +188,7 @@ class WindowManager
     // @p skip (one that did it already).
     void forget_nodes(Figure&                        fig,
                       std::span<const Series* const> series,
-                      std::span<Axes* const>         axes,
+                      std::span<AxesBase* const>     axes,
                       const WindowUIContext*         skip = nullptr);
 
     // Set the screen position of a window (top-left corner).

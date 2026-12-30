@@ -51,6 +51,7 @@ struct XySamples
 {
     std::vector<double> x;
     std::vector<double> y;
+    std::vector<double> time;   // of each
 };
 /// Reads field @p y_field of @p reader over @p x_field.  Fields of two topics are matched by
 /// time: x is interpolated at the times of y, a whole number (a mode, a counter) keeps the
@@ -60,5 +61,11 @@ std::string read_xy_samples(const logs::LogReader& reader,
                             size_t                 x_field,
                             size_t                 y_field,
                             XySamples&             out);
+/// The values of field @p field at the times @p at of such a curve, matched in the same way: its
+/// third coordinate.  None (NaN) before the first and after the last one.
+std::string read_z_samples(const logs::LogReader&     reader,
+                           size_t                     field,
+                           const std::vector<double>& at,
+                           std::vector<double>&       out);
 
 }   // namespace spectra

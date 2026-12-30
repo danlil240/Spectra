@@ -610,8 +610,11 @@ TEST(SubplotOps, TheFirstPlotDoesNotCoverA3DPlot)
     EXPECT_EQ(cells[1], &solid);
     EXPECT_EQ(cells[2], &made);
     EXPECT_EQ(&first_plot_or_new(&undo, fig), &made);
-    // The axes of a figure with 3D plots are no part of the undo steps.
-    EXPECT_EQ(undo.undo_count(), 0u);
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(fig.grid_rows(), 1);
+    ASSERT_EQ(axes_by_cell(fig).size(), 2u);
+    EXPECT_EQ(axes_by_cell(fig)[1], &solid) << "the same plot, with its camera";
 }
 
 TEST(TimeAxis, SharedXSubplotsSwitchTogether)

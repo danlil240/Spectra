@@ -100,7 +100,7 @@ struct Installed
     {
         FigureId                   id = 0;
         std::vector<const Series*> series;
-        std::vector<Axes*>         axes;
+        std::vector<AxesBase*>     axes;
     };
 
     FigureRegistry           registry;
@@ -120,13 +120,13 @@ struct Installed
                                                  [this](FigureId id) { return registry.get(id); },
                                                  [this](FigureId                       id,
                                                         std::span<const Series* const> series,
-                                                        std::span<Axes* const>         axes)
+                                                        std::span<AxesBase* const>     axes)
                                                  {
                                                      Drop d;
                                                      d.id = id;
                                                      for (const Series* s : series)
                                                          d.series.push_back(s);
-                                                     for (Axes* a : axes)
+                                                     for (AxesBase* a : axes)
                                                          d.axes.push_back(a);
                                                      drops.push_back(std::move(d));
                                                  }});

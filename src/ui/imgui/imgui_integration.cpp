@@ -894,6 +894,8 @@ bool ImGuiIntegration::has_active_chrome_animations(bool with_timeline) const
         return true;
     if (mode_transition_ && mode_transition_->is_active())
         return true;
+    if (dimension_transition_ && dimension_transition_->is_active())
+        return true;
     // Timeline playback moves the playhead (and the panel) every frame.
     if (with_timeline && timeline_editor_
         && (timeline_editor_->is_playing() || timeline_editor_->is_recording()))

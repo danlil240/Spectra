@@ -648,11 +648,11 @@ bool keep_op_points(const Figure& fig, const ipc::SeriesOp& op, ipc::FigureDocum
     return true;
 }
 
-bool flip_ops(Figure&                             fig,
-              std::vector<ipc::SeriesOp>&         ops,
-              std::string*                        why,
-              std::vector<std::unique_ptr<Axes>>* dropped,
-              StepRevisions*                      revisions)
+bool flip_ops(Figure&                                 fig,
+              std::vector<ipc::SeriesOp>&             ops,
+              std::string*                            why,
+              std::vector<std::unique_ptr<AxesBase>>* dropped,
+              StepRevisions*                          revisions)
 {
     // The ops that still apply, one by one, to the figure as it is now; with
     // the samples of the series whose inverse needs them: one a Remove takes

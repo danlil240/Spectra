@@ -4,6 +4,7 @@
 
 #include "core/bidi.hpp"
 #include "core/data_binding.hpp"
+#include "core/datetime_ticks.hpp"
 #include "core/state_slots.hpp"
 #include "core/stored_samples.hpp"
 #include "ui/app/launch_files.hpp"
@@ -16,9 +17,11 @@
 #include "ui/data/xy_plot.hpp"
 
 #include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
 #include <spectra/series_states.hpp>
 
 #include <algorithm>
@@ -63,6 +66,18 @@ constexpr std::string_view ULOG_FORMAT = "ULog";
 
 // Topics of a ULog are named "sensor_gps[1]" for the instance 1, their bindings
 // "sensor_gps/1".
+std::string bound_topic(const sl::LogReader& reader, const sl::LogField& field)
+{
+    std::string topic = field.topic;
+    if (const size_t at = topic.rfind('[');
+        reader.format_name() == ULOG_FORMAT && at != std::string::npos && topic.ends_with(']'))
+    {
+        topic.pop_back();
+        topic[at] = '/';
+    }
+    return topic;
+}
+
 // `x`: the field on x, null for the time.
 std::string field_binding(const LogBrowserPanel::OpenFile& file,
                           const sl::LogField&              field,
@@ -72,22 +87,11 @@ std::string field_binding(const LogBrowserPanel::OpenFile& file,
     DataBinding          b;
     b.file   = file.source;
     b.scheme = reader.format_name() == ULOG_FORMAT ? BindingScheme::Ulog : BindingScheme::Log;
-    const auto topic_of = [&](const sl::LogField& f)
-    {
-        std::string topic = f.topic;
-        if (const size_t at = topic.rfind('[');
-            b.scheme == BindingScheme::Ulog && at != std::string::npos && topic.ends_with(']'))
-        {
-            topic.pop_back();
-            topic[at] = '/';
-        }
-        return topic;
-    };
-    b.source = topic_of(field);
+    b.source = bound_topic(reader, field);
     b.field  = field.path;
     if (x)
     {
-        b.x_source = topic_of(*x);
+        b.x_source = bound_topic(reader, *x);
         b.x_field  = x->path;
     }
     return format_data_binding(b);
@@ -97,6 +101,9 @@ struct BoundField
 {
     size_t                field = 0;
     std::optional<size_t> x{};   // none: the time
+    std::optional<size_t> z{};
+    bool                  z_is_time = false;
+    bool                  has_z() const { return z || z_is_time; }
 };
 std::optional<BoundField> find_bound_field(const sl::LogReader& reader, const DataBinding& binding)
 {
@@ -115,10 +122,77 @@ std::optional<BoundField> find_bound_field(const sl::LogReader& reader, const Da
     const auto field = find(binding.source, binding.field);
     if (!field)
         return std::nullopt;
-    if (binding.x_source.empty())
-        return BoundField{*field};
-    const auto x = find(binding.x_source, binding.x_field);
-    return x ? std::optional(BoundField{*field, x}) : std::nullopt;
+    BoundField out{*field};
+    if (!binding.x_source.empty() && !(out.x = find(binding.x_source, binding.x_field)))
+        return std::nullopt;
+    if (!binding.z_source.empty() && !(out.z = find(binding.z_source, binding.z_field)))
+        return std::nullopt;
+    out.z_is_time = binding.z_source.empty() && !binding.z_field.empty();
+    return out;
+}
+
+// Whether a curve can have a field for its third coordinate.
+bool is_curve(const Series& s)
+{
+    return dynamic_cast<const LineSeries*>(&s) || dynamic_cast<const ScatterSeries*>(&s)
+           || dynamic_cast<const LineSeries3D*>(&s) || dynamic_cast<const ScatterSeries3D*>(&s);
+}
+
+size_t points_of(const Series& s)
+{
+    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+        return line->point_count();
+    if (const auto* dots = dynamic_cast<const ScatterSeries*>(&s))
+        return dots->point_count();
+    if (const auto* line3 = dynamic_cast<const LineSeries3D*>(&s))
+        return line3->point_count();
+    const auto* dots3 = dynamic_cast<const ScatterSeries3D*>(&s);
+    return dots3 ? dots3->point_count() : 0;
+}
+
+// The three coordinates of a curve; an x that is the time as it was logged.
+struct XyzSamples
+{
+    std::vector<double> x;
+    std::vector<double> y;
+    std::vector<double> z;
+};
+std::string read_points(const sl::LogReader& reader, const BoundField& of, XyzSamples& out)
+{
+    std::vector<double> time;
+    if (of.x)
+    {
+        XySamples xy;
+        if (std::string why = read_xy_samples(reader, *of.x, of.field, xy); !why.empty())
+            return why;
+        out.x = std::move(xy.x);
+        out.y = std::move(xy.y);
+        time  = std::move(xy.time);
+    }
+    else
+    {
+        sl::LogSeries y;
+        if (!reader.read(of.field, y))
+            return reader.last_error();
+        if (y.time.empty() || reader.fields()[of.field].text)
+            return reader.fields()[of.field].full_name() + " has no numbers";
+        out.y = std::move(y.values);
+        time  = std::move(y.time);
+    }
+    if (of.z)
+        if (std::string why = read_z_samples(reader, *of.z, time, out.z); !why.empty())
+            return why;
+    if (of.z_is_time)
+    {
+        // As on an x axis (log_time_shift()): dates count from the first one.
+        out.z              = time;
+        const double start = time.front() >= EPOCH_SECONDS_MIN ? time.front() : 0.0;
+        for (double& t : out.z)
+            t -= start;
+    }
+    if (!of.x)
+        out.x = std::move(time);
+    return {};
 }
 
 // What a curve of `y` over `x` is called: "gps/lat vs lon", "bat/v vs pos/x".
@@ -651,6 +725,11 @@ Series* LogBrowserPanel::plot_signal(uint32_t file_id, size_t field_index, Axes*
         return nullptr;
     }
 
+    if (raise_ && takes_z(*ax))
+    {
+        plot_z(file_id, field_index, *ax);
+        return nullptr;
+    }
     if (shows_xy(*ax))
     {
         set_status("The x of that plot is no time: plot " + field.full_name() + " in a new subplot",
@@ -736,8 +815,111 @@ LineSeries* LogBrowserPanel::plot_xy(uint32_t file_id, size_t x_field, size_t y_
     return &line;
 }
 
+bool LogBrowserPanel::takes_z(const AxesBase& ax)
+{
+    if (const auto* flat = dynamic_cast<const Axes*>(&ax))
+        return shows_xy(*flat) && has_only_xy(*flat);
+    return dynamic_cast<const Axes3D*>(&ax)
+           && std::ranges::any_of(ax.series(), [](const auto& s) { return s && reads_xy(*s); });
+}
+
+bool LogBrowserPanel::lacks_z(const AxesBase& ax)
+{
+    return takes_z(ax)
+           && std::ranges::any_of(ax.series(),
+                                  [](const auto& s)
+                                  {
+                                      const auto b = s && is_curve(*s)
+                                                         ? parse_data_binding(s->data_binding())
+                                                         : std::nullopt;
+                                      return b && !b->x_source.empty() && b->z_field.empty();
+                                  });
+}
+
+bool LogBrowserPanel::plot_z(uint32_t file_id, size_t field_index, AxesBase& ax)
+{
+    const auto fail = [this](std::string why)
+    {
+        set_status(std::move(why), true);
+        return false;
+    };
+    const OpenFile* file = find_file(file_id);
+    if (!file || !file->reader)
+        return fail("That log file is no longer open");
+    if (field_index >= file->reader->fields().size())
+        return fail("Unknown field");
+    const sl::LogField& field = file->reader->fields()[field_index];
+    const std::string   name  = field.full_name();
+    if (!raise_ || !takes_z(ax))
+        return fail("The x of that plot is no time: plot " + name + " in a new subplot");
+    if (raising_ == ax.instance_id())
+        return fail("A plot has one z: plot " + name + " in a new subplot");
+
+    struct Curve
+    {
+        Series*     series = nullptr;
+        DataBinding of;
+    };
+    std::vector<Curve> curves;
+    bool               full = false;
+    for (const auto& s : ax.series())
+    {
+        if (!s || s->is_reference_line() || !is_curve(*s))
+            continue;
+        auto b = parse_data_binding(s->data_binding());
+        if (!b || b->x_source.empty())
+            continue;
+        if (!b->z_field.empty())
+            full = true;
+        else if (file_with(*b) == file)
+            curves.push_back({s.get(), std::move(*b)});
+    }
+    if (curves.empty())
+        return fail(full ? "The curves of that plot have a z: plot " + name + " in a new subplot"
+                         : "The curves of that plot are not of the log of " + name);
+    // A position gets its own height, not that of another one in the plot.
+    const std::string topic    = bound_topic(*file->reader, field);
+    const auto        of_topic = [&](const Curve& c) { return c.of.source == topic; };
+    if (std::ranges::any_of(curves, of_topic))
+        std::erase_if(curves, [&](const Curve& c) { return !of_topic(c); });
+
+    std::vector<dimension_ops::Depth> depths;
+    for (Curve& c : curves)
+    {
+        const BoundField bound = *find_bound_field(*file->reader, c.of);
+        XySamples        xy;
+        if (std::string why = read_xy_samples(*file->reader, *bound.x, bound.field, xy);
+            !why.empty())
+            return fail(std::move(why));
+        if (xy.time.size() != points_of(*c.series))
+            return fail(c.series->label() + " has other points than the log: plot it again first");
+        dimension_ops::Depth d;
+        d.series = c.series;
+        if (std::string why = read_z_samples(*file->reader, field_index, xy.time, d.values);
+            !why.empty())
+            return fail(std::move(why));
+        c.of.z_source = topic;
+        c.of.z_field  = field.path;
+        // The steps of a curve are those of its y: with a z it cannot be read again.
+        d.binding = c.of.steps.empty() ? format_data_binding(c.of) : std::string();
+        depths.push_back(std::move(d));
+    }
+    const std::string of = depths.size() == 1 ? depths.front().series->label()
+                                              : std::to_string(depths.size()) + " curves";
+    raising_             = ax.instance_id();
+    set_status(name + " is the z of " + of, false);
+    raise_(ax, std::move(depths), with_unit(field), [this] { raising_ = 0; });
+    return true;
+}
+
 Series* LogBrowserPanel::plot_payload(const LogFieldDragPayload& payload, Axes* target)
 {
+    // No curve is added, and the axes are replaced after this: an undo step of its own.
+    if (Axes* ax = raise_ ? axes_for(target) : nullptr; ax && takes_z(*ax))
+    {
+        plot_z(payload.file_id, payload.field_index, *ax);
+        return nullptr;
+    }
     Series* made = nullptr;
     edit(nullptr,
          target,
@@ -819,6 +1001,25 @@ std::string LogBrowserPanel::fill_series(const DataBinding& binding, Axes& ax, S
                     : std::string(ulog ? "no ULog is open" : "no recording is open");
     }
     const BoundField bound = *find_bound_field(*file->reader, binding);
+    if (bound.has_z())
+    {
+        // A plane of a 3D plot.
+        XyzSamples at;
+        if (std::string why = read_points(*file->reader, bound, at); !why.empty())
+            return why;
+        auto* line    = dynamic_cast<LineSeries*>(&series);
+        auto* scatter = dynamic_cast<ScatterSeries*>(&series);
+        if (!line && !scatter)
+            return "only lines and scatters can take three fields";
+        const double    shift = bound.x ? 0.0 : log_time_shift(ax, at.x.front());
+        const auto      depth = detail::column_of(data::SampleView(std::span<const double>(at.z)));
+        const XySamples xy{std::move(at.x), std::move(at.y), {}};
+        line ? set_xy_samples(*line, xy) : set_xy_samples(*scatter, xy);
+        detail::StoredSamples::set_depth(series, depth);
+        if (!bound.x)
+            move_source_x(series, -shift);
+        return {};
+    }
     if (bound.x)
     {
         XySamples xy;

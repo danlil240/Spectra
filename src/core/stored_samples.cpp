@@ -123,6 +123,50 @@ bool StoredSamples::set_columns_point(S& s, std::size_t index, double x, double 
     return true;
 }
 
+template <typename S>
+void StoredSamples::append_columns(S& s, const Values& x, const Values& y, const Values& depth)
+{
+    if ((s.thread_safe_ && s.pending_) || size_of(depth) != size_of(x))
+    {
+        append_columns(s, x, y);
+        return;
+    }
+    for (std::size_t i = 0; i < size_of(x); ++i)
+        s.columns_->append(value_at(x, i), value_at(y, i), value_at(depth, i));
+    if (size_of(x) > 0)
+        s.dirty_ = true;
+}
+
+void StoredSamples::append(LineSeries& s, const Values& x, const Values& y, const Values& depth)
+{
+    append_columns(s, x, y, depth);
+}
+
+void StoredSamples::append(ScatterSeries& s, const Values& x, const Values& y, const Values& depth)
+{
+    append_columns(s, x, y, depth);
+}
+
+void StoredSamples::set_depth(LineSeries& s, data::Column depth)
+{
+    s.columns_->set_depth(std::move(depth));
+}
+
+void StoredSamples::set_depth(ScatterSeries& s, data::Column depth)
+{
+    s.columns_->set_depth(std::move(depth));
+}
+
+void StoredSamples::set_depth(Series& s, data::Column depth)
+{
+    if (depth.empty())
+        return;
+    if (auto* line = dynamic_cast<LineSeries*>(&s))
+        set_depth(*line, std::move(depth));
+    else if (auto* dots = dynamic_cast<ScatterSeries*>(&s))
+        set_depth(*dots, std::move(depth));
+}
+
 void StoredSamples::set(LineSeries& s, const Values& x, const Values& y)
 {
     set_columns(s, x, y);
@@ -272,6 +316,16 @@ data::Column column_of(const data::SampleView& v, double offset)
                        for (const auto value : run)
                            out.push_back(offset + static_cast<double>(value));
                    });
+    return out;
+}
+
+data::Column column_of(const StoredSamples::Values& v)
+{
+    data::Column out;
+    if (v.doubles.empty())
+        out.assign(v.floats);
+    else
+        out.assign(v.doubles);
     return out;
 }
 

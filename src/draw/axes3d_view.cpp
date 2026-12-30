@@ -82,7 +82,7 @@ Axes3DView axes3d_view(const Axes3D& axes)
     // As Axes3D::projection_matrix(), for this camera.
     v.projection    = v.camera.projection_matrix(v.viewport.w / v.viewport.h);
     const float fit = 1.0f / axes.projection_fit_scale(v.viewport);
-    v.projection.m[0] *= fit;
+    v.projection.m[0] *= fit * axes.turn().stretch;
     v.projection.m[5] *= fit;
     v.view         = v.camera.view_matrix();
     v.origin       = axes.draw_origin();

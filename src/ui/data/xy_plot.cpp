@@ -72,6 +72,34 @@ bool is_whole_number(const logs::LogField& field)
            || field.type.find("int") != std::string::npos || field.type.starts_with("bool");
 }
 
+// The samples of a field of numbers.  Returns why there are none.
+std::string read_numbers(const logs::LogReader& reader, size_t index, logs::LogSeries& out)
+{
+    if (index >= reader.fields().size())
+        return "Unknown field";
+    const logs::LogField& field = reader.fields()[index];
+    const std::string     name  = field.full_name();
+    if (field.text)
+        return name + " holds text, no numbers";
+    if (!reader.read(index, out))
+        return name + ": " + reader.last_error();
+    return out.time.empty() ? name + " has no samples" : std::string();
+}
+
+// The values of @p series, those of @p field, at the times @p at.
+std::vector<double> matched_values(const logs::LogField&      field,
+                                   logs::LogSeries&&          series,
+                                   const std::vector<double>& at)
+{
+    const auto view = [](const std::vector<double>& v)
+    { return data::SampleView(std::span<const double>(v)); };
+    if (series.time == at)
+        return std::move(series.values);
+    if (is_whole_number(field))
+        return last_values(series, at);
+    return values_at_times({view(series.time), view(series.values)}, view(at), 0.0);
+}
+
 }   // namespace
 
 bool reads_xy(const Series& series)
@@ -185,24 +213,9 @@ std::string read_xy_samples(const logs::LogReader& reader,
     logs::LogSeries x;
     logs::LogSeries y;
     for (const auto& [index, into] : {std::pair{x_field, &x}, std::pair{y_field, &y}})
-    {
-        const std::string name = fields[index].full_name();
-        if (fields[index].text)
-            return name + " holds text, no numbers";
-        if (!reader.read(index, *into))
-            return name + ": " + reader.last_error();
-        if (into->time.empty())
-            return name + " has no samples";
-    }
-    const auto view = [](const std::vector<double>& v)
-    { return data::SampleView(std::span<const double>(v)); };
-    std::vector<double> at;   // the x of each y
-    if (x.time == y.time)
-        at = std::move(x.values);
-    else if (is_whole_number(fields[x_field]))
-        at = last_values(x, y.time);
-    else
-        at = values_at_times({view(x.time), view(x.values)}, view(y.time), 0.0);
+        if (std::string why = read_numbers(reader, index, *into); !why.empty())
+            return why;
+    const std::vector<double> at = matched_values(fields[x_field], std::move(x), y.time);
 
     const auto has_x = [&](double v) { return std::isfinite(v); };
     const auto first = static_cast<size_t>(std::ranges::find_if(at, has_x) - at.begin());
@@ -216,12 +229,28 @@ std::string read_xy_samples(const logs::LogReader& reader,
                  at.begin() + static_cast<std::ptrdiff_t>(end));
     out.y.assign(y.values.begin() + static_cast<std::ptrdiff_t>(first),
                  y.values.begin() + static_cast<std::ptrdiff_t>(end));
+    out.time.assign(y.time.begin() + static_cast<std::ptrdiff_t>(first),
+                    y.time.begin() + static_cast<std::ptrdiff_t>(end));
     for (size_t i = 1; i < out.x.size(); ++i)
         if (!has_x(out.x[i]))
         {
             out.x[i] = out.x[i - 1];
             out.y[i] = std::numeric_limits<double>::quiet_NaN();
         }
+    return {};
+}
+
+std::string read_z_samples(const logs::LogReader&     reader,
+                           size_t                     field,
+                           const std::vector<double>& at,
+                           std::vector<double>&       out)
+{
+    logs::LogSeries z;
+    if (std::string why = read_numbers(reader, field, z); !why.empty())
+        return why;
+    out = matched_values(reader.fields()[field], std::move(z), at);
+    if (std::ranges::none_of(out, [](double v) { return std::isfinite(v); }))
+        return reader.fields()[field].full_name() + " has no values at the times of the curve";
     return {};
 }
 

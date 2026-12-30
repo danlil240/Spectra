@@ -404,6 +404,57 @@ TEST(DisabledNativePlugins, RoundTripAndOldFilesHaveNone)
     std::filesystem::remove(path);
 }
 
+TEST(NativePluginSwitch, RemembersTheLastChoice)
+{
+    spectra::ui::settings::SettingsData d;
+    spectra::ui::settings::set_native_plugin_enabled(d, "PX4", true);
+    EXPECT_EQ(d.enabled_native_plugins, std::vector<std::string>{"PX4"});
+    EXPECT_TRUE(d.disabled_native_plugins.empty());
+
+    const auto    path = std::filesystem::temp_directory_path() / "spectra_enabled_plugins.json";
+    SettingsStore store;
+    store.data_mut() = d;
+    ASSERT_TRUE(store.save(path.string()));
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    EXPECT_EQ(loaded.data().enabled_native_plugins, std::vector<std::string>{"PX4"});
+    std::filesystem::remove(path);
+
+    spectra::ui::settings::set_native_plugin_enabled(d, "PX4", false);
+    EXPECT_TRUE(d.enabled_native_plugins.empty());
+    EXPECT_EQ(d.disabled_native_plugins, std::vector<std::string>{"PX4"});
+}
+
+// Two programs that run at once: the choice saved last holds, and the choices for
+// other plugins stay.
+TEST(NativePluginSwitch, TheChoiceSavedLastHolds)
+{
+    using spectra::ui::settings::set_native_plugin_enabled;
+    const auto path = std::filesystem::temp_directory_path() / "spectra_plugin_choices.json";
+    for (const bool last : {false, true})
+    {
+        ASSERT_TRUE(SettingsStore{}.save(path.string()));
+        SettingsStore a;
+        SettingsStore b;
+        ASSERT_TRUE(a.load(path.string()));
+        ASSERT_TRUE(b.load(path.string()));
+        set_native_plugin_enabled(a.data_mut(), "PX4", !last);
+        set_native_plugin_enabled(a.data_mut(), "Other", false);
+        ASSERT_TRUE(a.save());
+        set_native_plugin_enabled(b.data_mut(), "PX4", last);
+        ASSERT_TRUE(b.save());
+
+        SettingsStore back;
+        ASSERT_TRUE(back.load(path.string()));
+        const auto has = [](const std::vector<std::string>& names, const char* name)
+        { return std::find(names.begin(), names.end(), name) != names.end(); };
+        EXPECT_EQ(has(back.data().enabled_native_plugins, "PX4"), last);
+        EXPECT_EQ(has(back.data().disabled_native_plugins, "PX4"), !last);
+        EXPECT_TRUE(has(back.data().disabled_native_plugins, "Other"));
+    }
+    std::filesystem::remove(path);
+}
+
 TEST(DisabledPlugins, RoundTrip)
 {
     const auto path =
@@ -515,6 +566,8 @@ TEST(SettingsFile, NoSettingOfAnotherProcessIsLost)
     d.last_export_dir         = "/exports";
     d.export_dialog.dpi       = 300.0f;
     d.disabled_native_plugins = {"px4"};
+    d.enabled_native_plugins  = {"PX4"};
+    d.addon_windows["px4"]    = d.window;
     d.plugin_scan_dirs        = {"/plugins"};
     d.formula_presets         = {{"double", "2*y"}};
     ASSERT_TRUE(a.save());
@@ -563,6 +616,93 @@ TEST(SettingsFile, TheWindowIsSavedAsItWasLeft)
     ASSERT_TRUE(back.load(path.string()));
     EXPECT_EQ(back.data().window, w);
     EXPECT_TRUE(back.data().window);
+    std::filesystem::remove(path);
+}
+
+// spectra-px4 and spectra-ros open as they were left, and leave Spectra's own
+// window alone.
+TEST(SettingsFile, AnAddonHasAWindowOfItsOwn)
+{
+    const auto    path = std::filesystem::temp_directory_path() / "spectra_settings_addons.json";
+    SettingsStore s;
+    s.data_mut().window.at.rect                      = {1, 2, 800, 600};
+    s.data_mut().window.panels                       = {"core.data"};
+    auto& px4                                        = remembered_window(s.data_mut(), "PX4");
+    px4.at.rect                                      = {3, 4, 1280, 720};
+    px4.panels                                       = {"core.logs", "px4.mavlink"};
+    px4.docking                                      = "[Docking][Data]\n";
+    remembered_window(s.data_mut(), "ROS 2").at.rect = {5, 6, 640, 480};
+    ASSERT_TRUE(s.save(path.string()));
+
+    SettingsStore back;
+    ASSERT_TRUE(back.load(path.string()));
+    EXPECT_EQ(back.data().window, s.data().window);
+    EXPECT_EQ(back.data().addon_windows, s.data().addon_windows);
+    // `spectra --addon px4` is the same add-on; without one it is Spectra's.
+    EXPECT_EQ(remembered_window(back.data_mut(), "px4").at.rect.w, 1280);
+    EXPECT_EQ(remembered_window(back.data_mut(), "").at.rect.w, 800);
+    std::filesystem::remove(path);
+}
+
+TEST(SettingsFile, AddonsWithSimilarNamesHaveWindowsOfTheirOwn)
+{
+    const auto path = std::filesystem::temp_directory_path() / "spectra_settings_names.json";
+    const std::vector<std::string> names{"A-B", "A B", "A_B", "A \"B\"", "A\\B"};
+    SettingsStore                  s;
+    for (size_t i = 0; i < names.size(); ++i)
+        remembered_window(s.data_mut(), names[i]).at.rect = {0, 0, 100 + static_cast<int>(i), 50};
+    ASSERT_TRUE(s.save(path.string()));
+    SettingsStore back;
+    ASSERT_TRUE(back.load(path.string()));
+    for (size_t i = 0; i < names.size(); ++i)
+        EXPECT_EQ(remembered_window(std::as_const(back).data(), names[i]).at.rect.w,
+                  100 + static_cast<int>(i))
+            << names[i];
+    std::filesystem::remove(path);
+}
+
+// Two programs that close one after the other keep each other's window.
+TEST(SettingsFile, AddonWindowsOfTwoProgramsAreBothKept)
+{
+    const auto path = std::filesystem::temp_directory_path() / "spectra_settings_addons2.json";
+    ASSERT_TRUE(SettingsStore{}.save(path.string()));
+    SettingsStore a;
+    SettingsStore b;
+    ASSERT_TRUE(a.load(path.string()));
+    ASSERT_TRUE(b.load(path.string()));
+    remembered_window(a.data_mut(), "PX4").at.rect = {0, 0, 800, 600};
+    ASSERT_TRUE(a.save());
+    remembered_window(b.data_mut(), "ROS 2").at.rect = {0, 0, 640, 480};
+    ASSERT_TRUE(b.save());
+    SettingsStore back;
+    ASSERT_TRUE(back.load(path.string()));
+    EXPECT_EQ(back.data().addon_windows.size(), 2u);
+    std::filesystem::remove(path);
+}
+
+// Reset All Settings in one program holds when another one saves later, and a window
+// that is moved after it is remembered again.
+TEST(SettingsFile, AnAddonWindowForgottenElsewhereStaysForgotten)
+{
+    const auto    path = std::filesystem::temp_directory_path() / "spectra_settings_addons3.json";
+    SettingsStore first;
+    remembered_window(first.data_mut(), "PX4").at.rect   = {0, 0, 800, 600};
+    remembered_window(first.data_mut(), "ROS 2").at.rect = {0, 0, 640, 480};
+    ASSERT_TRUE(first.save(path.string()));
+    SettingsStore a;
+    SettingsStore b;
+    ASSERT_TRUE(a.load(path.string()));
+    ASSERT_TRUE(b.load(path.string()));
+    a.data_mut().addon_windows.clear();
+    ASSERT_TRUE(a.save());
+    b.data_mut().last_export_dir                     = "/plots";
+    remembered_window(b.data_mut(), "ROS 2").at.rect = {0, 0, 700, 500};
+    ASSERT_TRUE(b.save());
+    SettingsStore back;
+    ASSERT_TRUE(back.load(path.string()));
+    EXPECT_FALSE(remembered_window(std::as_const(back).data(), "PX4"));
+    EXPECT_EQ(remembered_window(std::as_const(back).data(), "ROS 2").at.rect.w, 700);
+    EXPECT_EQ(back.data().last_export_dir, "/plots");
     std::filesystem::remove(path);
 }
 

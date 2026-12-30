@@ -42,6 +42,10 @@ int wait_for_exit(const ChildProcess& child);
 // Ends @p child without asking it.
 void end_program(const ChildProcess& child);
 
+// The taskbar groups the windows of this process under @p id (UTF-8) and not
+// under the program.  Call it before the first window.
+void set_taskbar_identity(const std::string& id);
+
 // @p arg as one argument of a command line, by the rules of the C runtime.
 std::wstring quoted_argument(const std::wstring& arg);
 

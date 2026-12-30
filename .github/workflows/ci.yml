@@ -610,6 +610,16 @@ jobs:
           cd build
           ctest --output-on-failure -LE gpu -j"$(sysctl -n hw.ncpu)"
 
+      # The release ships these archives.
+      - name: Build and test the packages
+        run: |
+          cd build
+          cpack -G TGZ
+          cpack -G TGZ -D SPECTRA_CPACK_FLAVOR=px4
+          "$GITHUB_WORKSPACE/packaging/px4/smoke-test-macos.sh" \
+            spectra-[0-9]*-Darwin.tar.gz spectra-px4-*-Darwin.tar.gz \
+            "$GITHUB_WORKSPACE/tests/data/ulog/px4_fixture.ulg"
+
   # ─── Build + Unit Tests (Windows, experimental C++ only) ────────────────
   build-windows:
     runs-on: windows-2022

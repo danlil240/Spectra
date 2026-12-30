@@ -22,7 +22,8 @@ bool GlfwAdapter::init(uint32_t               width,
                        uint32_t               height,
                        const std::string&     title,
                        const WindowPlacement* was,
-                       int                    others)
+                       int                    others,
+                       const std::string&     addon)
 {
     configure_glfw_platform();
     if (!glfwInit())
@@ -49,7 +50,7 @@ bool GlfwAdapter::init(uint32_t               width,
     // On Windows and X11: a window as large as on a display at 100 %, and again
     // so after it is moved to a display of another scale.
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
-    set_app_id_hints();
+    set_app_id_hints(this_desktop_app_id(addon));
 
     #ifndef __EMSCRIPTEN__
     if (was)

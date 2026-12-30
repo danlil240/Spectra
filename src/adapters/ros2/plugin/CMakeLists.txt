@@ -50,6 +50,7 @@ file(CONFIGURE OUTPUT ${_ros_plugin_manifest}
   \"env_libraries\": {\"RMW_IMPLEMENTATION\": \"lib*.so\"},
   \"file_extensions\": [\"db3\", \"mcap\", \"spectra-ros-session\"],
   \"opens_directories\": true,
+  \"opt_in\": true,
   \"description\": \"ROS 2 topics, TF, 3D scene, bags, parameters and services\"
 }
 "

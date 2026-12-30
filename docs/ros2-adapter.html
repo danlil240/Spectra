@@ -391,9 +391,10 @@ cmake --build build -j$(nproc)
           <p class="section-intro">
             On Linux, the same build also produces a plugin for the main <code>spectra</code> app
             (<code>lib/spectra/plugins/libspectra_ros.so</code>, option
-            <code>SPECTRA_BUILD_ROS_PLUGIN</code>). Start <code>spectra</code> with ROS 2 sourced and
-            every window gets a <strong>ROS</strong> menu with the ROS panels,
-            docked in the window. Without ROS 2 sourced the app starts as usual, and the Plugins panel
+            <code>SPECTRA_BUILD_ROS_PLUGIN</code>). It is off until you add it: open
+            <strong>View &gt; Panels &gt; Plugins</strong>, check <strong>ROS 2</strong> and restart
+            <code>spectra</code> with ROS 2 sourced. Every window then gets a <strong>ROS</strong> menu with the
+            ROS panels, docked in the window. Without ROS 2 sourced the app starts as usual, and the Plugins panel
             says what is missing.
           </p>
           <ul>
@@ -408,7 +409,8 @@ cmake --build build -j$(nproc)
           <p><code>spectra-ros</code> starts Spectra for ROS 2: it checks its options and runs
             <code>spectra --addon "ROS 2" OPTIONS...</code>, which shows the ROS panels and brings the
             last session back. The installed <code>spectra-ros</code> sources ROS 2 itself when no ROS 2
-            is sourced, but <code>spectra</code> shows the ROS menu only in a sourced shell. See
+            is sourced, but <code>spectra</code> shows the ROS menu only in a sourced shell, and only
+            with the plugin switched on; <code>spectra-ros</code> always has it. See
             <a href="#install">Install spectra-ros</a> for the package and the source build.</p>
         </div>
       </section>

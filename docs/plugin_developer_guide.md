@@ -695,15 +695,15 @@ and a logged warning. 2D axes only.
 
 ---
 
-## Native plugins (Linux)
+## Native plugins
 
 A native plugin is a shared library that uses Spectra's C++ code directly
-instead of the C ABI above: the `spectra` executable exports its own symbols
-(`cmake/spectra_app_exports.map`), and the plugin resolves them when it loads.
-That is how the ROS 2 support of the main app is built
-(`src/adapters/ros2/plugin/`). Native plugins are not a stable ABI: one loads
-only into the Spectra build it was compiled with (`SPECTRA_BUILD_ID`), so it is
-built in the same tree as the executable.
+instead of the C ABI above: it links no copy of Spectra and takes what it uses
+from the program that loads it. The PX4 add-on (`src/adapters/px4/plugin/`,
+Linux, macOS and Windows) and the ROS 2 support of the main app
+(`src/adapters/ros2/plugin/`, Linux) are built that way. Native plugins are not
+a stable ABI: one loads only into the Spectra build it was compiled with
+(`SPECTRA_BUILD_ID`), so it is built in the same tree as the program.
 
 ### Building one
 
@@ -712,19 +712,31 @@ add_library(my_native_plugin MODULE my_plugin.cpp)
 spectra_native_plugin_usage(my_native_plugin)   # Spectra headers, no Spectra library
 ```
 
-The plugin links no Spectra library. Third-party code compiled into Spectra
-(stb, tinyfiledialogs) stays local to the executable, so a plugin that needs it
-compiles its own copy with hidden visibility. (In a normal Linux build the code of
-`spectra` is in `libspectra_runtime.so`, which the executable links, and that library
-exports the symbols: `SPECTRA_SHARED_RUNTIME`.) An executable that loads native
-plugins (the app, a test) calls `spectra_export_host_symbols(<target>)`.
+A program that loads native plugins (the app, a test) calls
+`spectra_export_host_symbols(<target>)`. It then holds all of Spectra, also what
+it does not use itself, and gives it to plugins:
+
+- Linux: through a version script (`cmake/spectra_app_exports.map`). In a normal
+  build the code of `spectra` is in `libspectra_runtime.so`, which the program
+  links, and that library exports the symbols (`SPECTRA_SHARED_RUNTIME`).
+- macOS: a program exports everything. A name that Spectra does not have is an
+  error when the plugin is linked.
+- Windows: the program exports the functions of Spectra and Dear ImGui, which
+  `cmake/native_plugin/windows_exports.cpp` lists from the static libraries. The
+  plugin finds them in the program that runs, whatever its name. Data is not
+  exported: reach a global or static variable of Spectra through a function.
+
+Third-party code compiled into Spectra (stb, tinyfiledialogs) is not for
+plugins; one that needs it compiles its own copy with hidden visibility.
 
 ### Manifest
 
 `<name>.plugin.json` next to the library, in `plugins/` next to the executable,
 `lib/spectra/plugins` of the install, a directory on `SPECTRA_PLUGIN_PATH`, or
 `<config dir>/addons` (`~/.config/spectra/addons`; for an AppImage or an
-unpacked archive, searched last):
+unpacked archive, searched last). An installer on Windows can register its
+folder instead: a value under `Software\spectra-plot\Plugins` in the 32-bit view
+of the registry. `SPECTRA_PLUGIN_PATH` is a list separated as in `PATH`:
 
 ```json
 {
@@ -738,6 +750,7 @@ unpacked archive, searched last):
   "env_libraries": {"RMW_IMPLEMENTATION": "lib*.so"},
   "file_extensions": ["db3", "mcap"],
   "opens_directories": true,
+  "opt_in": true,
   "description": "ROS 2 topics, TF, 3D scene, bags, parameters and services"
 }
 ```
@@ -746,8 +759,11 @@ The library is opened only when `build_id` matches and every `requires_env`
 variable has its value; otherwise the Plugins panel shows why it was not
 loaded (`requires_hint` says how to set the variables). `env_libraries` lists
 variables that name a library which the plugin's own libraries load (`*` is the
-value): when one is set and that library is not on `LD_LIBRARY_PATH`, the plugin
-is not opened either. `file_extensions` and `opens_directories` let the command line accept
+value): when one is set and that library is not on `LD_LIBRARY_PATH`
+(`DYLD_LIBRARY_PATH` on macOS, `PATH` on Windows), the plugin is not opened
+either. A plugin with `opt_in` is off until the user checks it in the Plugins
+panel or starts Spectra for it (`--addon NAME`); an add-on for one field should
+set it. `file_extensions` and `opens_directories` let the command line accept
 those files and folders.
 
 ### Entry point and lifetime
@@ -810,14 +826,11 @@ spectra_native_plugin_entry();   // {SPECTRA_BUILD_ID, create}
 A program can also link a native plugin in and register it at start with
 `register_builtin_native_plugin(name, create)`
 (`ui/workspace/builtin_native_plugins.hpp`). A built-in plugin uses the same
-interface, needs no manifest or shared library, runs on every platform and is
-not listed in the Plugins panel. The PX4 add-on is one on Windows, macOS and in
-Python wheels: the `spectra_px4` library (`src/adapters/px4/`) adds the ULog
-flight-log view of the Log Browser and live MAVLink, and the `spectra` and
-`spectra-window` programs register it (`SPECTRA_PX4_PLUGIN`, on by default). On
-Linux the same code is a loaded plugin, `plugins/libspectra_px4.so`
-(`SPECTRA_PX4_PLUGIN_LOADABLE`). A plugin with the name of a built-in one is not
-loaded.
+interface and needs no manifest or shared library. The Plugins panel lists it
+only when it is registered as `opt_in`. The PX4 add-on is one in Python
+wheels, which have no add-on package, and in builds with
+`SPECTRA_PX4_PLUGIN_LOADABLE=OFF`; elsewhere the same code is a loaded plugin. A
+plugin with the name of a built-in one is not loaded.
 
 `spectra-window` loads only plugins whose manifest has `"window_agent": true`.
 `spectra --export`, which has no window, loads only those with `"log_fields": true`

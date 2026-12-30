@@ -157,9 +157,12 @@ class Px4PluginTest : public ::testing::Test
         return *hosts_[i];
     }
 
-    NativePluginLoader& load()
+    // The user switched the add-on on, unless @p switched_on is false.
+    NativePluginLoader& load(bool switched_on = true)
     {
         loader_ = std::make_unique<NativePluginLoader>(host_);
+        if (switched_on)
+            loader_->set_enabled_names({"PX4"});
         const auto m =
             load_native_plugin_manifest(SPECTRA_TEST_PX4_PLUGIN_DIR "/spectra_px4.plugin.json");
         EXPECT_TRUE(m.has_value());
@@ -258,6 +261,17 @@ class Px4PluginTest : public ::testing::Test
 };
 
 }   // namespace
+
+// Installing spectra-px4 changes nothing in Spectra itself.
+TEST_F(Px4PluginTest, SpectraHasNothingOfPx4UntilItIsSwitchedOn)
+{
+    NativePluginLoader& loader = load(/*switched_on=*/false);
+    loader.attach_window(window(0));
+    EXPECT_EQ(loader.loaded_count(), 0u);
+    EXPECT_EQ(px4_items(*ui_[0]), 0);
+    EXPECT_EQ(plugins_panel_native_rows(loader.status())[0],
+              "PX4 — off: check to add it to Spectra");
+}
 
 TEST_F(Px4PluginTest, LoadsAndExtendsEveryWindow)
 {

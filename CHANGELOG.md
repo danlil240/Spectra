@@ -14,6 +14,12 @@ summarise the main changes rather than listing every commit.
 **Before you update:** if you compile C++ programs that use Spectra from the `.deb` or `.rpm` package, also install
 the new package `spectra-dev` (`.rpm`: `spectra-devel`). On Windows, unpack `spectra-dev-<version>-win64.zip`.
 
+On Windows and macOS, `spectra-px4` now needs Spectra of the same version: install both packages.
+
+**After you update:** if you use the PX4 or ROS 2 tools in Spectra itself, and not through `spectra-px4` or
+`spectra-ros`, switch them on once in the new version: **View > Panels > Plugins**, check **PX4** or **ROS 2**, and
+restart Spectra.
+
 ### Added
 
 - Bold text, drawn with the bold face of Inter and not with a thickened regular one: `title("...", bold=True)` and
@@ -27,6 +33,21 @@ the new package `spectra-dev` (`.rpm`: `spectra-devel`). On Windows, unpack `spe
 
 ### Changed
 
+- **Spectra has no PX4 tools unless you add them.** The flight-log view, flight modes, events, presets and the MAVLink
+  panel are off in `spectra` until you check **PX4** in the Plugins panel, also with the `spectra-px4` package
+  installed. In the AppImage and in the windows of Python programs, where they were always on, they are off as well.
+  The windows of Python programs have the switch in their Plugins panel too; it is the same one, and counts for the
+  windows opened after it.
+  Spectra still opens and plots ULog files, and `spectra-px4` works as before. `spectra --export` still draws every
+  curve of a layout that was made with PX4.
+- **On Windows and macOS, PX4 is a plugin of its own**, as on Linux, and no longer in the Spectra download. It comes
+  with `spectra-px4`, which starts the installed Spectra instead of holding a second copy of it.
+- **Spectra has no ROS 2 tools unless you add them** either: with `spectra-ros` installed, the ROS menu shows in
+  `spectra` once you check **ROS 2** in the Plugins panel. `spectra-ros` works as before.
+- Native plugins load on Windows and macOS too.
+- `spectra-px4` and `spectra-ros` remember a window and panels of their own. They shared them with Spectra, so each
+  opened with the panels of the one closed last. They start once with their usual panels; if Spectra still shows
+  panels of theirs, **View > Reset Layout** puts them away.
 - **The Linux packages are much smaller**: the download of `spectra` for Ubuntu 24.04 is 9 MB instead of 52 MB, and
   it takes up 25 MB instead of 137 MB. The AppImage has 14 MB instead of 51 MB. `spectra`, `spectra-backend` and
   `spectra-window` share one library instead of each holding all of Spectra, and the C++ library (static libraries,
@@ -38,6 +59,10 @@ the new package `spectra-dev` (`.rpm`: `spectra-devel`). On Windows, unpack `spe
 
 ### Fixed
 
+- macOS on Apple Silicon: Spectra opens its window with the Vulkan loader of Homebrew. It stopped with "Vulkan not
+  supported".
+- Linux: the desktop shows `spectra-px4` and `spectra-ros` as apps of their own in the dock and the window list, not as
+  Spectra.
 - `pkg-config --libs spectra` works with the Linux packages. It named the folder `/usr/local` and left out zstd and
   lz4, so programs did not link.
 

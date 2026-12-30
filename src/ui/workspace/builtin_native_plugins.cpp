@@ -16,7 +16,8 @@ std::vector<BuiltinNativePlugin>& registry()
 }   // namespace
 
 void register_builtin_native_plugin(std::string name,
-                                    NativePluginCreateResult (*create)(NativePluginHost& host))
+                                    NativePluginCreateResult (*create)(NativePluginHost& host),
+                                    bool opt_in)
 {
     auto& plugins = registry();
     if (!create
@@ -24,7 +25,7 @@ void register_builtin_native_plugin(std::string name,
                        plugins.end(),
                        [&](const BuiltinNativePlugin& p) { return p.name == name; }))
         return;
-    plugins.push_back({std::move(name), create});
+    plugins.push_back({std::move(name), create, opt_in});
 }
 
 const std::vector<BuiltinNativePlugin>& builtin_native_plugins()

@@ -1381,6 +1381,7 @@ void SettingsPanel::reset_all_settings()
     fresh.last_export_dir         = std::move(d.last_export_dir);
     fresh.export_dialog           = d.export_dialog;
     fresh.disabled_native_plugins = std::move(d.disabled_native_plugins);
+    fresh.enabled_native_plugins  = std::move(d.enabled_native_plugins);
     fresh.plugin_scan_dirs        = std::move(d.plugin_scan_dirs);
     fresh.formula_presets         = std::move(d.formula_presets);
     d                             = std::move(fresh);

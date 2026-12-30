@@ -4,11 +4,8 @@
 #include <exception>
 
 #include "spectra/logger.hpp"
+#include "ui/workspace/native_library.hpp"
 #include "ui/workspace/plugin_manifest.hpp"
-
-#ifdef __linux__
-    #include <dlfcn.h>
-#endif
 
 namespace spectra
 {
@@ -102,11 +99,8 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
 {
     for (const auto& m : manifests)
     {
-        // Linked into this program already (load_builtin).
-        if (std::any_of(plugins_.begin(),
-                        plugins_.end(),
-                        [&](const Loaded& l)
-                        { return l.status_index == kNoStatus && l.name == m.name; }))
+        // Linked into this program already, and running or switched off (load_builtin).
+        if (std::ranges::find(builtin_names_, m.name) != builtin_names_.end())
         {
             SPECTRA_LOG_INFO("plugin",
                              "Native plugin '{}' is built in: {} not loaded",
@@ -115,18 +109,15 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
             continue;
         }
         NativePluginStatus st{m.name, m.manifest_path, {}, {}, false, true};
-        if (std::find(disabled_names_.begin(), disabled_names_.end(), m.name)
-            != disabled_names_.end())
+        st.reason = switched_off(m.name, m.opt_in);
+        if (!st.reason.empty())
         {
             st.enabled = false;
-            st.reason  = "disabled in the Plugins panel";
             SPECTRA_LOG_INFO("plugin", "Native plugin '{}' not loaded: {}", m.name, st.reason);
-            first_reason_.push_back(st.reason);
-            status_.push_back(std::move(st));
+            add_status(std::move(st));
             continue;
         }
         st.reason = native_plugin_rejection(m, host_.build_id(), env);
-#ifdef __linux__
         if (st.reason.empty())
         {
             const std::string why = incomplete_library_reason(m.library_path());
@@ -135,17 +126,15 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
         }
         if (st.reason.empty())
         {
-            const std::string lib    = m.library_path();
-            void*             handle = dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
+            const std::string lib = m.library_path();
+            std::string       error;
+            void*             handle = open_native_library(lib, error);
             if (!handle)
-            {
-                const char* err = dlerror();
-                st.reason       = std::string("could not load: ") + (err ? err : lib);
-            }
+                st.reason = "could not load: " + error;
             else
             {
                 auto entry_fn = reinterpret_cast<SpectraNativePluginEntryFn>(
-                    dlsym(handle, kNativePluginEntrySymbol));
+                    native_library_symbol(handle, kNativePluginEntrySymbol));
                 const SpectraNativePluginEntry* entry = entry_fn ? entry_fn() : nullptr;
                 if (!entry || !entry->create)
                     st.reason = "could not load: no spectra_native_plugin_entry in " + lib;
@@ -168,19 +157,18 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
                                                              : created.error);
                     else
                     {
-                        // `st` is not in status_ yet: drop() leaves it alone.
+                        // add_status() below has the last word on this entry.
                         const std::string failure =
-                            adopt(m.name, handle, std::move(created.plugin), status_.size());
+                            adopt(m.name, handle, std::move(created.plugin), status_slot(m.name));
                         st.loaded = failure.empty();
                         if (!failure.empty())
                             st.reason = "plugin failed: " + failure;
                     }
                 }
-                // No dlclose, even on failure: RTLD_NODELETE keeps the library
-                // mapped, and its static destructors must not run mid-session.
+                // Not closed, even on failure: its static destructors must not
+                // run mid-session.
             }
         }
-#endif
         if (st.loaded)
             SPECTRA_LOG_INFO("plugin",
                              "Native plugin '{}' loaded from {}",
@@ -188,9 +176,35 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
                              m.library_path());
         else
             SPECTRA_LOG_INFO("plugin", "Native plugin '{}' not loaded: {}", m.name, st.reason);
-        first_reason_.push_back(st.reason);
-        status_.push_back(std::move(st));
+        add_status(std::move(st));
     }
+}
+
+std::string NativePluginLoader::switched_off(const std::string& name, bool opt_in) const
+{
+    if (host_.launch_args(name) || (opt_in && all_opt_in_))
+        return {};
+    return native_plugin_switched_off(name, opt_in, disabled_names_, enabled_names_);
+}
+
+size_t NativePluginLoader::status_slot(const std::string& name) const
+{
+    const auto it = std::ranges::find_if(status_,
+                                         [&](const NativePluginStatus& s)
+                                         { return s.name == name && s.path.empty() && !s.loaded; });
+    return static_cast<size_t>(it - status_.begin());
+}
+
+void NativePluginLoader::add_status(NativePluginStatus status)
+{
+    const size_t slot = status_slot(status.name);
+    if (slot == status_.size())
+    {
+        status_.emplace_back();
+        first_reason_.emplace_back();
+    }
+    first_reason_[slot] = status.reason;
+    status_[slot]       = std::move(status);
 }
 
 std::string NativePluginLoader::adopt(std::string                   name,
@@ -224,11 +238,26 @@ void NativePluginLoader::load_builtin(const std::vector<BuiltinNativePlugin>& pl
     {
         if (!b.create || shut_down_)
             continue;
-        const bool loaded = std::any_of(plugins_.begin(),
-                                        plugins_.end(),
-                                        [&](const Loaded& l) { return l.name == b.name; });
-        if (loaded)
+        const bool known = std::ranges::find(builtin_names_, b.name) != builtin_names_.end()
+                           || std::ranges::find(plugins_, b.name, &Loaded::name) != plugins_.end();
+        if (known)
             continue;
+        NativePluginStatus st{b.name, {}, {}, {}, false, true};
+        if (b.opt_in)
+        {
+            st.reason = switched_off(b.name, true);
+            if (!st.reason.empty())
+            {
+                st.enabled = false;
+                SPECTRA_LOG_INFO("plugin",
+                                 "Built-in plugin '{}' not started: {}",
+                                 b.name,
+                                 st.reason);
+                add_status(std::move(st));
+                builtin_names_.push_back(b.name);
+                continue;
+            }
+        }
         NativePluginCreateResult created;
         try
         {
@@ -240,21 +269,38 @@ void NativePluginLoader::load_builtin(const std::vector<BuiltinNativePlugin>& pl
         }
         if (!created.plugin)
         {
-            SPECTRA_LOG_WARN(
-                "plugin",
-                "Built-in plugin '{}' did not start: {}",
-                b.name,
-                created.error.empty() ? std::string("no reason given") : created.error);
-            continue;
+            st.reason = "plugin refused to start: "
+                        + (created.error.empty() ? std::string("no reason given") : created.error);
+            SPECTRA_LOG_WARN("plugin", "Built-in plugin '{}': {}", b.name, st.reason);
         }
-        if (adopt(b.name, nullptr, std::move(created.plugin), kNoStatus).empty())
-            SPECTRA_LOG_INFO("plugin", "Built-in plugin '{}' started", b.name);
+        else
+        {
+            const std::string failure = adopt(b.name,
+                                              nullptr,
+                                              std::move(created.plugin),
+                                              b.opt_in ? status_slot(b.name) : kNoStatus);
+            st.loaded                 = failure.empty();
+            if (st.loaded)
+            {
+                builtin_names_.push_back(b.name);
+                SPECTRA_LOG_INFO("plugin", "Built-in plugin '{}' started", b.name);
+            }
+            else
+                st.reason = "plugin failed: " + failure;
+        }
+        if (b.opt_in)
+            add_status(std::move(st));
     }
 }
 
 void NativePluginLoader::set_disabled_names(std::vector<std::string> names)
 {
     disabled_names_ = std::move(names);
+}
+
+void NativePluginLoader::set_enabled_names(std::vector<std::string> names)
+{
+    enabled_names_ = std::move(names);
 }
 
 bool NativePluginLoader::request_enabled(const std::string& name, bool enabled)
@@ -296,9 +342,10 @@ bool NativePluginLoader::set_enabled(const std::string& name, bool enabled)
     if (p == plugins_.end())
     {
         // Not running: the switch decides the next start.
-        const bool was_disabled = first_reason_[index] == "disabled in the Plugins panel";
+        const bool was_disabled = first_reason_[index] == kNativePluginDisabled
+                                  || first_reason_[index] == kNativePluginNotAdded;
         if (!enabled)
-            st->reason = "disabled in the Plugins panel";
+            st->reason = kNativePluginDisabled;
         else
             st->reason =
                 was_disabled ? "enabled: restart Spectra to load it" : first_reason_[index];
@@ -405,7 +452,7 @@ void NativePluginLoader::shutdown()
     for (auto& p : plugins_)
         call_quietly(p.name, "shutdown", [&] { p.plugin->shutdown(); });
     // Destroy the plugin objects while their code is still mapped (it always
-    // is: RTLD_NODELETE).
+    // is: libraries are never closed).
     for (auto& p : plugins_)
         call_quietly(p.name, "its destructor", [&] { p.plugin.reset(); });
     plugins_.clear();

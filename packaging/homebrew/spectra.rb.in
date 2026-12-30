@@ -14,6 +14,8 @@ class Spectra < Formula
   license "MIT"
   head "https://github.com/danlil240/Spectra.git", branch: "main"
 
+  option "with-px4", "Install the PX4 add-on (spectra-px4): flight logs and live MAVLink"
+
   depends_on "cmake" => :build
   depends_on "glslang" => :build
   depends_on "vulkan-headers" => :build
@@ -37,6 +39,7 @@ class Spectra < Formula
     system "cmake", "--build", "build"
     system "cmake", "--install", "build", "--component", "Unspecified"
     system "cmake", "--install", "build", "--component", "dev"
+    system "cmake", "--install", "build", "--component", "px4" if build.with? "px4"
   end
 
   test do

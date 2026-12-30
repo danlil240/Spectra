@@ -54,6 +54,11 @@ inline void configure_glfw_platform()
             case GlfwPlatformPreference::Automatic:
                 break;
         }
+        #ifdef __APPLE__
+        // The Vulkan loader that Spectra is linked to.  GLFW looks for one by its
+        // bare name, which does not find that of Homebrew on Apple Silicon.
+        glfwInitVulkanLoader(vkGetInstanceProcAddr);
+        #endif
     #endif
         return true;
     }();
@@ -169,14 +174,14 @@ inline std::vector<DisplayArea> glfw_displays()
 }
 
 // Name the app of the windows created from now on (also those of panels: the
-// hints stay).  On GNOME/Wayland, the title bar icon comes from the .desktop
-// file matching this app_id, not from glfwSetWindowIcon().  Without a class GLFW
-// takes the window title, and each window is an app of its own for the desktop.
+// hints stay): @p app_id is a desktop_app_id().  On GNOME/Wayland, the title bar
+// icon comes from the .desktop file matching this app_id, not from
+// glfwSetWindowIcon().  Without a class GLFW takes the window title, and each
+// window is an app of its own for the desktop.
 // Must be called BEFORE glfwCreateWindow().
-inline void set_app_id_hints()
+inline void set_app_id_hints([[maybe_unused]] const std::string& app_id)
 {
     #ifndef __EMSCRIPTEN__
-    static const std::string app_id = this_desktop_app_id();
     glfwWindowHintString(GLFW_X11_CLASS_NAME, window_class(app_id).c_str());
     glfwWindowHintString(GLFW_X11_INSTANCE_NAME, app_id.c_str());
         #ifdef GLFW_WAYLAND_APP_ID

@@ -125,8 +125,10 @@ bool is_ros2_sqlite_bag(const std::string& path)
 std::string_view addon_hint(const std::string& path)
 {
     if (is_ros2_sqlite_bag(path))
-        return "It is a ROS 2 bag (.db3): open it with the spectra-ros add-on, or convert it to "
-               "MCAP (ros2 bag convert) to open it here";
+        return "It is a ROS 2 bag (.db3): open it with the spectra-ros add-on (with spectra-ros, "
+               "or "
+               "here with ROS 2 checked in the Plugins panel), or convert it to MCAP (ros2 bag "
+               "convert)";
     if (open_file_extension(path) == "ulg")
         return "The spectra-px4 add-on also shows its flight modes, events and presets";
     return {};
@@ -483,7 +485,8 @@ std::string launch_usage()
            "                                  Spectra daemon is running.\n"
            "  SPECTRA_NO_NATIVE_DIALOGS=1     Suppress native file dialogs.\n"
            "  SPECTRA_PLUGIN_PATH=DIR[:DIR]   More directories to load native\n"
-           "                                  plugins (*.plugin.json) from.\n"
+           "                                  plugins (*.plugin.json) from (with ;\n"
+           "                                  between them on Windows).\n"
            "  SPECTRA_AUTOMATION=1            Enable the local HTTP MCP automation\n"
            "                                  server (default 127.0.0.1:8765) and\n"
            "                                  suppress native file dialogs (not on\n"

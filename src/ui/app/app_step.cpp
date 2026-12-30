@@ -40,6 +40,7 @@
 #include "window_png_export.hpp"
 #include "core/data_binding.hpp"
 #include "ui/workspace/plugin_api.hpp"
+#include "ui/workspace/native_library.hpp"
 #include "ui/workspace/native_plugin_loader.hpp"
 #include "ui/workspace/plugin_ui_registry.hpp"
 #include "ui/workspace/host_build_id.hpp"
@@ -102,15 +103,18 @@
 #include <filesystem>
 #include <map>
 #include <memory>
-#ifdef __linux__
-    #include <dlfcn.h>
-#endif
 
 namespace spectra
 {
 
 // ─── App ctor/dtor (must be here where AppRuntime is complete) ───────────────
 App::App(const AppConfig& config) : App(config, nullptr) {}
+
+// The add-on the app was started for (`spectra --addon NAME`), "" for none.
+static std::string addon_of(const AppConfig& config)
+{
+    return config.addon_args.empty() ? std::string() : config.addon_args.front();
+}
 
 App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(config)
 {
@@ -135,7 +139,7 @@ App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(conf
     if (!config_.headless)
     {
         // Desktops list the windows of an app under this name.
-        SDL_SetHint(SDL_HINT_APP_ID, window_class(this_desktop_app_id()).c_str());
+        SDL_SetHint(SDL_HINT_APP_ID, window_class(this_desktop_app_id(addon_of(config_))).c_str());
         if (!SDL_Init(SDL_INIT_VIDEO))
         {
             SPECTRA_LOG_ERROR("app",
@@ -256,22 +260,6 @@ App::~App()
         SDL_Quit();
 #endif
 }
-
-// ─── Native plugin host ──────────────────────────────────────────────────────
-namespace
-{
-// Native plugins resolve Spectra's symbols from the executable, so only an
-// executable that exports them can host one (the spectra app and the window
-// agent do; the adapters' own executables do not).
-bool host_exports_spectra_symbols()
-{
-#ifdef __linux__
-    return dlsym(RTLD_DEFAULT, "spectra_host_build_id") != nullptr;
-#else
-    return false;
-#endif
-}
-}   // namespace
 
 // ─── AppRuntime: all state that lives across frames ──────────────────────────
 struct App::AppRuntime
@@ -801,7 +789,7 @@ void App::init_runtime()
 #ifdef SPECTRA_USE_IMGUI
     if (config_.remember_window && read_user && !config_.headless)
     {
-        rt.window_memory = std::make_unique<WindowMemory>(*rt.settings_store);
+        rt.window_memory = std::make_unique<WindowMemory>(*rt.settings_store, addon_of(config_));
         left_at          = rt.window_memory->left_at();
         others           = rt.window_memory->others();
     }
@@ -881,7 +869,7 @@ void App::init_runtime()
     if (!config_.headless)
     {
         rt.glfw = std::make_unique<GlfwAdapter>();
-        if (!rt.glfw->init(init_w, init_h, "Spectra", left_at, others))
+        if (!rt.glfw->init(init_w, init_h, "Spectra", left_at, others, addon_of(config_)))
         {
             // No display (or no window system): there is nothing to show and
             // no event loop to run.  Fall back to one offscreen frame so the
@@ -928,6 +916,7 @@ void App::init_runtime()
                 wm_opts.export_format_registry = &rt.export_format_registry;
                 wm_opts.log_reader_registry    = &rt.log_reader_registry;
                 wm_opts.ops_undo               = true;
+                wm_opts.addon                  = addon_of(config_);
                 rt.window_mgr                  = create_configured_window_manager(wm_opts);
                 rt.window_mgr->set_interactive_frame_handler([this]() { interactive_frame(); });
 
@@ -1010,6 +999,7 @@ void App::init_runtime()
                 wm_opts.export_format_registry = &rt.export_format_registry;
                 wm_opts.log_reader_registry    = &rt.log_reader_registry;
                 wm_opts.ops_undo               = true;
+                wm_opts.addon                  = addon_of(config_);
                 rt.window_mgr                  = create_configured_window_manager(wm_opts);
                 rt.window_mgr->set_interactive_frame_handler([this]() { interactive_frame(); });
 
@@ -1141,7 +1131,7 @@ void App::init_runtime()
         };
         // Built-in plugins (compiled into this program, e.g. the PX4 add-on)
         // run everywhere; loaded ones need the exported Spectra symbols.
-        const bool load_native = host_exports_spectra_symbols();
+        const bool load_native = program_hosts_native_plugins();
         if (!config_.headless && (load_native || !builtin_native_plugins().empty()))
         {
             rt.native_host = std::make_unique<AppNativePluginHost>(
@@ -1151,21 +1141,15 @@ void App::init_runtime()
                 []() { WindowManager::wake_from_any_thread(); });
             rt.native_host->set_launch_args(config_.addon_args);
             rt.native_plugins = std::make_unique<NativePluginLoader>(*rt.native_host);
+            if (rt.settings_store)
+            {
+                const auto& settings = rt.settings_store->data();
+                rt.native_plugins->set_disabled_names(settings.disabled_native_plugins);
+                rt.native_plugins->set_enabled_names(settings.enabled_native_plugins);
+            }
             rt.native_plugins->load_builtin(builtin_native_plugins());
             if (load_native)
             {
-                if (rt.settings_store)
-                {
-                    // Started for an add-on: it loads for this run even when it
-                    // is switched off in the Plugins panel.
-                    auto disabled = rt.settings_store->data().disabled_native_plugins;
-                    if (!config_.addon_args.empty())
-                        std::erase_if(disabled,
-                                      [&](const std::string& name) {
-                                          return same_addon_name(name, config_.addon_args.front());
-                                      });
-                    rt.native_plugins->set_disabled_names(std::move(disabled));
-                }
                 rt.native_plugins->load_all(native_plugin_search_dirs(),
                                             [](const char* name) -> const char*
                                             { return std::getenv(name); });
@@ -1656,10 +1640,7 @@ App::StepResult App::run_frame(double idle_wait_s)
         {
             if (!rt.settings_store)
                 continue;
-            auto& names = rt.settings_store->data_mut().disabled_native_plugins;
-            std::erase(names, name);
-            if (!enabled)
-                names.push_back(name);
+            ui::settings::set_native_plugin_enabled(rt.settings_store->data_mut(), name, enabled);
             rt.settings_store->notify_change();
         }
         rt.session.redraw_tracker().mark_dirty("native plugin switched");

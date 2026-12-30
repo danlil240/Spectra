@@ -689,6 +689,11 @@ TEST_F(WindowQuit, FirstUiContextIsOneOfAWindowStillOpen)
 
 // A new window is shown with its first frame, not empty before it, and at the
 // place it was given.
+TEST_F(WindowQuit, WindowsAreListedUnderSpectra)
+{
+    EXPECT_EQ(app_->window_manager()->desktop_app_id(), "spectra");
+}
+
 TEST_F(WindowQuit, NewWindowIsShownWithItsFirstFrame)
 {
     WindowManager* wm = app_->window_manager();
@@ -969,6 +974,23 @@ TEST_F(WindowAsItWasLeft, ASecondSpectraOpensBesideTheFirst)
     // It was not moved, so the next one opens where the first is.
     end();
     EXPECT_EQ(saved().window.at.rect, (WindowRect{90, 70, 900, 610}));
+}
+
+// The desktop lists a window under the app that opened it, whatever other apps the
+// process has: a file is exported with a headless one.
+TEST(WindowIdentity, IsThatOfTheAppOfTheWindow)
+{
+    if (!has_display())
+        GTEST_SKIP() << "no display";
+    App addon(AppConfig{.headless = false, .socket_path = "", .addon_args = {"PX4"}});
+    addon.init_runtime();
+    if (!addon.window_manager())
+        GTEST_SKIP() << "No windowed Vulkan backend";
+    {
+        App exporting(AppConfig{.headless = true, .socket_path = ""});
+        EXPECT_EQ(addon.window_manager()->desktop_app_id(), "spectra-px4");
+    }
+    addon.shutdown_runtime();
 }
 
 TEST_F(WindowAsItWasLeft, OnlyWhenTheSettingIsOn)

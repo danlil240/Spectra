@@ -138,6 +138,20 @@ struct AgentPlugins
         auto window = spectra::make_window_host(wctx.id, *wctx.ui_ctx, backend);
         if (!window)
             return;
+    #ifdef SPECTRA_USE_IMGUI
+        // The Plugins panel lists the plugins, with their switches.
+        if (auto* ui = wctx.ui_ctx->imgui_ui.get())
+        {
+            ui->set_native_plugin_status_provider([this]() { return loader->status(); });
+            // Inside the frame: applied between frames (apply_switches).
+            ui->set_native_plugin_enable_handler(
+                [this](const std::string& name, bool enabled)
+                {
+                    if (loader->request_enabled(name, enabled))
+                        spectra::WindowManager::wake_from_any_thread();
+                });
+        }
+    #endif
         loader->attach_window(*window);
         windows[wctx.id] = std::move(window);
     }
@@ -149,6 +163,21 @@ struct AgentPlugins
             loader->detach_window(*it->second);
             windows.erase(it);
         }
+    }
+
+    // The switches flipped in the Plugins panel, between frames as in App::run_frame:
+    // a plugin switched off frees GPU objects.  True when there were some.
+    bool apply_switches(spectra::Backend& backend, spectra::ui::settings::SettingsStore& settings)
+    {
+        if (!loader->has_requested_switches())
+            return false;
+        backend.wait_idle();
+        for (const auto& [name, enabled] : loader->apply_requested_switches())
+        {
+            spectra::ui::settings::set_native_plugin_enabled(settings.data_mut(), name, enabled);
+            settings.notify_change();
+        }
+        return true;
     }
 };
 }   // namespace
@@ -860,8 +889,9 @@ SPECTRA_PROGRAM_MAIN(int argc, char* argv[])
             agent_plugins->file_handlers,
             []() { spectra::WindowManager::wake_from_any_thread(); });
         agent_plugins->loader = std::make_unique<spectra::NativePluginLoader>(*agent_plugins->host);
-        agent_plugins->loader->load_builtin(spectra::builtin_native_plugins());
         agent_plugins->loader->set_disabled_names(settings_store.data().disabled_native_plugins);
+        agent_plugins->loader->set_enabled_names(settings_store.data().enabled_native_plugins);
+        agent_plugins->loader->load_builtin(spectra::builtin_native_plugins());
         agent_plugins->loader->load(plugin_manifests,
                                     [](const char* name) -> const char*
                                     { return std::getenv(name); });
@@ -1962,6 +1992,11 @@ SPECTRA_PROGRAM_MAIN(int argc, char* argv[])
         exchange_with_backend();
         if (session.should_exit())
             break;
+
+#ifdef SPECTRA_AGENT_BUILTIN_PLUGINS
+        if (agent_plugins && agent_plugins->apply_switches(*backend, settings_store))
+            session.redraw_tracker().mark_dirty("native plugin switched");
+#endif
 
         // ── Standard session tick (same as inproc) ───────────────────────
         // A PNG capture with its own theme draws the captured frame with it;

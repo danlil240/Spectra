@@ -1,17 +1,19 @@
 // Native plugin loader: loading a same-build plugin from its manifest,
 // attaching it to every window, detaching and shutting down, and the reasons
-// a plugin is not loaded.  Linux only (native plugins are).
+// a plugin is not loaded.
 
 #include <gtest/gtest.h>
 
-#include <dlfcn.h>
 #include <spectra/figure_registry.hpp>
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "render/backend.hpp"
 #include "render/renderer.hpp"
@@ -30,6 +32,7 @@
 #include "ui/shell/panel_registry.hpp"
 #include "ui/shell/spectra_app_shell.hpp"
 #include "ui/theme/theme.hpp"
+#include "ui/workspace/native_library.hpp"
 #include "ui/workspace/native_plugin_loader.hpp"
 #include "io/logs/log_reader_registry.hpp"
 #include "ui/window/window_manager.hpp"
@@ -89,15 +92,22 @@ class NullBackend : public Backend
 class TestHost final : public NativePluginHost
 {
    public:
-    logs::LogReaderRegistry& log_readers() override { return log_readers_; }
-    DataSourceRegistry&      data_sources() override { return data_sources_; }
-    FileOpenHandlers&        file_open_handlers() override { return files_; }
-    std::string              config_dir() const override { return "/tmp"; }
-    std::string_view         build_id() const override { return build_id_; }
-    void                     request_redraw(const char*) override { ++redraws; }
+    logs::LogReaderRegistry&                log_readers() override { return log_readers_; }
+    DataSourceRegistry&                     data_sources() override { return data_sources_; }
+    FileOpenHandlers&                       file_open_handlers() override { return files_; }
+    std::string                             config_dir() const override { return "/tmp"; }
+    std::string_view                        build_id() const override { return build_id_; }
+    void                                    request_redraw(const char*) override { ++redraws; }
+    std::optional<std::vector<std::string>> launch_args(std::string_view name) const override
+    {
+        if (started_for.empty() || name != started_for)
+            return std::nullopt;
+        return std::vector<std::string>{};
+    }
 
     std::string             build_id_ = SPECTRA_BUILD_ID;
     int                     redraws   = 0;
+    std::string             started_for;   // --addon NAME
     logs::LogReaderRegistry log_readers_;
     DataSourceRegistry      data_sources_;
     FileOpenHandlers        files_;
@@ -108,15 +118,19 @@ std::string plugin_dir()
     return SPECTRA_TEST_NATIVE_PLUGIN_DIR;
 }
 
+// The mock plugin's library when it is loaded, else null.
+void* mock_library(const char* name)
+{
+    return find_native_library(plugin_dir() + "/lib" + name + SPECTRA_TEST_LIBRARY_SUFFIX);
+}
+
 int counter(const char* name)
 {
-    void* h = dlopen((plugin_dir() + "/libmock_native_plugin.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
+    void* h = mock_library("mock_native_plugin");
     if (!h)
         return -1;
-    auto fn  = reinterpret_cast<int (*)()>(dlsym(h, name));
-    int  out = fn ? fn() : -1;
-    dlclose(h);   // drops only the reference RTLD_NOLOAD took
-    return out;
+    auto fn = reinterpret_cast<int (*)()>(native_library_symbol(h, name));
+    return fn ? fn() : -1;
 }
 
 EnvLookup no_env()
@@ -284,10 +298,7 @@ TEST_F(NativeLoaderTest, NoDlcloseLibraryStaysMapped)
         loader.load({mock_manifest()}, no_env());
         ASSERT_EQ(loader.loaded_count(), 1u);
     }
-    void* h = dlopen((plugin_dir() + "/libmock_native_plugin.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
-    EXPECT_NE(h, nullptr);
-    if (h)
-        dlclose(h);
+    EXPECT_NE(mock_library("mock_native_plugin"), nullptr);
 }
 
 TEST_F(NativeLoaderTest, FileHandlerReachesPlugin)
@@ -310,6 +321,13 @@ TEST_F(NativeLoaderTest, UnresolvedSymbolIsAReason)
     ASSERT_EQ(st.size(), 1u);
     EXPECT_FALSE(st[0].loaded);
     EXPECT_EQ(st[0].reason.rfind("could not load:", 0), 0u) << st[0].reason;
+    EXPECT_NE(st[0].reason.find("spectra_missing_symbol_for_test"), std::string::npos)
+        << st[0].reason;
+}
+
+TEST_F(NativeLoaderTest, ThisProgramHostsPlugins)
+{
+    EXPECT_TRUE(program_hosts_native_plugins());
 }
 
 TEST_F(NativeLoaderTest, WrongBuildIdNeverDlopens)
@@ -320,8 +338,7 @@ TEST_F(NativeLoaderTest, WrongBuildIdNeverDlopens)
     const auto st = loader.status();
     ASSERT_EQ(st.size(), 1u);
     EXPECT_EQ(st[0].reason, "built for another Spectra build");
-    void* h = dlopen((plugin_dir() + "/libmock_native_other.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
-    EXPECT_EQ(h, nullptr);
+    EXPECT_EQ(mock_library("mock_native_other"), nullptr);
 }
 
 // A plugin that throws never takes the app down: it is dropped with a reason.
@@ -394,8 +411,7 @@ TEST_F(NativeLoaderTest, DisabledAtStartNeverDlopens)
     EXPECT_FALSE(st[0].loaded);
     EXPECT_FALSE(st[0].enabled);
     EXPECT_EQ(st[0].reason, "disabled in the Plugins panel");
-    void* h = dlopen((plugin_dir() + "/libmock_native_other.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
-    EXPECT_EQ(h, nullptr);
+    EXPECT_EQ(mock_library("mock_native_other"), nullptr);
 }
 
 TEST_F(NativeLoaderTest, DisableDetachesEverywhereAndStopsAttaching)
@@ -474,18 +490,143 @@ TEST_F(NativeLoaderTest, EnabledAfterStartAsksForRestart)
     EXPECT_EQ(st[0].reason, "enabled: restart Spectra to load it");
 }
 
+// An add-on for a few users (PX4): being installed is not enough, the user
+// switches it on.
+TEST_F(NativeLoaderTest, OptInPluginWaitsForTheUser)
+{
+    NativePluginManifest m = mock_manifest("mock_other.plugin.json");
+    m.opt_in               = true;
+    NativePluginLoader loader(host_);
+    loader.load({m}, no_env());
+    EXPECT_EQ(loader.loaded_count(), 0u);
+    ASSERT_EQ(loader.status().size(), 1u);
+    EXPECT_FALSE(loader.status()[0].enabled);
+    EXPECT_EQ(loader.status()[0].reason, "off: check to add it to Spectra");
+    EXPECT_EQ(mock_library("mock_native_other"), nullptr);
+
+    ASSERT_TRUE(loader.set_enabled("mock_other", true));
+    EXPECT_EQ(loader.status()[0].reason, "enabled: restart Spectra to load it");
+}
+
+TEST_F(NativeLoaderTest, OptInPluginRunsOnceSwitchedOn)
+{
+    NativePluginManifest m = mock_manifest();
+    m.opt_in               = true;
+    NativePluginLoader loader(host_);
+    loader.set_enabled_names({"mock"});
+    loader.load({m}, no_env());
+    EXPECT_EQ(loader.loaded_count(), 1u);
+    EXPECT_TRUE(loader.status()[0].enabled);
+}
+
+// spectra --addon NAME: for this run, whatever the switch says.
+TEST_F(NativeLoaderTest, ThePluginSpectraWasStartedForIsOn)
+{
+    NativePluginManifest m = mock_manifest();
+    m.opt_in               = true;
+    host_.started_for      = "mock";
+    NativePluginLoader loader(host_);
+    loader.set_disabled_names({"mock"});
+    loader.load({m}, no_env());
+    EXPECT_EQ(loader.loaded_count(), 1u);
+    EXPECT_TRUE(loader.status()[0].enabled);
+}
+
+// spectra --export: a layout made with the add-on keeps its curves, whether the
+// add-on was never switched on or switched off again.
+TEST_F(NativeLoaderTest, WithoutAWindowOptInPluginsNeedNoSwitch)
+{
+    const BuiltinNativePlugin builtin{"built in",
+                                      [](NativePluginHost&) -> NativePluginCreateResult
+                                      { return {std::make_unique<IdlePlugin>(), {}}; },
+                                      true};
+    NativePluginManifest      m = mock_manifest();
+    for (const bool opt_in : {true, false})
+    {
+        m.opt_in = opt_in;
+        NativePluginLoader loader(host_);
+        loader.set_disabled_names({"mock", "built in"});
+        loader.use_all_opt_in();
+        loader.load_builtin({builtin});
+        loader.load({m}, no_env());
+        // Another plugin that the user switched off stays off.
+        EXPECT_EQ(loader.loaded_count(), opt_in ? 2u : 1u);
+    }
+}
+
+// The same for one compiled into the program (Windows, macOS, Python wheels):
+// it is listed, so that it can be switched on.
+TEST_F(NativeLoaderTest, OptInBuiltInPluginWaitsForTheUser)
+{
+    const BuiltinNativePlugin builtin{"mock",
+                                      [](NativePluginHost&) -> NativePluginCreateResult
+                                      { return {std::make_unique<IdlePlugin>(), {}}; },
+                                      true};
+    NativePluginLoader        off(host_);
+    off.load_builtin({builtin});
+    EXPECT_EQ(off.loaded_count(), 0u);
+    ASSERT_EQ(off.status().size(), 1u);
+    EXPECT_FALSE(off.status()[0].enabled);
+    // Nor does the library of the same name run in its place.
+    off.load({mock_manifest()}, no_env());
+    EXPECT_EQ(off.loaded_count(), 0u);
+    EXPECT_EQ(off.status().size(), 1u);
+    EXPECT_TRUE(off.request_enabled("mock", true));
+
+    NativePluginLoader on(host_);
+    on.set_enabled_names({"mock"});
+    on.load_builtin({builtin});
+    EXPECT_EQ(on.loaded_count(), 1u);
+    ASSERT_EQ(on.status().size(), 1u);
+    EXPECT_TRUE(on.status()[0].loaded);
+    EXPECT_TRUE(on.status()[0].enabled);
+    EXPECT_TRUE(on.set_enabled("mock", false));
+    EXPECT_FALSE(on.status()[0].enabled);
+
+    host_.started_for = "mock";
+    NativePluginLoader started(host_);
+    started.load_builtin({builtin});
+    EXPECT_EQ(started.loaded_count(), 1u);
+}
+
+// One compiled in that cannot start leaves its place to the library, and the list
+// has one row for the two.
+TEST_F(NativeLoaderTest, TheLibraryRunsWhenTheBuiltInPluginDoesNotStart)
+{
+    for (const bool opt_in : {false, true})
+    {
+        const BuiltinNativePlugin builtin{"mock",
+                                          [](NativePluginHost&) -> NativePluginCreateResult
+                                          { return {nullptr, "no"}; },
+                                          opt_in};
+        NativePluginLoader        loader(host_);
+        loader.set_enabled_names({"mock"});
+        loader.load_builtin({builtin});
+        EXPECT_EQ(loader.status().size(), opt_in ? 1u : 0u);
+        loader.load({mock_manifest()}, no_env());
+        EXPECT_EQ(loader.loaded_count(), 1u);
+        ASSERT_EQ(loader.status().size(), 1u);
+        EXPECT_TRUE(loader.status()[0].loaded);
+        EXPECT_EQ(loader.status()[0].reason, "");
+        EXPECT_FALSE(loader.status()[0].path.empty());
+        // The switch is that of the library.
+        EXPECT_TRUE(loader.set_enabled("mock", false));
+        EXPECT_FALSE(loader.status()[0].enabled);
+    }
+}
+
 TEST_F(NativeLoaderTest, ProblemShowsInTheRow)
 {
     NativePluginLoader loader(host_);
     loader.load({mock_manifest()}, no_env());
-    void* h = dlopen((plugin_dir() + "/libmock_native_plugin.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
+    void* h = mock_library("mock_native_plugin");
     ASSERT_NE(h, nullptr);
-    auto set_problem = reinterpret_cast<void (*)(const char*)>(dlsym(h, "mock_native_set_problem"));
+    auto set_problem = reinterpret_cast<void (*)(const char*)>(
+        native_library_symbol(h, "mock_native_set_problem"));
     ASSERT_NE(set_problem, nullptr);
     set_problem("rclcpp died");
     const auto rows = plugins_panel_native_rows(loader.status());
     set_problem("");
-    dlclose(h);
     ASSERT_EQ(rows.size(), 1u);
     EXPECT_EQ(rows[0], "mock — loaded, but: rclcpp died");
 }

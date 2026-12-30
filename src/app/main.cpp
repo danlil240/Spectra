@@ -205,19 +205,38 @@ void maybe_attach_to_running_daemon()
     become_window(sock);
 }
 
-// Native plugins that would load into this process, from their manifests
-// alone (the app loads them later, in App::run()).  Linux only.
+// Native plugins that could load into this process, from their manifests
+// alone (the app loads them later, in App::run()).
 std::vector<spectra::NativePluginManifest> loadable_native_plugins()
 {
     std::vector<spectra::NativePluginManifest> out;
-#if defined(__linux__)
     const auto env = [](const char* name) -> const char* { return std::getenv(name); };
     for (auto& m : spectra::discover_native_plugins(spectra::native_plugin_search_dirs()))
     {
         if (spectra::native_plugin_rejection(m, spectra_host_build_id(), env).empty())
             out.push_back(std::move(m));
     }
-#endif
+    return out;
+}
+
+// Those of them that will load: not the ones switched off in the Plugins panel,
+// unless Spectra is started for one (@p addon).
+std::vector<spectra::NativePluginManifest> switched_on_native_plugins(const std::string& addon)
+{
+    std::vector<spectra::NativePluginManifest> out = loadable_native_plugins();
+    spectra::ui::settings::SettingsStore       settings;
+    settings.load();
+    std::erase_if(out,
+                  [&](const spectra::NativePluginManifest& m)
+                  {
+                      return !spectra::same_addon_name(m.name, addon)
+                             && !spectra::native_plugin_switched_off(
+                                     m.name,
+                                     m.opt_in,
+                                     settings.data().disabled_native_plugins,
+                                     settings.data().enabled_native_plugins)
+                                     .empty();
+                  });
     return out;
 }
 
@@ -241,15 +260,15 @@ class ExportAddons
 #ifdef SPECTRA_WITH_PX4_PLUGIN
         spectra::px4::register_px4_builtin_plugin();
 #endif
+        spectra::ui::settings::SettingsStore settings;
+        settings.load();
+        loader_.set_disabled_names(settings.data().disabled_native_plugins);
+        // A layout made in spectra-px4 is exported with all its curves.
+        loader_.use_all_opt_in();
         loader_.load_builtin(spectra::builtin_native_plugins());
         std::vector<spectra::NativePluginManifest> manifests = loadable_native_plugins();
         std::erase_if(manifests,
                       [](const spectra::NativePluginManifest& m) { return !m.log_fields; });
-        if (manifests.empty())
-            return;
-        spectra::ui::settings::SettingsStore settings;
-        settings.load();
-        loader_.set_disabled_names(settings.data().disabled_native_plugins);
         loader_.load(manifests, [](const char* name) -> const char* { return std::getenv(name); });
     }
 
@@ -314,9 +333,16 @@ SPECTRA_PROGRAM_MAIN(int argc, char* argv[])
                                       { return addons.log_fields(logs); });
     }
 
+#ifdef _WIN32
+    // The taskbar shows the windows of an add-on apart from those of Spectra.
+    if (!args.addon.empty())
+        spectra::platform::set_taskbar_identity("Spectra." + args.addon);
+#endif
+
     // Native plugins this process will load (manifests only, nothing opened
     // yet): they add file types and folders the command line accepts.
-    const std::vector<spectra::NativePluginManifest> native_plugins = loadable_native_plugins();
+    const std::vector<spectra::NativePluginManifest> native_plugins =
+        switched_on_native_plugins(args.addon);
     const spectra::NativeFileTypes native_types = spectra::native_file_types(native_plugins);
 
     if (!args.addon.empty())

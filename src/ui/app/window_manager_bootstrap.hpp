@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <spectra/fwd.hpp>
+#include <string>
 
 namespace spectra
 {
@@ -44,6 +45,8 @@ struct WindowManagerBootstrapOptions
     // Undo steps as ops by node ID (WindowManager::set_ops_undo): App sets
     // it; the window agent has its own (agent::WindowUndo).
     bool ops_undo = false;
+    // The add-on the app was started for ("" for none), see this_desktop_app_id().
+    std::string addon;
 };
 
 // Apply shared session/tab/settings wiring used by App and the window agent.

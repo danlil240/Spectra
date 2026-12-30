@@ -1,6 +1,6 @@
 # Writes generated/spectra/build_id.hpp: SPECTRA_BUILD_ID identifies one build
 # of Spectra.  A native plugin (a shared library that uses Spectra's C++ code
-# through the symbols the spectra executable exports) loads only into the
+# through the symbols the spectra program exports) loads only into the
 # build it was compiled with, so the id covers everything that changes that
 # ABI: version, commit, compiler, ImGui version, window toolkit, options that
 # change classes in Spectra's headers, and build type.
@@ -48,28 +48,60 @@ function(spectra_write_build_id imgui_header)
         @ONLY)
 endfunction()
 
-# Links @p target so that it exports Spectra's symbols to native plugins it
-# loads: every object of spectra and spectra-core (whole archive, so code the
-# executable itself never calls is there too), exported through a version
-# script that keeps third-party code compiled into Spectra local.  Linux only.
+# Links @p target so that it exports Spectra's symbols to the native plugins it
+# loads: all of spectra and spectra-core, also the code the program itself never
+# calls.  Linux: through a version script that keeps third-party code compiled
+# into Spectra local.  Windows: the functions, by the list that
+# spectra_windows_exports writes.  macOS: a program exports all it has.
 function(spectra_export_host_symbols target)
-    if(NOT (UNIX AND NOT APPLE AND NOT EMSCRIPTEN))
+    if(EMSCRIPTEN)
         return()
     endif()
+    set(_cmake_dir ${SPECTRA_SOURCE_DIR_FOR_EXPORTS}/cmake)
     set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
+    if(APPLE)
+        target_sources(${target} PRIVATE ${_cmake_dir}/native_plugin/macos_host.cpp)
+        target_link_options(${target} PRIVATE
+            "LINKER:-force_load,$<TARGET_FILE:spectra>"
+            "LINKER:-force_load,$<TARGET_FILE:spectra-core>")
+        return()
+    endif()
+    if(WIN32)
+        set(_def ${CMAKE_BINARY_DIR}/generated/spectra_plugin_host.def)
+        if(NOT TARGET spectra_windows_exports)
+            add_executable(spectra_windows_exports ${_cmake_dir}/native_plugin/windows_exports.cpp)
+            target_compile_features(spectra_windows_exports PRIVATE cxx_std_20)
+            target_link_libraries(spectra_windows_exports PRIVATE dbghelp)
+            add_custom_command(OUTPUT ${_def}
+                COMMAND spectra_windows_exports ${_def}
+                        $<TARGET_FILE:spectra> $<TARGET_FILE:spectra-core>
+                DEPENDS spectra_windows_exports spectra spectra-core
+                COMMENT "Listing the functions native plugins can use"
+                VERBATIM)
+            add_custom_target(spectra_plugin_host_def DEPENDS ${_def})
+        endif()
+        add_dependencies(${target} spectra_plugin_host_def)
+        target_link_options(${target} PRIVATE "/DEF:${_def}")
+        # Not <name>.lib: that of spectra.exe would be the Spectra library.
+        set_target_properties(${target} PROPERTIES ARCHIVE_OUTPUT_NAME ${target}_exports)
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${_def})
+        return()
+    endif()
     target_link_options(${target} PRIVATE
-        "LINKER:--version-script=${SPECTRA_SOURCE_DIR_FOR_EXPORTS}/cmake/spectra_app_exports.map"
+        "LINKER:--version-script=${_cmake_dir}/spectra_app_exports.map"
         "LINKER:--whole-archive"
         "$<TARGET_FILE:spectra>"
         "$<TARGET_FILE:spectra-core>"
         "LINKER:--no-whole-archive")
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
-        "${SPECTRA_SOURCE_DIR_FOR_EXPORTS}/cmake/spectra_app_exports.map")
+        "${_cmake_dir}/spectra_app_exports.map")
 endfunction()
 
 # Compile @p target (a native plugin MODULE) against Spectra's headers and
 # compile definitions without linking any Spectra library: its Spectra
-# symbols resolve from the executable that loads it.
+# symbols resolve from the program that loads it.  On macOS and Windows it is
+# linked to spectra-app, which stands for every such program, so a symbol that
+# is not there is an error of the build.
 function(spectra_native_plugin_usage target)
     target_compile_features(${target} PRIVATE cxx_std_20)
     target_include_directories(${target} PRIVATE
@@ -86,5 +118,16 @@ function(spectra_native_plugin_usage target)
     if(TARGET Vulkan::Vulkan)
         target_include_directories(${target} SYSTEM PRIVATE
             $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>)
+    endif()
+    if(APPLE OR WIN32)
+        target_link_libraries(${target} PRIVATE spectra-app)
+    endif()
+    if(WIN32)
+        set(_host ${SPECTRA_SOURCE_DIR_FOR_EXPORTS}/cmake/native_plugin/windows_host.cpp)
+        target_sources(${target} PRIVATE ${_host})
+        set_property(SOURCE ${_host} TARGET_DIRECTORY ${target} APPEND PROPERTY
+            COMPILE_DEFINITIONS "SPECTRA_PLUGIN_HOST_PROGRAM=\"$<TARGET_FILE_NAME:spectra-app>\"")
+        target_link_libraries(${target} PRIVATE delayimp)
+        target_link_options(${target} PRIVATE "/DELAYLOAD:$<TARGET_FILE_NAME:spectra-app>")
     endif()
 endfunction()

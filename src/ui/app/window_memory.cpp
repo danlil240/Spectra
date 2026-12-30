@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <imgui.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "render/vulkan/window_context.hpp"
@@ -51,7 +52,8 @@ float interface_scale(const WindowUIContext& ui)
 
 }   // namespace
 
-WindowMemory::WindowMemory(ui::settings::SettingsStore& store) : store_(store)
+WindowMemory::WindowMemory(ui::settings::SettingsStore& store, std::string addon)
+    : store_(store), addon_(std::move(addon))
 {
     const std::filesystem::path dir =
         std::filesystem::path(ui::settings::SettingsStore::default_path()).parent_path();
@@ -65,8 +67,8 @@ WindowMemory::WindowMemory(ui::settings::SettingsStore& store) : store_(store)
 
 const WindowPlacement* WindowMemory::left_at() const
 {
-    const auto& d = store_.data();
-    return d.remember_window && d.window ? &d.window.at : nullptr;
+    const auto& window = ui::settings::remembered_window(store_.data(), addon_);
+    return store_.data().remember_window && window ? &window.at : nullptr;
 }
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
@@ -84,7 +86,7 @@ void WindowMemory::restore_panels(WindowContext& first) const
     WindowUIContext* ui = first.ui_ctx.get();
     if (!left_at() || !ui || !ui->imgui_ui || !ui->app_shell || !first.imgui_context)
         return;
-    const auto&        was = store_.data().window;
+    const auto&        was = ui::settings::remembered_window(store_.data(), addon_);
     const ContextScope scope(first.imgui_context);
     auto&              layout = ui->imgui_ui->get_layout_manager();
     ui->imgui_ui->set_nav_rail_visible(was.nav_rail);
@@ -117,7 +119,8 @@ void WindowMemory::remember(WindowManager& windows, WindowContext& closing)
     if (fullscreen && fullscreen->checked && fullscreen->checked())
         ui->cmd_registry.execute("view.fullscreen");
 
-    ui::settings::RememberedWindow now = store_.data().window;
+    const auto&                    was = ui::settings::remembered_window(store_.data(), addon_);
+    ui::settings::RememberedWindow now = was;
     // One that is still where it opened keeps the place it was given that for: on a
     // display that is not there now, or the place of the window before it.
     if (!now || !opened_at_ || at->rect != opened_at_->rect)
@@ -135,9 +138,9 @@ void WindowMemory::remember(WindowManager& windows, WindowContext& closing)
         now.docking       = ui->app_shell->docking();
         now.docking_scale = interface_scale(*ui);
     }
-    if (now == store_.data().window)
+    if (now == was)
         return;
-    store_.data_mut().window = std::move(now);
+    ui::settings::remembered_window(store_.data_mut(), addon_) = std::move(now);
     store_.notify_change();
 }
 #endif

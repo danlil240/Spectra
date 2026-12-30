@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 
 #include "platform/file_lock.hpp"
 #include "ui/window/window_placement.hpp"
@@ -22,7 +23,9 @@ class SettingsStore;
 class WindowMemory
 {
    public:
-    explicit WindowMemory(ui::settings::SettingsStore& store);
+    // @p addon: the add-on that Spectra was started for, which has a window of its
+    // own ("" for Spectra itself).
+    explicit WindowMemory(ui::settings::SettingsStore& store, std::string addon = {});
 
     // How the window was left; null when nothing is remembered.
     const WindowPlacement* left_at() const;
@@ -38,6 +41,7 @@ class WindowMemory
 
    private:
     ui::settings::SettingsStore&      store_;
+    std::string                       addon_;
     std::optional<platform::FileLock> turn_;
     int                               others_ = 0;
     std::optional<WindowPlacement>    opened_at_;

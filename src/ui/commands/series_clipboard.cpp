@@ -124,16 +124,17 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
     // Bars and histograms (S2-38: Plot as Bar / Histogram is undoable)
     else if (const auto* bars = dynamic_cast<const BarSeries*>(&series))
     {
-        snap.type            = SeriesSnapshot::Type::Bar;
-        snap.fill            = bars->fill_style();
-        snap.gradient        = bars->gradient();
-        snap.bar_width       = bars->bar_width();
-        snap.bar_baseline    = bars->baseline();
-        snap.bar_orientation = bars->orientation();
-        snap.bar_categories  = bars->categories();
-        snap.bar_bottoms     = bars->bottoms();
-        snap.x_data          = bars->bar_positions();
-        snap.y_data          = bars->bar_heights();
+        snap.type              = SeriesSnapshot::Type::Bar;
+        snap.fill              = bars->fill_style();
+        snap.gradient          = bars->gradient();
+        snap.bar_width         = bars->bar_width();
+        snap.bar_baseline      = bars->baseline();
+        snap.bar_orientation   = bars->orientation();
+        snap.bar_categories    = bars->categories();
+        snap.bar_bottoms       = bars->bottoms();
+        snap.bar_corner_radius = bars->corner_radius();
+        snap.x_data            = bars->bar_positions();
+        snap.y_data            = bars->bar_heights();
     }
     else if (const auto* hist = dynamic_cast<const HistogramSeries*>(&series))
     {
@@ -227,7 +228,8 @@ Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& sna
                 .baseline(snap.bar_baseline)
                 .orientation(snap.bar_orientation)
                 .gradient(snap.gradient)
-                .bottoms(snap.bar_bottoms);
+                .bottoms(snap.bar_bottoms)
+                .corner_radius(snap.bar_corner_radius);
             s.fill_style(snap.fill);
             if (!snap.bar_categories.empty())
                 s.categories(snap.bar_categories);

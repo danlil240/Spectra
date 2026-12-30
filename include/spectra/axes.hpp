@@ -95,7 +95,8 @@ struct AxisStyle
     float label_size  = 15.0f;   ///< axis label font size (px); <= 0 → theme (15)
     float title_size  = 18.0f;   ///< axes title font size (px); <= 0 → theme (18)
     float grid_width  = 1.0f;
-    float tick_size   = 0.0f;   ///< tick label font size (px); <= 0 → theme (13)
+    float tick_size   = 0.0f;    ///< tick label font size (px); <= 0 → theme (13)
+    bool  title_bold  = false;   ///< axes title in bold
 };
 
 /// @brief A closed axis range [min, max] in data coordinates.

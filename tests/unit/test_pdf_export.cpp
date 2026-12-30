@@ -533,6 +533,22 @@ TEST(PdfExport, MathtextAnnotationKeepsRotationHaloAndBox)
     EXPECT_NE(c.find("0.866 -0.5 -0.5 -0.866 "), std::string::npos);
 }
 
+TEST(PdfExport, BoldTextHasAFontOfItsOwn)
+{
+    if (!inter_metrics_available())
+        GTEST_SKIP() << "build has no embedded Inter font";
+    auto fig                               = make_line_figure();
+    fig.axes()[0]->axis_style().title_bold = true;
+    const MiniPdf pdf(PdfExporter::to_string(fig));
+    ASSERT_TRUE(pdf.ok()) << pdf.error();
+    EXPECT_EQ(pdf.find("/Subtype /Type0").size(), 2u);
+    EXPECT_EQ(pdf.find("+Inter-Bold /Encoding").size(), 1u);
+    const std::string c = all_content(pdf);
+    EXPECT_NE(c.find("/F1 "), std::string::npos);
+    EXPECT_NE(c.find("/F2 "), std::string::npos);
+    EXPECT_EQ(c.find("2 Tr"), std::string::npos) << "not a thickened regular one";
+}
+
 TEST(PdfExport, RotatedYLabelAndMediumTitle)
 {
     auto          fig = make_line_figure();

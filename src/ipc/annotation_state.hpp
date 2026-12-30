@@ -29,7 +29,8 @@ namespace spectra::ipc
 //   14 has_bbox, 15 bbox_pad, 16 has_bbox_fill, 17-20 bbox_fill rgba,
 //   21 has_bbox_edge, 22-25 bbox_edge rgba, 26 bbox_edge_width, 27 halo,
 //   28 has_halo_color, 29-32 halo_color rgba, 33 halo_width, 34 rotation,
-//   35 clip (only there when it is off; missing = cut off at the plot area)
+//   35 clip (only there when it is off or bold follows; missing = cut off at the
+//   plot area), 36 bold (only there when it is on)
 // The text travels separately (DiffOp::str_val).
 // Python's _axes.py mirrors this layout.
 inline constexpr size_t ANNOTATION_PACKED_FLOATS = 14;
@@ -37,7 +38,7 @@ inline constexpr size_t ANNOTATION_STYLE_FLOATS  = 21;
 inline constexpr size_t ANNOTATION_PACKED_FLOATS_WITH_STYLE =
     ANNOTATION_PACKED_FLOATS + ANNOTATION_STYLE_FLOATS;
 
-// The style tail (indices 14..35 above, rebased to 0).
+// The style tail (indices 14..36 above, rebased to 0).
 inline std::vector<float> pack_annotation_style(const SnapshotAnnotationState& a)
 {
     auto               b = [](bool v) { return v ? 1.0f : 0.0f; };
@@ -47,15 +48,17 @@ inline std::vector<float> pack_annotation_style(const SnapshotAnnotationState& a
         a.bbox_edge[2],  a.bbox_edge[3],  a.bbox_edge_width,  b(a.halo),       b(a.has_halo_color),
         a.halo_color[0], a.halo_color[1], a.halo_color[2],    a.halo_color[3], a.halo_width,
         a.rotation};
-    if (!a.clip)
-        out.push_back(0.0f);
+    if (!a.clip || a.bold)
+        out.push_back(b(a.clip));
+    if (a.bold)
+        out.push_back(1.0f);
     return out;
 }
 
 // True when @p a has any style beyond the defaults (worth sending).
 inline bool has_annotation_style(const SnapshotAnnotationState& a)
 {
-    return a.has_bbox || a.halo || a.rotation != 0.0f || !a.clip;
+    return a.has_bbox || a.halo || a.rotation != 0.0f || !a.clip || a.bold;
 }
 
 // Read a style tail; a short or empty span leaves the defaults.  Non-finite
@@ -84,6 +87,7 @@ inline void unpack_annotation_style(std::span<const float> d, SnapshotAnnotation
     a.halo_width = num(d[19], 2.0f, 0.0f, 1000.0f);
     a.rotation   = num(d[20], 0.0f, -1.0e6f, 1.0e6f);
     a.clip       = d.size() == ANNOTATION_STYLE_FLOATS || d[ANNOTATION_STYLE_FLOATS] != 0.0f;
+    a.bold       = d.size() > ANNOTATION_STYLE_FLOATS + 1 && d[ANNOTATION_STYLE_FLOATS + 1] != 0.0f;
 }
 
 inline std::vector<float> pack_annotation(const SnapshotAnnotationState& a)
@@ -190,6 +194,7 @@ inline SnapshotAnnotationState annotation_to_state(const TextAnnotation& t)
     a.halo_width = t.halo_width();
     a.rotation   = t.rotation();
     a.clip       = t.clip();
+    a.bold       = t.bold();
     return a;
 }
 
@@ -224,6 +229,7 @@ inline void apply_annotation_state(TextAnnotation& t, const SnapshotAnnotationSt
     if (a.has_halo_color)
         t.halo_color(Color(a.halo_color[0], a.halo_color[1], a.halo_color[2], a.halo_color[3]));
     t.halo(a.halo).halo_width(a.halo_width).rotation(a.rotation).clip(a.clip);
+    t.bold(a.bold);
 }
 
 inline DiffOp make_annotation_op(DiffOp::Type                   type,

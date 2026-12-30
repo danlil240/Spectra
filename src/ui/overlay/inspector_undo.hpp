@@ -64,6 +64,7 @@ struct SeriesStyleState
     // BarSeries / HistogramSeries only (S2-38: Bins and Bar Width are undoable)
     bool  is_bar    = false;
     float bar_width = 0.0f;
+    float bar_round = 0.0f;   // corner radius
     bool  is_hist   = false;
     int   hist_bins = 0;
 };
@@ -96,6 +97,7 @@ inline SeriesStyleState capture_series_style(const Series& s)
     {
         st.is_bar    = true;
         st.bar_width = bars->bar_width();
+        st.bar_round = bars->corner_radius();
     }
     else if (const auto* hist = dynamic_cast<const HistogramSeries*>(&s))
     {
@@ -146,6 +148,8 @@ inline void apply_series_style(Series& s, const SeriesStyleState& st)
     {
         if (bars->bar_width() != st.bar_width)
             bars->bar_width(st.bar_width);
+        if (bars->corner_radius() != st.bar_round)
+            bars->corner_radius(st.bar_round);
     }
     else if (auto* hist = dynamic_cast<HistogramSeries*>(&s); hist && st.is_hist)
     {
@@ -184,6 +188,8 @@ inline std::string describe_series_change(const SeriesStyleState& a, const Serie
         what.push_back("Point size");
     if (a.bar_width != b.bar_width)
         what.push_back("Bar width");
+    if (a.bar_round != b.bar_round)
+        what.push_back("Bar corners");
     if (a.hist_bins != b.hist_bins)
         what.push_back("Histogram bins");
     if (what.empty())

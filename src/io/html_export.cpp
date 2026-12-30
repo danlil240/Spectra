@@ -441,16 +441,16 @@ class PageWriter
 
    private:
     // A text: a string, or its runs [text, size, raise, kind] when it has math.
-    void text(std::string_view name, std::string_view s)
+    void text(std::string_view name, std::string_view s, bool bold = false)
     {
         j_.key(name);
-        text(s);
+        text(s, bold);
     }
-    void text(std::string_view s)
+    void text(std::string_view s, bool bold = false)
     {
         if (!mathtext::has_markup(s))
         {
-            use(s);
+            use(s, bold);
             j_.value(s);
             return;
         }
@@ -458,16 +458,25 @@ class PageWriter
         j_.open('[');
         for (const mathtext::Run& r : runs)
         {
-            use(r.text);
+            use(r.text, bold);
             j_.open('[').value(r.text).value(r.scale).value(r.shift);
             j_.value(static_cast<int>(r.kind)).close(']');
         }
         j_.close(']');
     }
-    void use(std::string_view s)
+    void use(std::string_view s, bool bold = false)
     {
         for (const uint32_t c : utf8_codepoints(s))
-            used_.insert(c);
+            (bold ? used_bold_ : used_).insert(c);
+        if (bold && !s.empty())
+            used_bold_.insert(0x2026);   // where the viewer cuts a title off
+    }
+    void font(std::string_view name, const std::set<uint32_t>& used, bool bold)
+    {
+        const std::vector<uint32_t> codepoints(used.begin(), used.end());
+        if (const std::vector<uint8_t> f = inter_font_subset(codepoints, bold);
+            !codepoints.empty() && !f.empty())
+            j_.field(name, blob(f));
     }
 
     void color(std::string_view name, const Color& c) { j_.field(name, css_color(c)); }
@@ -603,7 +612,12 @@ class PageWriter
     void marker(MarkerStyle style, float size, float edge_mix, const std::optional<Color>& inside);
     void lut(const Colormap& cm, float lo, float hi, std::span<const float> levels = {});
     void line_look(float width, LineStyle style);
-    void fill_part(std::span<const float> verts, const Color& color, double x0, double y0);
+    void fill_part(std::span<const float> verts,
+                   const Color&           color,
+                   double                 x0,
+                   double                 y0,
+                   const BarSeries*       bars);
+    void round_corners(const BarSeries& bars);
     void legend(const AxesBase& a);
     void colorbar(const AxesBase& a);
     void annotations(const Axes& a);
@@ -628,6 +642,7 @@ class PageWriter
     std::vector<std::string>                    blobs_;
     std::unordered_multimap<size_t, size_t>     blob_of_;
     std::set<uint32_t>                          used_;
+    std::set<uint32_t>                          used_bold_;
     std::vector<std::string>                    remarks_;   // shown under the figure
     std::map<const Series*, std::array<int, 2>> place_;     // side and index of a written series
 };
@@ -714,8 +729,24 @@ void PageWriter::line_look(float width, LineStyle style)
     j_.close(']');
 }
 
+// The corners of `bars` that the page rounds.
+void PageWriter::round_corners(const BarSeries& bars)
+{
+    if (!(bars.corner_radius() > 0.0f))
+        return;
+    std::string which;
+    for (size_t i = 0; i < std::min(bars.bar_positions().size(), bars.bar_heights().size()); ++i)
+        which += static_cast<char>('0' + static_cast<int>(bars.rounded(i)));
+    j_.key("round").open('{').field("r", bars.corner_radius()).field("at", which);
+    j_.flag("up", bars.orientation() == BarOrientation::Vertical).close('}');
+}
+
 // Triangles of x, y, alpha vertices.
-void PageWriter::fill_part(std::span<const float> verts, const Color& color, double x0, double y0)
+void PageWriter::fill_part(std::span<const float> verts,
+                           const Color&           color,
+                           double                 x0,
+                           double                 y0,
+                           const BarSeries*       bars)
 {
     const size_t       n = verts.size() / 9 * 3;
     std::vector<float> x(n);
@@ -737,6 +768,8 @@ void PageWriter::fill_part(std::span<const float> verts, const Color& color, dou
     column("y", y, y0);
     if (!even)
         column("a", a);
+    if (bars)
+        round_corners(*bars);
     j_.close('}');
 }
 
@@ -1170,8 +1203,16 @@ void PageWriter::module_series(const SeriesModule& module, const Series& s, cons
         rest->rebuild_geometry();
         copy = std::move(rest);
     }
+    else if (const auto* bars = dynamic_cast<const BarSeries*>(&s);
+             bars && bars->corner_radius() > 0.0f)
+    {
+        // Square: the page rounds the corners, whose size on the axes changes with the zoom.
+        auto square = std::make_unique<BarSeries>(*bars);
+        square->corner_radius(0.0f);
+        copy = std::move(square);
+    }
     else if (module.rebuilt_copy)
-        copy = module.rebuilt_copy(s);
+        copy = module.rebuilt_copy(s, {});
     const Series& src = copy ? *copy : s;
 
     SeriesDraws draws;
@@ -1233,7 +1274,11 @@ void PageWriter::module_series(const SeriesModule& module, const Series& s, cons
         }
         if (p.kind == SeriesPrimitive::Kind::Fill)
         {
-            fill_part(g.fill.subspan(size_t{p.first} * 3, size_t{p.count} * 3), p.color, x0, y0);
+            fill_part(g.fill.subspan(size_t{p.first} * 3, size_t{p.count} * 3),
+                      p.color,
+                      x0,
+                      y0,
+                      dynamic_cast<const BarSeries*>(&s));
             continue;
         }
         const bool polyline = p.kind == SeriesPrimitive::Kind::Polyline;
@@ -1288,6 +1333,8 @@ void PageWriter::module_series(const SeriesModule& module, const Series& s, cons
                 column("y", py, y0);
             }
         }
+        if (const auto* bars = dynamic_cast<const BarSeries*>(&s); polyline && bars)
+            round_corners(*bars);
         // The outline of thin bars fades: it would cover them.
         if (polyline)
         {
@@ -1666,7 +1713,8 @@ void PageWriter::annotations(const Axes& a)
             continue;
         const Color ink = ann->color().value_or(style_.text_primary);
         j_.open('{').field("x", ann->x()).field("y", ann->y());
-        text("t", ann->text());
+        text("t", ann->text(), ann->bold());
+        j_.flag("bold", ann->bold());
         color("c", ink);
         j_.field("s", ann->font_size() > 0.0f ? ann->font_size() : 14.0f);
         j_.field("h", static_cast<int>(ann->halign())).field("v", static_cast<int>(ann->valign()));
@@ -1904,7 +1952,8 @@ void PageWriter::axes(const Axes& a, size_t index)
         a.twin()->sync_bar_layout();
     const AxisTextMetrics tm = axis_text_metrics(a.axis_style(), 1.0f);
     const AxisStyle&      as = a.axis_style();
-    text("title", a.get_title());
+    text("title", a.get_title(), as.title_bold);
+    j_.flag("titleBold", as.title_bold);
     j_.flag("hidden", !a.axes_visible());
     j_.flag("grid", a.grid_enabled()).flag("minorGrid", a.minor_grid_enabled());
     j_.flag("minorTicks", a.minor_ticks_enabled()).flag("border", a.border_enabled());
@@ -2045,9 +2094,8 @@ std::string PageWriter::page()
             j_.value(r);
         j_.close(']');
     }
-    const std::vector<uint32_t> codepoints(used_.begin(), used_.end());
-    if (const std::vector<uint8_t> font = inter_font_subset(codepoints); !font.empty())
-        j_.field("font", blob(font));
+    font("font", used_, false);
+    font("fontBold", used_bold_, true);
     j_.key("data").open('[');
     for (const std::string& b : blobs_)
         j_.raw_string(b);

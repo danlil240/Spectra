@@ -666,6 +666,43 @@ TEST(HtmlExport, OnlyTextsThatMayLeaveThePlotAreMarked)
     EXPECT_TRUE(texts[1].has("free"));
 }
 
+TEST(HtmlExport, BoldTextsComeWithTheirFont)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.title("Title");
+    ax.text(1.0, 1.0, "plain");
+    EXPECT_FALSE(Page(fig).json.has("fontBold"));
+    ax.text(1.0, 9.0, "loud").bold(true);
+    ax.axis_style().title_bold = true;
+    const Page   page(fig);
+    const Value& texts = page.plot()["left"]["texts"];
+    EXPECT_FALSE(texts[0].has("bold"));
+    EXPECT_TRUE(texts[1].has("bold"));
+    EXPECT_TRUE(page.plot().has("titleBold"));
+    EXPECT_EQ(page.json.has("fontBold"), page.json.has("font"));
+}
+
+TEST(HtmlExport, ThePageRoundsTheCornersOfBars)
+{
+    Figure                   fig;
+    auto&                    ax = fig.subplot(1, 1, 1);
+    const std::vector<float> x{0, 1};
+    ax.bar(x, std::vector<float>{1, 2}).corner_radius(6.0f);
+    ax.bar(x, std::vector<float>{0, 2}).corner_radius(6.0f);
+    ax.bar_mode(BarMode::Stacked);
+    const Page page(fig);
+    EXPECT_EQ((*page.part(page.series(1), "fill"))["round"]["at"].text, "31");
+    for (const char* kind : {"fill", "line"})
+    {
+        const Value* part = page.part(page.series(), kind);
+        ASSERT_NE(part, nullptr);
+        EXPECT_EQ((*part)["round"]["r"].number, 6.0);
+        EXPECT_EQ((*part)["round"]["at"].text, "10");
+        EXPECT_TRUE((*part)["round"].has("up"));
+    }
+}
+
 TEST(HtmlExport, SharedAxesOfTheFigureMoveTogether)
 {
     Figure fig({.width = 800, .height = 600});

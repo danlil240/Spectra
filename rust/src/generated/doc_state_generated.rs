@@ -6747,6 +6747,7 @@ impl<'a> AxesState<'a> {
   pub const VT_KEEP_Y_FITTED: flatbuffers::VOffsetT = 84;
   pub const VT_FITTED_Y_REVERSED: flatbuffers::VOffsetT = 86;
   pub const VT_MARKED_RANGES: flatbuffers::VOffsetT = 88;
+  pub const VT_TITLE_BOLD: flatbuffers::VOffsetT = 90;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -6782,6 +6783,7 @@ impl<'a> AxesState<'a> {
     if let Some(x) = args.ylabel { builder.add_ylabel(x); }
     if let Some(x) = args.xlabel { builder.add_xlabel(x); }
     if let Some(x) = args.title { builder.add_title(x); }
+    builder.add_title_bold(args.title_bold);
     builder.add_fitted_y_reversed(args.fitted_y_reversed);
     builder.add_keep_y_fitted(args.keep_y_fitted);
     builder.add_axes_visible(args.axes_visible);
@@ -7128,6 +7130,14 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<MarkedRange>>>>(AxesState::VT_MARKED_RANGES, None)}
   }
+  /// The title in bold.
+  #[inline]
+  pub fn title_bold(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(AxesState::VT_TITLE_BOLD, Some(false)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for AxesState<'_> {
@@ -7180,6 +7190,7 @@ impl flatbuffers::Verifiable for AxesState<'_> {
      .visit_field::<bool>("keep_y_fitted", Self::VT_KEEP_Y_FITTED, false)?
      .visit_field::<bool>("fitted_y_reversed", Self::VT_FITTED_Y_REVERSED, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<MarkedRange>>>>("marked_ranges", Self::VT_MARKED_RANGES, false)?
+     .visit_field::<bool>("title_bold", Self::VT_TITLE_BOLD, false)?
      .finish();
     Ok(())
   }
@@ -7228,6 +7239,7 @@ pub struct AxesStateArgs<'a> {
     pub keep_y_fitted: bool,
     pub fitted_y_reversed: bool,
     pub marked_ranges: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<MarkedRange<'a>>>>>,
+    pub title_bold: bool,
 }
 impl<'a> Default for AxesStateArgs<'a> {
   #[inline]
@@ -7276,6 +7288,7 @@ impl<'a> Default for AxesStateArgs<'a> {
       keep_y_fitted: false,
       fitted_y_reversed: false,
       marked_ranges: None,
+      title_bold: false,
     }
   }
 }
@@ -7458,6 +7471,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> AxesStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(AxesState::VT_MARKED_RANGES, marked_ranges);
   }
   #[inline]
+  pub fn add_title_bold(&mut self, title_bold: bool) {
+    self.fbb_.push_slot::<bool>(AxesState::VT_TITLE_BOLD, title_bold, false);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> AxesStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     AxesStateBuilder {
@@ -7518,6 +7535,7 @@ impl core::fmt::Debug for AxesState<'_> {
       ds.field("keep_y_fitted", &self.keep_y_fitted());
       ds.field("fitted_y_reversed", &self.fitted_y_reversed());
       ds.field("marked_ranges", &self.marked_ranges());
+      ds.field("title_bold", &self.title_bold());
       ds.finish()
   }
 }
@@ -7573,6 +7591,7 @@ impl<'a> Axes3DState<'a> {
   pub const VT_DEFAULT_LINE_WIDTH: flatbuffers::VOffsetT = 70;
   pub const VT_DEFAULT_MARKER_SIZE: flatbuffers::VOffsetT = 72;
   pub const VT_AXES_VISIBLE: flatbuffers::VOffsetT = 74;
+  pub const VT_TITLE_BOLD: flatbuffers::VOffsetT = 76;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -7610,6 +7629,7 @@ impl<'a> Axes3DState<'a> {
     if let Some(x) = args.ylabel { builder.add_ylabel(x); }
     if let Some(x) = args.xlabel { builder.add_xlabel(x); }
     if let Some(x) = args.title { builder.add_title(x); }
+    builder.add_title_bold(args.title_bold);
     builder.add_axes_visible(args.axes_visible);
     builder.add_camera_up_axis(args.camera_up_axis);
     builder.add_camera_projection(args.camera_projection);
@@ -7895,6 +7915,14 @@ impl<'a> Axes3DState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(Axes3DState::VT_AXES_VISIBLE, Some(true)).unwrap()}
   }
+  /// The title in bold.
+  #[inline]
+  pub fn title_bold(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(Axes3DState::VT_TITLE_BOLD, Some(false)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for Axes3DState<'_> {
@@ -7940,6 +7968,7 @@ impl flatbuffers::Verifiable for Axes3DState<'_> {
      .visit_field::<f32>("default_line_width", Self::VT_DEFAULT_LINE_WIDTH, false)?
      .visit_field::<f32>("default_marker_size", Self::VT_DEFAULT_MARKER_SIZE, false)?
      .visit_field::<bool>("axes_visible", Self::VT_AXES_VISIBLE, false)?
+     .visit_field::<bool>("title_bold", Self::VT_TITLE_BOLD, false)?
      .finish();
     Ok(())
   }
@@ -7981,6 +8010,7 @@ pub struct Axes3DStateArgs<'a> {
     pub default_line_width: f32,
     pub default_marker_size: f32,
     pub axes_visible: bool,
+    pub title_bold: bool,
 }
 impl<'a> Default for Axes3DStateArgs<'a> {
   #[inline]
@@ -8022,6 +8052,7 @@ impl<'a> Default for Axes3DStateArgs<'a> {
       default_line_width: 2.0,
       default_marker_size: 6.0,
       axes_visible: true,
+      title_bold: false,
     }
   }
 }
@@ -8176,6 +8207,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> Axes3DStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot::<bool>(Axes3DState::VT_AXES_VISIBLE, axes_visible, true);
   }
   #[inline]
+  pub fn add_title_bold(&mut self, title_bold: bool) {
+    self.fbb_.push_slot::<bool>(Axes3DState::VT_TITLE_BOLD, title_bold, false);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> Axes3DStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     Axes3DStateBuilder {
@@ -8229,6 +8264,7 @@ impl core::fmt::Debug for Axes3DState<'_> {
       ds.field("default_line_width", &self.default_line_width());
       ds.field("default_marker_size", &self.default_marker_size());
       ds.field("axes_visible", &self.axes_visible());
+      ds.field("title_bold", &self.title_bold());
       ds.finish()
   }
 }
@@ -8267,6 +8303,7 @@ impl<'a> AnnotationState<'a> {
   pub const VT_ARROW_X64: flatbuffers::VOffsetT = 36;
   pub const VT_ARROW_Y64: flatbuffers::VOffsetT = 38;
   pub const VT_CLIP: flatbuffers::VOffsetT = 40;
+  pub const VT_BOLD: flatbuffers::VOffsetT = 42;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -8292,6 +8329,7 @@ impl<'a> AnnotationState<'a> {
     if let Some(x) = args.text { builder.add_text(x); }
     builder.add_y(args.y);
     builder.add_x(args.x);
+    builder.add_bold(args.bold);
     builder.add_clip(args.clip);
     builder.add_halo(args.halo);
     builder.add_visible(args.visible);
@@ -8443,6 +8481,13 @@ impl<'a> AnnotationState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(AnnotationState::VT_CLIP, Some(true)).unwrap()}
   }
+  #[inline]
+  pub fn bold(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(AnnotationState::VT_BOLD, Some(false)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for AnnotationState<'_> {
@@ -8471,6 +8516,7 @@ impl flatbuffers::Verifiable for AnnotationState<'_> {
      .visit_field::<f64>("arrow_x64", Self::VT_ARROW_X64, false)?
      .visit_field::<f64>("arrow_y64", Self::VT_ARROW_Y64, false)?
      .visit_field::<bool>("clip", Self::VT_CLIP, false)?
+     .visit_field::<bool>("bold", Self::VT_BOLD, false)?
      .finish();
     Ok(())
   }
@@ -8495,6 +8541,7 @@ pub struct AnnotationStateArgs<'a> {
     pub arrow_x64: f64,
     pub arrow_y64: f64,
     pub clip: bool,
+    pub bold: bool,
 }
 impl<'a> Default for AnnotationStateArgs<'a> {
   #[inline]
@@ -8519,6 +8566,7 @@ impl<'a> Default for AnnotationStateArgs<'a> {
       arrow_x64: 0.0,
       arrow_y64: 0.0,
       clip: true,
+      bold: false,
     }
   }
 }
@@ -8605,6 +8653,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> AnnotationStateBuilder<'a, 'b, 
     self.fbb_.push_slot::<bool>(AnnotationState::VT_CLIP, clip, true);
   }
   #[inline]
+  pub fn add_bold(&mut self, bold: bool) {
+    self.fbb_.push_slot::<bool>(AnnotationState::VT_BOLD, bold, false);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> AnnotationStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     AnnotationStateBuilder {
@@ -8641,6 +8693,7 @@ impl core::fmt::Debug for AnnotationState<'_> {
       ds.field("arrow_x64", &self.arrow_x64());
       ds.field("arrow_y64", &self.arrow_y64());
       ds.field("clip", &self.clip());
+      ds.field("bold", &self.bold());
       ds.finish()
   }
 }
@@ -11040,6 +11093,7 @@ impl<'a> BarState<'a> {
   pub const VT_EDGE_COLOR: flatbuffers::VOffsetT = 16;
   pub const VT_CATEGORIES: flatbuffers::VOffsetT = 18;
   pub const VT_BOTTOMS: flatbuffers::VOffsetT = 20;
+  pub const VT_CORNER_RADIUS: flatbuffers::VOffsetT = 22;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -11051,6 +11105,7 @@ impl<'a> BarState<'a> {
     args: &'args BarStateArgs<'args>
   ) -> flatbuffers::WIPOffset<BarState<'bldr>> {
     let mut builder = BarStateBuilder::new(_fbb);
+    builder.add_corner_radius(args.corner_radius);
     if let Some(x) = args.bottoms { builder.add_bottoms(x); }
     if let Some(x) = args.categories { builder.add_categories(x); }
     if let Some(x) = args.edge_color { builder.add_edge_color(x); }
@@ -11130,6 +11185,14 @@ impl<'a> BarState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(BarState::VT_BOTTOMS, None)}
   }
+  /// Pixels; 0 = square corners.
+  #[inline]
+  pub fn corner_radius(&self) -> f32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f32>(BarState::VT_CORNER_RADIUS, Some(0.0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for BarState<'_> {
@@ -11148,6 +11211,7 @@ impl flatbuffers::Verifiable for BarState<'_> {
      .visit_field::<Color>("edge_color", Self::VT_EDGE_COLOR, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<&'_ str>>>>("categories", Self::VT_CATEGORIES, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("bottoms", Self::VT_BOTTOMS, false)?
+     .visit_field::<f32>("corner_radius", Self::VT_CORNER_RADIUS, false)?
      .finish();
     Ok(())
   }
@@ -11162,6 +11226,7 @@ pub struct BarStateArgs<'a> {
     pub edge_color: Option<&'a Color>,
     pub categories: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>>>,
     pub bottoms: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub corner_radius: f32,
 }
 impl<'a> Default for BarStateArgs<'a> {
   #[inline]
@@ -11176,6 +11241,7 @@ impl<'a> Default for BarStateArgs<'a> {
       edge_color: None,
       categories: None,
       bottoms: None,
+      corner_radius: 0.0,
     }
   }
 }
@@ -11222,6 +11288,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> BarStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(BarState::VT_BOTTOMS, bottoms);
   }
   #[inline]
+  pub fn add_corner_radius(&mut self, corner_radius: f32) {
+    self.fbb_.push_slot::<f32>(BarState::VT_CORNER_RADIUS, corner_radius, 0.0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> BarStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     BarStateBuilder {
@@ -11248,6 +11318,7 @@ impl core::fmt::Debug for BarState<'_> {
       ds.field("edge_color", &self.edge_color());
       ds.field("categories", &self.categories());
       ds.field("bottoms", &self.bottoms());
+      ds.field("corner_radius", &self.corner_radius());
       ds.finish()
   }
 }

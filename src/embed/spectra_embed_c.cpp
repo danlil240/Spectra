@@ -1166,6 +1166,16 @@ extern "C"
         c_guard_void(body);
     }
 
+    void spectra_series_set_bar_corner_radius(SpectraSeries* s, float radius)
+    {
+        auto body = [&]()
+        {
+            if (auto* bar = series_as<spectra::BarSeries>(s, "a bar series"))
+                bar->corner_radius(radius);
+        };
+        c_guard_void(body);
+    }
+
     // ── Histogram series options ─────────────────────────────────────────────
 
     void spectra_series_set_histogram_bins(SpectraSeries* s, int bins)
@@ -1917,6 +1927,16 @@ extern "C"
         {
             if (auto* t = annotation_of(ax, index))
                 t->font_size(font_size);
+        };
+        c_guard_void(body);
+    }
+
+    void spectra_axes_annotation_set_bold(SpectraAxes* ax, int index, int enabled)
+    {
+        auto body = [&]()
+        {
+            if (auto* t = annotation_of(ax, index))
+                t->bold(enabled != 0);
         };
         c_guard_void(body);
     }

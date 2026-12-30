@@ -339,24 +339,35 @@ class PdfResources
     }
 
     // Records that `glyph` was set for `cp` (for the subset and ToUnicode).
-    void note_glyph(uint16_t glyph, uint32_t cp)
+    void note_glyph(uint16_t glyph, uint32_t cp, bool bold)
     {
-        glyphs_.emplace(glyph, cp);
-        if (seen_cps_.emplace(cp).second)
-            codepoints_.push_back(cp);
+        Face& face = faces_[bold ? 1 : 0];
+        face.glyphs.emplace(glyph, cp);
+        if (face.seen_cps.emplace(cp).second)
+            face.codepoints.push_back(cp);
     }
 
     // Writes the font and the resource dictionary.  Call once, after all pages.
     void finish(bool inter_text)
     {
         std::string dict = "<<";
-        if (inter_text && !glyphs_.empty())
-            dict += " /Font << /F1 " + ref(write_inter_font()) + " >>";
-        else if (!inter_text && used_text_)
-            dict += " /Font << /F1 "
-                    + ref(objs_.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica "
-                                    "/Encoding /WinAnsiEncoding >>"))
-                    + " >>";
+        std::string fonts;
+        for (const bool bold : {false, true})
+        {
+            const Face& face = faces_[bold ? 1 : 0];
+            if (inter_text && !face.glyphs.empty())
+                fonts += std::string(font_name(bold)) + " " + ref(write_inter_font(bold));
+            else if (!inter_text && face.used)
+                fonts += std::string(font_name(bold)) + " "
+                         + ref(objs_.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica"
+                                         + std::string(bold ? "-Bold" : "")
+                                         + " /Encoding /WinAnsiEncoding >>"));
+            else
+                continue;
+            fonts += " ";
+        }
+        if (!fonts.empty())
+            dict += " /Font << " + fonts + ">>";
         auto section = [&](const char* key, const std::vector<std::pair<std::string, int>>& v)
         {
             if (v.empty())
@@ -373,21 +384,35 @@ class PdfResources
         objs_.set(dict_obj_, std::move(dict));
     }
 
-    void note_text_used() { used_text_ = true; }
+    void note_text_used(bool bold) { faces_[bold ? 1 : 0].used = true; }
+
+    // The font resource of regular and of bold text.
+    static const char* font_name(bool bold) { return bold ? "/F2" : "/F1"; }
 
    private:
-    int write_inter_font()
+    // What was set in one weight.
+    struct Face
     {
-        std::vector<uint8_t> font = inter_font_subset(codepoints_);
+        std::map<uint16_t, uint32_t> glyphs;
+        std::vector<uint32_t>        codepoints;
+        std::set<uint32_t>           seen_cps;
+        bool                         used = false;
+    };
+
+    int write_inter_font(bool bold)
+    {
+        const Face&          face   = faces_[bold ? 1 : 0];
+        const auto&          glyphs = face.glyphs;
+        std::vector<uint8_t> font   = inter_font_subset(face.codepoints, bold);
         if (font.empty())
         {
             // Glyph ids are those of the full font, so it can stand in for the subset.
-            const auto full = embedded_inter_font();
+            const auto full = embedded_inter_font(bold);
             font.assign(full.begin(), full.end());
         }
         // Subset tag: six capitals derived from the glyph set (stable output).
         uint32_t h = 2166136261u;
-        for (const auto& [g, cp] : glyphs_)
+        for (const auto& [g, cp] : glyphs)
         {
             h = (h ^ g) * 16777619u;
             h = (h ^ cp) * 16777619u;
@@ -398,30 +423,31 @@ class PdfResources
             tag += static_cast<char>('A' + h % 26);
             h /= 26;
         }
-        const std::string base = "/" + tag + "+Inter";
+        const std::string base = "/" + tag + (bold ? "+Inter-Bold" : "+Inter");
 
         const int file = objs_.add(stream_object(
             " /Length1 " + std::to_string(font.size()),
             std::string_view(reinterpret_cast<const char*>(font.data()), font.size())));
 
-        const InterFontMetrics fm = inter_font_metrics();
-        auto      em         = [](float v) { return pdf_num(static_cast<double>(v) * 1000.0, 1); };
-        const int descriptor = objs_.add(
-            "<< /Type /FontDescriptor /FontName " + base + " /Flags 32 /FontBBox [" + em(fm.bbox[0])
-            + " " + em(fm.bbox[1]) + " " + em(fm.bbox[2]) + " " + em(fm.bbox[3])
-            + "] /ItalicAngle 0 /Ascent " + em(fm.ascent) + " /Descent " + em(fm.descent)
-            + " /CapHeight " + em(0.727f) + " /StemV 80 /FontFile2 " + ref(file) + " >>");
+        const InterFontMetrics fm = inter_font_metrics(bold);
+        auto      em = [](float v) { return pdf_num(static_cast<double>(v) * 1000.0, 1); };
+        const int descriptor =
+            objs_.add("<< /Type /FontDescriptor /FontName " + base + " /Flags 32 /FontBBox ["
+                      + em(fm.bbox[0]) + " " + em(fm.bbox[1]) + " " + em(fm.bbox[2]) + " "
+                      + em(fm.bbox[3]) + "] /ItalicAngle 0 /Ascent " + em(fm.ascent) + " /Descent "
+                      + em(fm.descent) + " /CapHeight " + em(0.727f)
+                      + (bold ? " /StemV 140" : " /StemV 80") + " /FontFile2 " + ref(file) + " >>");
 
         // Widths of the used glyphs, runs of consecutive ids grouped.
         std::string w = "[";
-        for (auto it = glyphs_.begin(); it != glyphs_.end();)
+        for (auto it = glyphs.begin(); it != glyphs.end();)
         {
             const uint16_t first = it->first;
             w += " " + std::to_string(first) + " [";
             uint32_t next = first;
-            while (it != glyphs_.end() && it->first == next)
+            while (it != glyphs.end() && it->first == next)
             {
-                w += " " + pdf_num(inter_glyph_advance_em(it->first) * 1000.0, 2);
+                w += " " + pdf_num(inter_glyph_advance_em(it->first, bold) * 1000.0, 2);
                 ++it;
                 ++next;
             }
@@ -434,19 +460,19 @@ class PdfResources
                         "/Supplement 0 >> /FontDescriptor "
                       + ref(descriptor) + " /CIDToGIDMap /Identity /DW 1000 /W " + w + " >>");
 
-        const int to_unicode = objs_.add(stream_object("", to_unicode_cmap()));
+        const int to_unicode = objs_.add(stream_object("", to_unicode_cmap(glyphs)));
         return objs_.add("<< /Type /Font /Subtype /Type0 /BaseFont " + base
                          + " /Encoding /Identity-H /DescendantFonts [" + ref(cid) + "] /ToUnicode "
                          + ref(to_unicode) + " >>");
     }
 
-    std::string to_unicode_cmap() const
+    static std::string to_unicode_cmap(const std::map<uint16_t, uint32_t>& glyphs)
     {
         std::string c = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
                         "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
                         "/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n"
                         "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n";
-        std::vector<std::pair<uint16_t, uint32_t>> entries(glyphs_.begin(), glyphs_.end());
+        std::vector<std::pair<uint16_t, uint32_t>> entries(glyphs.begin(), glyphs.end());
         for (size_t i = 0; i < entries.size(); i += 100)
         {
             const size_t n = std::min<size_t>(100, entries.size() - i);
@@ -481,10 +507,7 @@ class PdfResources
     std::vector<std::pair<std::string, int>>   ext_gstates_;
     std::vector<std::pair<std::string, int>>   xobjects_;
     std::vector<std::pair<std::string, int>>   shadings_;
-    std::map<uint16_t, uint32_t>               glyphs_;
-    std::vector<uint32_t>                      codepoints_;
-    std::set<uint32_t>                         seen_cps_;
-    bool                                       used_text_ = false;
+    std::array<Face, 2>                        faces_;   // regular, bold
 };
 
 // ─── Page writer ────────────────────────────────────────────────────────────
@@ -687,20 +710,21 @@ class PdfPageWriter final : public VectorWriter
     {
         if (t.text.empty() || !(t.font_px > 0.0f))
             return;
-        const float em = inter_em_px(t.font_px);
+        const float em   = inter_em_px(t.font_px);
+        const bool  bold = t.bold && has_bold();
         // Mathtext ($...$) is drawn run by run, each at its own size and baseline.
         std::vector<mathtext::Run> runs;
         double                     width = 0.0;
         if (mathtext::has_markup(t.text))
-            width = inter_mathtext_layout(t.text, em, runs);
+            width = inter_mathtext_layout(t.text, em, runs, bold);
         else
         {
             runs.push_back(mathtext::Run{mathtext::Run::Kind::Text, std::string(t.text)});
-            width = inter_text_width(t.text, em);
+            width = inter_text_width(t.text, em, bold);
         }
         if (runs.empty())
             return;
-        res_.note_text_used();
+        res_.note_text_used(bold);
 
         const double off   = t.anchor == VectorAnchor::Middle ? width * 0.5
                              : t.anchor == VectorAnchor::End  ? width
@@ -726,7 +750,8 @@ class PdfPageWriter final : public VectorWriter
                     x               = t.rot_x + c * dx - s * dy;
                     y               = t.rot_y + s * dx + c * dy;
                 }
-                out_ += "/F1 ";
+                out_ += PdfResources::font_name(bold);
+                out_ += ' ';
                 put_pdf_num(out_, static_cast<double>(em) * r.scale, 3);
                 out_ += " Tf\n";
                 for (const double v : {c, s, s, -c})
@@ -735,7 +760,7 @@ class PdfPageWriter final : public VectorWriter
                     out_ += ' ';
                 }
                 put_xy(out_, x, y);
-                out_ += " Tm\n" + shown_string(r.text) + " Tj\n";
+                out_ += " Tm\n" + shown_string(r.text, bold) + " Tj\n";
             }
         };
         if (t.halo && t.halo_width > 0.0f)
@@ -750,7 +775,8 @@ class PdfPageWriter final : public VectorWriter
         }
 
         set_fill(t.color);
-        if (t.medium_weight)
+        const bool thicken = t.medium_weight && !bold;
+        if (thicken)
         {
             // Inter Medium is not embedded: thicken Regular with a thin stroke.
             set_stroke(t.color);
@@ -760,10 +786,10 @@ class PdfPageWriter final : public VectorWriter
         else
             set_alpha(state_.stroke_alpha, per_mille(t.color.a));
         out_ += "BT\n";
-        if (t.medium_weight)
+        if (thicken)
             out_ += "2 Tr\n";
         show_runs();
-        if (t.medium_weight)
+        if (thicken)
             out_ += "0 Tr\n";
         out_ += "ET\n";
     }
@@ -773,9 +799,12 @@ class PdfPageWriter final : public VectorWriter
     [[nodiscard]] const char* format_name() const override { return "PDF"; }
 
    private:
+    // Without Inter the text is in Helvetica, which has a bold too.
+    static bool has_bold() { return !inter_metrics_available() || inter_font_metrics(true).ok; }
+
     // A PDF string operand for `text`: Inter glyph ids (hex) when the font is embedded,
     // else a Helvetica literal string (ASCII only).
-    std::string shown_string(std::string_view logical)
+    std::string shown_string(std::string_view logical, bool bold)
     {
         std::string            buffer;
         const std::string_view text = visual_order(logical, buffer);
@@ -786,7 +815,7 @@ class PdfPageWriter final : public VectorWriter
             for (const uint32_t cp : utf8_codepoints(text))
             {
                 const uint16_t g = inter_glyph_index(cp);
-                res_.note_glyph(g, cp);
+                res_.note_glyph(g, cp, bold);
                 put_hex4(shown, g);
             }
             shown += ">";

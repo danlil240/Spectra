@@ -1759,6 +1759,7 @@ void Inspector::draw_axis_style_fields(AxesBase& ax)
     edited |= size_field("Tick Size", as.tick_size, THEME_TICK_FONT_PX);
     edited |= size_field("Label Size", as.label_size, THEME_LABEL_FONT_PX);
     edited |= size_field("Title Size", as.title_size, THEME_TITLE_FONT_PX);
+    edited |= widgets::checkbox_field("Bold Title", as.title_bold);
 
     // Colours: alpha 0 means "theme colour"; the swatch shows the theme
     // colour until one is picked.
@@ -1783,7 +1784,8 @@ void Inspector::draw_axis_style_fields(AxesBase& ax)
         spectra::Color{tc.text_secondary.r, tc.text_secondary.g, tc.text_secondary.b, 1.0f});
     const bool custom_text = axis_color_is_set(as.tick_color) || axis_color_is_set(as.label_color)
                              || as.tick_size > 0.0f || as.label_size != AxisStyle{}.label_size
-                             || as.title_size != AxisStyle{}.title_size;
+                             || as.title_size != AxisStyle{}.title_size
+                             || as.title_bold != AxisStyle{}.title_bold;
     if (custom_text && widgets::button_field("Reset Text Style"))
     {
         const AxisStyle defaults;
@@ -1792,6 +1794,7 @@ void Inspector::draw_axis_style_fields(AxesBase& ax)
         as.tick_size   = defaults.tick_size;
         as.label_size  = defaults.label_size;
         as.title_size  = defaults.title_size;
+        as.title_bold  = defaults.title_bold;
         edited         = true;
     }
 
@@ -2579,6 +2582,9 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 float share = bar_s->bar_width() / bar_spacing_.spacing * 100.0f;
                 if (widgets::slider_field("Bar Width", share, 5.0f, 100.0f, "%.0f %%"))
                     bar_s->bar_width(share * 0.01f * bar_spacing_.spacing);
+                float radius = bar_s->corner_radius();
+                if (widgets::slider_field("Corner Radius", radius, 0.0f, 24.0f, "%.0f px"))
+                    bar_s->corner_radius(radius);
             }
             else if (hist_s)
             {

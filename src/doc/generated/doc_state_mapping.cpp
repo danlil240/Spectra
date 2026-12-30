@@ -34,6 +34,7 @@ void capture_generated(const spectra::TextAnnotation& obj, spectra::doc::fb::Ann
     s.halo_width = obj.halo_width();
     s.rotation = obj.rotation();
     s.clip = obj.clip();
+    s.bold = obj.bold();
 }
 
 void apply_generated(const spectra::doc::fb::AnnotationStateT& s, spectra::TextAnnotation& obj)
@@ -45,6 +46,7 @@ void apply_generated(const spectra::doc::fb::AnnotationStateT& s, spectra::TextA
     obj.halo_width(s.halo_width);
     obj.rotation(s.rotation);
     obj.clip(s.clip);
+    obj.bold(s.bold);
 }
 
 // ─── Axes3DState (spectra::Axes3D) ──────────────────────────────────
@@ -84,6 +86,7 @@ void capture_generated(const spectra::Axes3D& obj, spectra::doc::fb::Axes3DState
     s.title_size = obj.axis_style().title_size;
     s.tick_size = obj.axis_style().tick_size;
     s.axes_visible = obj.axes_visible();
+    s.title_bold = obj.axis_style().title_bold;
 }
 
 void apply_generated(const spectra::doc::fb::Axes3DStateT& s, spectra::Axes3D& obj)
@@ -130,6 +133,7 @@ void apply_generated(const spectra::doc::fb::Axes3DStateT& s, spectra::Axes3D& o
     obj.axis_style().title_size = s.title_size;
     obj.axis_style().tick_size = s.tick_size;
     obj.show_axes(s.axes_visible);
+    obj.axis_style().title_bold = s.title_bold;
 }
 
 // ─── AxesState (spectra::Axes) ──────────────────────────────────────
@@ -164,6 +168,7 @@ void capture_generated(const spectra::Axes& obj, spectra::doc::fb::AxesStateT& s
     s.axes_visible = obj.axes_visible();
     s.keep_y_fitted = obj.keep_y_fitted();
     s.fitted_y_reversed = obj.fitted_y_reversed();
+    s.title_bold = obj.axis_style().title_bold;
 }
 
 void apply_generated(const spectra::doc::fb::AxesStateT& s, spectra::Axes& obj)
@@ -196,6 +201,7 @@ void apply_generated(const spectra::doc::fb::AxesStateT& s, spectra::Axes& obj)
     obj.show_axes(s.axes_visible);
     obj.keep_y_fitted(s.keep_y_fitted);
     obj.fitted_y_reversed(s.fitted_y_reversed);
+    obj.axis_style().title_bold = s.title_bold;
 }
 
 // ─── BandState (spectra::BandSeries) ────────────────────────────────
@@ -230,6 +236,7 @@ spectra::doc::fb::BarStateT capture(const spectra::BarSeries& obj)
     s.edge_color = detail::color_state(obj.edge_color());
     s.categories = obj.categories();
     s.bottoms = obj.bottoms();
+    s.corner_radius = obj.corner_radius();
     return s;
 }
 
@@ -244,6 +251,7 @@ void apply(const spectra::doc::fb::BarStateT& s, spectra::BarSeries& obj)
     obj.edge_color(detail::color_of(s.edge_color));
     obj.categories(s.categories);
     obj.bottoms(s.bottoms);
+    obj.corner_radius(s.corner_radius);
 }
 
 // ─── BoxPlotState (spectra::BoxPlotSeries) ──────────────────────────

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <spectra/color.hpp>
@@ -731,6 +732,39 @@ class BarSeries : public Series
     }
     bool gradient() const { return gradient_; }
 
+    /// Radius of the corners at the end of each bar, in pixels.  Default: 0, square.
+    /// The end is the side away from the baseline; a bar that starts elsewhere
+    /// (bottoms()) is rounded at both ends, and of stacked bars only the outermost
+    /// one is.  A bar too small for the radius gets the largest that fits.
+    BarSeries& corner_radius(float px)
+    {
+        corner_radius_ = std::isfinite(px) ? std::max(px, 0.0f) : 0.0f;
+        dirty_.restyle();
+        rebuild_geometry();
+        return *this;
+    }
+    float corner_radius() const { return corner_radius_; }
+
+    /// Which corners of bar @p i corner_radius() rounds.
+    enum class Rounded : uint8_t
+    {
+        None,
+        End,
+        Both,
+        Hidden,   ///< Stacked and of no height: its line would cross the round end below.
+    };
+    Rounded rounded(size_t i) const;
+
+    /// What a pixel is on the axes the bars are drawn on: rounded corners need it, and
+    /// are square until it is known.  Units are those the axis is linear in (decades on
+    /// a log axis); @p stroke_scale multiplies the radius.  Returns true when the
+    /// geometry has to be rebuilt.
+    bool set_pixel_scale(ScaleType xscale,
+                         ScaleType yscale,
+                         double    x_per_px,
+                         double    y_per_px,
+                         float     stroke_scale);
+
     // ── Fill / outline style (see StatFillStyle) ──
     // Fill opacity, multiplied with the series colour alpha. Default: 0.88
     BarSeries& fill_alpha(float a)
@@ -790,12 +824,14 @@ class BarSeries : public Series
 
     /// Apply a layout (used by Axes::sync_bar_layout()).  @p bases empty means
     /// every bar starts at baseline(); @p stacked makes each bar end at
-    /// base + height.  Returns true when the layout changed.
+    /// base + height.  @p covered (one per bar, or empty) is not 0 where another bar
+    /// stands on this one.  Returns true when the layout changed.
     bool set_layout(float                offset,
                     float                width,
                     std::vector<float>   bases,
                     bool                 stacked,
-                    std::optional<float> origin);
+                    std::optional<float> origin,
+                    std::vector<uint8_t> covered = {});
     /// Back to the plain layout (no offset, full width, baseline()).
     bool reset_layout() { return set_layout(0.0f, -1.0f, {}, false, std::nullopt); }
 
@@ -833,6 +869,7 @@ class BarSeries : public Series
 
    private:
     void set_data_f64(std::span<const double> positions, std::span<const double> heights);
+    bool add_rounded_bar(size_t i);
 
     std::vector<float>       positions_;
     double                   position_origin_ = 0.0;   // picked for double positions
@@ -844,6 +881,14 @@ class BarSeries : public Series
     BarOrientation           orientation_ = BarOrientation::Vertical;
     bool                     gradient_    = false;
     StatFillStyle            style_;
+    float                    corner_radius_ = 0.0f;
+
+    // See set_pixel_scale(); 0: not known
+    ScaleType xscale_{};
+    ScaleType yscale_{};
+    double    x_per_px_     = 0.0;
+    double    y_per_px_     = 0.0;
+    float     stroke_scale_ = 1.0f;
 
     // Layout (see set_layout())
     float                layout_offset_ = 0.0f;
@@ -851,6 +896,7 @@ class BarSeries : public Series
     std::vector<float>   layout_bases_;            // empty: baseline_
     bool                 layout_stacked_ = false;
     std::optional<float> layout_origin_;
+    std::vector<uint8_t> layout_covered_;   // empty: none
 
     // Generated geometry
     std::vector<float> line_x_;

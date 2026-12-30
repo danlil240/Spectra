@@ -14,6 +14,17 @@ summarise the main changes rather than listing every commit.
 **Before you update:** if you use the PX4 tools in Spectra itself, and not through `spectra-px4`, switch them on once:
 **View > Panels > Plugins**, check **PX4**, and restart Spectra.
 
+### Added
+
+- Bold text, drawn with the bold face of Inter and not with a thickened regular one: `title("...", bold=True)` and
+  `text(..., bold=True)` in Python, `fontweight="bold"` in `spectra.pyplot`, `TextAnnotation::bold()` and
+  `AxisStyle::title_bold` in C++, `TextOptions::bold` in Rust. Also **Bold Title** in the inspector. It is the same on
+  the screen and in PNG, SVG, PDF and HTML files. Axis labels, tick labels and the title of a whole figure stay regular.
+- Bars with round corners: `bar(..., corner_radius=6)` in Python, `BarSeries::corner_radius()` in C++,
+  `BarOptions::corner_radius` in Rust, and **Corner Radius** in the inspector. The radius is in pixels and stays the same
+  when you zoom. The end away from the baseline is round, of stacked bars only the outermost one. A bar with a start of
+  its own (`bottoms`) is round at both ends.
+
 ### Changed
 
 - **Spectra has no PX4 tools unless you add them.** The flight-log view, flight modes, events, presets and the MAVLink

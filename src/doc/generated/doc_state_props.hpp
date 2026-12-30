@@ -123,9 +123,10 @@ enum class AnnotationProp : uint16_t
     ArrowX64 = 16,
     ArrowY64 = 17,
     Clip = 18,
+    Bold = 19,
 };
 
-inline constexpr std::array<PropInfo, 19> ANNOTATION_PROPS = {{
+inline constexpr std::array<PropInfo, 20> ANNOTATION_PROPS = {{
     {0, "x", PROP_SAVE | PROP_UNDO, Affects::Style},
     {1, "y", PROP_SAVE | PROP_UNDO, Affects::Style},
     {2, "text", PROP_SAVE | PROP_UNDO, Affects::Style},
@@ -145,6 +146,7 @@ inline constexpr std::array<PropInfo, 19> ANNOTATION_PROPS = {{
     {16, "arrow_x64", PROP_SAVE | PROP_UNDO, Affects::Style},
     {17, "arrow_y64", PROP_SAVE | PROP_UNDO, Affects::Style},
     {18, "clip", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {19, "bold", PROP_SAVE | PROP_UNDO, Affects::Style},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -189,6 +191,8 @@ inline std::vector<AnnotationProp> diff(const spectra::doc::fb::AnnotationStateT
         out.push_back(AnnotationProp::ArrowY64);
     if (!detail::same_value(a.clip, b.clip))
         out.push_back(AnnotationProp::Clip);
+    if (!detail::same_value(a.bold, b.bold))
+        out.push_back(AnnotationProp::Bold);
     return out;
 }
 
@@ -257,6 +261,9 @@ inline void copy_props(spectra::doc::fb::AnnotationStateT& dst, const spectra::d
         case AnnotationProp::Clip:
             detail::copy_value(dst.clip, src.clip);
             break;
+        case AnnotationProp::Bold:
+            detail::copy_value(dst.bold, src.bold);
+            break;
         }
     }
 }
@@ -309,9 +316,10 @@ enum class Axes3DProp : uint16_t
     DefaultLineWidth = 33,
     DefaultMarkerSize = 34,
     AxesVisible = 35,
+    TitleBold = 36,
 };
 
-inline constexpr std::array<PropInfo, 36> AXES3_D_PROPS = {{
+inline constexpr std::array<PropInfo, 37> AXES3_D_PROPS = {{
     {0, "title", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {1, "xlabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "ylabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
@@ -348,6 +356,7 @@ inline constexpr std::array<PropInfo, 36> AXES3_D_PROPS = {{
     {33, "default_line_width", PROP_SAVE | PROP_UNDO, Affects::None},
     {34, "default_marker_size", PROP_SAVE | PROP_UNDO, Affects::None},
     {35, "axes_visible", PROP_SAVE | PROP_UNDO, Affects::Layout},
+    {36, "title_bold", PROP_SAVE | PROP_UNDO, Affects::Layout},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -426,6 +435,8 @@ inline std::vector<Axes3DProp> diff(const spectra::doc::fb::Axes3DStateT& a, con
         out.push_back(Axes3DProp::DefaultMarkerSize);
     if (!detail::same_value(a.axes_visible, b.axes_visible))
         out.push_back(Axes3DProp::AxesVisible);
+    if (!detail::same_value(a.title_bold, b.title_bold))
+        out.push_back(Axes3DProp::TitleBold);
     return out;
 }
 
@@ -545,6 +556,9 @@ inline void copy_props(spectra::doc::fb::Axes3DStateT& dst, const spectra::doc::
         case Axes3DProp::AxesVisible:
             detail::copy_value(dst.axes_visible, src.axes_visible);
             break;
+        case Axes3DProp::TitleBold:
+            detail::copy_value(dst.title_bold, src.title_bold);
+            break;
         }
     }
 }
@@ -604,9 +618,10 @@ enum class AxesProp : uint16_t
     KeepYFitted = 40,
     FittedYReversed = 41,
     MarkedRanges = 42,
+    TitleBold = 43,
 };
 
-inline constexpr std::array<PropInfo, 43> AXES_PROPS = {{
+inline constexpr std::array<PropInfo, 44> AXES_PROPS = {{
     {0, "title", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {1, "xlabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "ylabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
@@ -650,6 +665,7 @@ inline constexpr std::array<PropInfo, 43> AXES_PROPS = {{
     {40, "keep_y_fitted", PROP_SAVE | PROP_UNDO, Affects::View},
     {41, "fitted_y_reversed", PROP_SAVE | PROP_UNDO, Affects::View},
     {42, "marked_ranges", PROP_SAVE | PROP_UNDO, Affects::Style},
+    {43, "title_bold", PROP_SAVE | PROP_UNDO, Affects::Layout},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -742,6 +758,8 @@ inline std::vector<AxesProp> diff(const spectra::doc::fb::AxesStateT& a, const s
         out.push_back(AxesProp::FittedYReversed);
     if (!detail::same_value(a.marked_ranges, b.marked_ranges))
         out.push_back(AxesProp::MarkedRanges);
+    if (!detail::same_value(a.title_bold, b.title_bold))
+        out.push_back(AxesProp::TitleBold);
     return out;
 }
 
@@ -882,6 +900,9 @@ inline void copy_props(spectra::doc::fb::AxesStateT& dst, const spectra::doc::fb
         case AxesProp::MarkedRanges:
             detail::copy_value(dst.marked_ranges, src.marked_ranges);
             break;
+        case AxesProp::TitleBold:
+            detail::copy_value(dst.title_bold, src.title_bold);
+            break;
         }
     }
 }
@@ -964,9 +985,10 @@ enum class BarProp : uint16_t
     EdgeColor = 6,
     Categories = 7,
     Bottoms = 8,
+    CornerRadius = 9,
 };
 
-inline constexpr std::array<PropInfo, 9> BAR_PROPS = {{
+inline constexpr std::array<PropInfo, 10> BAR_PROPS = {{
     {0, "bar_width", PROP_SAVE | PROP_UNDO, Affects::View},
     {1, "baseline", PROP_SAVE | PROP_UNDO, Affects::View},
     {2, "orientation", PROP_SAVE | PROP_UNDO, Affects::View},
@@ -976,6 +998,7 @@ inline constexpr std::array<PropInfo, 9> BAR_PROPS = {{
     {6, "edge_color", PROP_SAVE | PROP_UNDO, Affects::Style},
     {7, "categories", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {8, "bottoms", PROP_SAVE | PROP_UNDO, Affects::View},
+    {9, "corner_radius", PROP_SAVE | PROP_UNDO, Affects::Style},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -1000,6 +1023,8 @@ inline std::vector<BarProp> diff(const spectra::doc::fb::BarStateT& a, const spe
         out.push_back(BarProp::Categories);
     if (!detail::same_value(a.bottoms, b.bottoms))
         out.push_back(BarProp::Bottoms);
+    if (!detail::same_value(a.corner_radius, b.corner_radius))
+        out.push_back(BarProp::CornerRadius);
     return out;
 }
 
@@ -1037,6 +1062,9 @@ inline void copy_props(spectra::doc::fb::BarStateT& dst, const spectra::doc::fb:
             break;
         case BarProp::Bottoms:
             detail::copy_value(dst.bottoms, src.bottoms);
+            break;
+        case BarProp::CornerRadius:
+            detail::copy_value(dst.corner_radius, src.corner_radius);
             break;
         }
     }

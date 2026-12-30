@@ -372,13 +372,14 @@ fn the_constructors_send_their_options() {
         horizontal,
         label: label(),
         fill,
+        corner_radius: 6.0,
     };
     for (horizontal, orientation) in [
         (true, BarOrientation::Horizontal),
         (false, BarOrientation::Vertical),
     ] {
         let props = filled!(BarProp: BarProp::BarWidth(0.6), BarProp::Baseline(2.0),
-            BarProp::Orientation(orientation));
+            BarProp::Orientation(orientation), BarProp::CornerRadius(6.0));
         makes(&s, |ax| ax.bar_with(&x, &y, &bar(horizontal)), &props);
     }
     let barh = |ax: &Axes| ax.barh(&x, &y).and_then(|b| b.set_label("made").cloned());

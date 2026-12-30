@@ -73,6 +73,8 @@ pub struct TextOptions {
     pub rotation: f32,
     /// Cut off at the edge of the plot area; `false` lets it reach into the margins.
     pub clip: bool,
+    /// Draw the text in bold.
+    pub bold: bool,
 }
 
 impl Default for TextOptions {
@@ -86,6 +88,7 @@ impl Default for TextOptions {
             halo: None,
             rotation: 0.0,
             clip: true,
+            bold: false,
         }
     }
 }
@@ -108,6 +111,7 @@ impl TextOptions {
             AnnotationProp::Box(self.bbox),
             AnnotationProp::Rotation(self.rotation),
             AnnotationProp::Clip(self.clip),
+            AnnotationProp::Bold(self.bold),
         ];
         props.extend(self.color.map(|c| AnnotationProp::Color(Some(c))));
         props.extend(halo_props(self.halo));

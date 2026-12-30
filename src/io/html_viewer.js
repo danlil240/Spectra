@@ -62,19 +62,20 @@ function lowerBound(v, x) { return firstNot(0, v.length, (i) => v[i] < x); }
 
 const ruler = document.createElement('canvas').getContext('2d');
 const widths = new Map();
-function rawWidth(text, cssPx) {
-  const key = cssPx + '|' + text;
+const face = (cssPx, bold) => (bold ? 'bold ' : '') + cssPx + 'px ' + FAMILY;
+function rawWidth(text, cssPx, bold) {
+  const key = (bold ? 'b' : '') + cssPx + '|' + text;
   let w = widths.get(key);
   if (w === undefined) {
     if (widths.size > 20000) widths.clear();
-    ruler.font = cssPx + 'px ' + FAMILY;
+    ruler.font = face(cssPx, bold);
     w = ruler.measureText(text).width;
     widths.set(key, w);
   }
   return w;
 }
 // Runs of a text with math, with their places: [text, x, font px, raise].
-function runs(t, cssPx) {
+function runs(t, cssPx, bold) {
   const out = [];
   let x = 0, back = 0, widest = 0;
   for (const [text, scale, shift, kind] of t) {
@@ -83,25 +84,25 @@ function runs(t, cssPx) {
     else if (kind === 3) { x = Math.max(x, widest); }
     else {
       out.push([text, x, cssPx * scale, cssPx * shift]);
-      x += rawWidth(text, cssPx * scale);
+      x += rawWidth(text, cssPx * scale, bold);
     }
   }
   return { out, w: x };
 }
-function cssWidth(t, cssPx) { return typeof t === 'string' ? rawWidth(t, cssPx) : runs(t, cssPx).w; }
+function cssWidth(t, cssPx, bold) { return typeof t === 'string' ? rawWidth(t, cssPx, bold) : runs(t, cssPx, bold).w; }
 // px is a size of the figure: the height from the top of the font to its bottom.
-function textWidth(t, px) { return cssWidth(t, px * fig.em); }
+function textWidth(t, px, bold) { return cssWidth(t, px * fig.em, bold); }
 function plain(t) { return typeof t === 'string' ? t : t.map((r) => (r[3] === 0 ? r[0] : '')).join(''); }
 
 // h: 0 left, 1 centre, 2 right of x; v: 0 top, 1 middle, 2 bottom of y.
-function drawText(ctx, t, x, y, px, color, h, v, turn, halo) {
+function drawText(ctx, t, x, y, px, color, h, v, turn, halo, bold) {
   if (!t.length) return;
   const css = px * fig.em;
   ctx.save();
   ctx.translate(x, y);
   if (turn) ctx.rotate(-turn * Math.PI / 180);
   const base = [0.8, 0.3, -0.2][v] * px;
-  const parts = typeof t === 'string' ? { out: [[t, 0, css, 0]], w: h ? rawWidth(t, css) : 0 } : runs(t, css);
+  const parts = typeof t === 'string' ? { out: [[t, 0, css, 0]], w: h ? rawWidth(t, css, bold) : 0 } : runs(t, css, bold);
   const left = -parts.w * h / 2;
   ctx.textBaseline = 'alphabetic';
   if (halo) {
@@ -112,23 +113,23 @@ function drawText(ctx, t, x, y, px, color, h, v, turn, halo) {
   ctx.fillStyle = color;
   for (const pass of halo ? [1, 0] : [0])
     for (const [text, dx, size, raise] of parts.out) {
-      ctx.font = size + 'px ' + FAMILY;
+      ctx.font = face(size, bold);
       if (pass) ctx.strokeText(text, left + dx, base - raise);
       else ctx.fillText(text, left + dx, base - raise);
     }
   ctx.restore();
 }
 // The text at most `room` wide: smaller down to `least`, then cut off.
-function fit(t, px, least, room) {
-  let w = textWidth(t, px);
+function fit(t, px, least, room, bold) {
+  let w = textWidth(t, px, bold);
   if (w <= room) return { t, px };
   const small = Math.max(least, px * room / w);
-  if (textWidth(t, small) <= room + 0.5) return { t, px: small };
+  if (textWidth(t, small, bold) <= room + 0.5) return { t, px: small };
   const chars = Array.from(plain(t));
   let lo = 0, hi = chars.length;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (textWidth(chars.slice(0, mid).join('') + '…', least) <= room) lo = mid; else hi = mid - 1;
+    if (textWidth(chars.slice(0, mid).join('') + '…', least, bold) <= room) lo = mid; else hi = mid - 1;
   }
   return { t: lo ? chars.slice(0, lo).join('') + '…' : '', px: least, cut: true };
 }
@@ -1349,7 +1350,8 @@ function drawLine(ctx, plot, p, ax, ay) {
     }
   } else {
     ctx.beginPath();
-    trace(ctx, X, Y, ax, ay, p.steps);
+    if (p.round) roundBars(ctx, plot, p.round, X, Y, 6, 2, ax, ay, () => {});
+    else trace(ctx, X, Y, ax, ay, p.steps);
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
@@ -1462,7 +1464,48 @@ function alphaOf(css) { const m = /rgba\(.*,([\d.]+)\)/.exec(css); return m ? Nu
 
 // ── Areas ──
 
+// Adds a path for each bar, whose corners get round.  Of every `each` points the first is
+// a corner on the start of the bar, the one at `far` the corner opposite.  round.at has
+// for each bar 0: square, 1: round at its end, 2: round at both ends.
+function roundBars(ctx, plot, round, X, Y, each, far, ax, ay, done) {
+  const fx = ax.mapper(X.o), fy = ay.mapper(Y.o), vp = plot.vp;
+  const cap = (v) => Math.min(Math.max(v, -FAR), FAR);
+  for (let k = 0; k < round.at.length; ++k) {
+    if (round.at[k] === '3') continue;   // hidden
+    const i = each * k, j = i + far;
+    const x0 = cap(fx(X.v[i])), y0 = cap(fy(Y.v[i])), x1 = cap(fx(X.v[j])), y1 = cap(fy(Y.v[j]));
+    if (!Number.isFinite(x0 + y0 + x1 + y1)) continue;
+    if (Math.max(x0, x1) < vp.x - 9 || Math.min(x0, x1) > vp.x + vp.w + 9
+        || Math.max(y0, y1) < vp.y - 9 || Math.min(y0, y1) > vp.y + vp.h + 9) continue;
+    const ends = Number(round.at[k]), wide = Math.abs(x1 - x0), high = Math.abs(y1 - y0);
+    const length = (round.up ? high : wide) / ends, r = Math.min(round.r, (round.up ? wide : high) / 2, length);
+    const end = ends && r >= 0.5 ? r : 0, start = ends === 2 ? end : 0;
+    const corners = round.up ? [[x0, y0], [x0, y1], [x1, y1], [x1, y0]] : [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    ctx.moveTo((corners[0][0] + corners[3][0]) / 2, (corners[0][1] + corners[3][1]) / 2);
+    corners.forEach((c, n) => ctx.arcTo(...c, ...corners[(n + 1) % 4], n === 1 || n === 2 ? end : start));
+    ctx.closePath();
+    done(i, x0, y0, x1, y1);
+  }
+}
+function drawRoundFill(ctx, plot, p, ax, ay) {
+  const X = column(p.x), Y = column(p.y), A = p.a ? column(p.a).v : null;
+  const [r, g, b] = rgbOf(p.c), full = alphaOf(p.c);
+  const rgba = (a) => `rgba(${r},${g},${b},${(full * a).toFixed(4)})`;
+  ctx.fillStyle = p.c;
+  ctx.beginPath();
+  roundBars(ctx, plot, p.round, X, Y, 6, 5, ax, ay, (i, x0, y0, x1, y1) => {
+    if (A) {
+      // From one side of the bar to the other.
+      ctx.fillStyle = p.round.up ? ctx.createLinearGradient(x0, 0, x1, 0) : ctx.createLinearGradient(0, y0, 0, y1);
+      ctx.fillStyle.addColorStop(0, rgba(A[i]));
+      ctx.fillStyle.addColorStop(1, rgba(A[i + 5]));
+    }
+    ctx.fill();
+    ctx.beginPath();
+  });
+}
 function drawFill(ctx, plot, p, ax, ay) {
+  if (p.round) { drawRoundFill(ctx, plot, p, ax, ay); return; }
   const X = column(p.x), Y = column(p.y), A = p.a ? column(p.a).v : null;
   const fx = ax.mapper(X.o), fy = ay.mapper(Y.o), vp = plot.vp;
   const cap = (v) => Math.min(Math.max(v, -FAR), FAR);
@@ -1798,7 +1841,7 @@ function pointer(ctx, b, tx, ty, color) {
 function drawAnnotation(ctx, t, ax, ay) {
   const x = ax.px(t.x), y = ay.px(t.y);
   if (!near(x, y)) return;
-  const w = textWidth(t.t, t.s), pad = t.box ? t.box.pad : 0, turn = (t.turn || 0) * Math.PI / 180;
+  const w = textWidth(t.t, t.s, t.bold), pad = t.box ? t.box.pad : 0, turn = (t.turn || 0) * Math.PI / 180;
   const x0 = x - w * t.h / 2 - pad, y0 = y - t.s * t.v / 2 - pad, x1 = x0 + w + 2 * pad, y1 = y0 + t.s + 2 * pad;
   const quad = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([a, b]) => {
     const dx = a - x, dy = b - y;
@@ -1809,7 +1852,7 @@ function drawAnnotation(ctx, t, ax, ay) {
     const tx = ax.px(t.to[0]), ty = ay.px(t.to[1]), xs = quad.map((q) => q[0]), ys = quad.map((q) => q[1]);
     if (near(tx, ty)) pointer(ctx, [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], tx, ty, t.c);
   }
-  drawText(ctx, t.t, x, y, t.s, t.c, t.h, t.v, t.turn, t.halo ? { color: t.halo, w: t.hw } : null);
+  drawText(ctx, t.t, x, y, t.s, t.c, t.h, t.v, t.turn, t.halo ? { color: t.halo, w: t.hw } : null, t.bold);
 }
 function drawNote(ctx, plot, n) {
   const side = plot.sides[n.right ? 1 : 0] || plot.sides[0], vp = plot.vp;
@@ -1924,10 +1967,10 @@ function drawPlot(ctx, plot) {
   }
 
   const ink = d.tickC || theme.tick, pad = d.tickLen + 5;
-  const label = (t, x, y, px, room, color, turn, above) => {
-    const f = fit(t, px, Math.min(px, 11), room);
+  const label = (t, x, y, px, room, color, turn, above, bold) => {
+    const f = fit(t, px, Math.min(px, 11), room, bold);
     if (above) y -= f.px;
-    drawText(ctx, f.t, x, y, f.px, color, 1, turn ? 1 : 0, turn);
+    drawText(ctx, f.t, x, y, f.px, color, 1, turn ? 1 : 0, turn, null, bold);
     if (f.cut) cut.push({ x: turn ? x - px : x - room / 2, y: turn ? y - room / 2 : y, w: turn ? 2 * px : room, h: turn ? room : px * LINE, t: plain(t) });
   };
   let xOffset = 0, yOffset = 0;
@@ -1963,7 +2006,7 @@ function drawPlot(ctx, plot) {
   if (!d.hidden && d.x.label.length)
     label(d.x.label, vp.x + vp.w / 2, bottom + pad + d.tickPx + 4, d.labelPx, Math.max(40, vp.w - 2 * xOffset), d.labelC || theme.text2);
   if (d.title.length)
-    label(d.title, vp.x + vp.w / 2, vp.y - 5, d.titlePx, Math.max(40, vp.w - 2 * yOffset), theme.text, 0, true);
+    label(d.title, vp.x + vp.w / 2, vp.y - 5, d.titlePx, Math.max(40, vp.w - 2 * yOffset), theme.text, 0, true, d.titleBold);
 
   if (d.bar) drawBar(ctx, plot, right + (sides[1] ? labelRoom(plot, 1, true) : 0) + 14);
 }
@@ -2657,7 +2700,8 @@ window.spectraViewer = {
   refresh() { layout(); draw(); drawOver(); },
 };
 
-const font = fig.font === undefined ? null : new FontFace('Inter', decode(fig.font).buffer);
-if (font) font.load().then((f) => { document.fonts.add(f); }, () => {}).then(start);
+const fonts = [[fig.font, '400'], [fig.fontBold, '700']].filter(([data]) => data !== undefined)
+  .map(([data, weight]) => new FontFace('Inter', decode(data).buffer, { weight }));
+if (fonts.length) Promise.all(fonts.map((f) => f.load().then(() => { document.fonts.add(f); }, () => {}))).then(start);
 else start();
 })();

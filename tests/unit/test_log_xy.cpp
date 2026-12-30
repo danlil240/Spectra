@@ -265,6 +265,8 @@ TEST_F(LogXy, AFieldOnItsPlotIsTheZ)
     EXPECT_NE(logs.status().find("pos/z"), std::string::npos) << logs.status();
     EXPECT_EQ(ax.series().size(), 1u) << "the caller may still use the plot";
 
+    EXPECT_TRUE(LogBrowserPanel::lacks_z(ax));
+
     // Not two of them at a time.
     EXPECT_EQ(logs.plot_signal(id, field("bat", "v"), &ax), nullptr);
     EXPECT_TRUE(logs.status_is_error());
@@ -282,6 +284,7 @@ TEST_F(LogXy, AFieldOnItsPlotIsTheZ)
     EXPECT_EQ(deep()->get_zlabel(), "pos/z");
 
     // Full: the next one does not go there.
+    EXPECT_FALSE(LogBrowserPanel::lacks_z(*deep()));
     EXPECT_FALSE(logs.plot_z(id, field("bat", "v"), *deep()));
     EXPECT_NE(logs.status().find("new subplot"), std::string::npos) << logs.status();
 

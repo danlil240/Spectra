@@ -819,6 +819,19 @@ bool LogBrowserPanel::takes_z(const AxesBase& ax)
            && std::ranges::any_of(ax.series(), [](const auto& s) { return s && reads_xy(*s); });
 }
 
+bool LogBrowserPanel::lacks_z(const AxesBase& ax)
+{
+    return takes_z(ax)
+           && std::ranges::any_of(ax.series(),
+                                  [](const auto& s)
+                                  {
+                                      const auto b = s && is_curve(*s)
+                                                         ? parse_data_binding(s->data_binding())
+                                                         : std::nullopt;
+                                      return b && !b->x_source.empty() && b->z_field.empty();
+                                  });
+}
+
 bool LogBrowserPanel::plot_z(uint32_t file_id, size_t field_index, AxesBase& ax)
 {
     const auto fail = [this](std::string why)

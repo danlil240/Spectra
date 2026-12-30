@@ -799,6 +799,8 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                                                static_cast<float>(readout.screen_x),
                                                static_cast<float>(readout.screen_y))
                               .figure;
+            // Nothing is under the pointer where it says while a plot turns.
+            data_interaction->set_hover_suppressed(ui_ctx.dimension_transition.is_active());
             data_interaction->update(readout, *active_figure, pointed);
             // Over a 3D axes the status bar shows the picked point's X/Y/Z.
             if (readout.over_3d)

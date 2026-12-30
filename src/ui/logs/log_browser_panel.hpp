@@ -209,6 +209,8 @@ class LogBrowserPanel
     // Whether a field on `ax` is a coordinate of its curves, no curve of its own: they are of
     // fields over each other.  plot_signal() on such a plot is plot_z().
     static bool takes_z(const AxesBase& ax);
+    // Whether a curve of such a plot has none yet.
+    static bool lacks_z(const AxesBase& ax);
     // Gives the curves of `ax` that have none the field as their z, which shows a 2D plot in
     // 3D (set_raise()): those of the field's topic, or when there are none all of its file.
     // Matched by time.  False (with status() set) when it cannot.

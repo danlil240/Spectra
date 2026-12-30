@@ -28,6 +28,7 @@
     #include "ui/overlay/live_status.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/readout_format.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/shell/status_bar.hpp"
     #include "ui/theme/glass_draw.hpp"
@@ -1710,7 +1711,7 @@ void ImGuiIntegration::draw_topic_drop_target(Figure& figure)
 // What a field of a log does on a plot of fields over each other, null on others.
 static const char* z_hint(const ImGuiIntegration::CanvasSpot& spot)
 {
-    if (!spot.axes || !ui::logs::LogBrowserPanel::takes_z(*spot.axes))
+    if (!spot.axes || !ui::logs::LogBrowserPanel::lacks_z(*spot.axes))
         return nullptr;
     return dynamic_cast<const Axes3D*>(spot.axes) ? "Drop: z of its curves"
                                                   : "Drop: z, shown in 3D";
@@ -1737,6 +1738,9 @@ void ImGuiIntegration::draw_log_field_drop_target(Figure& figure)
                 log_browser_panel_->plot_z(dp.file_id, dp.field_index, *spot.axes);
             else
                 log_browser_panel_->plot_payload(dp, drop_axes(spot));
+            // The panel that says why may be closed.
+            if (toasts_ && log_browser_panel_->status_is_error())
+                toasts_->warning("The field was not plotted", log_browser_panel_->status());
         },
         z_hint);
 }
@@ -1783,7 +1787,8 @@ void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
         Axes* ax                            = drop_axes(spot);
         // A figure of another pane without a 2D plot gets one, as the
         // active figure does from current_target().
-        if (!ax && spot.figure != &figure && !z_hint(spot))
+        if (!ax && spot.figure != &figure
+            && !(target.solid && ui::logs::LogBrowserPanel::takes_z(*target.solid)))
             ax = &first_plot_or_new(undo_manager_, *spot.figure);
         if (ax)
         {

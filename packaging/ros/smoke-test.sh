@@ -68,12 +68,19 @@ start() {
     esac
 }
 
+# The plugin is installed, but nobody added it to Spectra itself.
+start /tmp/plain.log spectra
+if grep -q "Native plugin 'ROS 2' loaded" /tmp/plain.log; then fail "spectra loaded the ROS 2 plugin unasked"; fi
+
+start /tmp/spectra-ros.log spectra-ros --bag "$bag"
+grep -q "Native plugin 'ROS 2' loaded" /tmp/spectra-ros.log || fail "spectra-ros did not load the ROS 2 plugin"
+grep -q "Opened database" /tmp/spectra-ros.log || fail "spectra-ros did not open the bag"
+
+# Switched on in the Plugins panel.
+echo '{"enabled_native_plugins": ["ROS 2"]}' > "$SPECTRA_CONFIG_DIR/settings.json"
 start /tmp/spectra.log spectra "$bag"
 grep -q "Native plugin 'ROS 2' loaded" /tmp/spectra.log || fail "spectra did not load the ROS 2 plugin"
 grep -q "Opened database" /tmp/spectra.log || fail "spectra did not open the bag"
-
-start /tmp/spectra-ros.log spectra-ros --bag "$bag"
-grep -q "Opened database" /tmp/spectra-ros.log || fail "spectra-ros did not open the bag"
 
 # spectra embeds its C++ runtime and the plugin uses the system's: an exception
 # while the plugin starts must still end as a message, not as a crash.

@@ -26,7 +26,8 @@ void apply_generated(const spectra::doc::fb::Axes3DStateT& s, spectra::Axes3D& o
 
 // AxesState; manual: x_limits, y_limits, autoscale_mode, x_tick_labels_visible,
 // y_tick_labels_visible, xticks, yticks, default_line_width, default_marker_size,
-// readout_x_name, readout_y_name, readout_slope, live_window, live_window_edge, marked_ranges
+// readout_x_name, readout_y_name, readout_slope, live_window, live_window_edge, marked_ranges,
+// flat_view
 void capture_generated(const spectra::Axes& obj, spectra::doc::fb::AxesStateT& s);
 void apply_generated(const spectra::doc::fb::AxesStateT& s, spectra::Axes& obj);
 

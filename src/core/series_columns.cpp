@@ -41,6 +41,7 @@ SeriesColumns& SeriesColumns::operator=(const SeriesColumns& other)
         return *this;
     x_.column       = other.x_.column;
     y_.column       = other.y_.column;
+    depth_          = other.depth_;
     x_.picked       = other.x_.picked;
     y_.picked       = other.y_.picked;
     x_ascends_from_ = other.x_ascends_from_;
@@ -98,9 +99,31 @@ void SeriesColumns::set_y(std::span<const double> y, double origin)
 void SeriesColumns::x_replaced()
 {
     x_.picked = 0.0;
+    depth_    = data::Column();
     changed(x_);
     // x and y stay in step, chunk by chunk.
     y_.column.align_front();
+}
+
+bool SeriesColumns::set_depth(data::Column depth)
+{
+    const bool fits =
+        !depth.empty() && depth.size() == point_count() && x_.column.size() == y_.column.size();
+    depth_   = fits ? std::move(depth) : data::Column{};
+    edition_ = new_edition();
+    return fits;
+}
+
+void SeriesColumns::append(double x, double y, double depth)
+{
+    data::Column kept = std::move(depth_);
+    depth_            = data::Column();
+    if (kept.size() == point_count() && x_.column.size() == y_.column.size())
+        kept.push_back(depth);
+    else
+        kept = data::Column();
+    push(x, y);
+    depth_ = std::move(kept);
 }
 
 void SeriesColumns::share_x(const SeriesColumns& from)
@@ -108,6 +131,7 @@ void SeriesColumns::share_x(const SeriesColumns& from)
     x_.column       = from.x_.column;
     x_.picked       = from.x_.picked;
     x_ascends_from_ = from.x_ascends_from_;
+    depth_          = data::Column();
     changed(x_);
     y_.column.align_front();
 }
@@ -115,6 +139,7 @@ void SeriesColumns::share_x(const SeriesColumns& from)
 void SeriesColumns::y_replaced()
 {
     y_.picked = 0.0;
+    depth_    = data::Column();
     changed(y_);
     x_.column.align_front();
 }
@@ -129,6 +154,8 @@ void SeriesColumns::push(T x, T y)
         x_ascends_from_ = index;
     x_.column.push_back(x);
     y_.column.push_back(y);
+    if (!depth_.empty())
+        depth_ = data::Column();
 }
 
 template void SeriesColumns::push(float, float);
@@ -202,6 +229,8 @@ std::size_t SeriesColumns::erase_first(std::size_t count)
 {
     x_.column.erase_front(count);
     y_.column.erase_front(count);
+    if (!depth_.empty())
+        depth_.erase_front(count);
     return count;
 }
 
@@ -222,6 +251,8 @@ std::size_t SeriesColumns::erase_from(std::size_t keep)
         column.append(rest);
         changed(*axis);
     }
+    if (!depth_.empty())
+        depth_.erase_back(count - keep);
     return count - keep;
 }
 
@@ -283,7 +314,7 @@ data::Bounds SeriesColumns::y_bounds(double offset, std::size_t lo, std::size_t 
 std::size_t SeriesColumns::memory_bytes() const
 {
     const std::lock_guard lock(mutex_);
-    return x_.column.memory_bytes() + y_.column.memory_bytes()
+    return x_.column.memory_bytes() + y_.column.memory_bytes() + depth_.memory_bytes()
            + (x_.copy.capacity() + y_.copy.capacity()) * sizeof(float);
 }
 
@@ -322,6 +353,15 @@ data::SampleView x_samples(const ScatterSeries& s)
 data::SampleView y_samples(const ScatterSeries& s)
 {
     return s.columns().y();
+}
+
+data::SampleView depth_samples(const Series& s)
+{
+    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+        return line->columns().depth();
+    if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
+        return scatter->columns().depth();
+    return {};
 }
 
 namespace

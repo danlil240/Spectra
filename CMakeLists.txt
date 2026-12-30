@@ -497,6 +497,7 @@ foreach(_ui_src
     src/ui/commands/time_shift.cpp
     src/ui/commands/y_axis_ops.cpp
     src/ui/commands/plot_kind.cpp
+    src/ui/commands/dimension_ops.cpp
     src/ui/overlay/data_editor.cpp
     src/ui/overlay/custom_transform_dialog.cpp
     src/ui/overlay/plot_overlay_dialog.cpp

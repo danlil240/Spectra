@@ -18,6 +18,7 @@ namespace spectra
 
 class LineSeries;
 class ScatterSeries;
+class Series;
 
 // True when x is non-decreasing AND contains no NaN.  std::is_sorted alone
 // reports NaN-separated traces (e.g. {0, 1, NaN, 0, 1}) as sorted because every
@@ -76,6 +77,15 @@ class SeriesColumns
     void share_x(const SeriesColumns& from);
     void append(float x, float y) { push(x, y); }
     void append(double x, double y) { push(x, y); }
+
+    // The third coordinate of the points, for a 3D plot shown flat: absolute, one
+    // per point.  Empty when there is none.  Points added or replaced without one
+    // take it from all of them; removing and editing points leaves it.
+    [[nodiscard]] const data::Column& depth() const { return depth_; }
+    // False, and none kept, unless there is one value per point.
+    bool set_depth(data::Column depth);
+    // Append, with the third coordinate of the point.
+    void append(double x, double y, double depth);
     // Append of absolute values.  The first finite one may pick the series' offsets
     // (pick_stream_origins).
     void append_absolute(double x, double y, double& x_offset, double& y_offset);
@@ -166,6 +176,7 @@ class SeriesColumns
 
     Axis               x_;
     Axis               y_;
+    data::Column       depth_;                // empty or point_count() long
     std::uint64_t      x_ascends_from_ = 0;   // stream index: from there on x is sorted
     std::uint64_t      edition_        = new_edition();
     mutable std::mutex mutex_;
@@ -181,6 +192,10 @@ data::SampleView x_samples(const LineSeries& s);
 data::SampleView y_samples(const LineSeries& s);
 data::SampleView x_samples(const ScatterSeries& s);
 data::SampleView y_samples(const ScatterSeries& s);
+
+// The third coordinate of the points of a line or scatter that shows a 3D curve
+// flat; empty for any other (SeriesColumns::depth()).
+data::SampleView depth_samples(const Series& s);
 
 // Where the points of a series are in the stream of its appends.  Equal editions:
 // the points at the same stream index are the same (SeriesColumns::edition()).

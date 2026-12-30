@@ -129,6 +129,7 @@ OBJECTS = {
         ("fitted_y_reversed", 41, 86, "Bool", None, None),
         ("marked_ranges", 42, 88, "Vector", 'Obj', 'MarkedRange'),
         ("title_bold", 43, 90, "Bool", None, None),
+        ("flat_view", 44, 92, "Obj", None, 'FlatView'),
     )),
     "BandData": (False, 1, 0, (
         ("x", 0, 4, "Vector", 'Float', None),
@@ -266,6 +267,16 @@ OBJECTS = {
         ("spectrum", 23, 50, "Obj", None, 'SpectrumState'),
         ("time_zone", 24, 52, "String", None, None),
     )),
+    "FlatCurve": (False, 1, 0, (
+        ("id", 0, 4, "ULong", None, None),
+        ("blend_mode", 1, 6, "UByte", None, 'BlendMode'),
+        ("depth_shade", 2, 8, "Bool", None, None),
+    )),
+    "FlatView": (False, 1, 0, (
+        ("plane", 0, 4, "UByte", None, None),
+        ("axes", 1, 6, "Obj", None, 'Axes3DState'),
+        ("curves", 2, 8, "Vector", 'Obj', 'FlatCurve'),
+    )),
     "HistogramData": (False, 1, 0, (
         ("values", 0, 4, "Vector", 'Float', None),
     )),
@@ -325,6 +336,8 @@ OBJECTS = {
         ("y", 1, 6, "Vector", 'Float', None),
         ("x64", 2, 8, "Vector", 'Double', None),
         ("y64", 3, 10, "Vector", 'Double', None),
+        ("z", 4, 12, "Vector", 'Float', None),
+        ("z64", 5, 14, "Vector", 'Double', None),
     )),
     "LineState": (False, 1, 0, (
         ("width", 0, 4, "Float", None, None),
@@ -399,6 +412,8 @@ OBJECTS = {
         ("color_values", 2, 8, "Vector", 'Float', None),
         ("x64", 3, 10, "Vector", 'Double', None),
         ("y64", 4, 12, "Vector", 'Double', None),
+        ("z", 5, 14, "Vector", 'Float', None),
+        ("z64", 6, 16, "Vector", 'Double', None),
     )),
     "ScatterState": (False, 1, 0, (
         ("size", 0, 4, "Float", None, None),

@@ -200,11 +200,12 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
                              : "log binding needs a field: log://<topic>.<field>");
         static constexpr std::string_view STEPS = "?steps=";
         static constexpr std::string_view FROM  = "file=";
-        static constexpr std::string_view OVER  = "?x=";
+
         std::string_view                  path  = rest.substr(dot + 1);
         std::string_view                  after = {};
         std::string_view                  from  = {};
         std::string_view                  over  = {};
+        std::string_view                  depth = {};
         // The steps come first: versions that do not know "file" find them there.
         if (const auto q = path.rfind(FROM);
             q != std::string_view::npos && q > 0 && (path[q - 1] == '?' || path[q - 1] == '&'))
@@ -214,16 +215,33 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
         }
         // Before the steps: versions that do not know "x" find no such field then, and do not
         // draw it over the time.
-        if (const auto q = path.find(OVER); q != std::string_view::npos)
+        if (const auto q = std::min(path.find("?x="), path.find("?z="));
+            q != std::string_view::npos)
         {
-            over           = path.substr(q + OVER.size());
-            path           = path.substr(0, q);
-            const auto amp = over.find('&');
-            if (amp != std::string_view::npos && over.substr(amp + 1).starts_with(STEPS.substr(1)))
-                after = over.substr(amp + STEPS.size());
-            over = over.substr(0, amp);
-            if (over.find('.') == std::string_view::npos)
-                return fail(error, "the x of a log binding needs a field: ?x=<topic>.<field>");
+            std::string_view query = path.substr(q + 1);
+            path                   = path.substr(0, q);
+            while (!query.empty())
+            {
+                const auto             amp  = query.find('&');
+                const std::string_view pair = query.substr(0, amp);
+                query = amp == std::string_view::npos ? std::string_view{} : query.substr(amp + 1);
+                if (pair.starts_with("x="))
+                {
+                    over = pair.substr(2);
+                    if (over.find('.') == std::string_view::npos)
+                        return fail(error,
+                                    "the x of a log binding needs a field: ?x=<topic>.<field>");
+                }
+                else if (pair.starts_with("z="))
+                {
+                    depth = pair.substr(2);
+                    if (depth.find('.') == std::string_view::npos && depth != DataBinding::Z_TIME)
+                        return fail(error,
+                                    "the z of a log binding needs a field: ?z=<topic>.<field>");
+                }
+                else if (pair.starts_with(STEPS.substr(1)))
+                    after = pair.substr(STEPS.size() - 1);
+            }
         }
         else if (const auto q = path.find(STEPS); q != std::string_view::npos)
         {
@@ -234,14 +252,20 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
         auto field = decode_component(path);
         auto steps = decode_component(after);
         auto file  = decode_component(from);
-        // Without an x both are "".
+        // Without an x both are "", and so for z.  The time has no topic.
         const auto x_dot   = std::min(over.find('.'), over.size());
         auto       x_topic = decode_component(over.substr(0, x_dot));
         auto       x_field = decode_component(over.substr(std::min(x_dot + 1, over.size())));
-        if (!topic || !field || !steps || !file || !x_topic || !x_field)
+        const bool z_time  = depth == DataBinding::Z_TIME;
+        const auto z_dot   = std::min(depth.find('.'), depth.size());
+        auto       z_topic = decode_component(z_time ? "" : depth.substr(0, z_dot));
+        auto       z_field =
+            decode_component(z_time ? depth : depth.substr(std::min(z_dot + 1, depth.size())));
+        if (!topic || !field || !steps || !file || !x_topic || !x_field || !z_topic || !z_field)
             return fail(error, "bad percent-encoding in log binding");
         if (topic->empty() || field->empty()
-            || (!over.empty() && (x_topic->empty() || x_field->empty())))
+            || (!over.empty() && (x_topic->empty() || x_field->empty()))
+            || (!depth.empty() && !z_time && (z_topic->empty() || z_field->empty())))
             return fail(error, "log binding needs a topic and a field");
         b.source   = std::move(*topic);
         b.field    = std::move(*field);
@@ -249,6 +273,8 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
         b.file     = std::move(*file);
         b.x_source = std::move(*x_topic);
         b.x_field  = std::move(*x_field);
+        b.z_source = std::move(*z_topic);
+        b.z_field  = std::move(*z_field);
         return b;
     }
 
@@ -315,6 +341,16 @@ std::string format_data_binding(const DataBinding& b)
             {
                 next("x=");
                 add_field(b.x_source, b.x_field);
+            }
+            if (!b.z_source.empty())
+            {
+                next("z=");
+                add_field(b.z_source, b.z_field);
+            }
+            else if (b.z_field == DataBinding::Z_TIME)
+            {
+                next("z=");
+                out += DataBinding::Z_TIME;
             }
             if (!b.steps.empty())
             {
@@ -391,8 +427,14 @@ std::string binding_field(const DataBinding& binding)
         }
         return topic + "." + field;
     };
-    const std::string y = name(binding.source, binding.field);
-    return binding.x_source.empty() ? y : y + " over " + name(binding.x_source, binding.x_field);
+    std::string text = name(binding.source, binding.field);
+    if (!binding.x_source.empty())
+        text += " over " + name(binding.x_source, binding.x_field);
+    if (!binding.z_source.empty())
+        text += " and " + name(binding.z_source, binding.z_field);
+    else if (!binding.z_field.empty())
+        text += " and the time";
+    return text;
 }
 
 bool reads_file(const DataBinding& binding, std::string_view path)

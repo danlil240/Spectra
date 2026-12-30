@@ -575,53 +575,54 @@ struct StateTraits<spectra::doc::fb::Axes3DStateT>
 
 enum class AxesProp : uint16_t
 {
-    Title = 0,
-    Xlabel = 1,
-    Ylabel = 2,
-    XLimits = 3,
-    YLimits = 4,
-    AutoscaleMode = 5,
-    Xscale = 6,
-    Yscale = 7,
-    XDatetime = 8,
-    YDatetime = 9,
-    XTimeOrigin = 10,
-    Grid = 11,
-    MinorGrid = 12,
-    MinorTicks = 13,
-    Border = 14,
-    Despine = 15,
-    TickDirection = 16,
+    Title              = 0,
+    Xlabel             = 1,
+    Ylabel             = 2,
+    XLimits            = 3,
+    YLimits            = 4,
+    AutoscaleMode      = 5,
+    Xscale             = 6,
+    Yscale             = 7,
+    XDatetime          = 8,
+    YDatetime          = 9,
+    XTimeOrigin        = 10,
+    Grid               = 11,
+    MinorGrid          = 12,
+    MinorTicks         = 13,
+    Border             = 14,
+    Despine            = 15,
+    TickDirection      = 16,
     XTickLabelsVisible = 17,
     YTickLabelsVisible = 18,
-    Xticks = 19,
-    Yticks = 20,
-    BarMode = 21,
-    ColorbarVisible = 22,
-    ColorbarLabel = 23,
-    TickColor = 24,
-    LabelColor = 25,
-    GridColor = 26,
-    TickLength = 27,
-    LabelSize = 28,
-    TitleSize = 29,
-    GridWidth = 30,
-    TickSize = 31,
-    DefaultLineWidth = 32,
-    DefaultMarkerSize = 33,
-    ReadoutXName = 34,
-    ReadoutYName = 35,
-    ReadoutSlope = 36,
-    LiveWindow = 37,
-    LiveWindowEdge = 38,
-    AxesVisible = 39,
-    KeepYFitted = 40,
-    FittedYReversed = 41,
-    MarkedRanges = 42,
-    TitleBold = 43,
+    Xticks             = 19,
+    Yticks             = 20,
+    BarMode            = 21,
+    ColorbarVisible    = 22,
+    ColorbarLabel      = 23,
+    TickColor          = 24,
+    LabelColor         = 25,
+    GridColor          = 26,
+    TickLength         = 27,
+    LabelSize          = 28,
+    TitleSize          = 29,
+    GridWidth          = 30,
+    TickSize           = 31,
+    DefaultLineWidth   = 32,
+    DefaultMarkerSize  = 33,
+    ReadoutXName       = 34,
+    ReadoutYName       = 35,
+    ReadoutSlope       = 36,
+    LiveWindow         = 37,
+    LiveWindowEdge     = 38,
+    AxesVisible        = 39,
+    KeepYFitted        = 40,
+    FittedYReversed    = 41,
+    MarkedRanges       = 42,
+    TitleBold          = 43,
+    FlatView           = 44,
 };
 
-inline constexpr std::array<PropInfo, 44> AXES_PROPS = {{
+inline constexpr std::array<PropInfo, 45> AXES_PROPS = {{
     {0, "title", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {1, "xlabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "ylabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
@@ -666,6 +667,7 @@ inline constexpr std::array<PropInfo, 44> AXES_PROPS = {{
     {41, "fitted_y_reversed", PROP_SAVE | PROP_UNDO, Affects::View},
     {42, "marked_ranges", PROP_SAVE | PROP_UNDO, Affects::Style},
     {43, "title_bold", PROP_SAVE | PROP_UNDO, Affects::Layout},
+    {44, "flat_view", PROP_SAVE | PROP_UNDO, Affects::None},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -760,6 +762,8 @@ inline std::vector<AxesProp> diff(const spectra::doc::fb::AxesStateT& a, const s
         out.push_back(AxesProp::MarkedRanges);
     if (!detail::same_value(a.title_bold, b.title_bold))
         out.push_back(AxesProp::TitleBold);
+    if (!detail::same_value(a.flat_view, b.flat_view))
+        out.push_back(AxesProp::FlatView);
     return out;
 }
 
@@ -902,6 +906,9 @@ inline void copy_props(spectra::doc::fb::AxesStateT& dst, const spectra::doc::fb
             break;
         case AxesProp::TitleBold:
             detail::copy_value(dst.title_bold, src.title_bold);
+            break;
+        case AxesProp::FlatView:
+            detail::copy_value(dst.flat_view, src.flat_view);
             break;
         }
     }

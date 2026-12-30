@@ -52,10 +52,18 @@ struct StoredSamples
     static double source_x_offset(const Series& s) { return s.x_offset_; }
     static void   source_x_offset(Series& s, double offset);
 
+    // Give the points of `s` a third coordinate (SeriesColumns::depth()); none when
+    // there is not one per point.
+    static void set_depth(LineSeries& s, data::Column depth);
+    static void set_depth(ScatterSeries& s, data::Column depth);
+
     // Append points.  x and y must be of the same length.
     static void append(LineSeries& s, const Values& x, const Values& y);
     static void append(ScatterSeries& s, const Values& x, const Values& y);
     static void append(ChunkedLineSeries& s, const Values& x, const Values& y);
+    // The same with the third coordinate of each.
+    static void append(LineSeries& s, const Values& x, const Values& y, const Values& depth);
+    static void append(ScatterSeries& s, const Values& x, const Values& y, const Values& depth);
     // Append states: absolute x, and for each an index into `names`, NaN for none.
     static void append(StateSeries&                    s,
                        std::span<const double>         x,
@@ -109,6 +117,8 @@ struct StoredSamples
     template <typename S>
     static void append_columns(S& s, const Values& x, const Values& y);
     template <typename S>
+    static void append_columns(S& s, const Values& x, const Values& y, const Values& depth);
+    template <typename S>
     static bool set_columns_point(S& s, std::size_t index, double x, double y);
 };
 
@@ -132,6 +142,7 @@ struct SampleCopy
 
 // The same as a column, `offset` added to every sample.
 data::Column column_of(const data::SampleView& v, double offset = 0.0);
+data::Column column_of(const StoredSamples::Values& v);
 
 // The x and y of a line or scatter; empty for another type.
 data::SampleView stored_x(const Series& s);

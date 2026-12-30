@@ -27,6 +27,8 @@ struct AxesShareGroup;
 
 namespace detail
 {
+struct FlatView;   // core/flat_view.hpp
+
 // Keeps one AxesBase in the process-wide live table of src/core/live_objects.hpp
 // while the AxesBase::live_ member lives: its constructor registers (axes, id),
 // its destructor erases id.  Every constructor registers through the default
@@ -497,6 +499,11 @@ class Axes : public AxesBase
     /// before its start is swapped with it.
     void marked_ranges(std::vector<MarkedRange> ranges);
 
+    // The 3D plot that this one shows flat, to go back to; null for any other plot
+    // (src/core/flat_view.hpp).
+    const std::shared_ptr<const detail::FlatView>& flat_view() const { return flat_view_; }
+    void flat_view(std::shared_ptr<const detail::FlatView> view) { flat_view_ = std::move(view); }
+
     // Axis configuration
     /// @brief Set fixed x-axis limits (disables x autoscale).
     void xlim(double min, double max);
@@ -931,6 +938,7 @@ class Axes : public AxesBase
 
     std::vector<std::unique_ptr<TextAnnotation>> annotations_;
     std::vector<MarkedRange>                     marked_ranges_;
+    std::shared_ptr<const detail::FlatView>      flat_view_;
 
     std::string               xlabel_;
     std::string               ylabel_;

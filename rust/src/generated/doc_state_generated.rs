@@ -6688,6 +6688,268 @@ impl core::fmt::Debug for FigureState<'_> {
       ds.finish()
   }
 }
+pub enum FlatViewOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct FlatView<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for FlatView<'a> {
+  type Inner = FlatView<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> FlatView<'a> {
+  pub const VT_PLANE: flatbuffers::VOffsetT = 4;
+  pub const VT_AXES: flatbuffers::VOffsetT = 6;
+  pub const VT_CURVES: flatbuffers::VOffsetT = 8;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    FlatView { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args FlatViewArgs<'args>
+  ) -> flatbuffers::WIPOffset<FlatView<'bldr>> {
+    let mut builder = FlatViewBuilder::new(_fbb);
+    if let Some(x) = args.curves { builder.add_curves(x); }
+    if let Some(x) = args.axes { builder.add_axes(x); }
+    builder.add_plane(args.plane);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn plane(&self) -> u8 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u8>(FlatView::VT_PLANE, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn axes(&self) -> Option<Axes3DState<'a>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<Axes3DState>>(FlatView::VT_AXES, None)}
+  }
+  #[inline]
+  pub fn curves(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<FlatCurve<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<FlatCurve>>>>(FlatView::VT_CURVES, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for FlatView<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u8>("plane", Self::VT_PLANE, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<Axes3DState>>("axes", Self::VT_AXES, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<FlatCurve>>>>("curves", Self::VT_CURVES, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct FlatViewArgs<'a> {
+    pub plane: u8,
+    pub axes: Option<flatbuffers::WIPOffset<Axes3DState<'a>>>,
+    pub curves: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<FlatCurve<'a>>>>>,
+}
+impl<'a> Default for FlatViewArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    FlatViewArgs {
+      plane: 0,
+      axes: None,
+      curves: None,
+    }
+  }
+}
+
+pub struct FlatViewBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> FlatViewBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_plane(&mut self, plane: u8) {
+    self.fbb_.push_slot::<u8>(FlatView::VT_PLANE, plane, 0);
+  }
+  #[inline]
+  pub fn add_axes(&mut self, axes: flatbuffers::WIPOffset<Axes3DState<'b >>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<Axes3DState>>(FlatView::VT_AXES, axes);
+  }
+  #[inline]
+  pub fn add_curves(&mut self, curves: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<FlatCurve<'b >>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(FlatView::VT_CURVES, curves);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> FlatViewBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    FlatViewBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<FlatView<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for FlatView<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("FlatView");
+      ds.field("plane", &self.plane());
+      ds.field("axes", &self.axes());
+      ds.field("curves", &self.curves());
+      ds.finish()
+  }
+}
+pub enum FlatCurveOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct FlatCurve<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for FlatCurve<'a> {
+  type Inner = FlatCurve<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> FlatCurve<'a> {
+  pub const VT_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_BLEND_MODE: flatbuffers::VOffsetT = 6;
+  pub const VT_DEPTH_SHADE: flatbuffers::VOffsetT = 8;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    FlatCurve { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args FlatCurveArgs
+  ) -> flatbuffers::WIPOffset<FlatCurve<'bldr>> {
+    let mut builder = FlatCurveBuilder::new(_fbb);
+    builder.add_id(args.id);
+    builder.add_depth_shade(args.depth_shade);
+    builder.add_blend_mode(args.blend_mode);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(FlatCurve::VT_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn blend_mode(&self) -> BlendMode {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<BlendMode>(FlatCurve::VT_BLEND_MODE, Some(BlendMode::Alpha)).unwrap()}
+  }
+  #[inline]
+  pub fn depth_shade(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(FlatCurve::VT_DEPTH_SHADE, Some(false)).unwrap()}
+  }
+}
+
+impl flatbuffers::Verifiable for FlatCurve<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("id", Self::VT_ID, false)?
+     .visit_field::<BlendMode>("blend_mode", Self::VT_BLEND_MODE, false)?
+     .visit_field::<bool>("depth_shade", Self::VT_DEPTH_SHADE, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct FlatCurveArgs {
+    pub id: u64,
+    pub blend_mode: BlendMode,
+    pub depth_shade: bool,
+}
+impl<'a> Default for FlatCurveArgs {
+  #[inline]
+  fn default() -> Self {
+    FlatCurveArgs {
+      id: 0,
+      blend_mode: BlendMode::Alpha,
+      depth_shade: false,
+    }
+  }
+}
+
+pub struct FlatCurveBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> FlatCurveBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_id(&mut self, id: u64) {
+    self.fbb_.push_slot::<u64>(FlatCurve::VT_ID, id, 0);
+  }
+  #[inline]
+  pub fn add_blend_mode(&mut self, blend_mode: BlendMode) {
+    self.fbb_.push_slot::<BlendMode>(FlatCurve::VT_BLEND_MODE, blend_mode, BlendMode::Alpha);
+  }
+  #[inline]
+  pub fn add_depth_shade(&mut self, depth_shade: bool) {
+    self.fbb_.push_slot::<bool>(FlatCurve::VT_DEPTH_SHADE, depth_shade, false);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> FlatCurveBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    FlatCurveBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<FlatCurve<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for FlatCurve<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("FlatCurve");
+      ds.field("id", &self.id());
+      ds.field("blend_mode", &self.blend_mode());
+      ds.field("depth_shade", &self.depth_shade());
+      ds.finish()
+  }
+}
 pub enum AxesStateOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
@@ -6748,6 +7010,7 @@ impl<'a> AxesState<'a> {
   pub const VT_FITTED_Y_REVERSED: flatbuffers::VOffsetT = 86;
   pub const VT_MARKED_RANGES: flatbuffers::VOffsetT = 88;
   pub const VT_TITLE_BOLD: flatbuffers::VOffsetT = 90;
+  pub const VT_FLAT_VIEW: flatbuffers::VOffsetT = 92;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -6760,6 +7023,7 @@ impl<'a> AxesState<'a> {
   ) -> flatbuffers::WIPOffset<AxesState<'bldr>> {
     let mut builder = AxesStateBuilder::new(_fbb);
     builder.add_x_time_origin(args.x_time_origin);
+    if let Some(x) = args.flat_view { builder.add_flat_view(x); }
     if let Some(x) = args.marked_ranges { builder.add_marked_ranges(x); }
     if let Some(x) = args.live_window_edge { builder.add_live_window_edge(x); }
     builder.add_live_window(args.live_window);
@@ -7138,6 +7402,13 @@ impl<'a> AxesState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(AxesState::VT_TITLE_BOLD, Some(false)).unwrap()}
   }
+  #[inline]
+  pub fn flat_view(&self) -> Option<FlatView<'a>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<FlatView>>(AxesState::VT_FLAT_VIEW, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for AxesState<'_> {
@@ -7191,6 +7462,7 @@ impl flatbuffers::Verifiable for AxesState<'_> {
      .visit_field::<bool>("fitted_y_reversed", Self::VT_FITTED_Y_REVERSED, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<MarkedRange>>>>("marked_ranges", Self::VT_MARKED_RANGES, false)?
      .visit_field::<bool>("title_bold", Self::VT_TITLE_BOLD, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<FlatView>>("flat_view", Self::VT_FLAT_VIEW, false)?
      .finish();
     Ok(())
   }
@@ -7240,6 +7512,7 @@ pub struct AxesStateArgs<'a> {
     pub fitted_y_reversed: bool,
     pub marked_ranges: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<MarkedRange<'a>>>>>,
     pub title_bold: bool,
+    pub flat_view: Option<flatbuffers::WIPOffset<FlatView<'a>>>,
 }
 impl<'a> Default for AxesStateArgs<'a> {
   #[inline]
@@ -7289,6 +7562,7 @@ impl<'a> Default for AxesStateArgs<'a> {
       fitted_y_reversed: false,
       marked_ranges: None,
       title_bold: false,
+      flat_view: None,
     }
   }
 }
@@ -7475,6 +7749,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> AxesStateBuilder<'a, 'b, A> {
     self.fbb_.push_slot::<bool>(AxesState::VT_TITLE_BOLD, title_bold, false);
   }
   #[inline]
+  pub fn add_flat_view(&mut self, flat_view: flatbuffers::WIPOffset<FlatView<'b >>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<FlatView>>(AxesState::VT_FLAT_VIEW, flat_view);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> AxesStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     AxesStateBuilder {
@@ -7536,6 +7814,7 @@ impl core::fmt::Debug for AxesState<'_> {
       ds.field("fitted_y_reversed", &self.fitted_y_reversed());
       ds.field("marked_ranges", &self.marked_ranges());
       ds.field("title_bold", &self.title_bold());
+      ds.field("flat_view", &self.flat_view());
       ds.finish()
   }
 }
@@ -13937,6 +14216,8 @@ impl<'a> LineData<'a> {
   pub const VT_Y: flatbuffers::VOffsetT = 6;
   pub const VT_X64: flatbuffers::VOffsetT = 8;
   pub const VT_Y64: flatbuffers::VOffsetT = 10;
+  pub const VT_Z: flatbuffers::VOffsetT = 12;
+  pub const VT_Z64: flatbuffers::VOffsetT = 14;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -13948,6 +14229,8 @@ impl<'a> LineData<'a> {
     args: &'args LineDataArgs<'args>
   ) -> flatbuffers::WIPOffset<LineData<'bldr>> {
     let mut builder = LineDataBuilder::new(_fbb);
+    if let Some(x) = args.z64 { builder.add_z64(x); }
+    if let Some(x) = args.z { builder.add_z(x); }
     if let Some(x) = args.y64 { builder.add_y64(x); }
     if let Some(x) = args.x64 { builder.add_x64(x); }
     if let Some(x) = args.y { builder.add_y(x); }
@@ -13984,6 +14267,20 @@ impl<'a> LineData<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(LineData::VT_Y64, None)}
   }
+  #[inline]
+  pub fn z(&self) -> Option<flatbuffers::Vector<'a, f32>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f32>>>(LineData::VT_Z, None)}
+  }
+  #[inline]
+  pub fn z64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(LineData::VT_Z64, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for LineData<'_> {
@@ -13997,6 +14294,8 @@ impl flatbuffers::Verifiable for LineData<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("y", Self::VT_Y, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("x64", Self::VT_X64, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("y64", Self::VT_Y64, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("z", Self::VT_Z, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("z64", Self::VT_Z64, false)?
      .finish();
     Ok(())
   }
@@ -14006,6 +14305,8 @@ pub struct LineDataArgs<'a> {
     pub y: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
     pub x64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
     pub y64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub z: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
+    pub z64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
 }
 impl<'a> Default for LineDataArgs<'a> {
   #[inline]
@@ -14015,6 +14316,8 @@ impl<'a> Default for LineDataArgs<'a> {
       y: None,
       x64: None,
       y64: None,
+      z: None,
+      z64: None,
     }
   }
 }
@@ -14041,6 +14344,14 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> LineDataBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(LineData::VT_Y64, y64);
   }
   #[inline]
+  pub fn add_z(&mut self, z: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f32>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(LineData::VT_Z, z);
+  }
+  #[inline]
+  pub fn add_z64(&mut self, z64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(LineData::VT_Z64, z64);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> LineDataBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     LineDataBuilder {
@@ -14062,6 +14373,8 @@ impl core::fmt::Debug for LineData<'_> {
       ds.field("y", &self.y());
       ds.field("x64", &self.x64());
       ds.field("y64", &self.y64());
+      ds.field("z", &self.z());
+      ds.field("z64", &self.z64());
       ds.finish()
   }
 }
@@ -14086,6 +14399,8 @@ impl<'a> ScatterData<'a> {
   pub const VT_COLOR_VALUES: flatbuffers::VOffsetT = 8;
   pub const VT_X64: flatbuffers::VOffsetT = 10;
   pub const VT_Y64: flatbuffers::VOffsetT = 12;
+  pub const VT_Z: flatbuffers::VOffsetT = 14;
+  pub const VT_Z64: flatbuffers::VOffsetT = 16;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -14097,6 +14412,8 @@ impl<'a> ScatterData<'a> {
     args: &'args ScatterDataArgs<'args>
   ) -> flatbuffers::WIPOffset<ScatterData<'bldr>> {
     let mut builder = ScatterDataBuilder::new(_fbb);
+    if let Some(x) = args.z64 { builder.add_z64(x); }
+    if let Some(x) = args.z { builder.add_z(x); }
     if let Some(x) = args.y64 { builder.add_y64(x); }
     if let Some(x) = args.x64 { builder.add_x64(x); }
     if let Some(x) = args.color_values { builder.add_color_values(x); }
@@ -14141,6 +14458,20 @@ impl<'a> ScatterData<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ScatterData::VT_Y64, None)}
   }
+  #[inline]
+  pub fn z(&self) -> Option<flatbuffers::Vector<'a, f32>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f32>>>(ScatterData::VT_Z, None)}
+  }
+  #[inline]
+  pub fn z64(&self) -> Option<flatbuffers::Vector<'a, f64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, f64>>>(ScatterData::VT_Z64, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for ScatterData<'_> {
@@ -14155,6 +14486,8 @@ impl flatbuffers::Verifiable for ScatterData<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("color_values", Self::VT_COLOR_VALUES, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("x64", Self::VT_X64, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("y64", Self::VT_Y64, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f32>>>("z", Self::VT_Z, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, f64>>>("z64", Self::VT_Z64, false)?
      .finish();
     Ok(())
   }
@@ -14165,6 +14498,8 @@ pub struct ScatterDataArgs<'a> {
     pub color_values: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
     pub x64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
     pub y64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
+    pub z: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f32>>>,
+    pub z64: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, f64>>>,
 }
 impl<'a> Default for ScatterDataArgs<'a> {
   #[inline]
@@ -14175,6 +14510,8 @@ impl<'a> Default for ScatterDataArgs<'a> {
       color_values: None,
       x64: None,
       y64: None,
+      z: None,
+      z64: None,
     }
   }
 }
@@ -14205,6 +14542,14 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ScatterDataBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ScatterData::VT_Y64, y64);
   }
   #[inline]
+  pub fn add_z(&mut self, z: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f32>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ScatterData::VT_Z, z);
+  }
+  #[inline]
+  pub fn add_z64(&mut self, z64: flatbuffers::WIPOffset<flatbuffers::Vector<'b , f64>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ScatterData::VT_Z64, z64);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ScatterDataBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     ScatterDataBuilder {
@@ -14227,6 +14572,8 @@ impl core::fmt::Debug for ScatterData<'_> {
       ds.field("color_values", &self.color_values());
       ds.field("x64", &self.x64());
       ds.field("y64", &self.y64());
+      ds.field("z", &self.z());
+      ds.field("z64", &self.z64());
       ds.finish()
   }
 }

@@ -373,6 +373,7 @@ set(SPECTRA_UNIT_TESTS
     test_series_ops
     test_y_axis_ops
     test_plot_kind
+    test_dimension_ops
     test_dock_arrange
     test_clipboard_export
     test_series_reorder

@@ -112,6 +112,12 @@ namespace spectra
 // ─── App ctor/dtor (must be here where AppRuntime is complete) ───────────────
 App::App(const AppConfig& config) : App(config, nullptr) {}
 
+// The add-on the app was started for (`spectra --addon NAME`), "" for none.
+static std::string addon_of(const AppConfig& config)
+{
+    return config.addon_args.empty() ? std::string() : config.addon_args.front();
+}
+
 App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(config)
 {
     if (!config_.headless)
@@ -128,8 +134,6 @@ App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(conf
     const bool multiproc = runs_through_backend(config_);
     SPECTRA_LOG_INFO("app", "Runtime mode: " + std::string(multiproc ? "multiproc" : "inproc"));
 
-    started_for_addon() = config_.addon_args.empty() ? std::string() : config_.addon_args.front();
-
 #ifdef SPECTRA_USE_SDL3
     // SDL must be initialized before VulkanBackend::init() because
     // SDL_Vulkan_GetInstanceExtensions() is called during Vulkan instance
@@ -137,7 +141,7 @@ App::App(const AppConfig& config, const VulkanBackend* device_of) : config_(conf
     if (!config_.headless)
     {
         // Desktops list the windows of an app under this name.
-        SDL_SetHint(SDL_HINT_APP_ID, window_class(this_desktop_app_id()).c_str());
+        SDL_SetHint(SDL_HINT_APP_ID, window_class(this_desktop_app_id(addon_of(config_))).c_str());
         if (!SDL_Init(SDL_INIT_VIDEO))
         {
             SPECTRA_LOG_ERROR("app",
@@ -803,11 +807,9 @@ void App::init_runtime()
 #ifdef SPECTRA_USE_IMGUI
     if (config_.remember_window && read_user && !config_.headless)
     {
-        rt.window_memory = std::make_unique<WindowMemory>(
-            *rt.settings_store,
-            config_.addon_args.empty() ? std::string() : config_.addon_args.front());
-        left_at = rt.window_memory->left_at();
-        others  = rt.window_memory->others();
+        rt.window_memory = std::make_unique<WindowMemory>(*rt.settings_store, addon_of(config_));
+        left_at          = rt.window_memory->left_at();
+        others           = rt.window_memory->others();
     }
 #endif
 
@@ -885,7 +887,7 @@ void App::init_runtime()
     if (!config_.headless)
     {
         rt.glfw = std::make_unique<GlfwAdapter>();
-        if (!rt.glfw->init(init_w, init_h, "Spectra", left_at, others))
+        if (!rt.glfw->init(init_w, init_h, "Spectra", left_at, others, addon_of(config_)))
         {
             // No display (or no window system): there is nothing to show and
             // no event loop to run.  Fall back to one offscreen frame so the
@@ -932,6 +934,7 @@ void App::init_runtime()
                 wm_opts.export_format_registry = &rt.export_format_registry;
                 wm_opts.log_reader_registry    = &rt.log_reader_registry;
                 wm_opts.ops_undo               = true;
+                wm_opts.addon                  = addon_of(config_);
                 rt.window_mgr                  = create_configured_window_manager(wm_opts);
                 rt.window_mgr->set_interactive_frame_handler([this]() { interactive_frame(); });
 
@@ -1014,6 +1017,7 @@ void App::init_runtime()
                 wm_opts.export_format_registry = &rt.export_format_registry;
                 wm_opts.log_reader_registry    = &rt.log_reader_registry;
                 wm_opts.ops_undo               = true;
+                wm_opts.addon                  = addon_of(config_);
                 rt.window_mgr                  = create_configured_window_manager(wm_opts);
                 rt.window_mgr->set_interactive_frame_handler([this]() { interactive_frame(); });
 

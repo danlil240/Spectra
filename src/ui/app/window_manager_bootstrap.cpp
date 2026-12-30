@@ -40,6 +40,7 @@ void configure_window_manager(WindowManager& wm, const WindowManagerBootstrapOpt
     if (options.settings_store)
         wm.set_settings_store(options.settings_store);
     wm.set_ops_undo(options.ops_undo);
+    wm.set_desktop_app_id(this_desktop_app_id(options.addon));
 
     wm.set_tab_detach_handler([session = options.session](FigureId           fid,
                                                           uint32_t           w,

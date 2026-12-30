@@ -24,12 +24,14 @@ class GlfwAdapter
 
     // Initialize GLFW and create a window.  It is hidden until show_window(),
     // or until WindowManager has its first frame.  With @p was it opens as a
-    // window was left, beside @p others that did so before it.
+    // window was left, beside @p others that did so before it.  @p addon: the add-on
+    // its app was started for, see this_desktop_app_id().
     bool init(uint32_t               width,
               uint32_t               height,
               const std::string&     title,
               const WindowPlacement* was    = nullptr,
-              int                    others = 0);
+              int                    others = 0,
+              const std::string&     addon  = {});
     // Where that was; nothing without it.
     const std::optional<WindowPlacement>& placement() const { return placement_; }
 

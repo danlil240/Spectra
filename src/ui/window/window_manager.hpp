@@ -12,6 +12,7 @@
 #include "ui/app/window_ui_context_builder.hpp"
 #include "ui/commands/series_clipboard.hpp"
 #include "ui/overlay/overlay_registry.hpp"
+#include "ui/window/app_identity.hpp"
 #include "ui/window/window_placement.hpp"
 #include <climits>
 #include <string>
@@ -484,6 +485,10 @@ class WindowManager
     // (WindowUIContextBuildOptions::ops_undo): the in-process app.
     void set_ops_undo(bool on) { ops_undo_ = on; }
 
+    // The app the desktop lists the windows created from now on under.
+    void               set_desktop_app_id(std::string id) { desktop_app_id_ = std::move(id); }
+    const std::string& desktop_app_id() const { return desktop_app_id_; }
+
     // Shared overlay registry (owned here, shared with all windows and PluginManager).
     OverlayRegistry& overlay_registry() { return shared_overlay_registry_; }
 
@@ -604,7 +609,8 @@ class WindowManager
     FigureUnregisteringHandler figure_unregistering_handler_;
     WindowUIDestroyingHandler  window_ui_destroying_handler_;
     WindowUICreatedHandler     window_ui_created_handler_;
-    bool                       ops_undo_ = false;
+    bool                       ops_undo_       = false;
+    std::string                desktop_app_id_ = this_desktop_app_id();
 
     // Cross-window drag target tracking
     uint32_t            drag_target_window_id_ = 0;

@@ -32,7 +32,6 @@
 #include "ui/layout/layout_manager.hpp"
 #include "ui/settings/settings_store.hpp"
 #include "ui/shell/spectra_app_shell.hpp"
-#include "ui/window/app_identity.hpp"
 #include "ui/window/window_manager.hpp"
 #include "ui/workspace/document_session.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -690,6 +689,11 @@ TEST_F(WindowQuit, FirstUiContextIsOneOfAWindowStillOpen)
 
 // A new window is shown with its first frame, not empty before it, and at the
 // place it was given.
+TEST_F(WindowQuit, WindowsAreListedUnderSpectra)
+{
+    EXPECT_EQ(app_->window_manager()->desktop_app_id(), "spectra");
+}
+
 TEST_F(WindowQuit, NewWindowIsShownWithItsFirstFrame)
 {
     WindowManager* wm = app_->window_manager();
@@ -972,17 +976,21 @@ TEST_F(WindowAsItWasLeft, ASecondSpectraOpensBesideTheFirst)
     EXPECT_EQ(saved().window.at.rect, (WindowRect{90, 70, 900, 610}));
 }
 
-// The desktop lists the windows of the second app under Spectra again.
-TEST(WindowIdentity, IsThatOfTheAppOpenNow)
+// The desktop lists a window under the app that opened it, whatever other apps the
+// process has: a file is exported with a headless one.
+TEST(WindowIdentity, IsThatOfTheAppOfTheWindow)
 {
     if (!has_display())
         GTEST_SKIP() << "no display";
+    App addon(AppConfig{.headless = false, .socket_path = "", .addon_args = {"PX4"}});
+    addon.init_runtime();
+    if (!addon.window_manager())
+        GTEST_SKIP() << "No windowed Vulkan backend";
     {
-        App addon(AppConfig{.headless = false, .socket_path = "", .addon_args = {"PX4"}});
-        EXPECT_EQ(this_desktop_app_id(), "spectra-px4");
+        App exporting(AppConfig{.headless = true, .socket_path = ""});
+        EXPECT_EQ(addon.window_manager()->desktop_app_id(), "spectra-px4");
     }
-    App plain(AppConfig{.headless = false, .socket_path = ""});
-    EXPECT_EQ(this_desktop_app_id(), "spectra");
+    addon.shutdown_runtime();
 }
 
 TEST_F(WindowAsItWasLeft, OnlyWhenTheSettingIsOn)

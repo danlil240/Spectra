@@ -34,25 +34,18 @@ inline std::string desktop_app_id(std::string_view program, std::string_view add
     return "spectra";
 }
 
-// The add-on the App of this process was started for ("" for none).  Each App sets
-// it before its first window is made.
-inline std::string& started_for_addon()
-{
-    static std::string addon;
-    return addon;
-}
-
 // The X11 class of the windows (StartupWMClass in the .desktop file).
 inline std::string window_class(std::string_view app_id)
 {
     return app_id == "spectra" ? "Spectra" : std::string(app_id);
 }
 
-inline std::string this_desktop_app_id()
+// desktop_app_id() of this program, started for @p addon ("" for none).
+inline std::string this_desktop_app_id(std::string_view addon = {})
 {
     std::error_code ec;
     const auto      program = std::filesystem::read_symlink("/proc/self/exe", ec);
-    return desktop_app_id(ec ? std::string() : program.filename().string(), started_for_addon());
+    return desktop_app_id(ec ? std::string() : program.filename().string(), addon);
 }
 
 }   // namespace spectra

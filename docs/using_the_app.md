@@ -42,6 +42,21 @@ arrows go from control to control. **Esc** gives it back to the plot. On macOS o
   and **PageDown**.
 - **End** follows live data again after you panned away.
 
+### Between 2D and 3D
+
+A 3D plot of lines or points can be shown from the side as a real 2D plot, and a 2D plot in 3D. The view turns from the
+one to the other, and everything of the new kind of plot is there: in 2D the cursors, transforms, annotations, export.
+
+- **3D to 2D:** right-click the plot > **Show in 2D** > **XY**, **XZ** or **YZ**. The curves keep the third coordinate, also
+  in a saved file, so **Show Another Plane** and **Show in 3D** are there in the same menu.
+- **2D to 3D:** right-click the plot > **Show in 3D**. A plot that was 3D before gets its view back. In another one, two
+  curves over one x become a line of x and both of them, and three curves a line of the three. With more
+  curves, select the two or three first. When it cannot be done, the menu says why.
+- Both are in the View menu and the command palette (**Ctrl+K**) as well. **Ctrl+Z** goes back.
+
+Annotations, reference lines and marked ranges have no place in 3D: they go, and only Ctrl+Z brings them back. With
+reduced motion on, the plot changes at once.
+
 ## Tabs and windows
 
 Every figure is a tab.
@@ -113,6 +128,11 @@ the track of a vehicle from above:
 They get a new subplot when the plot has curves over time. If the fields are of two topics, x is interpolated at the
 times of y; a whole number, such as a mode, keeps the value logged last. Fields named `x`, `y` and `z` of one position
 are drawn to scale until you zoom. For a CSV file, right-click the column for x > **Use as X**.
+
+Drop **one field more** on that plot and it is the z: the plot turns to 3D. [Any plane of it](#between-2d-and-3d) is a
+2D plot again whenever you want one. With several curves in the plot, those of the topic of the field get it, or all of
+them when it is of another topic; it is matched by time like x. A curve without a z lies at 0 until you drop one for it on
+the 3D plot. On a plot over time a field stays one curve more, and **Shift** at the drop always makes a new subplot.
 
 ## States: columns of words
 

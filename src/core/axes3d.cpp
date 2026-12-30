@@ -430,7 +430,7 @@ mat4 Axes3D::projection_matrix(const Rect& vp) const
     const float aspect = vp.w / std::max(vp.h, 1.0f);
     mat4        proj   = camera_->projection_matrix(aspect);
     const float inv    = 1.0f / projection_fit_scale(vp);
-    proj.m[0] *= inv;
+    proj.m[0] *= inv * turn_.stretch;
     proj.m[5] *= inv;
     return proj;
 }

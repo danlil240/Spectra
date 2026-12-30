@@ -28,6 +28,7 @@
     #include "ui/figures/figure_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/overlay/knob_manager.hpp"
+    #include "ui/animation/dimension_transition.hpp"
     #include "ui/animation/mode_transition.hpp"
     #include "ui/overlay/overlay_registry.hpp"
     #include "ui/commands/shortcut_config.hpp"
@@ -111,6 +112,8 @@ struct WindowUIContext
     FigureId timeline_figure_id = INVALID_FIGURE_ID;
 
     ModeTransition mode_transition;
+    // Plots that became 2D or 3D turn into it on the screen.
+    DimensionTransition dimension_transition;
     // NOTE: per-figure home_limits live on FigureViewModel
     // to FigureViewModel (per-figure state).  Access via fig_mgr->state(id)
     // or fig_mgr->active_state().

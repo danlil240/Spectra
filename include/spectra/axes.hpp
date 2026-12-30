@@ -184,6 +184,8 @@ class AxesBase
     /// (see outside_legend_area()).
     virtual void set_viewport(const Rect& r, float outside_legend_width = 0.0f);
     const Rect&  viewport() const { return viewport_; }
+    /// Internal: moves the plot area alone, for one drawing.
+    void place_plot_area(const Rect& area) { viewport_ = area; }
     /// Strip reserved right of the plot area (and colorbar) for an outside
     /// legend; zero-sized when none is reserved.
     const Rect& outside_legend_area() const { return outside_legend_area_; }

@@ -113,6 +113,7 @@ class ExportFormatRegistry;
 class ExportOptionsDialog;
 class CsvExportDialog;
 class ModeTransition;
+class DimensionTransition;
 class OverlayRegistry;
 class PluginManager;
 struct NativePluginStatus;
@@ -591,6 +592,7 @@ class ImGuiIntegration
     // Mode transition (owned externally by App)
     void            set_mode_transition(ModeTransition* mt) { mode_transition_ = mt; }
     ModeTransition* mode_transition() const { return mode_transition_; }
+    void set_dimension_transition(const DimensionTransition* t) { dimension_transition_ = t; }
 
     // (Text renderer removed — plot text now rendered by Renderer::render_plot_text)
 
@@ -1417,6 +1419,7 @@ class ImGuiIntegration
 
     // Mode transition (not owned)
     ModeTransition* mode_transition_ = nullptr;
+    const DimensionTransition* dimension_transition_ = nullptr;
 
     // (text_renderer_ removed — plot text now rendered by Renderer::render_plot_text)
 

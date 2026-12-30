@@ -454,6 +454,7 @@ foreach(_ui_src
     src/ui/data/axis_link.cpp
     src/ui/data/axis_link_state.cpp
     src/ui/animation/mode_transition.cpp
+    src/ui/animation/dimension_transition.cpp
     src/ui/window/window_manager.cpp
     src/ui/window/window_glfw_callbacks.cpp
     src/ui/window/window_panel_input.cpp

@@ -92,6 +92,19 @@ static void set_pc_color_geom(float dst[4], const ui::Color& src, const ui::Plot
     dst[3] = src.a;
 }
 
+// `rgba` (alpha in the high byte) with its alpha times `opacity`.
+static uint32_t faded(uint32_t rgba, float opacity)
+{
+    return (rgba & 0x00FFFFFFu)
+           | (static_cast<uint32_t>(static_cast<float>(rgba >> 24) * opacity) << 24);
+}
+
+// Whether the parts of an axes that do not fade are drawn while its frame does.
+static bool mostly_shown(float frame_opacity)
+{
+    return frame_opacity >= 0.5f;
+}
+
 // Font of a text inside the plot area: as the caller set it (<= 0: Label), times the
 // text scale of its axes (AxesBase::text_scale()).
 static TextRenderer::ScaledFont annotation_font(float font_size,
@@ -179,6 +192,9 @@ void Renderer::render_plot_text(Figure& figure)
         // Skip axes entirely outside the framebuffer (scrolled off-screen)
         if (vp.y + vp.h < 0.0f || vp.y > static_cast<float>(fig_h))
             continue;
+        const float shown = frame_opacity(axes);
+        if (!(shown > 0.0f))
+            continue;
 
         const DataMap2D map = axes_data_map(axes);
         auto data_to_px_x   = [&map](double x) { return static_cast<float>(map.map_x(x)); };
@@ -192,11 +208,14 @@ void Renderer::render_plot_text(Figure& figure)
         const float           tl  = tm.tick_length;
         const float           pad = tm.px(tick_padding);
         const auto            tf  = TextRenderer::scaled_font(tm.tick_px);
-        const uint32_t        ax_tick_col =
-            axis_color_is_set(as.tick_color) ? color_to_rgba(to_ui_color(as.tick_color)) : tick_col;
-        const uint32_t     ax_label_col       = axis_color_is_set(as.label_color)
-                                                    ? color_to_rgba(to_ui_color(as.label_color))
-                                                    : label_col;
+        const uint32_t        ax_tick_col = faded(
+            axis_color_is_set(as.tick_color) ? color_to_rgba(to_ui_color(as.tick_color)) : tick_col,
+            shown);
+        const uint32_t ax_label_col =
+            faded(axis_color_is_set(as.label_color) ? color_to_rgba(to_ui_color(as.label_color))
+                                                    : label_col,
+                  shown);
+        const uint32_t     ax_title_col       = faded(title_col, shown);
         const LabelWidthFn axes_label_measure = [&](const std::string& t, LabelFont f)
         {
             const auto sf = TextRenderer::scaled_font(tm.font_px(f));
@@ -259,9 +278,11 @@ void Renderer::render_plot_text(Figure& figure)
                                      TextAlign::Center,
                                      TextVAlign::Top,
                                      sf.scale);
-            plot_label_regions_.push_back({Rect{cx - ext.width * 0.5f, py, ext.width, ext.height},
-                                           &axes,
-                                           PlotLabelKind::XLabel});
+            if (shown >= 1.0f)
+                plot_label_regions_.push_back(
+                    {Rect{cx - ext.width * 0.5f, py, ext.width, ext.height},
+                     &axes,
+                     PlotLabelKind::XLabel});
             if (fit.truncated)
             {
                 truncated_text_regions_.push_back(
@@ -292,12 +313,13 @@ void Renderer::render_plot_text(Figure& figure)
                                              TextAlign::Center,
                                              TextVAlign::Middle,
                                              sf.scale);
-            plot_label_regions_.push_back({Rect{center_x - label_ext.height * 0.5f,
-                                                center_y - label_ext.width * 0.5f,
-                                                label_ext.height,
-                                                label_ext.width},
-                                           &axes,
-                                           PlotLabelKind::YLabel});
+            if (shown >= 1.0f)
+                plot_label_regions_.push_back({Rect{center_x - label_ext.height * 0.5f,
+                                                    center_y - label_ext.width * 0.5f,
+                                                    label_ext.height,
+                                                    label_ext.width},
+                                               &axes,
+                                               PlotLabelKind::YLabel});
             if (fit.truncated)
             {
                 truncated_text_regions_.push_back({Rect{center_x - label_ext.height * 0.5f,
@@ -336,13 +358,15 @@ void Renderer::render_plot_text(Figure& figure)
                                      cx,
                                      py,
                                      sf.preset,
-                                     title_col,
+                                     ax_title_col,
                                      TextAlign::Center,
                                      TextVAlign::Top,
                                      sf.scale);
-            plot_label_regions_.push_back({Rect{cx - ext.width * 0.5f, py, ext.width, ext.height},
-                                           &axes,
-                                           PlotLabelKind::Title});
+            if (shown >= 1.0f)
+                plot_label_regions_.push_back(
+                    {Rect{cx - ext.width * 0.5f, py, ext.width, ext.height},
+                     &axes,
+                     PlotLabelKind::Title});
             if (fit.truncated)
             {
                 truncated_text_regions_.push_back(
@@ -446,7 +470,7 @@ void Renderer::render_plot_text(Figure& figure)
                     draw(annotation_layout::HALO_DIR_X[k] * halo,
                          annotation_layout::HALO_DIR_Y[k] * halo,
                          around);
-                draw(0.0f, 0.0f, title_col);
+                draw(0.0f, 0.0f, ax_title_col);
             }
         }
 
@@ -577,9 +601,14 @@ void Renderer::render_plot_text(Figure& figure)
         const AxisTextMetrics tm3       = axis_text_metrics(*axes3d);
         const auto            tf3       = TextRenderer::scaled_font(tm3.tick_px);
         const auto            lf3       = TextRenderer::scaled_font(tm3.label_px);
-        const uint32_t        tick_col3 = axis_color_is_set(axes3d->axis_style().tick_color)
-                                              ? color_to_rgba(to_ui_color(axes3d->axis_style().tick_color))
-                                              : tick_col;
+        const float           shown     = frame_opacity(*axes3d);
+        if (!(shown > 0.0f))
+            continue;
+        const uint32_t tick_col3 =
+            faded(axis_color_is_set(axes3d->axis_style().tick_color)
+                      ? color_to_rgba(to_ui_color(axes3d->axis_style().tick_color))
+                      : tick_col,
+                  shown);
         auto measure = [&](const std::string& t, const TextRenderer::ScaledFont& f) -> TextSize
         {
             const auto ext = text_renderer_.measure_text(t, f.preset, f.scale);
@@ -625,9 +654,9 @@ void Renderer::render_plot_text(Figure& figure)
             return byte(c.r) | byte(c.g) << 8 | byte(c.b) << 16 | byte(c.a) << 24;
         };
         for (const auto& t : text.ticks)
-            draw_depth(t, tf3, t.color ? axis_color(*t.color) : tick_col3);
+            draw_depth(t, tf3, t.color ? faded(axis_color(*t.color), shown) : tick_col3);
         for (const auto& t : text.arrows)
-            draw_depth(t, lf3, axis_color(t.color));
+            draw_depth(t, lf3, faded(axis_color(t.color), shown));
 
         if (!text.title.text.empty())
         {
@@ -636,7 +665,7 @@ void Renderer::render_plot_text(Figure& figure)
                                      text.title_rect.x + text.title_rect.w * 0.5f,
                                      text.title_rect.y,
                                      sf.preset,
-                                     title_col,
+                                     faded(title_col, shown),
                                      TextAlign::Center,
                                      TextVAlign::Top,
                                      sf.scale * text.title.scale);
@@ -820,7 +849,8 @@ void Renderer::render_marked_ranges(Figure& figure)
     bool           bound  = false;
     for (const auto& axes : figure.axes())
     {
-        if (!axes || axes->marked_ranges().empty() || !stat_fill_pipeline_)
+        if (!axes || axes->marked_ranges().empty() || !stat_fill_pipeline_
+            || !mostly_shown(frame_opacity(*axes)))
             continue;
         const Rect& vp = axes->viewport();
         const float x0 = std::max(0.0f, vp.x), x1 = std::min(fw, vp.x + vp.w);
@@ -923,6 +953,9 @@ void Renderer::render_grid_2d(Figure& figure)
         auto* axes2d = dynamic_cast<Axes*>(axes_ptr.get());
         if (!axes2d || !axes2d->grid_enabled())
             continue;
+        const float opacity = frame_opacity(*axes2d);
+        if (!(opacity > 0.0f))
+            continue;
 
         const auto& vp = axes2d->viewport();
 
@@ -974,7 +1007,7 @@ void Renderer::render_grid_2d(Figure& figure)
             pc.color[0]   = color.r;
             pc.color[1]   = color.g;
             pc.color[2]   = color.b;
-            pc.color[3]   = color.a;
+            pc.color[3]   = color.a * opacity;
             pc.line_width = width;
             backend_.push_constants(pc);
             backend_.set_line_width(std::max(1.0f, width) * stroke_scale_);
@@ -1013,6 +1046,13 @@ void Renderer::render_plot_geometry(Figure& figure)
     const auto& colors = plot_colors();
 
     overlay_line_scratch_.clear();
+    // The lines of axes with the same opacity are one draw.
+    struct Lines
+    {
+        float    opacity = 1.0f;
+        uint32_t end     = 0;   // vertices
+    };
+    std::vector<Lines> line_draws;
 
     // ── 2D Axes: border and tick mark lines ──
     // A twinx() twin draws only its y tick marks, on the right edge (plus that
@@ -1024,6 +1064,9 @@ void Renderer::render_plot_geometry(Figure& figure)
 
         // Skip axes entirely outside the framebuffer (scrolled off-screen)
         if (vp.y + vp.h < 0.0f || vp.y > fh)
+            continue;
+        const float opacity = frame_opacity(axes);
+        if (!(opacity > 0.0f))
             continue;
 
         // Screen-space lines: a data-space border vertex buffer shared across
@@ -1048,6 +1091,9 @@ void Renderer::render_plot_geometry(Figure& figure)
                 line(x1, y0, x1, y1);
         }
         append_lines(overlay_line_scratch_, frame.ticks, px_scale);
+        if (line_draws.empty() || line_draws.back().opacity != opacity)
+            line_draws.push_back({opacity, 0});
+        line_draws.back().end = static_cast<uint32_t>(overlay_line_scratch_.size() / 2);
     }
 
     // NOTE: 3D axis arrows are now rendered by render_arrows() inside render_axes()
@@ -1059,7 +1105,8 @@ void Renderer::render_plot_geometry(Figure& figure)
     // ── Text-annotation arrows (screen-space triangles, scissored to the plot area) ──
     {
         for (Axes* axes_ptr : axes_with_twins(figure))
-            render_annotation_arrows(*axes_ptr, slot, fw, fh);
+            if (mostly_shown(frame_opacity(*axes_ptr)))
+                render_annotation_arrows(*axes_ptr, slot, fw, fh);
     }
 
     // Restore full-figure scissor for border + tick overlay
@@ -1089,13 +1136,19 @@ void Renderer::render_plot_geometry(Figure& figure)
 
         backend_.bind_pipeline(grid_pipeline_);
 
-        SeriesPushConstants pc{};
-        set_pc_color_geom(pc.color, colors.axis_line, theme_);
-        pc.line_width = 1.0f;
-        backend_.push_constants(pc);
-
         backend_.bind_buffer(fig_gpu.overlay_line_buffer[slot], 0);
-        backend_.draw(line_vert_count);
+        uint32_t first = 0;
+        for (const Lines& lines : line_draws)
+        {
+            SeriesPushConstants pc{};
+            set_pc_color_geom(pc.color, colors.axis_line, theme_);
+            pc.color[3] *= lines.opacity;
+            pc.line_width = 1.0f;
+            backend_.push_constants(pc);
+            if (lines.end > first)
+                backend_.draw(lines.end - first, first);
+            first = lines.end;
+        }
     }
 }
 

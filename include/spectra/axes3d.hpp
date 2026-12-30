@@ -196,6 +196,16 @@ class Axes3D : public AxesBase
     // Camera projection for viewport `vp` with projection_fit_scale() applied.
     mat4 projection_matrix(const Rect& vp) const;
 
+    // Internal: how a plot is drawn while it turns between 3D and 2D
+    // (ui/animation/dimension_transition.hpp).
+    struct Turn
+    {
+        float stretch   = 1.0f;   // the picture is this much wider: the box fills the 2D plot
+        float depth_cue = 1.0f;   // of the fog and the depth shade, 0: none
+    };
+    void        set_turn(const Turn& turn) { turn_ = turn; }
+    const Turn& turn() const { return turn_; }
+
     // Zoom by scaling axis limits (bounding box stays fixed, data range changes)
     void zoom_limits(float factor);
 
@@ -299,6 +309,7 @@ class Axes3D : public AxesBase
     bool                    lighting_enabled_   = true;
     LightMode               light_mode_         = LightMode::Fixed;
     float                   fog_                = 0.0f;
+    Turn                    turn_;
     bool                    equal_aspect_       = false;
     AxisArrowHover          hovered_axis_arrow_ = AxisArrowHover::None;
 };

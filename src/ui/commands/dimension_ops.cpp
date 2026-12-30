@@ -329,14 +329,26 @@ Axes3D& replace_by_3d(Figure& fig, size_t cell, const GoneFn& gone)
                          static_cast<int>(cell) + 1);
 }
 
-// Back to the 3D plot that @p axes shows flat; a curve without a depth lies at 0.
-Axes3D* raise_flat(Figure& fig, Axes& axes, size_t cell, const GoneFn& gone)
+}   // namespace
+
+// A curve without a depth lies at 0.
+std::unique_ptr<Axes3D> raised_copy(const Axes& axes)
 {
     const auto      flat  = axes.flat_view();
     const FlatPlane plane = flat ? flat->plane : FlatPlane::XY;
     const auto      shown = flat_plane_axes(plane);
 
-    std::vector<std::unique_ptr<Series>> made;
+    auto to = std::make_unique<Axes3D>();
+    if (flat)
+        doc::apply(doc::capture(*flat->axes), *to);
+    copy_common(axes, *to);
+    // Limits that only fit all of the data to scale are not the user's.
+    const bool fitted = shows_all_to_scale(axes);
+    set_limits(*to, shown[0], fitted ? std::nullopt : axes.explicit_xlim());
+    set_limits(*to, shown[1], fitted ? std::nullopt : axes.explicit_ylim());
+    set_label(*to, shown[0], axes.xlabel());
+    set_label(*to, shown[1], axes.ylabel());
+
     for (const auto& s : axes.series())
     {
         const auto c = s && !s->is_reference_line() ? curve_of(*s) : std::nullopt;
@@ -347,43 +359,44 @@ Axes3D* raise_flat(Figure& fig, Axes& axes, size_t cell, const GoneFn& gone)
         at[static_cast<size_t>(shown[1])] = values_of(c->y, c->count, s->y_offset());
         at[static_cast<size_t>(shown[2])] =
             c->depth ? values_of(c->depth, c->count) : std::vector<double>(c->count, 0.0);
-        auto to =
+        auto made =
             raised_series(*s, at, raised_binding(s->data_binding(), plane), plane == FlatPlane::XY);
         if (flat)
             for (const detail::FlatCurve& was : flat->curves)
             {
                 if (was.id != s->node_id())
                     continue;
-                if (auto* line = dynamic_cast<LineSeries3D*>(to.get()))
+                if (auto* line = dynamic_cast<LineSeries3D*>(made.get()))
                     line->blend_mode(was.blend_mode).depth_shade(was.depth_shade);
-                else if (auto* dots = dynamic_cast<ScatterSeries3D*>(to.get()))
+                else if (auto* dots = dynamic_cast<ScatterSeries3D*>(made.get()))
                     dots->blend_mode(was.blend_mode).depth_shade(was.depth_shade);
             }
-        made.push_back(std::move(to));
+        to->adopt_series(std::move(made));
     }
+    return to;
+}
 
-    fb::Axes3DStateT before;
-    if (flat)
-        before = doc::capture(*flat->axes);
-    // Limits that only fit all of the data to scale are not the user's.
-    const bool fitted  = shows_all_to_scale(axes);
-    const auto x       = fitted ? std::nullopt : axes.explicit_xlim();
-    const auto y       = fitted ? std::nullopt : axes.explicit_ylim();
-    const auto x_label = axes.xlabel();
-    const auto y_label = axes.ylabel();
-    Axes       common;   // outlives `axes`
-    copy_common(axes, common);
+namespace
+{
 
-    Axes3D& to = replace_by_3d(fig, cell, gone);
-    if (flat)
-        doc::apply(before, to);
-    copy_common(common, to);
-    set_limits(to, shown[0], x);
-    set_limits(to, shown[1], y);
-    set_label(to, shown[0], x_label);
-    set_label(to, shown[1], y_label);
-    for (auto& s : made)
+// Back to the 3D plot that @p axes shows flat.
+Axes3D* raise_flat(Figure& fig, Axes& axes, size_t cell, const GoneFn& gone)
+{
+    const bool was_3d = axes.flat_view() != nullptr;
+    const auto made   = raised_copy(axes);
+    Axes3D&    to     = replace_by_3d(fig, cell, gone);
+    if (was_3d)
+        doc::apply(doc::capture(*made), to);
+    copy_common(*made, to);
+    set_limits(to, 0, made->explicit_xlim());
+    set_limits(to, 1, made->explicit_ylim());
+    set_limits(to, 2, made->explicit_zlim());
+    set_label(to, 0, made->xlabel());
+    set_label(to, 1, made->ylabel());
+    set_label(to, 2, made->zlabel());
+    for (auto& s : made->series_mut())
         to.adopt_series(std::move(s));
+    made->series_mut().clear();
     return &to;
 }
 

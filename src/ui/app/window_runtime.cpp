@@ -1195,6 +1195,8 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
         if (profiler)
             profiler->begin_stage("cmd_record");
 #ifdef SPECTRA_USE_IMGUI
+        ui_ctx.dimension_transition.next_frame(
+            !(ui_ctx.settings_store && ui_ctx.settings_store->reduces_motion()));
         auto& dock_system = ui_ctx.dock_system;
         if (active_figure && dock_system.is_split())
         {
@@ -1215,7 +1217,11 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
                     if (ui_ctx.fig_mgr)
                         pane_vm = &ui_ctx.fig_mgr->state(pinfo.figure_index);
                     backend_.set_clip(pinfo.bounds);
-                    renderer_.render_figure_content(*pfig, pane_vm);
+                    ui_ctx.dimension_transition.draw(
+                        *pfig,
+                        pane_vm,
+                        [&](const SeriesLooks* looks)
+                        { renderer_.render_figure_content(*pfig, looks); });
                     // Flush text per-figure so that each pane's title, tick
                     // labels, and axis labels are drawn immediately after its
                     // geometry.  Batching all panes' text into a single deferred
@@ -1236,7 +1242,11 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
             FigureViewModel* active_vm = nullptr;
             if (ui_ctx.fig_mgr)
                 active_vm = &ui_ctx.fig_mgr->active_state();
-            renderer_.render_figure_content(*active_figure, active_vm);
+            ui_ctx.dimension_transition.draw(
+                *active_figure,
+                active_vm,
+                [&](const SeriesLooks* looks)
+                { renderer_.render_figure_content(*active_figure, looks); });
         }
 #else
         if (active_figure)

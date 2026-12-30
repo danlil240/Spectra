@@ -2,7 +2,7 @@
 
 // dimension_ops.hpp — turning a 3D plot into a 2D one of two of its axes, and a 2D plot into
 // a 3D one.  Each is a real plot of its kind, in the same grid cell and in one undo step
-// (edit_structure()).  No drawing here: ui/animation/mode_transition.hpp shows the change as
+// (edit_structure()).  No drawing here: ui/animation/dimension_transition.hpp shows the change as
 // a turn of the camera.
 //
 //  - 3D to 2D: lines and points keep their third coordinate (detail::SeriesColumns::depth())
@@ -15,6 +15,7 @@
 // brings it back.
 
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <utility>
@@ -63,6 +64,9 @@ std::vector<const Series*> curves_to_raise(const Axes& axes, std::span<const Ser
 std::string raise_blocked_reason(const Figure&                  fig,
                                  const Axes&                    axes,
                                  std::span<const Series* const> chosen = {});
+// What raise() makes of a plot with a third coordinate, for another use: in no figure, and
+// @p axes stays.
+std::unique_ptr<Axes3D> raised_copy(const Axes& axes);
 // The 3D axes made of @p axes, in its place.  Null when that is blocked.
 Axes3D* raise(UndoManager*                   undo,
               Figure&                        fig,

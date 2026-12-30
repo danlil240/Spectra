@@ -563,6 +563,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             ui->imgui_ui->set_shared_tool_mode(options.shared_tool_mode);
         ui->imgui_ui->set_timeline_editor(&ui->timeline_editor);
         ui->imgui_ui->set_mode_transition(&ui->mode_transition);
+        ui->imgui_ui->set_dimension_transition(&ui->dimension_transition);
         ui->imgui_ui->set_knob_manager(&ui->knob_manager);
         ui->imgui_ui->set_overlay_registry(ui->overlay_registry);
         ui->imgui_ui->set_plugin_manager(ui->plugin_manager);

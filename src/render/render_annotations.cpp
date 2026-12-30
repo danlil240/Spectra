@@ -101,8 +101,8 @@ void Renderer::render_annotations(Figure& figure)
         if (!axes)
             return;
         const Rect& vp = axes->viewport();
-        if (vp.y + vp.h < 0.0f || vp.y > fh)
-            return;   // scrolled off-screen
+        if (vp.y + vp.h < 0.0f || vp.y > fh || frame_opacity(*axes) < 0.5f)
+            return;   // scrolled off-screen, or it gives way to another axes
         build_colorbar(*axes);
     };
     for (auto& axes_ptr : figure.axes())
@@ -116,7 +116,7 @@ void Renderer::render_annotations(Figure& figure)
     {
         for (auto& axes_ptr : figure.axes())
         {
-            if (!axes_ptr)
+            if (!axes_ptr || frame_opacity(*axes_ptr) < 0.5f)
                 continue;
             const Rect& vp = axes_ptr->viewport();
             if (vp.y + vp.h < 0.0f || vp.y > fh)
@@ -126,7 +126,7 @@ void Renderer::render_annotations(Figure& figure)
         // 3D axes live in all_axes() (same order as the SVG exporter).
         for (auto& axes_ptr : figure.all_axes())
         {
-            if (!axes_ptr)
+            if (!axes_ptr || frame_opacity(*axes_ptr) < 0.5f)
                 continue;
             const Rect& vp = axes_ptr->viewport();
             if (vp.y + vp.h < 0.0f || vp.y > fh)

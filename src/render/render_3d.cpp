@@ -55,7 +55,8 @@ void Renderer::render_axes3d_frame(Axes3D&           axes,
                                    const Rect&       cell,
                                    const FrameUBO&   ubo)
 {
-    if (!axes.axes_visible())
+    const float opacity = frame_opacity(axes);
+    if (!axes.axes_visible() || !(opacity > 0.0f))
         return;
     auto&          gpu  = axes_gpu_data_[&axes];
     const uint32_t slot = backend_.current_flight_frame() % FRAME_BUFFER_SLOTS;
@@ -107,6 +108,7 @@ void Renderer::render_axes3d_frame(Axes3D&           axes,
         backend_.bind_pipeline(pipeline);
         SeriesPushConstants pc{};
         set_pc_color_3d(pc.color, color, theme_);
+        pc.color[3] *= opacity;
         pc.line_width = width;
         backend_.push_constants(pc);
         backend_.bind_buffer(lines.buffer[slot], 0);
@@ -395,7 +397,7 @@ void Renderer::render_arrows(Axes3D&           axes,
             pc.color[0] = std::min(arrows[i].color.r * brighten, 1.0f);
             pc.color[1] = std::min(arrows[i].color.g * brighten, 1.0f);
             pc.color[2] = std::min(arrows[i].color.b * brighten, 1.0f);
-            pc.color[3] = is_hovered ? 1.0f : arrows[i].color.a;
+            pc.color[3] = (is_hovered ? 1.0f : arrows[i].color.a) * frame_opacity(axes);
             pc.opacity  = 1.0f;
             backend_.push_constants(pc);
             backend_.draw(VERTS_PER_ARROW, i * VERTS_PER_ARROW);

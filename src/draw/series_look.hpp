@@ -23,6 +23,8 @@ class SeriesLooks
     virtual ~SeriesLooks() = default;
 
     virtual SeriesLook look_of(const Series& series) const = 0;
+    // Of what an axes draws around its series: grid, frame, ticks and texts.
+    virtual float frame_opacity(const AxesBase& /*axes*/) const { return 1.0f; }
 };
 
 }   // namespace spectra

@@ -91,6 +91,32 @@ void rename_figure_undoable(FigureManager&     fig_mgr,
                                        &UI_STATE_OWNER}));
 }
 
+// Ctrl+click on a legend entry: like a click on the curve, with `add` like one with Shift.
+void select_from_legend(ImGuiIntegration& imgui, Figure& figure, Series& series, bool add)
+{
+    const ui::SelectionContext& now = imgui.selection_context();
+    if (!add)
+    {
+        if (now.type == ui::SelectionType::Series && now.series == &series)
+            imgui.deselect_series();
+        else if (imgui.select_only_series(figure, &series))
+            imgui.set_inspector_section_series();
+        return;
+    }
+    // select_only_series() finds the place of the series.
+    const ui::SelectionContext before = now;
+    if (!imgui.select_only_series(figure, &series))
+        return;
+    const ui::SelectedSeriesEntry entry = now.selected_series.front();
+    imgui.selection_context()           = before;
+    imgui.toggle_series_in_selection(&figure,
+                                     entry.axes.get(),
+                                     entry.axes_base.get(),
+                                     entry.axes_index,
+                                     &series,
+                                     entry.series_index);
+}
+
 // Where the CSV picker and the log browser of a window put what they plot:
 // the figure this window shows, or a new one in it.
 void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
@@ -1037,6 +1063,24 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             if (imgui_raw)
                 imgui_raw->select_series_in_rect(entries);
         });
+
+    // On the curve Shift adds; on a legend entry Ctrl selects at all, so it does not add here.
+    if (ui->imgui_ui && ui->fig_mgr && options.registry)
+        ui->data_interaction->legend().set_select_series(
+            [imgui_raw, fm = ui->fig_mgr, registry = options.registry](AxesBase& axes,
+                                                                       Series&   series,
+                                                                       bool      add)
+            {
+                for (const FigureId id : fm->figure_ids())
+                    if (Figure* fig = registry->get(id);
+                        fig && series_ops::figure_owns_axes(*fig, &axes))
+                    {
+                        select_from_legend(*imgui_raw, *fig, series, add);
+                        if (id != fm->active_index())   // in another pane
+                            fm->queue_switch(id);
+                        return;
+                    }
+            });
 
     if (ui->imgui_ui && ui->fig_mgr && options.registry)
         wire_file_plots(*ui, *options.registry);

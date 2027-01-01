@@ -2049,8 +2049,8 @@ TEST(UiShellWelcomeGpu, ASpectrumOfSeveralSelectedCurvesSaysWhichOneItIsOf)
 }
 
 // Two plots of heater.csv are two tabs of their own name, which follow the file that takes
-// its place.
-TEST(UiShellWelcomeGpu, TabsOfOneFileHaveANumber)
+// its place.  Ctrl+click on a legend entry selects the curve, with Shift one more.
+TEST(UiShellWelcomeGpu, TabsOfOneFileHaveANumberAndLegendEntriesSelect)
 {
     namespace fs = std::filesystem;
     VulkanBackend backend;
@@ -2093,6 +2093,7 @@ TEST(UiShellWelcomeGpu, TabsOfOneFileHaveANumber)
         auto& ui  = *ui_ctx->imgui_ui;
         auto& mgr = *ui_ctx->fig_mgr;
         ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        ImGui::GetIO().ConfigMacOSXBehaviors = false;   // Ctrl is Ctrl
         ImGuiIntegration::HeadlessFrameInput in{};
         in.display_w     = 800.0f;
         in.display_h     = 600.0f;
@@ -2138,6 +2139,56 @@ TEST(UiShellWelcomeGpu, TabsOfOneFileHaveANumber)
         EXPECT_EQ(titles(), (Titles{"heater", "heater cold", "heater (3)"}));
         ASSERT_TRUE(ui_ctx->undo_mgr.redo());
         EXPECT_EQ(titles(), replaced);
+
+        // The legend of the tab in front.
+        Figure& shown           = *mgr.active_figure();
+        shown.legend().visible  = true;
+        shown.legend().position = LegendPosition::TopLeft;
+        const auto& series      = shown.axes()[0]->series();
+        ASSERT_EQ(series.size(), 2u);
+        for (int i = 0; i < 4; ++i)
+            frame();
+        const std::string legend =
+            ui_ctx->data_interaction->legend().window_name(reinterpret_cast<uintptr_t>(&shown), 0);
+        const ImGuiWindow* box = ImGui::FindWindowByName(legend.c_str());
+        ASSERT_NE(box, nullptr);
+        constexpr int SHIFT = 1;
+        constexpr int CTRL  = 2;
+        const auto    click = [&](int row, int mods)
+        {
+            in.mouse_x = box->Pos.x + box->Size.x * 0.5f;
+            in.mouse_y = box->Pos.y + box->Size.y * (row == 0 ? 0.3f : 0.7f);
+            ui.add_headless_key_event(static_cast<int>(ImGuiKey_None), false, mods);
+            frame();
+            in.mouse_down[0] = true;
+            frame();
+            in.mouse_down[0] = false;
+            frame();
+            frame();
+        };
+        const auto selected = [&]()
+        {
+            std::vector<const Series*> out;
+            for (const auto& entry : ui.selection_context().selected_series)
+                out.push_back(entry.series);
+            return out;
+        };
+        using Selected  = std::vector<const Series*>;
+        const Series* a = series[0].get();
+        const Series* b = series[1].get();
+        click(0, CTRL);
+        EXPECT_EQ(selected(), Selected{a});
+        click(1, CTRL);
+        EXPECT_EQ(selected(), Selected{b}) << "only the one clicked";
+        EXPECT_EQ(ui.selection_context().series_index, 1);
+        click(0, CTRL | SHIFT);
+        EXPECT_EQ(selected(), (Selected{b, a}));
+        click(0, CTRL | SHIFT);
+        EXPECT_EQ(selected(), Selected{b});
+        click(1, CTRL);   // as on the curve: once more takes it back
+        EXPECT_TRUE(selected().empty());
+        EXPECT_TRUE(a->visible());
+        EXPECT_TRUE(b->visible());
 
         ui_ctx.reset();
     }

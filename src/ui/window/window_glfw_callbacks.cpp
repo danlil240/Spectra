@@ -536,48 +536,12 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
     ImGui_ImplGlfw_KeyCallback(window, key, scancode, action, mods);
     mgr->request_redraw("key");
 
-    auto& input_handler = ui.input_handler;
-    auto& imgui_ui      = ui.imgui_ui;
-    auto& shortcut_mgr  = ui.shortcut_mgr;
-
     SPECTRA_LOG_TRACE("input",
                       "Key {} {} (mods={})",
                       key,
                       action == 1 ? "press" : (action == 0 ? "release" : "repeat"),
                       mods);
 
-    // While Settings is capturing a new keybinding, let ImGui see every key
-    // without triggering live application commands.
-    if (ui.settings_panel.is_capturing_shortcut())
-    {
-        if (prev_ctx)
-            ImGui::SetCurrentContext(prev_ctx);
-        return;
-    }
-
-        #ifndef __APPLE__   // there Alt is Option, which types
-    if (ui.alt_tap.on_key(key, action, mods, glfwGetTime()) && imgui_ui
-        && !input_handler.is_any_drag_active())
-        imgui_ui->on_alt_tapped();
-        #endif
-
-    // Never hijack text-editing keys (Delete, Ctrl+C/X/V/Z, etc.) while an
-    // ImGui text input has focus: only the shortcuts that no text field uses, and
-    // for that of the command palette only Escape.
-    const bool    want_text_input  = ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput;
-    constexpr int GLFW_PRESS_VAL_  = 1;
-    constexpr int GLFW_MOD_CTRL_   = 0x0002;
-    constexpr int GLFW_KEY_DELETE_ = 261;
-    constexpr int GLFW_KEY_ESC_    = 256;
-    // A modal dialog (Settings, export, confirm prompts) owns the keyboard:
-    // no shortcut may act on the plot behind it.  So does an open list or menu; a key
-    // that was down before it opened is still released.
-    if (imgui_ui && (imgui_ui->modal_open() || (imgui_ui->popup_open() && action != GLFW_RELEASE)))
-    {
-        if (prev_ctx)
-            ImGui::SetCurrentContext(prev_ctx);
-        return;
-    }
     // Shortcuts go by the printed letter, not by the position on a US keyboard.
     int layout_key = key;
         #ifndef __EMSCRIPTEN__
@@ -585,48 +549,7 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
         layout_key =
             layout_shortcut_key(key, glfwGetKeyName(key, scancode), glfwGetKeyName(GLFW_KEY_A, 0));
         #endif
-    // A panel got the keyboard with F6: Delete or G is not for the plot then.
-    if (imgui_ui && action != GLFW_RELEASE && imgui_ui->panel_has_keys()
-        && !is_shortcut_in_panel(layout_key, mods))
-    {
-        if (prev_ctx)
-            ImGui::SetCurrentContext(prev_ctx);
-        return;
-    }
-    bool is_app_shortcut = false;
-    if (action == GLFW_PRESS_VAL_)
-    {
-        if (want_text_input)
-            is_app_shortcut =
-                key == GLFW_KEY_ESC_
-                || (!ui.cmd_palette.is_open() && is_shortcut_in_text_field(layout_key, mods));
-        else
-            is_app_shortcut = ((mods & GLFW_MOD_CTRL_) != 0 || key == GLFW_KEY_DELETE_
-                               || key == GLFW_KEY_ESC_ || is_function_key(key));
-    }
-    if (imgui_ui && imgui_ui->panel_uses_key(layout_key, mods))
-        is_app_shortcut = false;
-    if (is_app_shortcut && shortcut_mgr.on_key(layout_key, action, mods))
-    {
-        if (prev_ctx)
-            ImGui::SetCurrentContext(prev_ctx);
-        return;
-    }
-
-    if (imgui_ui && imgui_ui->wants_capture_keyboard())
-    {
-        if (prev_ctx)
-            ImGui::SetCurrentContext(prev_ctx);
-        return;
-    }
-    if (shortcut_mgr.on_key(layout_key, action, mods))
-    {
-        if (prev_ctx)
-            ImGui::SetCurrentContext(prev_ctx);
-        return;
-    }
-
-    input_handler.on_key(layout_key, action, mods);
+    route_key(ui, layout_key, action, mods, glfwGetTime());
 
     // Restore previous ImGui context
     if (prev_ctx)

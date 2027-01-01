@@ -13,6 +13,9 @@
 //   handler, so in Select mode a driver click on a context-menu or Plot-menu
 //   item first cleared the series selection and the item seemed to do nothing.
 //
+// * An automation key goes where a real one goes: to the dialog in front, and to the
+//   plot only without one.
+//
 // * What an automation client adds to an idle app must be drawn, and an image it
 //   asks for must be there when the answer comes.
 //
@@ -269,6 +272,102 @@ TEST(WindowedAutomation, ClickOnAMenuOverThePlotDoesNotReachThePlot)
     run_input(app, "mouse_click", at(mx, my));
     step(app, 4);
     EXPECT_EQ(deselected, 1) << "the click on the menu reached the plot and deselected";
+    app.shutdown_runtime();
+}
+
+namespace
+{
+
+std::string key(int code, int modifiers = 0)
+{
+    return "{\"key\":" + std::to_string(code) + ",\"modifiers\":" + std::to_string(modifiers) + "}";
+}
+
+// The window's ImGui context is the current one while this lives.
+struct InWindow
+{
+    explicit InWindow(const WindowUIContext& ui) : prev(ImGui::GetCurrentContext())
+    {
+        ImGui::SetCurrentContext(ui.imgui_ui->imgui_context());
+    }
+    ~InWindow() { ImGui::SetCurrentContext(prev); }
+    ImGuiContext* prev;
+};
+
+}   // namespace
+
+// The keys of a script went past the dialogs to the plot behind them, and a key with
+// Ctrl reached a text field without it.
+TEST(WindowedAutomation, KeysGoWhereThoseOfAKeyboardGo)
+{
+    constexpr int DOWN = 264, ESCAPE = 256, CTRL = 2;
+    if (!std::getenv("DISPLAY"))
+        GTEST_SKIP() << "No X display";
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    Figure& fig = app.figure({.width = 900, .height = 700});
+    add_line(fig);
+    app.init_runtime();
+    auto* ui = app.ui_context();
+    if (!ui || !ui->imgui_ui)
+        GTEST_SKIP() << "No window UI";
+    step(app, 5);
+    Axes&      ax    = *fig.axes_mut()[0];
+    const auto press = [&](int code, int modifiers = 0)
+    {
+        run_input(app, "key_press", key(code, modifiers));
+        step(app, 12);
+    };
+
+    // The plot has the keys.
+    double     bottom = ax.y_limits().min;
+    const bool grid   = ax.grid_enabled();
+    press(DOWN);
+    EXPECT_LT(ax.y_limits().min, bottom) << "Down does not pan the plot";
+    press('G');
+    EXPECT_NE(ax.grid_enabled(), grid) << "G does not switch the grid";
+
+    // The Fit window has them.
+    ASSERT_TRUE(ui->cmd_registry.execute("data.fit"));
+    step(app, 12);
+    {
+        InWindow in(*ui);
+        ASSERT_TRUE(ui->imgui_ui->popup_open()) << "the Fit window has no keys";
+    }
+    bottom = ax.y_limits().min;
+    press(DOWN);
+    EXPECT_EQ(ax.y_limits().min, bottom) << "Down went to the plot behind the Fit window";
+    press('G');
+    EXPECT_NE(ax.grid_enabled(), grid) << "G went to the plot behind the Fit window";
+    press(ESCAPE);
+    {
+        InWindow in(*ui);
+        ASSERT_FALSE(ui->imgui_ui->popup_open()) << "Escape does not close the Fit window";
+    }
+    press(DOWN);
+    EXPECT_LT(ax.y_limits().min, bottom) << "the plot did not get the keys back";
+
+    // A text field: Ctrl+A selects what is in it, and the next text replaces that.
+    press('K', CTRL);
+    ASSERT_TRUE(ui->cmd_palette.is_open());
+    {
+        InWindow in(*ui);
+        ASSERT_TRUE(ImGui::GetIO().WantTextInput);
+    }
+    run_input(app, "text_input", R"({"text":"grid"})");
+    step(app, 4);
+    ASSERT_STREQ(ui->cmd_palette.query(), "grid");
+    press('A', CTRL);
+    {
+        InWindow in(*ui);
+        EXPECT_EQ(ImGui::GetIO().KeyMods, 0) << "Ctrl is still down";
+    }
+    run_input(app, "text_input", R"({"text":"x"})");
+    step(app, 4);
+    EXPECT_STREQ(ui->cmd_palette.query(), "x");
+    press(ESCAPE);
+    EXPECT_FALSE(ui->cmd_palette.is_open());
     app.shutdown_runtime();
 }
 

@@ -242,9 +242,10 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
                                int mod = json_get_int(req.params, "modifiers", 0);
 #ifdef SPECTRA_USE_IMGUI
                                automation::inject_key(ui_ctx, key, mod);
-#endif
+#else
                                ui_ctx->input_handler.on_key(key, 1, mod);
                                ui_ctx->input_handler.on_key(key, 0, mod);
+#endif
                                wake_renderer(app, "key_press");
                                req.response_json = json_ok(req.id);
                            }));

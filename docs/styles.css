@@ -170,6 +170,8 @@ td code { overflow-wrap: normal; }
   .content table:not(:has(th:nth-child(4))) td:first-child { font-weight: 600; }
   .content table:not(:has(th:nth-child(4))) td + td { margin-top: 3px; color: var(--muted); }
   td code { overflow-wrap: anywhere; }
+  /* Wider tables scroll sideways: a name in them stays in one piece. */
+  .content table:has(th:nth-child(4)) td:not(:last-child) code { white-space: nowrap; }
 }
 .cmp-yes::before, .cmp-part::before, .cmp-no::before { display: inline-block; width: 1.3em; font-weight: 600; }
 .cmp-yes::before { content: "+" / "Yes:"; color: var(--hover); }

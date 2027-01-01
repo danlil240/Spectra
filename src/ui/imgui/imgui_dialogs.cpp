@@ -206,7 +206,13 @@ void ImGuiIntegration::draw_csv_tables(const CsvData& data)
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(text);
     ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    // The button for the import options stands beside it, until they have a row.
+    const ImGuiStyle& style    = ImGui::GetStyle();
+    const float       button_w = data.source != CsvSource::Arrays && !csv_import_options_
+                                     ? ImGui::CalcTextSize("Import options...").x
+                                     + style.FramePadding.x * 2.0f + style.ItemSpacing.x
+                                     : 0.0f;
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - button_w);
     if (!ImGui::BeginCombo("##csv_table",
                            now == data.tables.end() ? "" : visual_order(now->label).c_str()))
         return;
@@ -387,22 +393,23 @@ bool ImGuiIntegration::draw_csv_computed_x(const CsvData& data)
         }
     }
 
-    // What it gives, or what is wrong with it.
-    ImGui::PushTextWrapPos(0.0f);
-    if (!csv_picker_.x_error().empty())
-    {
-        ImGui::TextColored(ui::to_imvec4(colors.error, 1.0f),
-                           "%s",
-                           visual_order(csv_picker_.x_error()).c_str());
-    }
-    else
-    {
-        std::string line = "First rows:  ";
-        for (size_t row = 0; row < std::min<size_t>(data.num_rows, 3); ++row)
-            line += (row ? ",  " : "") + csv_computed_x_text(row);
-        ImGui::TextColored(ui::to_imvec4(colors.text_secondary, 1.0f), "%s", line.c_str());
-    }
-    ImGui::PopTextWrapPos();
+    // What it gives, or what is wrong with it: one line, clipped, so that nothing below
+    // moves while the formula is typed.
+    const bool  wrong = !csv_picker_.x_error().empty();
+    std::string line  = wrong ? csv_picker_.x_error() : "First rows:  ";
+    for (size_t row = 0; !wrong && row < std::min<size_t>(data.num_rows, 3); ++row)
+        line += (row ? ",  " : "") + csv_computed_x_text(row);
+    line             = visual_order(line);
+    const ImVec2 p   = ImGui::GetCursorScreenPos();
+    const float  w   = ImGui::GetContentRegionAvail().x;
+    const bool   cut = ImGui::CalcTextSize(line.c_str()).x > w;
+    ImGui::PushClipRect(p, ImVec2(p.x + w, p.y + ImGui::GetTextLineHeight()), true);
+    ImGui::TextColored(ui::to_imvec4(wrong ? colors.error : colors.text_secondary, 1.0f),
+                       "%s",
+                       line.c_str());
+    ImGui::PopClipRect();
+    if (cut && ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", line.c_str());
     return has_keys;
 }
 
@@ -418,40 +425,49 @@ void ImGuiIntegration::draw_csv_dialog()
     const ImVec4 text_secondary = ui::to_imvec4(colors.text_secondary, 1.0f);
     const ImVec4 text_tertiary  = ui::to_imvec4(colors.text_tertiary, 1.0f);
 
-    // About 60% of the window height: the column list gets what the fixed
-    // rows above and below it leave over.  Sizes grow with the UI scale and
-    // stay inside the window.
-    const float ui_s     = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
-    const float dialog_w = std::min(600.0f * ui_s, std::max(360.0f, io.DisplaySize.x - 48.0f));
-    const float row_h    = ImGui::GetFrameHeightWithSpacing();
-    // The rows of draw_csv_computed_x().
-    const CsvXSource x_from   = csv_picker_.x_source();
-    const float      x_rows_h = x_from == CsvXSource::Column
-                                    ? 0.0f
-                                    : row_h * (x_from == CsvXSource::SecondsFraction ? 2.0f : 1.0f)
-                                     + ImGui::GetTextLineHeightWithSpacing();
-    const float      options_h =
-        (csv_import_options_ ? row_h : 0.0f) + (csv_reload_count_ > 0 ? row_h : 0.0f)
-        + (data && data->tables.size() > 1 ? row_h : 0.0f)
-        + (data && !data->left_out.empty() ? ImGui::GetTextLineHeightWithSpacing() : 0.0f)
-        + (csv_runs_.empty() ? 0.0f : row_h) + x_rows_h;
-    const float dialog_h  = std::min(std::max(io.DisplaySize.y * 0.6f, 560.0f * ui_s) + options_h,
-                                    std::max(360.0f, io.DisplaySize.y - 32.0f));
-    const bool  appearing = csv_dialog_appearing_;
-    csv_dialog_appearing_ = false;
+    // As high as its content, within the window.  The frame in which it opens measures
+    // that and is not shown.  Sizes grow with the UI scale.
+    const float ui_s      = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
+    const float dialog_w  = std::min(600.0f * ui_s, std::max(360.0f, io.DisplaySize.x - 48.0f));
+    const bool  appearing = std::exchange(csv_dialog_appearing_, false);
+    const bool  again     = std::exchange(csv_dialog_read_again_, false);
+    const bool  opened    = appearing && !again;
     // After the window is resized, or the UI scale changed, the picker is
     // centred and sized again, so it never sits off-centre or runs past the
-    // edge (QA S1-39).
+    // edge (QA S1-39).  Otherwise it keeps its corner: nothing may move under the mouse.
     const bool resized = io.DisplaySize.x != csv_dialog_display_w_
                          || io.DisplaySize.y != csv_dialog_display_h_ || ui_s != csv_dialog_scale_;
     csv_dialog_display_w_ = io.DisplaySize.x;
     csv_dialog_display_h_ = io.DisplaySize.y;
     csv_dialog_scale_     = ui_s;
-    const ImGuiCond place = appearing || resized ? ImGuiCond_Always : ImGuiCond_Appearing;
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
-                            place,
-                            ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(dialog_w, dialog_h), place);
+    if (opened)
+        csv_dialog_height_ = csv_dialog_least_height_ = io.DisplaySize.y;
+    const bool centre = std::exchange(csv_dialog_centre_, opened || resized) || opened || resized;
+    const bool fit    = std::exchange(csv_dialog_fit_, appearing) || centre;
+    const ImGuiWindow* placed = ImGui::FindWindowByName("###csv_dialog");
+    ImVec2             size   = placed ? placed->SizeFull : ImVec2(dialog_w, 0.0f);
+    ImVec2             pos    = placed ? placed->Pos : ImVec2();
+    if (fit || !placed)
+    {
+        const float margin = 16.0f * ui_s;
+        const float most   = std::max(360.0f, io.DisplaySize.y - 2.0f * margin);
+        const float least  = std::min(csv_dialog_least_height_, most);
+        size.y             = std::min(csv_dialog_height_, most);
+        if (centre || !placed)
+        {
+            size.x = dialog_w;
+            pos    = ImVec2((io.DisplaySize.x - size.x) * 0.5f, (io.DisplaySize.y - size.y) * 0.5f);
+        }
+        else
+        {
+            const float bottom = io.DisplaySize.y - margin;
+            size.y             = std::clamp(bottom - pos.y, least, std::max(least, size.y));
+            pos.y              = std::max(0.0f, std::min(pos.y, bottom - size.y));
+        }
+    }
+    const ImGuiCond place = fit ? ImGuiCond_Always : ImGuiCond_Appearing;
+    ImGui::SetNextWindowPos(pos, place);
+    ImGui::SetNextWindowSize(size, place);
     ImGui::SetNextWindowSizeConstraints(ImVec2(360.0f, 360.0f), io.DisplaySize);
     if (appearing)
         ImGui::SetNextWindowFocus();
@@ -468,6 +484,8 @@ void ImGuiIntegration::draw_csv_dialog()
                          {.flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
                                    | ImGuiWindowFlags_NoSavedSettings}))
     {
+        if (opened)
+            ImGui::GetCurrentWindow()->Hidden = true;
         const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         const bool popup_open =
             ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
@@ -484,6 +502,8 @@ void ImGuiIntegration::draw_csv_dialog()
             ImGui::Spacing();
             if (ImGui::Button("Close", ImVec2(120.0f * ui_s, 32.0f * ui_s)))
                 closed = true;
+            csv_dialog_height_ = csv_dialog_least_height_ =
+                ImGui::GetCursorPosY() + ImGui::GetStyle().WindowPadding.y;
         }
         else
         {
@@ -499,11 +519,18 @@ void ImGuiIntegration::draw_csv_dialog()
             const float footer_h = frame_h + spacing_y    // plot as
                                    + line_h + spacing_y   // summary / reason
                                    + button_h;            // layout + buttons
+            // So do the lines about the x column, which come and go: the list above gives
+            // them their room, and nothing moves.
+            const bool dates_line = csv_picker_.x_date_ambiguous();
+            const bool order_line = !csv_picker_.x_in_order();
+            const auto lines_h    = [&](bool dates, bool order)
+            { return (frame_h + spacing_y) * static_cast<float>(int{dates} + int{order}); };
+            const float around_h = ImGui::GetWindowSize().y - ImGui::GetContentRegionAvail().y
+                                   + footer_h + spacing_y * 2.0f + 1.0f;
+            const float body_h =
+                ImGui::GetWindowSize().y - around_h - lines_h(dates_line, order_line);
             ImGui::BeginChild("##csv_body",
-                              ImVec2(0.0f,
-                                     std::max(frame_h,
-                                              ImGui::GetContentRegionAvail().y - footer_h
-                                                  - spacing_y * 2.0f - 1.0f)),
+                              ImVec2(0.0f, std::max(frame_h, body_h)),
                               ImGuiChildFlags_NavFlattened);
 
             // ── File line ──────────────────────────────────────────────
@@ -552,20 +579,25 @@ void ImGuiIntegration::draw_csv_dialog()
                     ImGui::TextWrapped("plotted from this file, with the data it has now");
                     ImGui::PopStyleColor();
                 }
-                if (data->tables.size() > 1)
+                const bool tables = data->tables.size() > 1;
+                if (tables)
                     draw_csv_tables(*data);
-                if (data->source == CsvSource::Arrays)
+                // Nothing about arrays is a guess.
+                if (data->source != CsvSource::Arrays)
                 {
-                    // Nothing about it is a guess.
-                }
-                else if (csv_import_options_)
-                {
-                    draw_csv_import_options(*data);
-                }
-                else if (ImGui::SmallButton("Import options..."))
-                {
-                    csv_import_options_   = true;
-                    csv_dialog_display_h_ = 0.0f;   // the picker gets taller
+                    const bool had_row = csv_import_options_;
+                    if (!had_row)
+                    {
+                        if (tables)
+                            ImGui::SameLine();
+                        csv_import_options_ = ImGui::Button("Import options...");
+                    }
+                    // Their row takes the place of the button, which is as high; below the
+                    // sheets it is one more.
+                    if (csv_import_options_ && (had_row || tables))
+                        draw_csv_import_options(*data);
+                    if (csv_import_options_ && !had_row && tables)
+                        csv_dialog_fit_ = true;
                 }
             }
 
@@ -675,7 +707,7 @@ void ImGuiIntegration::draw_csv_dialog()
                 },
                 [&](int c) { csv_picker_.set_x_col(c); });
             if (csv_picker_.x_source() != x_source)
-                csv_dialog_display_h_ = 0.0f;   // the picker gets taller, or shorter
+                csv_dialog_fit_ = true;   // it has other rows
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted("Z (3D)");
@@ -692,47 +724,6 @@ void ImGuiIntegration::draw_csv_dialog()
                 },
                 [&](int c) { csv_picker_.set_z_col(c); });
             const bool formula_has_keys = draw_csv_computed_x(*data);
-            // Dates such as 03/04/2024 read both ways: show which one was
-            // taken, and let the user change it.
-            if (csv_picker_.x_date_ambiguous())
-            {
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(ui::to_imvec4(colors.warning),
-                                   "The dates in %s read both ways:",
-                                   column_name(csv_picker_.x_date_column(), "x").c_str());
-                const CsvDateOrder order  = csv_picker_.x_date_order();
-                auto               choice = [&](const char* text, CsvDateOrder to)
-                {
-                    ImGui::SameLine();
-                    if (!ui::widgets::radio_field(text, order == to) || order == to)
-                        return;
-                    csv_picker_.set_x_date_order(to);
-                    if (data_sidebar_ && data_sidebar_->csv_provider())
-                        data_sidebar_->csv_provider()->replace_data(csv_file_path_,
-                                                                    csv_picker_.shared_data());
-                };
-                choice("Day first##csv_dates", CsvDateOrder::DayFirst);
-                choice("Month first##csv_dates", CsvDateOrder::MonthFirst);
-            }
-            // An x column out of order draws a line back and forth across
-            // the plot: say so, and offer to sort the rows by x.
-            if (!csv_picker_.x_in_order())
-            {
-                const std::string x_name = csv_picker_.x_short_name();
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(ui::to_imvec4(colors.warning),
-                                   "%s is not in increasing order.",
-                                   x_name.c_str());
-                ImGui::SameLine();
-                bool sort = csv_picker_.sort_by_x();
-                if (ui::widgets::checkbox_field(("Sort rows by " + x_name + "##csv_sort_x").c_str(),
-                                                sort))
-                    csv_picker_.set_sort_by_x(sort);
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Off: the line joins the rows in file order (right for a "
-                                      "path or a loop).\nOn: the rows are sorted by %s first.",
-                                      x_name.c_str());
-            }
 
             // ── Filter ─────────────────────────────────────────────────
             char filter_buf[128];
@@ -763,16 +754,32 @@ void ImGuiIntegration::draw_csv_dialog()
                 csv_picker_.clear_selection();
 
             // ── Fixed rows below the list ──────────────────────────────
-            static constexpr int PREVIEW_ROWS = 3;
-            static constexpr int COMPUTED_X   = -2;   // in place of a column
-            const float          ROW_H        = ui::widgets::check_box_size() + 6.0f * ui_s;
-            const float          cell_pad_y   = 2.0f * ui_s;
-            const float preview_h = (PREVIEW_ROWS + 1) * (line_h + cell_pad_y * 2.0f) + 2.0f;
-            const float room      = ImGui::GetContentRegionAvail().y;
+            static constexpr int PREVIEW_LINES = 4;    // names and three rows
+            static constexpr int COMPUTED_X    = -2;   // in place of a column
+            const float          ROW_H         = ui::widgets::check_box_size() + 6.0f * ui_s;
+            const float          cell_pad_y    = 2.0f * ui_s;
+            const float          preview_row_h = line_h + cell_pad_y * 2.0f;
+            const float          above_h       = ImGui::GetCursorPosY();
+            const float          room          = ImGui::GetContentRegionAvail().y;
             // In a small window the list needs the room more than the preview.
-            const bool  show_preview = room - spacing_y - preview_h >= ROW_H * 3.0f;
+            const int preview_lines = std::min(
+                PREVIEW_LINES,
+                static_cast<int>((room - spacing_y - ROW_H * 3.0f - 2.0f) / preview_row_h));
+            const bool  show_preview = preview_lines >= 2;
+            const float preview_h    = static_cast<float>(preview_lines) * preview_row_h + 2.0f;
             const float list_h =
                 std::max(ROW_H * 3.0f, show_preview ? room - spacing_y - preview_h : room);
+
+            // The height with all of it, and with the shortest list.  At least five rows: a
+            // line about x can take its room from them.  The x column counts too, as it can
+            // come into the list.
+            const float fixed_h =
+                around_h + lines_h(csv_picker_.x_date_ambiguous(), !csv_picker_.x_in_order())
+                + above_h + spacing_y + static_cast<float>(PREVIEW_LINES) * preview_row_h + 2.0f;
+            const auto height = [&](int list_rows)
+            { return std::ceil(fixed_h + ROW_H * static_cast<float>(list_rows) + 8.0f); };
+            csv_dialog_height_       = height(std::clamp(static_cast<int>(data->num_cols), 5, 10));
+            csv_dialog_least_height_ = height(3);
 
             // ── Column list ────────────────────────────────────────────
             const std::vector<int> listed = csv_picker_.listed();
@@ -900,8 +907,8 @@ void ImGuiIntegration::draw_csv_dialog()
                                         .c_str());
                             }
                             ImGui::PopStyleColor();
-                            const size_t rows =
-                                std::min(data->preview.size(), static_cast<size_t>(PREVIEW_ROWS));
+                            const size_t rows = std::min(data->preview.size(),
+                                                         static_cast<size_t>(preview_lines - 1));
                             for (size_t r = 0; r < rows; ++r)
                             {
                                 ImGui::TableNextRow();
@@ -931,6 +938,49 @@ void ImGuiIntegration::draw_csv_dialog()
                 ImGui::EndChild();
             }
             ImGui::EndChild();
+
+            // An x column out of order draws a line back and forth across
+            // the plot: say so, and offer to sort the rows by x.
+            if (order_line)
+            {
+                const std::string x_name = csv_picker_.x_short_name();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(ui::to_imvec4(colors.warning),
+                                   "%s is not in increasing order.",
+                                   x_name.c_str());
+                ImGui::SameLine();
+                bool sort = csv_picker_.sort_by_x();
+                if (ui::widgets::checkbox_field(("Sort rows by " + x_name + "##csv_sort_x").c_str(),
+                                                sort))
+                    csv_picker_.set_sort_by_x(sort);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Off: the line joins the rows in file order (right for a "
+                                      "path or a loop).\nOn: the rows are sorted by %s first.",
+                                      x_name.c_str());
+            }
+            // Dates such as 03/04/2024 read both ways: show which one was
+            // taken, and let the user change it.  Lowest, as the line above may come or go
+            // with the choice.
+            if (dates_line)
+            {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(ui::to_imvec4(colors.warning),
+                                   "The dates in %s read both ways:",
+                                   column_name(csv_picker_.x_date_column(), "x").c_str());
+                const CsvDateOrder order  = csv_picker_.x_date_order();
+                auto               choice = [&](const char* text, CsvDateOrder to)
+                {
+                    ImGui::SameLine();
+                    if (!ui::widgets::radio_field(text, order == to) || order == to)
+                        return;
+                    csv_picker_.set_x_date_order(to);
+                    if (data_sidebar_ && data_sidebar_->csv_provider())
+                        data_sidebar_->csv_provider()->replace_data(csv_file_path_,
+                                                                    csv_picker_.shared_data());
+                };
+                choice("Day first##csv_dates", CsvDateOrder::DayFirst);
+                choice("Month first##csv_dates", CsvDateOrder::MonthFirst);
+            }
 
             ImGui::Separator();
 
@@ -1049,7 +1099,8 @@ void ImGuiIntegration::draw_csv_dialog()
         leave_csv_picker();
     else if (read_again)
     {
-        csv_dialog_open_ = false;   // while a large file is read
+        csv_dialog_open_       = false;   // while a large file is read
+        csv_dialog_read_again_ = true;
         start_csv_load(csv_file_path_, *read_again);
     }
 }

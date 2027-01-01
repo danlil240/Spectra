@@ -1792,6 +1792,15 @@ class ImGuiIntegration
     float csv_dialog_display_w_ = 0.0f;
     float csv_dialog_display_h_ = 0.0f;
     float csv_dialog_scale_     = 0.0f;
+    // What the last frame measured: its height with all of its content, and with the
+    // shortest list.
+    float csv_dialog_height_       = 0.0f;
+    float csv_dialog_least_height_ = 0.0f;
+    // On the next frame it takes that height, and its place in the middle.
+    bool csv_dialog_fit_    = false;
+    bool csv_dialog_centre_ = false;
+    // The file of the picker is read with other options: it stays where it is.
+    bool csv_dialog_read_again_ = false;
     // "1 of 3": position in the batch of files queued together.
     size_t csv_batch_total_ = 0;
     size_t csv_batch_index_ = 0;

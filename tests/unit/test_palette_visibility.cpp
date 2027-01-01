@@ -431,9 +431,11 @@ TEST_F(PaletteVisibilityTest, LimitColoursCanBeToldFromEveryCurve)
                 EXPECT_GE(contrast(limits.alarm, canvas), 4.5);
                 // The colour of the theme wherever that will do.
                 if (apart(tc.warning, curve) >= 0.121)
+                {
                     EXPECT_TRUE(
                         same_rgb(UiColor(limits.warning.r, limits.warning.g, limits.warning.b),
                                  UiColor(tc.warning.r, tc.warning.g, tc.warning.b)));
+                }
             }
         }
 }

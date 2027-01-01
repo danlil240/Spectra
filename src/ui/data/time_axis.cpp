@@ -10,6 +10,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series_states.hpp>
 
+#include "core/computed_from.hpp"
 #include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
 
@@ -93,6 +94,8 @@ double use_seconds(Axes& ax)
         return unit;
     for (auto& s : ax.series_mut())
     {
+        if (s && !s->computed_from().empty())
+            s->set_computed_from(computed_from_scaled(s->computed_from(), unit));
         if (auto* line = dynamic_cast<LineSeries*>(s.get()))
             scale_x(*line, unit);
         else if (auto* scatter = dynamic_cast<ScatterSeries*>(s.get()))

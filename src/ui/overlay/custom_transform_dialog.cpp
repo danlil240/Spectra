@@ -1261,6 +1261,15 @@ bool CustomTransformDialog::apply()
                     result_x,
                     result_y);
     };
+    std::vector<const Series*> curves;
+    for (const FormulaCurve& curve : formula_curves(*figure_))
+        curves.push_back(curve.series);
+    spec.computed_from =
+        [curves,
+         read = ExpressionPoints(*engine, series->refs).series_read(),
+         from = ComputedFrom{.formula = formula_buf_, .to_x = to_x}](const Series& source,
+                                                                     double        seconds_per_x)
+    { return computed_from_curves(from, curves, read, source, seconds_per_x); };
 
     std::string formula = formula_buf_;
     std::string suffix  = name_buf_[0] != '\0' ? std::string(name_buf_) : formula;

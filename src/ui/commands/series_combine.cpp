@@ -167,6 +167,8 @@ bool make_combine_spec(const std::vector<SeriesTransformTarget>& targets,
                               std::vector<double>& x_out,
                               std::vector<double>& y_out)
     { run_combine(op, formula_series(sources)->refs, x_origin, x_in, x_out, y_out); };
+    out.computed_from = [sources, op](const Series&, double seconds_per_x)
+    { return computed_from_combine(op, sources, seconds_per_x); };
     return true;
 }
 

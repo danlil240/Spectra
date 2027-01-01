@@ -105,6 +105,8 @@ struct SeriesTransformSpec
     std::string step;
     // When set, called instead with the seconds one unit of the source's x is.
     std::function<std::string(double seconds_per_x)> step_at{};
+    // Series::computed_from() of the result for `source`, which has its node ID by then.
+    std::function<std::string(const Series& source, double seconds_per_x)> computed_from{};
     // Output is in different units (derivative, FFT, log): in overwrite mode,
     // when every series of an axes was transformed, the axes' y label gets the
     // suffix too.  Copy mode never touches labels (the source keeps its units).

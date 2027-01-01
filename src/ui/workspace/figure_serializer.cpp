@@ -36,6 +36,7 @@
 
 #include "../dialogs/file_dialog.hpp"
 #include "doc/doc_state.hpp"
+#include "ui/commands/computed_series.hpp"
 
 namespace spectra
 {
@@ -2571,6 +2572,8 @@ try
             if (built[i] && !has_samples[i])
                 return false;
         doc::finish_document(*document, built);
+        // New curves may get the node IDs of those that are gone.
+        forget_lost_inputs(figure);
         return true;
     }
 

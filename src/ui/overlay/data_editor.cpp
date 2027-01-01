@@ -297,6 +297,7 @@ void DataEditor::commit_samples(Series&                      series,
     {
         keep_points(series, point, 1);   // the undo's Points op holds it
         change();
+        series.set_computed_from({});   // its points are the user's now
         told.points.push_back({&series, point, 1});
     };
     if (undo_mgr_ && drawn_figure_)

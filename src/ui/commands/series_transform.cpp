@@ -15,13 +15,13 @@
 #include <spectra/series.hpp>
 #include <spectra/series_states.hpp>
 
-#include "core/data_origin.hpp"
 #include "core/series_columns.hpp"
 #include "core/stored_samples.hpp"
 #include "math/data_transform.hpp"
 #include "series_clipboard.hpp"
 #include "series_ops.hpp"
 #include "transform_steps.hpp"
+#include "ui/commands/computed_series.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
@@ -280,6 +280,7 @@ struct OverwriteRecord
     double       old_shift = 0.0, new_shift = 0.0;   // Series::time_shift()
     std::string  old_label, new_label;
     std::string  old_binding, new_binding;
+    std::string  old_computed;   // Series::computed_from()
 };
 
 struct CopyRecord
@@ -345,6 +346,7 @@ void undo_state(TransformState& st)
                         o.old_shift);
         o.series->label(o.old_label);
         o.series->set_data_binding(o.old_binding);
+        o.series->set_computed_from(o.old_computed);
     }
     for (auto& a : st.axes)
     {
@@ -373,6 +375,7 @@ void redo_state(TransformState& st)
                         o.new_shift);
         o.series->label(o.new_label);
         o.series->set_data_binding(o.new_binding);
+        o.series->set_computed_from({});
     }
     for (auto& c : st.copies)
     {
@@ -824,6 +827,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         data::Column          depth;         // when the points are still the same
         double                y_off = 0.0;   // value = y_off + y
         std::string           step;
+        double                seconds_per_x = 1.0;
     };
     const auto reads_doubles = [](const SeriesTransformTarget& t)
     { return t.series && (x_of(*t.series).has_doubles() || y_of(*t.series).has_doubles()); };
@@ -854,6 +858,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         const data::Column  shifted = y_off != 0.0 ? detail::column_of(ys, y_off) : data::Column();
         const data::SampleView logical_y = y_off != 0.0 ? data::SampleView(shifted) : ys;
         const double seconds_per_x = spectrum_seconds_per_unit(x_time_unit(t.axes, spec.x_unit));
+        p.seconds_per_x            = seconds_per_x;
         if (spec.fn_at)
         {
             spec.fn_at(t.series->x_offset(), seconds_per_x, xs, logical_y, x, y);
@@ -902,25 +907,10 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         // y relative to an origin near it, as every series keeps it.  Exact
         // samples stay exact; the result of floats needs no more than floats,
         // unless it is too large for one (exp).
-        p.x                  = SampleCopy(std::move(x));
-        p.y_off              = detail::choose_data_origin(y);
-        const auto too_large = [&p](double v)
-        {
-            return std::isfinite(v)
-                   && std::abs(v - p.y_off)
-                          > static_cast<double>(std::numeric_limits<float>::max());
-        };
-        if (std::any_of(targets.begin(), targets.end(), reads_doubles)
-            || std::any_of(y.begin(), y.end(), too_large))
-        {
-            for (double& v : y)
-                v -= p.y_off;
-            p.y = SampleCopy(std::move(y));
-        }
-        else
-        {
-            p.y = SampleCopy(detail::to_float_offsets(y, p.y_off));
-        }
+        p.x = SampleCopy(std::move(x));
+        p.y = result_samples(std::move(y),
+                             std::any_of(targets.begin(), targets.end(), reads_doubles),
+                             p.y_off);
         pending.push_back(std::move(p));
         if (named)
             break;   // one result, made from all of them
@@ -941,6 +931,12 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
 
     const auto copy_binding = [](const Pending& p)
     { return file_binding_with_step(p.target.series->data_binding(), p.step).value_or(""); };
+    // What a copy of the source says of itself is not true of the result.
+    const auto computed_from = [&](const Pending& p)
+    {
+        return spec.computed_from ? spec.computed_from(*p.target.series, p.seconds_per_x)
+                                  : std::string();
+    };
 
     if (mode == SeriesTransformMode::NewSubplot)
     {
@@ -965,8 +961,9 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                const Series&  src  = *p.target.series;
                                SeriesSnapshot snap = result_of(src);
                                set_samples(snap, std::move(p.x), std::move(p.y));
-                               snap.label   = result_name(p);
-                               snap.visible = true;
+                               snap.label         = result_name(p);
+                               snap.visible       = true;
+                               snap.computed_from = computed_from(p);
                                // The source's colour says where a result comes from;
                                // sources of two plots can have the same one.
                                if (named)
@@ -1061,7 +1058,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 o.new_y_off = p.y_off;
                 o.new_label = name;
                 // A live series stays connected to its topic.
-                o.old_binding = src.data_binding();
+                o.old_binding  = src.data_binding();
+                o.old_computed = src.computed_from();
                 o.new_binding =
                     file_binding_with_step(o.old_binding, p.step).value_or(o.old_binding);
                 keep_samples(src);   // the undo's Samples op holds them
@@ -1074,6 +1072,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                 o.new_shift);
                 src.label(o.new_label);
                 src.set_data_binding(o.new_binding);
+                src.set_computed_from({});
                 told.resampled.push_back(&src);
                 state->overwrites.push_back(std::move(o));
             }
@@ -1084,12 +1083,13 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                 c.source = named ? nullptr : &src;   // null: added last
                 c.snap   = result_of(src);
                 set_samples(c.snap, std::move(p.x), std::move(p.y));
-                c.snap.label   = name;
-                c.snap.visible = true;
-                c.x_off        = x_off;
-                c.y_off        = p.y_off;
-                c.binding      = copy_binding(p);
-                c.depth        = std::move(p.depth);
+                c.snap.label         = name;
+                c.snap.visible       = true;
+                c.snap.computed_from = computed_from(p);
+                c.x_off              = x_off;
+                c.y_off              = p.y_off;
+                c.binding            = copy_binding(p);
+                c.depth              = std::move(p.depth);
                 if (named)
                     style_as_new_series(c.snap, *c.axes);
                 else

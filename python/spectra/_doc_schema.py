@@ -454,6 +454,7 @@ OBJECTS = {
         ("alarm_low", 14, 32, "Obj", None, 'Coordinate'),
         ("alarm_high", 15, 34, "Obj", None, 'Coordinate'),
         ("time_shift", 16, 36, "Double", None, None),
+        ("computed_from", 17, 38, "String", None, None),
     )),
     "ShapeDef": (False, 1, 0, (
         ("type", 0, 4, "UByte", None, 'ShapeType'),
@@ -912,6 +913,7 @@ PROPERTIES = {
         "alarm_low": ('number or None', None, None, 'Absent = no level.  Parts of a line or scatter beyond it are drawn as an alarm.'),
         "alarm_high": ('number or None', None, None, 'Absent = no level.'),
         "time_shift": ('number', 0.0, None, 'How far the data is moved along x, in x units, to line it up with other data.  0 shows it where it was.'),
+        "computed_from": ('string', '', None, 'How it was computed from other curves of the figure (a custom formula, a sum), for a curve that is computed again when they get other data.'),
     },
     "Shapes3DState": {
         "shapes": ('list of dict of type, color, params, segments, arrow_head_length_frac, arrow_head_radius_mult, params64 or None', [], None, ''),

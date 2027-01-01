@@ -83,9 +83,9 @@ Series::Series(const Series& other)
       x_offset_(other.x_offset_), y_offset_(other.y_offset_), time_shift_(other.time_shift_),
       excluded_from_autoscale_(other.excluded_from_autoscale_),
       show_in_legend_(other.show_in_legend_), is_reference_line_(other.is_reference_line_),
-      data_binding_(other.data_binding_), value_limits_(other.value_limits_),
-      dirty_(other.dirty_.load(std::memory_order_relaxed)), event_system_(other.event_system_),
-      owning_axes_(other.owning_axes_), pending_(nullptr)
+      data_binding_(other.data_binding_), computed_from_(other.computed_from_),
+      value_limits_(other.value_limits_), dirty_(other.dirty_.load(std::memory_order_relaxed)),
+      event_system_(other.event_system_), owning_axes_(other.owning_axes_), pending_(nullptr)
 {
 }
 
@@ -106,6 +106,7 @@ Series& Series::operator=(const Series& other)
         show_in_legend_          = other.show_in_legend_;
         is_reference_line_       = other.is_reference_line_;
         data_binding_            = other.data_binding_;
+        computed_from_           = other.computed_from_;
         value_limits_            = other.value_limits_;
         // The content changes even when the source is clean (already uploaded).
         dirty_        = true;

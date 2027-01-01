@@ -1,7 +1,8 @@
 #pragma once
 
 // computed_series.hpp — curves that are computed from other curves: the formula of
-// Transforms > Custom Formula and the operations of Transforms > Combine.
+// Transforms > Custom Formula and the operations of Transforms > Combine, and how such a
+// curve is computed again when those curves get other data (Series::computed_from()).
 
 #include <cstddef>
 #include <cstdint>
@@ -9,11 +10,14 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <spectra/fwd.hpp>
 #include <string>
 #include <vector>
 
+#include "core/computed_from.hpp"
+#include "core/stored_samples.hpp"
 #include "data/column.hpp"
 #include "data/sample_view.hpp"
 #include "math/expression_engine.hpp"
@@ -64,5 +68,84 @@ void run_combine(SeriesCombineOp                       op,
                  const data::SampleView&               x_in,
                  std::vector<double>&                  x_out,
                  std::vector<double>&                  y_out);
+
+// How a result keeps its y: relative to `origin`, which it picks near them.  As floats
+// unless `exact` or a value is too large for one.
+detail::SampleCopy result_samples(std::vector<double> y, bool exact, double& origin);
+
+// ─── Computed again ─────────────────────────────────────────────────────────
+
+// Series::computed_from() of a result with the x of `target`: `from` says what it is,
+// `inputs` which of `curves` the formula names.  "" when a curve has no node ID.
+std::string computed_from_curves(ComputedFrom                   from,
+                                 std::span<const Series* const> curves,
+                                 std::span<const size_t>        inputs,
+                                 const Series&                  target,
+                                 double                         seconds_per_x);
+// Of Combine: of all `curves`, the first one is the target.
+std::string computed_from_combine(SeriesCombineOp                op,
+                                  std::span<const Series* const> curves,
+                                  double                         seconds_per_x);
+
+// Series::computed_from() of a curve of figure `from` for its copy in figure `to`.
+std::string computed_from_in(const std::string& text, const Figure& from, const Figure& to);
+
+// Forgets how a curve was computed when one that it was computed from is not in @p figure.
+void forget_lost_inputs(Figure& figure);
+
+// A curve that can be computed from others: they are all there.
+struct ComputedCurve
+{
+    Figure*                    figure = nullptr;
+    Axes*                      axes   = nullptr;
+    Series*                    series = nullptr;
+    ComputedFrom               from{};
+    const Axes*                target_axes = nullptr;
+    const Series*              target      = nullptr;
+    std::vector<const Series*> inputs{};   // as from.inputs
+
+    bool reads(const std::set<const Series*>& curves) const;
+};
+
+// Those in `figures`, each after the ones it is computed from.
+std::vector<ComputedCurve> computed_curves(std::span<Figure* const> figures);
+// False when the formula does not fit the curves: a state that none of them has.
+bool can_compute(const ComputedCurve& curve);
+// Those of `curves` to compute again after a change of `changed`: they read one of them,
+// or one that is computed again itself.
+std::vector<ComputedCurve> curves_to_compute(const std::vector<ComputedCurve>& curves,
+                                             std::set<const Series*>           changed);
+
+// Copies of the samples a curve is computed from, which another thread may read.  They go
+// where the series are, once that thread is done: see data::Column.
+struct ComputedInputs
+{
+    struct Curve
+    {
+        data::Column             x{};
+        data::Column             y{};
+        double                   x_offset = 0.0;
+        double                   y_offset = 0.0;
+        std::vector<std::string> states{};
+    };
+    ComputedFrom       from{};
+    Curve              target{};
+    std::vector<Curve> curves{};           // as from.inputs
+    double             x_offset   = 0.0;   // of the result
+    double             time_shift = 0.0;   // part of it
+
+    size_t most_samples() const;
+};
+ComputedInputs computed_inputs(const ComputedCurve& curve);
+
+struct ComputedSamples
+{
+    detail::SampleCopy x{};
+    detail::SampleCopy y{};
+    double             y_offset = 0.0;
+};
+// On any thread.
+ComputedSamples compute_samples(const ComputedInputs& inputs);
+void set_computed(Series& series, const ComputedInputs& inputs, const ComputedSamples& samples);
 
 }   // namespace spectra

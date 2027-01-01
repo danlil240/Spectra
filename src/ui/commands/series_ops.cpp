@@ -14,8 +14,10 @@
 #include <optional>
 #include <utility>
 
+#include "core/figure_lookup.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/figure_ops.hpp"
+#include "ui/commands/computed_series.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/time_shift.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -392,6 +394,21 @@ size_t place_without(const AxesBase& axes, const Series* made, const Pending& pe
     return place;
 }
 
+// How a pasted curve was computed, for the figure that @p to is in; "" when the one it was
+// taken from is not open any more.
+std::string computed_from_on(const Host& host, const AxesRef& to, const SeriesSnapshot& snap)
+{
+    const Figure* target = host.figure ? host.figure(to.figure) : nullptr;
+    if (!target)
+        return {};
+    if (spectra::find_axes(*target, snap.axes))
+        return snap.computed_from;
+    for (const FigureId id : host.figure_ids ? host.figure_ids() : std::vector<FigureId>{})
+        if (const Figure* from = host.figure(id); from && spectra::find_axes(*from, snap.axes))
+            return computed_from_in(snap.computed_from, *from, *target);
+    return {};
+}
+
 // Create every item that is not there, each at its recorded place: lowest
 // place first, so every place counts the series restored before it.
 void make_present(Transaction& t, const Pending& pending = {})
@@ -424,6 +441,8 @@ void make_present(Transaction& t, const Pending& pending = {})
                           });
             make_distinct(it.snap, plot, t.joins == Transaction::Joins::Copied);
         }
+        if (!it.snap.computed_from.empty())
+            it.snap.computed_from = computed_from_on(t.host, it.owner, it.snap);
         Series* made = SeriesClipboard::paste_to(*axes, it.snap);
         if (made)
         {

@@ -21,6 +21,8 @@ namespace spectra
 //    skipped: the names are then just above the first rows of numbers.  Without
 //    a header the last comment above the rows gives the names ("# time,a,b"),
 //    when it has as many as there are columns.
+//  - Units in the row under the names ("s,V" or "(s),(V)") are kept beside the
+//    names and are no data.
 //  - UTF-8, UTF-16 with a byte order mark, else Windows-1252.
 //  - Missing or unreadable cells are NaN (drawn as gaps), never 0.
 //  - Dates: 2024-03-10, 20240310, 10 Mar 2024, 10.03.2024, 10/03/2024 and
@@ -78,6 +80,9 @@ struct CsvData
 {
     std::vector<std::string>         headers;   // Column names (generated if no header row)
     std::vector<std::vector<double>> columns;   // Column-major data, as written in the file
+    // From a row of units under the names: "s", also for "(s)", and "" for a column
+    // without one.  Empty when the file has no such row.
+    std::vector<std::string> units{};
     // 1 for columns parsed from date/time text (values are Unix seconds; a
     // time alone counts from 1970-01-01): plot them with
     // Axes::xaxis_datetime(true).

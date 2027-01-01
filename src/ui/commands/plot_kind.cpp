@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "core/data_origin.hpp"
+#include "core/mathtext.hpp"
 #include "core/series_columns.hpp"
 #include "core/state_slots.hpp"
 #include "core/stored_samples.hpp"
@@ -247,7 +248,13 @@ void align_histograms(Axes& ax)
     if (const auto bins = common_histogram_bins(ax))
         for (HistogramSeries* h : histograms)
             h->bins(bins->count).bin_range(bins->lo - h->x_offset(), bins->hi - h->x_offset());
-    const auto names_one = [&ax](const HistogramSeries* h) { return h->label() == ax.xlabel(); };
+    // "CH1", or "CH1 (V)" with the unit of its values.
+    const std::string shown     = mathtext::to_plain_text(ax.xlabel());
+    const auto        names_one = [&](const HistogramSeries* h)
+    {
+        return h->label() == ax.xlabel() || h->label() == shown
+               || shown.starts_with(h->label() + " (");
+    };
     if (std::ranges::any_of(histograms, names_one))
         ax.xlabel("");
 }

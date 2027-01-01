@@ -911,7 +911,7 @@ TEST(CsvLoader, TheTableBelowOtherLinesIsFound)
              {"Model,DPO4054\nLength,200\n\n" + rows, numbered, 0},
              // The names may be numbers, or stand above their units.
              {"Spectrometer\n\nwavelength,400,500\n" + rows, {"wavelength", "400", "500"}, 3},
-             {"Model,X\nTIME,CH1,CH2\ns,V,V\n" + rows, scope, 2, 5},
+             {"Model,X\nTIME,CH1,CH2\ns,V,V\n" + rows, scope, 2},
              // As many cells as the table.
              {"Model,DPO\nRate,1e-6\nTIME,CH1\n0,1\n1,2\n2,3\n3,4\n", {"TIME", "CH1"}, 3},
              {"Model,DPO\nVertical,Volts\n\nTIME,CH1\n0,1\n1,2\n2,3\n3,4\n", {"TIME", "CH1"}, 4},
@@ -1248,6 +1248,120 @@ TEST(CsvLoaderWords, AFileReadInPiecesHasOneListOfWords)
     EXPECT_TRUE(d.holds_words(2));
 }
 
+// ─── Units in the row under the names ────────────────────────────────────────
+
+TEST(CsvLoader, ARowOfUnitsUnderTheNamesIsNoData)
+{
+    using Names  = std::vector<std::string>;
+    using Values = std::vector<double>;
+    struct Case
+    {
+        std::string text;
+        Names       headers;
+        Names       units;
+        Values      first;   // column
+        Values      last;
+        std::string options = "";
+    };
+    const double      nan    = std::nan("");
+    const std::string degree = "\xC2\xB0";
+    for (const Case& c : std::vector<Case>{
+             // An oscilloscope.
+             {"Model,DPO4054\nSample Interval,1e-6\n\nTIME,CH1\n(s),(V)\n0,1.5\n1,2.5\n",
+              {"TIME", "CH1"},
+              {"s", "V"},
+              {0, 1},
+              {1.5, 2.5}},
+             // A logger with a decimal comma, in UTF-8 and in Windows-1252.
+             {"zeit;temp\r\ns;" + degree + "C\r\n0,0;21,5\r\n0,1;21,6\r\n",
+              {"zeit", "temp"},
+              {"s", degree + "C"},
+              {0.0, 0.1},
+              {21.5, 21.6}},
+             {"zeit;temp\ns;\xB0"
+              "C\n0,0;21,5\n0,1;21,6\n",
+              {"zeit", "temp"},
+              {"s", degree + "C"},
+              {0.0, 0.1},
+              {21.5, 21.6}},
+             // Read as the user said.
+             {"Logger 7\nt\tp\n[ms]\t[kPa]\n0\t1\n1\t2\n",
+              {"t", "p"},
+              {"ms", "kPa"},
+              {0, 1},
+              {1, 2},
+              "header:2;separator:tab"},
+             // No unit for words, and none for a ratio.
+             {"t;gain;state\ns;-;\n0;5;OK\n1;6;SAT\n",
+              {"t", "gain", "state"},
+              {"s", "", ""},
+              {0, 1},
+              {0, 1}},
+             // A sensor that starts late, and one that fails.
+             {"t,a,b\ns,V,A\n0,,1\n1,,FAIL\n", {"t", "a", "b"}, {"s", "V", "A"}, {0, 1}, {1, nan}},
+             {"v\nmV\n1\n2\n", {"v"}, {"mV"}, {1, 2}, {1, 2}},
+             {"\"t\",\"v\",\n\"s\",\"(m)/(s)\",\n\n0,1,\n",
+              {"t", "v", ""},
+              {"s", "(m)/(s)", ""},
+              {0},
+              {nan}},
+         })
+    {
+        SCOPED_TRACE(c.text);
+        const auto d = spectra::parse_csv_text(c.text,
+                                               nullptr,
+                                               nullptr,
+                                               spectra::csv_options_from_text(c.options));
+        ASSERT_EQ(d.error, "");
+        EXPECT_EQ(d.headers, c.headers);
+        EXPECT_EQ(d.units, c.units);
+        ASSERT_EQ(d.num_rows, c.first.size());
+        for (size_t r = 0; r < d.num_rows; ++r)
+        {
+            EXPECT_EQ(d.columns.front()[r], c.first[r]);
+            EXPECT_TRUE(d.columns.back()[r] == c.last[r] || std::isnan(c.last[r]))
+                << d.columns.back()[r];
+        }
+        EXPECT_EQ(d.preview.size(), d.num_rows);
+        EXPECT_EQ(d.unreadable_cells, c.text.find("FAIL") == std::string::npos ? 0u : 1u);
+        EXPECT_EQ(d.first_unreadable_line, c.text.find("FAIL") == std::string::npos ? 0u : 4u);
+    }
+}
+
+// What is no row of units is data, whatever it holds.
+TEST(CsvLoader, OnlyWordsAboveNumbersAreUnits)
+{
+    for (const std::string text : {
+             "t,state\n0,OK\n1,SAT\n2,OK\n",
+             "t,state,v\n,OK,\n1,SAT,2\n2,OK,3\n",
+             "t,mode\ns,text\n0,AUTO\n1,MAN\n",
+             "name,score\nAnna,\nBen,3\nCarl,4\n",
+             "t,a,b\n0,,\n1,,2\n2,3,4\n",
+             "t,a,b\n,,\n1,,2\n2,3,4\n",
+             "t,v\nNA,NA\n1,2\n2,3\n",
+             "t,v\ns,5\n1,2\n2,3\n",
+             // The word comes again.
+             "t,v\nSAT,SAT\n1,2\n2,SAT\n3,4\n",
+             "t,v\ns,V\nlow,high\n1,2\n2,3\n3,4\n",
+             "t,v\nstarted by hand after lunch,\n1,2\n2,3\n",
+         })
+    {
+        SCOPED_TRACE(text);
+        const auto d = spectra::parse_csv_text(text);
+        ASSERT_EQ(d.error, "");
+        EXPECT_EQ(d.header_line, 1u);
+        EXPECT_TRUE(d.units.empty());
+        EXPECT_EQ(d.num_rows, static_cast<size_t>(std::count(text.begin(), text.end(), '\n')) - 1);
+    }
+    // There are no names.
+    const auto d = spectra::parse_csv_text("s,V\n0,1\n1,2\n",
+                                           nullptr,
+                                           nullptr,
+                                           {.header_line = spectra::CsvOptions::NO_HEADER});
+    EXPECT_TRUE(d.units.empty());
+    EXPECT_EQ(d.num_rows, 3u);
+}
+
 // ─── A file that grows ───────────────────────────────────────────────────────
 
 namespace
@@ -1257,6 +1371,7 @@ void expect_same_table(const spectra::CsvData& got, const spectra::CsvData& want
 {
     EXPECT_EQ(got.error, want.error);
     EXPECT_EQ(got.headers, want.headers);
+    EXPECT_EQ(got.units, want.units);
     EXPECT_EQ(got.delimiter, want.delimiter);
     ASSERT_EQ(got.num_rows, want.num_rows);
     ASSERT_EQ(got.num_cols, want.num_cols);
@@ -1453,6 +1568,21 @@ TEST(CsvTail, RowsThatComeLaterReadAsInTheWholeFile)
         {"Model X\nSerial 5\n\nt,v\n"
              + many_rows(400, [](int i) { return std::format("{},{}\n", i, i); }) + "400,40",
          1},
+        // Units under the names.
+        {"zeit;temp;state\r\ns;\xB0"
+         "C;\r\n"
+             + many_rows(600, [](int i) { return std::format("{},5;{};s{}\r\n", i, i, i / 40); }),
+         0},
+        {"Model,X\nLength,600\n\nTIME,CH1\n(s),(V)\n"
+             + many_rows(600, [](int i) { return std::format("{},{}\n", i, i); }),
+         1},
+        // What looked like a unit was the first of many words.
+        {"t,v\ns,V\n"
+             + many_rows(600,
+                         [](int i) {
+                             return std::format("{},{}\n", i, i < 20 ? "" : i % 2 ? "ON" : "OFF");
+                         }),
+         1},
     };
     for (size_t f = 0; f < files.size(); ++f)
     {
@@ -1472,6 +1602,36 @@ TEST(CsvTail, RowsThatComeLaterReadAsInTheWholeFile)
                 EXPECT_LE(file.read_again, files[f].second + 1);
             }
         }
+    }
+}
+
+// The first rows, which are always looked at, end above the names here.
+TEST(CsvTail, UnitsAreFoundBelowALongText)
+{
+    const spectra::CsvOptions options{.header_line = 241, .separator = ','};
+    const std::string         names =
+        many_rows(240, [](int i) { return std::format("note {}\n", i); }) + "t,v\ns,V\n";
+    const auto rows = [](int from, int to, const std::string& v)
+    {
+        std::string out;
+        for (int i = from; i < to; ++i)
+            out += std::format("{},{}\n", i, v.empty() ? std::to_string(i) : v);
+        return out;
+    };
+    for (const std::string v : {"", "ON"})
+    {
+        GrowingFile file{.tail = spectra::CsvTail(options)};
+        file.write(names);
+        EXPECT_EQ(file.data.error, "No numeric values found");
+        file.write("0,\n1,\n");
+        EXPECT_EQ(file.data.units, (std::vector<std::string>{"s", "V"}));
+        EXPECT_EQ(file.data.num_rows, 2u);
+        for (int i = 2; i < 300; i += 7)
+            file.write(rows(i, i + 7, v));
+        expect_same_table(file.data, spectra::parse_csv_text(file.text, nullptr, nullptr, options));
+        EXPECT_EQ(file.data.units.empty(), !v.empty());
+        EXPECT_EQ(file.tail.data_start(),
+                  v.empty() ? names.size() : names.size() - std::string("s,V\n").size());
     }
 }
 

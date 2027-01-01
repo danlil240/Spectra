@@ -24,11 +24,13 @@
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/csv_runs.hpp"
 #include "ui/data/time_axis.hpp"
+#include "ui/figures/spectrum_figure.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
 #include "core/mathtext.hpp"
 #include "core/time_zone.hpp"
+#include "core/x_unit.hpp"
 #include "draw/legend.hpp"
 
 using namespace spectra;
@@ -175,6 +177,93 @@ TEST(CsvPlot, HeaderUnits)
     EXPECT_EQ(csv_header_unit("pos(:,1)"), "");
     EXPECT_EQ(csv_header_unit("pos[:,0]"), "");
     EXPECT_EQ(csv_header_unit("rate (1/s)"), "1/s");
+}
+
+// Units in the row under the names.
+TEST(CsvPlot, AxesShowTheUnitsOfTheFile)
+{
+    const auto data = parse("TIME,CH1,CH2\n(ms),(V),(V)\n0,1,2\n1,2,3\n");
+    EXPECT_EQ(csv_problems(*data), "");
+    EXPECT_EQ(csv_column_unit(*data, 1), "V");
+    CsvPlotRequest req;
+    req.path   = "scope.csv";
+    req.data   = data;
+    req.x_col  = 0;
+    req.y_cols = {1, 2};
+    Figure both;
+    ASSERT_EQ(plot_csv_selection(both, nullptr, req), 2u);
+    const Axes& ax = *both.axes()[0];
+    EXPECT_EQ(ax.xlabel(), "TIME (ms)");
+    EXPECT_EQ(ax.ylabel(), "V");
+    // Those who read a unit from the label find it.
+    EXPECT_EQ(x_label(ax).unit, "ms");
+    EXPECT_EQ(shift_unit(ax), "ms");
+    EXPECT_EQ(x_time_unit(&ax), SpectrumTimeUnit::Milliseconds);
+    // Curves and layouts go by the names.
+    EXPECT_EQ(ax.series()[0]->label(), "CH1");
+    EXPECT_EQ(ax.series()[0]->data_binding(), "csv://scope.csv?x=TIME#CH1");
+
+    req.y_cols = {1};
+    Figure one;
+    ASSERT_EQ(plot_csv_selection(one, nullptr, req), 1u);
+    EXPECT_EQ(one.axes()[0]->ylabel(), "CH1 (V)");
+}
+
+TEST(CsvPlot, AUnitIsWrittenOnce)
+{
+    const auto labels_of = [](const std::string& text)
+    {
+        CsvPlotRequest req;
+        req.path   = "f.csv";
+        req.data   = parse(text);
+        req.x_col  = 0;
+        req.y_cols = {1};
+        Figure fig;
+        EXPECT_EQ(plot_csv_selection(fig, nullptr, req), 1u);
+        return fig.axes()[0]->xlabel() + "|" + fig.axes()[0]->ylabel();
+    };
+    EXPECT_EQ(labels_of("Time [s],U (V)\ns,V\n0,1\n1,2\n"), "Time [s]|U (V)");
+    EXPECT_EQ(labels_of("t,speed (filtered)\ns,m/s\n0,1\n1,2\n"), "t (s)|speed (filtered) (m/s)");
+    // How dates are written is no unit.
+    EXPECT_EQ(labels_of("day,v\nyyyy-mm-dd,V\n2024-01-02,1\n2024-01-03,2\n"), "day|v (V)");
+
+    // Two units have no common label, and a computed column has none.
+    const auto     data = parse("t,u,i\ns,V,A\n0,1,2\n1,2,3\n");
+    CsvPlotRequest req;
+    req.path   = "f.csv";
+    req.data   = data;
+    req.y_cols = {1, 2};
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, req), 2u);
+    EXPECT_EQ(fig.axes()[0]->ylabel(), "");
+    EXPECT_EQ(csv_column_unit(csv_with_x_formula(*data, "t * 2", ""), 3), "");
+}
+
+TEST(CsvPlot, AHistogramShowsTheUnitOfItsValues)
+{
+    CsvPlotRequest req;
+    req.path   = "f.csv";
+    req.data   = parse("t,u,i\ns,V,A\n0,1,2\n1,2,3\n");
+    req.x_col  = 0;
+    req.y_cols = {1};
+    req.kind   = PlotKind::Histogram;
+    Figure one;
+    ASSERT_EQ(plot_csv_selection(one, nullptr, req), 1u);
+    Axes& ax = *one.axes_mut()[0];
+    EXPECT_EQ(ax.xlabel(), "u (V)");
+    // Another column on the same axes: "u (V)" would be wrong for it.
+    req.y_cols = {2};
+    ASSERT_EQ(plot_csv_selection(one, &ax, req), 1u);
+    ASSERT_EQ(ax.series().size(), 2u);
+    EXPECT_EQ(ax.xlabel(), "");
+
+    req.y_cols = {1, 2};
+    req.layout = CsvPlotLayout::Subplots;
+    Figure two;
+    ASSERT_EQ(plot_csv_selection(two, nullptr, req), 2u);
+    ASSERT_EQ(two.axes().size(), 2u);
+    EXPECT_EQ(two.axes()[0]->xlabel(), "u (V)");
+    EXPECT_EQ(two.axes()[1]->xlabel(), "i (A)");
 }
 
 TEST(CsvPlot, RangesDifferByTenTimes)
@@ -1165,6 +1254,33 @@ TEST(CsvRuns, OneSubplotPerColumnWithALinePerFile)
     ASSERT_TRUE(binding);
     EXPECT_EQ(binding->source, "/data/run2.csv");
     EXPECT_EQ(binding->field, "alt");
+}
+
+TEST(CsvRuns, ARowOfUnitsInEveryFileIsNoProblem)
+{
+    const auto run = [](int v)
+    {
+        return parse(std::format("zeit;temp\ns;\xC2\xB0"
+                                 "C\n0,0;{},5\n0,1;{},6\n",
+                                 v,
+                                 v));
+    };
+    CsvPlotRequest r;
+    r.path   = "/data/run1.csv";
+    r.data   = run(20);
+    r.x_col  = 0;
+    r.y_cols = {1};
+    r.more   = {{"/data/run2.csv", run(21)}, {"/data/run3.csv", run(22)}};
+    for (const CsvPlotRun& more : r.more)
+        EXPECT_EQ(csv_run_problems(r, more), "");
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, r), 3u);
+    EXPECT_EQ(fig.axes()[0]->xlabel(), "zeit (s)");
+    EXPECT_EQ(fig.axes()[0]->ylabel(),
+              "temp (\xC2\xB0"
+              "C)");
+    EXPECT_EQ(labels(*fig.axes()[0]),
+              (std::vector<std::string>{"temp (run1)", "temp (run2)", "temp (run3)"}));
 }
 
 TEST(CsvRuns, AColumnThatIsTextInOneFileLeavesTheColoursAlone)

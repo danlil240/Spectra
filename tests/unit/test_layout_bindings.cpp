@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <map>
 #include <memory>
+#include <set>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
@@ -23,12 +24,15 @@
     #include <unistd.h>
 #endif
 
+#include "computed_curves.hpp"
 #include "table_file_makers.hpp"
 #include "daemon/topic_registry.hpp"
 #include "env_guard.hpp"
 #include "math/data_transform.hpp"
+#include "ui/commands/computed_series.hpp"
 #include "ui/commands/ops_undo.hpp"
 #include "ui/commands/series_transform.hpp"
+#include "ui/commands/time_shift.hpp"
 #include "ui/commands/transform_steps.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
@@ -37,6 +41,7 @@
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/workspace/binding_resolver.hpp"
 #include "ui/workspace/csv_match.hpp"
+#include "ui/workspace/figure_serializer.hpp"
 #include "core/data_binding.hpp"
 #include "ui/workspace/layout.hpp"
 #include "ui/workspace/layout_session.hpp"
@@ -2157,6 +2162,302 @@ TEST(ReloadCsv, CurvesOfNoFileAreNamed)
     EXPECT_EQ(not_updated_text(done.not_updated), "\nNot updated: setpoint - u, (no name)");
     EXPECT_EQ(not_updated_text({}), "");
     fs::remove_all(root);
+}
+
+// ─── Curves that are computed from those of a file ──────────────────────────
+
+namespace
+{
+
+using Points = std::vector<std::pair<double, double>>;
+using Names  = std::vector<std::string>;
+
+Points points(const Series& s)
+{
+    const auto& line = dynamic_cast<const LineSeries&>(s);
+    Points      out;
+    for (size_t i = 0; i < line.point_count(); ++i)
+        out.emplace_back(line.x_offset() + line.x_at(i), line.y_offset() + line.y_at(i));
+    return out;
+}
+
+// The columns a and b of a file, in one plot.
+struct ComputedPlot
+{
+    explicit ComputedPlot(const std::string& name) : root(temp_path(name)), file(root / "run.csv")
+    {
+        config_env.set(root.string());
+        write_text(file, "t,a,b\n0,1,10\n1,2,20\n");
+        plotted.plot(file);
+        figure = plotted.figure;
+        EXPECT_NE(plot_csv_column(ax(), *read(), file.string(), 0, 2), nullptr);
+        OpsUndo::install(
+            undo,
+            {[this] { return other ? std::vector<FigureId>{1, 2} : std::vector<FigureId>{1}; },
+             [this](FigureId id) { return id == 1 ? figure : other.get(); }});
+    }
+    ~ComputedPlot()
+    {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+
+    std::shared_ptr<const CsvData> read(const std::string& path = {}) const
+    {
+        return std::make_shared<const CsvData>(parse_csv(path.empty() ? file.string() : path));
+    }
+    std::vector<Figure*> figures() const
+    {
+        return other ? std::vector<Figure*>{figure, other.get()} : std::vector<Figure*>{figure};
+    }
+    CsvReload reload(const std::string& text)
+    {
+        write_text(file, text);
+        return reload_csv(&undo, figures(), file.string(), read());
+    }
+    Axes&   ax() { return *figure->axes_mut().at(0); }
+    Series& a() { return plotted.series(0); }
+    Series& b() { return plotted.series(1); }
+    Series& formula(const std::string& text, Series& y)
+    {
+        return test::add_formula(*figure, undo, text, ax(), y);
+    }
+
+    fs::path                root;
+    fs::path                file;
+    test::EnvGuard          config_env{"SPECTRA_CONFIG_DIR"};
+    OpenedLayout            plotted;
+    std::unique_ptr<Figure> other;
+    Figure*                 figure = nullptr;
+    UndoManager             undo;
+};
+
+}   // namespace
+
+TEST(ReloadComputed, FormulasGetTheNewDataInTheSameStep)
+{
+    ComputedPlot p("computed");
+    Series&      b      = p.b();   // results are added after their source
+    Series&      error  = p.formula("b - a", p.a());
+    Series&      scaled = p.formula("y * 2 + 1", b);
+    error.label("error").set_color(colors::red);
+    error.visible(false);
+    ASSERT_EQ(points(error), (Points{{0, 9}, {1, 18}}));
+    const size_t steps = p.undo.undo_count();
+
+    const CsvReload done = p.reload("t,a,b\n0,1,100\n1,2,200\n2,3,300\n");
+    EXPECT_EQ(done.series, 2u);
+    EXPECT_EQ(done.not_updated, Names{});
+    EXPECT_EQ(points(error), (Points{{0, 99}, {1, 198}, {2, 297}}));
+    EXPECT_EQ(points(scaled), (Points{{0, 201}, {1, 401}, {2, 601}}));
+    EXPECT_EQ(error.label(), "error");
+    EXPECT_EQ(error.color().r, colors::red.r);
+    EXPECT_EQ(error.color().g, colors::red.g);
+    EXPECT_FALSE(error.visible());
+    EXPECT_GE(p.ax().y_limits().max, 601.0) << "all of the data was in view, and is again";
+
+    EXPECT_EQ(p.undo.undo_count(), steps + 1);
+    ASSERT_TRUE(p.undo.undo());
+    EXPECT_EQ(points(error), (Points{{0, 9}, {1, 18}}));
+    EXPECT_EQ(points(scaled), (Points{{0, 21}, {1, 41}}));
+    ASSERT_TRUE(p.undo.redo());
+    EXPECT_EQ(points(error), (Points{{0, 99}, {1, 198}, {2, 297}}));
+    EXPECT_EQ(points(scaled), (Points{{0, 201}, {1, 401}, {2, 601}}));
+
+    EXPECT_EQ(p.reload("t,a,b\n0,1,3\n").not_updated, Names{});
+    EXPECT_EQ(points(error), (Points{{0, 2}}));
+}
+
+TEST(ReloadComputed, AFormulaOfAFormulaIsComputedAfterIt)
+{
+    ComputedPlot p("computed_twice");
+    Series&      error = p.formula("b - a", p.a());
+    error.label("error");
+    Series& worse = p.formula("error * 10", error);
+    EXPECT_EQ(p.reload("t,a,b\n0,1,5\n").not_updated, Names{});
+    EXPECT_EQ(points(error), (Points{{0, 4}}));
+    EXPECT_EQ(points(worse), (Points{{0, 40}}));
+
+    // Each from the other: neither can be computed.
+    ComputedFrom from = *parse_computed_from(error.computed_from());
+    from.target       = worse.node_id();
+    error.set_computed_from(computed_from_text(from));
+    const Names both{"error", "error * 10"};
+    EXPECT_EQ(p.reload("t,a,b\n0,1,6\n").not_updated, both);
+    EXPECT_EQ(points(error), (Points{{0, 4}}));
+    EXPECT_EQ(points(worse), (Points{{0, 40}}));
+}
+
+TEST(ReloadComputed, AFormulaKeepsItsCurvesWhateverTheyAreCalled)
+{
+    ComputedPlot p("computed_names");
+    Series&      a     = p.a();
+    Series&      error = p.formula("s1_y - a", a);
+    a.label("position");
+    auto& list = p.ax().series_mut();
+    list.insert(list.begin(), std::make_unique<LineSeries>());
+    list.front()->label("a");
+    dynamic_cast<LineSeries&>(*list.front())
+        .set_x(std::vector<double>{0, 1})
+        .set_y(std::vector<double>{-1000, -1000});
+    EXPECT_EQ(p.reload("t,a,b\n0,1,5\n1,2,7\n").not_updated, Names{"a"}) << "the new one";
+    EXPECT_EQ(points(error), (Points{{0, 4}, {1, 5}}));
+}
+
+TEST(ReloadComputed, WhatCannotBeComputedIsNamedAndStays)
+{
+    ComputedPlot        p("computed_gone");
+    Series&             b      = p.b();
+    Series&             of_a   = p.formula("a * 3", p.a());
+    Series&             edited = p.formula("b * 2", b);
+    SeriesTransformSpec negate;
+    ASSERT_TRUE(make_registry_transform_spec("Negate", negate));
+    SeriesTransformHooks hooks;
+    hooks.figure_of = [&](Axes*) { return p.figure; };
+    apply_series_transform({{&p.ax(), &edited}},
+                           negate,
+                           SeriesTransformMode::Overwrite,
+                           &p.undo,
+                           hooks);
+    edited.label("edited");
+    Series& broken = p.formula("b * 4", b);
+    auto    from   = *parse_computed_from(broken.computed_from());
+    from.formula   = "nothing(b";
+    broken.set_computed_from(computed_from_text(from));
+    Series& kept = p.formula("b * 5", b);
+
+    auto& list = p.ax().series_mut();
+    list.erase(list.begin());   // a
+    const auto done = p.reload("t,a,b\n0,1,50\n");
+    EXPECT_EQ(std::set<std::string>(done.not_updated.begin(), done.not_updated.end()),
+              (std::set<std::string>{"a * 3", "edited", "b * 4"}));
+    EXPECT_EQ(points(of_a), (Points{{0, 3}, {1, 6}}));
+    EXPECT_EQ(points(edited), (Points{{0, -20}, {1, -40}}));
+    EXPECT_EQ(points(broken), (Points{{0, 40}, {1, 80}}));
+    EXPECT_EQ(points(kept), (Points{{0, 250}}));
+}
+
+TEST(ReloadComputed, CombinedCurvesAndTimeShifts)
+{
+    ComputedPlot p("computed_combined");
+    Series&      a = p.a();
+    Series&      b = p.b();
+    Series& mean   = test::add_combined(*p.figure, p.undo, SeriesCombineOp::Mean, p.ax(), {&a, &b});
+    Series& twice  = p.formula("y * 2", a);
+    EXPECT_EQ(p.reload("t,a,b\n0,1,3\n1,2,6\n").not_updated, Names{});
+    EXPECT_EQ(points(mean), (Points{{0, 2}, {1, 4}}));
+    a.time_shift(5.0);
+    b.time_shift(5.0);
+    EXPECT_EQ(p.reload("t,a,b\n0,1,5\n1,2,8\n").not_updated, Names{});
+    EXPECT_EQ(points(mean), (Points{{5, 3}, {6, 5}}));
+    EXPECT_EQ(points(twice), (Points{{5, 2}, {6, 4}}));
+}
+
+TEST(ReloadComputed, AMovedResultIsNoLongerWhereTheFormulaPutsIt)
+{
+    ComputedPlot      p("computed_moved");
+    Series&           error = p.formula("b - a", p.a());
+    const std::string was   = error.computed_from();
+    set_time_shift(&p.undo, shift_group(p.figures(), error), 3.0);
+    EXPECT_EQ(error.computed_from(), "");
+    ASSERT_TRUE(p.undo.undo());
+    EXPECT_EQ(error.computed_from(), was);
+    ASSERT_TRUE(p.undo.redo());
+    EXPECT_EQ(p.reload("t,a,b\n0,1,5\n").not_updated, Names{"b - a"});
+    EXPECT_EQ(points(error), (Points{{3, 9}, {4, 18}}));
+}
+
+TEST(ReloadComputed, MillisecondsOnADateAxis)
+{
+    ComputedPlot      p("computed_dates");
+    const std::string text = "t,a,b\n1704326760000,1,2\n1704326761000,3,5\n";
+    p.reload(text);
+    Series&    slope = p.formula("deriv(y)", p.a());
+    const auto was   = points(slope);
+    Series&    apart = test::add_formula(*p.figure,
+                                      p.undo,
+                                      "a * 2",
+                                      p.ax(),
+                                      p.a(),
+                                      SeriesTransformMode::NewSubplot);
+    const auto left  = points(apart);
+    set_x_axis_datetime(p.ax(), true);
+    EXPECT_EQ(p.reload(text).not_updated, Names{"a * 2"}) << "its plot is in milliseconds";
+    EXPECT_EQ(points(apart), left);
+    ASSERT_EQ(points(slope).size(), 2u);
+    EXPECT_NEAR(points(slope)[1].first, 1704326761.0, 1e-5);
+    EXPECT_NEAR(points(slope)[1].second, was[1].second, 1e-9);
+}
+
+TEST(ReloadComputed, AnotherFileAndAnotherFigure)
+{
+    ComputedPlot p("computed_replaced");
+    p.other           = std::make_unique<Figure>();
+    Axes&   elsewhere = p.other->subplot(1, 1, 1);
+    Series& error     = p.formula("b - a", p.a());
+    auto&   moved     = elsewhere.line(std::vector<double>{0, 1}, std::vector<double>{9, 18});
+    moved.label("moved").set_computed_from(
+        computed_from_in(error.computed_from(), *p.figure, *p.other));
+    const size_t steps = p.undo.undo_count();
+
+    const fs::path next = p.root / "next.csv";
+    write_text(next, "t,a,b\n0,1,7\n");
+    const auto done =
+        replace_csv(&p.undo, p.figures(), p.file.string(), next.string(), p.read(next.string()));
+    EXPECT_EQ(done.series, 2u);
+    EXPECT_EQ(done.not_updated, Names{});
+    EXPECT_EQ(points(error), (Points{{0, 6}}));
+    EXPECT_EQ(points(moved), (Points{{0, 6}}));
+    EXPECT_EQ(p.undo.undo_count(), steps + 1);
+    ASSERT_TRUE(p.undo.undo());
+    EXPECT_EQ(points(error), (Points{{0, 9}, {1, 18}}));
+    EXPECT_EQ(points(moved), (Points{{0, 9}, {1, 18}}));
+}
+
+TEST(ReloadComputed, AReopenedFigureComputesItsFormulas)
+{
+    ComputedPlot p("computed_saved");
+    Series&      b = p.b();
+    p.formula("b - a", p.a()).label("error");
+    p.formula("y * 2", b).label("twice");
+    const auto reopen = [&](Figure& figure)
+    {
+        std::ostringstream os(std::ios::binary);
+        EXPECT_TRUE(FigureSerializer::save(os, *p.figure));
+        std::istringstream is(os.str(), std::ios::binary);
+        EXPECT_TRUE(FigureSerializer::load(is, figure));
+    };
+    const auto reload = [&](Figure& figure)
+    {
+        Figure* const figures[] = {&figure};
+        return reload_csv(nullptr, figures, p.file.string(), p.read());
+    };
+    const auto named = [](const Figure& figure, const std::string& name) -> Series&
+    {
+        for (const auto& s : figure.axes()[0]->series())
+            if (s->label() == name)
+                return *s;
+        throw std::runtime_error(name);
+    };
+    write_text(p.file, "t,a,b\n0,1,5\n");
+    Figure reopened;
+    reopen(reopened);
+    EXPECT_EQ(reload(reopened).not_updated, Names{});
+    EXPECT_EQ(points(named(reopened, "error")), (Points{{0, 4}}));
+    EXPECT_EQ(points(named(reopened, "twice")), (Points{{0, 10}}));
+
+    // A file of a version that did not save how they were computed.
+    named(*p.figure, "twice").set_computed_from({});
+    // And one whose curve is gone: another one may get its number.
+    auto& list = p.ax().series_mut();
+    list.erase(list.begin());
+    Figure without;
+    reopen(without);
+    EXPECT_EQ(named(without, "error").computed_from(), "");
+    const auto done = reload(without).not_updated;
+    EXPECT_EQ(std::set<std::string>(done.begin(), done.end()),
+              (std::set<std::string>{"error", "twice"}));
+    EXPECT_EQ(points(named(without, "error")), (Points{{0, 9}, {1, 18}}));
 }
 
 // Seconds in one column, nanoseconds in another.

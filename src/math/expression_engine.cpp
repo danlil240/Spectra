@@ -138,6 +138,10 @@ struct ExpressionEngine::AstNode
     // BinOp, StateTest
     BinOpKind binop{BinOpKind::Add};
 
+    // A comparison of numbers: its sides as they are written.
+    std::string left_text;
+    std::string right_text;
+
     // Function
     Func1Kind    func1{Func1Kind::Sqrt};
     Func2Kind    func2{Func2Kind::Atan2};
@@ -342,6 +346,42 @@ CompileResult ExpressionEngine::compile(const std::string&    expression,
     CompileResult r;
     r.ok = true;
     return r;
+}
+
+std::vector<NumberComparison> ExpressionEngine::comparisons() const
+{
+    const auto joins = [](const AstNode& n) {
+        return n.kind == NodeKind::BinOp && (n.binop == BinOpKind::And || n.binop == BinOpKind::Or);
+    };
+    const auto compares = [](const AstNode& n)
+    { return n.kind == NodeKind::BinOp && n.binop >= BinOpKind::Lt && n.binop <= BinOpKind::Ne; };
+    const auto is_number = [&](const AstNode& n)
+    { return n.kind != NodeKind::StateTest && !joins(n) && !compares(n); };
+
+    std::vector<NumberComparison> out;
+    const auto                    collect = [&](const auto& self, const AstNode& n) -> void
+    {
+        if (joins(n))
+        {
+            self(self, *n.left);
+            self(self, *n.right);
+        }
+        else if (compares(n) && is_number(*n.left) && is_number(*n.right))
+        {
+            const auto text = [](const AstNode& side, const std::string& written)
+            { return side.kind == NodeKind::Variable ? side.name : written; };
+            const bool greater = n.binop == BinOpKind::Gt || n.binop == BinOpKind::Ge;
+            const bool less    = n.binop == BinOpKind::Lt || n.binop == BinOpKind::Le;
+            out.push_back({.left  = text(*n.left, n.left_text),
+                           .right = text(*n.right, n.right_text),
+                           .op    = greater ? '>'
+                                    : less  ? '<'
+                                            : '='});
+        }
+    };
+    if (root_)
+        collect(collect, *root_);
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -1299,6 +1339,17 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_comparison(ParseState& ps)
         ps.skip_whitespace();
         return ps.peek() == '"' || ps.peek() == '\'' ? parse_state_name(ps) : parse_additive(ps);
     };
+    // What is written from `from` to `to`, without the spaces around it.
+    const auto written = [&](size_t from, size_t to)
+    {
+        const auto space = [&](size_t at)
+        { return std::isspace(static_cast<unsigned char>(ps.src[at])) != 0; };
+        while (from < to && space(from))
+            ++from;
+        while (to > from && space(to - 1))
+            --to;
+        return std::string(ps.src + from, to - from);
+    };
     ps.skip_whitespace();
     const size_t start = ps.pos;
     auto         lhs   = parse_side();
@@ -1335,9 +1386,11 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_comparison(ParseState& ps)
         }
         if (!found)
             break;
+        const size_t lhs_end = ps.pos;
         ps.advance();
         if (found->second != '\0')
             ps.advance();
+        const size_t rhs_start = ps.pos;
 
         auto rhs = ps.room_for_terms(terms) ? parse_side() : nullptr;
         if (!rhs)
@@ -1361,12 +1414,14 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_comparison(ParseState& ps)
             lhs        = std::move(rhs);
             continue;
         }
-        auto node   = std::make_unique<AstNode>();
-        node->kind  = NodeKind::BinOp;
-        node->binop = found->op;
-        node->left  = std::move(lhs);
-        node->right = std::move(rhs);
-        lhs         = std::move(node);
+        auto node        = std::make_unique<AstNode>();
+        node->kind       = NodeKind::BinOp;
+        node->binop      = found->op;
+        node->left       = std::move(lhs);
+        node->right      = std::move(rhs);
+        node->left_text  = written(start, lhs_end);
+        node->right_text = written(rhs_start, ps.pos);
+        lhs              = std::move(node);
     }
     if (lhs->kind == NodeKind::StateName)
     {

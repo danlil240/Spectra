@@ -127,6 +127,66 @@ TEST(FindEvents, TheLowestValueIsThePeakOfALowCondition)
     EXPECT_EQ(text(f), "2-4 (9) 5-6 (8)");
 }
 
+// What an expression is compared with a number is the size of the hit, not its first curve.
+TEST(FindEvents, AComparedExpressionIsWhatIsMeasured)
+{
+    Plot p;
+    p.line("setpoint", {60, 60, 60, 60, 60, 60, 60});
+    p.line("temp", {60, 58, 55, 60, 60, 63, 60});
+    Found f = find(p.figure, condition("abs(setpoint - temp) > 1"));
+    EXPECT_EQ(text(f), "1-3 (5) 5-6 (3)");
+    EXPECT_EQ(f.measured, "abs(setpoint - temp)");
+    EXPECT_FALSE(f.lowest);
+    EXPECT_EQ(f.hits[0].peak_x, 2.0);
+    EXPECT_EQ(f.y_axes, 0u) << "the difference is not on the axis of the curves";
+
+    // The other way round, and the lowest.
+    f = find(p.figure, condition("1 < abs(setpoint - temp)"));
+    EXPECT_EQ(text(f), "1-3 (5) 5-6 (3)");
+    EXPECT_EQ(f.measured, "abs(setpoint - temp)");
+    f = find(p.figure, condition("temp - setpoint < -1"));
+    EXPECT_EQ(text(f), "1-3 (-5)");
+    EXPECT_EQ(f.measured, "temp - setpoint");
+    EXPECT_TRUE(f.lowest);
+    // Also when the samples begin in a hit, or another comparison begins it.
+    EXPECT_TRUE(find(p.figure, condition("temp - setpoint < 1")).lowest);
+    f = find(p.figure, condition("abs(setpoint - temp) > 1 && x > 1"));
+    EXPECT_EQ(text(f), "2-3 (5) 5-6 (3)");
+    EXPECT_FALSE(f.lowest);
+}
+
+TEST(FindEvents, TheFirstComparisonOfACurveIsMeasured)
+{
+    Plot p;
+    p.line("Temp [degC]", {1, 9, 7, 1});
+    p.line("limit", {5, 5, 5, 5});
+    const auto measured = [&](const char* text)
+    { return find(p.figure, condition(text)).measured; };
+    // A curve alone keeps its label, also next to an expression of another curve.
+    EXPECT_EQ(measured("Temp_degC > 5"), "Temp [degC]");
+    EXPECT_EQ(measured("(Temp_degC) > 5"), "Temp [degC]");
+    EXPECT_EQ(measured("Temp_degC > limit + 1"), "Temp [degC]");
+    EXPECT_EQ(measured("Temp_degC > 5 && limit - Temp_degC < 0"), "Temp [degC]");
+    EXPECT_EQ(measured("Temp_degC - limit > 1 && Temp_degC > 5"), "Temp_degC - limit");
+    // With curves on both sides the left one counts.
+    EXPECT_EQ(measured("Temp_degC * 2 > limit + 1"), "Temp_degC * 2");
+    // The x values are no curve.
+    EXPECT_EQ(measured("x * 2 > 1 && Temp_degC - limit > 1"), "Temp_degC - limit");
+    // No comparison to take a side of.
+    EXPECT_EQ(measured("Temp_degC - limit"), "Temp [degC]");
+    EXPECT_EQ(measured("(Temp_degC - limit > 1) == 1"), "Temp [degC]");
+    EXPECT_EQ(text(find(p.figure, condition("Temp_degC > limit + 1"))), "1-3 (9)");
+}
+
+TEST(FindEvents, AnExpressionWithMemorySeesEverySample)
+{
+    Plot p;
+    p.line("a", ramp(7, 0.5), {0, 1, 1, 1, 5, 5, 5});
+    const Found f = find(p.figure, condition("deriv(a) * 2 > 3"));
+    EXPECT_EQ(text(f), "0.5-1 (4) 2-2.5 (16)");
+    EXPECT_EQ(f.measured, "deriv(a) * 2");
+}
+
 TEST(FindEvents, AMissingSampleNeitherEndsNorStartsAHit)
 {
     Plot p;

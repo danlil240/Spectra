@@ -1440,7 +1440,9 @@ void emit_module_series(SceneContext&       c,
                             .px_per_x   = px_per_unit(m.xscale, m.vp_w, m.x_max - m.x_min),
                             .px_per_y   = px_per_unit(m.yscale, m.vp_h, m.y_max - m.y_min)},
                  draws);
-    split_at_limits(s, {.warning = c.style.warning, .alarm = c.style.alarm}, draws);
+    split_at_limits(s,
+                    limit_colors(c.style.warning, c.style.alarm, color, c.style.background),
+                    draws);
 
     const double         x0   = from_axis_space(m.xscale, m.x_min);
     const double         x1   = from_axis_space(m.xscale, m.x_max);

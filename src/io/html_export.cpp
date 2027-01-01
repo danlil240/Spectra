@@ -1221,7 +1221,7 @@ void PageWriter::module_series(const SeriesModule& module, const Series& s, cons
                             .background = style_.background,
                             .opacity    = s.opacity()},
                  draws);
-    split_at_limits(s, {.warning = style_.warning, .alarm = style_.alarm}, draws);
+    split_at_limits(s, limit_colors(style_.warning, style_.alarm, c, style_.background), draws);
 
     // All points of a chunked line: its geometry has only those for a view.
     const auto*    chunked = dynamic_cast<const ChunkedLineSeries*>(&src);

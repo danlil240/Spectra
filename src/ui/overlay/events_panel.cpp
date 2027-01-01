@@ -25,6 +25,7 @@
     #include "ui/overlay/custom_transform_dialog.hpp"
     #include "ui/overlay/formula_series.hpp"
     #include "ui/overlay/overlay_scale.hpp"
+    #include "ui/overlay/overlay_text_fit.hpp"
     #include "ui/overlay/time_cursors.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -647,14 +648,22 @@ std::optional<EventsPanel::Action> EventsPanel::draw_find(Figure&               
 
     // ── The hits ────────────────────────────────────────────────────────
     std::vector<std::string> headers = {"Start", "End", "Duration"};
+    const std::string        peak    = (found.lowest ? "Min " : "Max ") + found.measured;
     if (!found.measured.empty())
-        headers.push_back((found.lowest ? "Min " : "Max ") + found.measured);
+        headers.push_back(overlay_fit::ellipsize(
+            peak,
+            220.0f * overlay_scale(),
+            [](std::string_view s)
+            { return ImGui::CalcTextSize(s.data(), s.data() + s.size()).x; }));
     if (!ImGui::BeginTable(table_id(*x_axes), static_cast<int>(headers.size()), LIST_FLAGS))
         return action;
     ImGui::TableSetupScrollFreeze(0, 1);
     for (const std::string& header : headers)
         ImGui::TableSetupColumn(header.c_str());
     ImGui::TableHeadersRow();
+    if (!found.measured.empty() && headers.back() != peak
+        && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        ImGui::SetTooltip("%s", peak.c_str());
     ImGuiListClipper clipper;
     clipper.Begin(static_cast<int>(found.hits.size()));
     int scroll_to = -1;

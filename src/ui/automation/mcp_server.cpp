@@ -46,6 +46,8 @@ constexpr const char*                kInstructions =
     "Control a running Spectra application. Use these tools to interact with Spectra's UI: execute "
     "commands, simulate mouse and keyboard input, create figures, manage series data, and capture "
     "screenshots.";
+// How long stop() lets its clients take their last answers.
+constexpr std::chrono::milliseconds kLastAnswers{500};
 
 struct ToolSpec
 {
@@ -548,10 +550,18 @@ void McpServer::stop()
     {
         // Wake blocked handlers and wait for them: they close their own fds and
         // touch this object until they finish, so it must outlive them.
+        // An answer on its way is still sent, but a client that does not read it
+        // must not keep the app open.
         std::unique_lock lock(clients_mutex_);
+        const auto       done = [this] { return active_clients_ == 0; };
         for (int fd : client_fds_)
-            ::shutdown(fd, SHUT_RDWR);
-        clients_cv_.wait(lock, [this] { return active_clients_ == 0; });
+            ::shutdown(fd, SHUT_RD);
+        if (!clients_cv_.wait_for(lock, kLastAnswers, done))
+        {
+            for (int fd : client_fds_)
+                ::shutdown(fd, SHUT_RDWR);
+            clients_cv_.wait(lock, done);
+        }
         client_fds_.clear();
     }
 
@@ -781,14 +791,14 @@ void McpServer::handle_client(int client_fd)
         response =
             make_http_response(400, jsonrpc_error("null", -32700, "Failed to parse request"));
 
-        // A server that is stopping has shut the socket down: nothing to answer.
+        // A server that is stopping answers only what was asked in full.
         // MSG_NOSIGNAL: a client that hung up must not raise SIGPIPE in the app.
     #ifdef MSG_NOSIGNAL
     constexpr int send_flags = MSG_NOSIGNAL;
     #else
     constexpr int send_flags = 0;
     #endif
-    size_t total = running_.load(std::memory_order_relaxed) ? 0 : response.size();
+    size_t total = whole || running_.load(std::memory_order_relaxed) ? 0 : response.size();
     while (total < response.size())
     {
         const ssize_t n =

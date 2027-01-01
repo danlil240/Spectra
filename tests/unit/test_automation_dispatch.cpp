@@ -10,9 +10,12 @@
     #include <sys/un.h>
     #include <unistd.h>
 
+    #include <chrono>
     #include <csignal>
     #include <cstring>
+    #include <future>
     #include <string>
+    #include <thread>
     #include <vector>
 #endif
 
@@ -188,6 +191,23 @@ TEST(AutomationServer, StopWaitsForItsClients)
             EXPECT_EQ(::close(fd), 0);   // still ours, not closed by the server
         }
     }
+}
+
+// Nobody will answer it any more: the client hears why, and at once.
+TEST(AutomationServer, AnOpenRequestIsAnsweredWhenTheServerStops)
+{
+    const std::string path = "/tmp/spectra_auto_open_" + std::to_string(::getpid()) + ".sock";
+    AutomationServer  server;
+    ASSERT_TRUE(server.start(path));
+    auto answer =
+        std::async(std::launch::async,
+                   [&] { return server.invoke("wait_frames", {}, std::chrono::seconds(5)); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));   // it waits
+    server.stop();
+    ASSERT_EQ(answer.wait_for(std::chrono::seconds(1)), std::future_status::ready);
+    const std::string text = answer.get();
+    EXPECT_NE(text.find("\"ok\":false"), std::string::npos) << text;
+    EXPECT_NE(text.find("The app is closing"), std::string::npos) << text;
 }
 
 // A request without an end filled the memory.

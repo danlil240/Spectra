@@ -28,6 +28,12 @@
     #include <SDL3/SDL.h>
 #endif
 
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+
+    #include "ui/imgui/imgui_integration.hpp"
+#endif
+
 namespace spectra
 {
 
@@ -48,6 +54,70 @@ void WindowManager::poll_events()
     process_sdl3_events();
 #endif
 }
+
+#ifdef SPECTRA_USE_IMGUI
+void WindowManager::route_key(WindowUIContext& ui, int key, int action, int mods, double now)
+{
+    constexpr int RELEASE    = 0;
+    constexpr int PRESS      = 1;
+    constexpr int MOD_CTRL   = 0x0002;
+    constexpr int KEY_ESC    = 256;
+    constexpr int KEY_DELETE = 261;
+
+    auto& input_handler = ui.input_handler;
+    auto& imgui_ui      = ui.imgui_ui;
+    auto& shortcut_mgr  = ui.shortcut_mgr;
+
+    // While Settings is capturing a new keybinding, let ImGui see every key
+    // without triggering live application commands.
+    if (ui.settings_panel.is_capturing_shortcut())
+        return;
+
+    #ifndef __APPLE__   // there Alt is Option, which types
+    if (ui.alt_tap.on_key(key, action, mods, now) && imgui_ui
+        && !input_handler.is_any_drag_active())
+        imgui_ui->on_alt_tapped();
+    #else
+    (void)now;
+    #endif
+
+    // A modal dialog (Settings, export, confirm prompts) owns the keyboard:
+    // no shortcut may act on the plot behind it.  So does an open list or menu; a key
+    // that was down before it opened is still released.
+    if (imgui_ui && (imgui_ui->modal_open() || (imgui_ui->popup_open() && action != RELEASE)))
+        return;
+    // A panel got the keyboard with F6: Delete or G is not for the plot then.
+    if (imgui_ui && action != RELEASE && imgui_ui->panel_has_keys()
+        && !is_shortcut_in_panel(key, mods))
+        return;
+
+    // Never hijack text-editing keys (Delete, Ctrl+C/X/V/Z, etc.) while an
+    // ImGui text input has focus: only the shortcuts that no text field uses, and
+    // for that of the command palette only Escape.
+    const bool want_text_input = ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput;
+    bool       is_app_shortcut = false;
+    if (action == PRESS)
+    {
+        if (want_text_input)
+            is_app_shortcut =
+                key == KEY_ESC
+                || (!ui.cmd_palette.is_open() && is_shortcut_in_text_field(key, mods));
+        else
+            is_app_shortcut = (mods & MOD_CTRL) != 0 || key == KEY_DELETE || key == KEY_ESC
+                              || is_function_key(key);
+    }
+    if (imgui_ui && imgui_ui->panel_uses_key(key, mods))
+        is_app_shortcut = false;
+    if (is_app_shortcut && shortcut_mgr.on_key(key, action, mods))
+        return;
+
+    if (imgui_ui && imgui_ui->wants_capture_keyboard())
+        return;
+    if (shortcut_mgr.on_key(key, action, mods))
+        return;
+    input_handler.on_key(key, action, mods);
+}
+#endif
 
 void WindowManager::wake_from_any_thread()
 {

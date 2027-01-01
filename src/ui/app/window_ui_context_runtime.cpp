@@ -45,6 +45,26 @@ void leave_pane(WindowUIContext& ui, FigureId id)
         ui.fig_mgr->switch_to(next);
 }
 
+// True when the timeline of @p ui is the clock of an animation it shows, other than
+// @p id: in front, or in a pane beside a figure that has none.
+bool drives_another_animation(const WindowUIContext& ui, FigureId id)
+{
+    if (ui.timeline_figure_id != INVALID_FIGURE_ID && ui.timeline_figure_id != id)
+        return true;
+    if (!ui.fig_mgr || !ui.dock_system.is_split())
+        return false;
+    const auto panes = ui.dock_system.get_pane_infos();
+    return std::any_of(panes.begin(),
+                       panes.end(),
+                       [&](const auto& pane)
+                       {
+                           const Figure* shown = pane.figure_index != id
+                                                     ? ui.fig_mgr->get_figure(pane.figure_index)
+                                                     : nullptr;
+                           return shown && shown->has_animation();
+                       });
+}
+
 }   // namespace
 
 MovedFigure begin_figure_move(WindowUIContext& from, FigureId id, const Figure* figure)
@@ -88,8 +108,7 @@ void finish_figure_move(WindowUIContext* from,
         if (to->ops_undo)
             to->ops_undo->adopt_figure(to->undo_mgr, std::move(moved.undo));
         // A window that shows another animation has one clock for both: its own.
-        if (moved.playback && to->timeline_figure_id == INVALID_FIGURE_ID
-            && !to->timeline_editor.recorded())
+        if (moved.playback && !to->timeline_editor.recorded() && !drives_another_animation(*to, id))
             to->timeline_editor.set_playback(*moved.playback);
     }
 }

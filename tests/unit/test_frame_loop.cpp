@@ -30,6 +30,7 @@
 #include "ui/app/session_runtime.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/commands/command_registry.hpp"
+#include "ui/docking/dock_arrange.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/imgui/imgui_integration.hpp"
 #include "ui/window/window_manager.hpp"
@@ -993,6 +994,46 @@ TEST_F(FrameLoop, APausedAnimationStaysPausedInItsNewWindow)
     EXPECT_EQ(moved.playback_state(), PlaybackState::Paused);
     EXPECT_EQ(moved.loop_mode(), LoopMode::PingPong);
     EXPECT_FLOAT_EQ(moved.playback_speed(), 2.0f);
+}
+
+// A window can play an animation in a pane beside a figure without one that has the
+// focus: a paused animation that joins them stopped it.
+TEST_F(FrameLoop, APausedAnimationDoesNotStopThatOfAnotherPane)
+{
+    const FigureId   id    = window().active_figure_id;
+    const auto       clock = show_clock(figure());
+    WindowUIContext& ui    = *window().ui_ctx;
+    add_tab();
+    const auto ids = ui.fig_mgr->figure_ids();
+    ASSERT_EQ(ids.size(), 2u);
+    const FigureId still = ids[0] == id ? ids[1] : ids[0];
+    ui.timeline_editor.play();
+    dock_arrange::arrange(ui.dock_system, ids, dock_arrange::Mode::SideBySide, still);
+    ui.fig_mgr->switch_to(still);
+    run_for(0.3);
+    ASSERT_EQ(window().active_figure_id, still);
+    ASSERT_FALSE(clock->paused);
+
+    auto       other       = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    const auto other_clock = show_clock(*other);
+    other->subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    const FigureId joins = app_->figure_registry().register_figure(std::move(other));
+    WindowContext* second =
+        app_->window_manager()->create_window_with_ui(640, 480, "second", joins);
+    ASSERT_NE(second, nullptr);
+    run_for(0.2);
+    second->ui_ctx->timeline_editor.pause();
+    run_for(0.1);
+    ASSERT_TRUE(other_clock->paused);
+
+    app_->session()->queue_move({.figure_id = joins, .target_window_id = window().id});
+    app_->session()->redraw_tracker().mark_dirty("test");
+    app_->step();
+    const float before = clock->time;
+    run_for(0.3);
+    ASSERT_EQ(window().active_figure_id, joins);
+    EXPECT_FALSE(clock->paused);
+    EXPECT_GT(clock->time, before + 0.1f);
 }
 
 // Only the first window of an app played its animation.

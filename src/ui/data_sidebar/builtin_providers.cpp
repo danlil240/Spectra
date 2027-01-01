@@ -540,7 +540,8 @@ static std::shared_ptr<const CsvData> with_computed_x(const CsvData&            
     CsvData     with = csv_with_x_formula(csv_with_formula_dates(*data, old.x_formula, order),
                                       old.x_formula,
                                       old.headers.back(),
-                                      &error);
+                                      &error,
+                                      CsvNewWord::MayCome);
     return error.empty() ? std::make_shared<const CsvData>(std::move(with)) : data;
 }
 
@@ -645,7 +646,9 @@ static CsvData read_like(const CsvData& old, CsvData rows)
     return csv_with_x_formula(
         csv_with_formula_dates(std::move(rows), old.x_formula, old.date_order(old.num_cols - 1)),
         old.x_formula,
-        old.headers.back());
+        old.headers.back(),
+        nullptr,
+        CsvNewWord::MayCome);
 }
 
 void CsvProvider::take_rows(const std::string&             path,

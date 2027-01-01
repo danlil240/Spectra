@@ -28,7 +28,13 @@ std::shared_ptr<const CsvData> csv_with_x_like(const CsvData&                 fi
         CsvData     with = csv_with_x_formula(csv_with_formula_dates(*data, first.x_formula, order),
                                           first.x_formula,
                                           first.headers[x],
-                                          &why);
+                                          &why,
+                                          CsvNewWord::MayCome);
+        // Without any x: is that for a word that this file does not have?
+        double lo = 0.0;
+        double hi = 0.0;
+        if (why.empty() && !csv_column_range(with, with.num_cols - 1, lo, hi))
+            why = CsvFormula(*data, first.x_formula).error();
         if (why.empty())
             return std::make_shared<const CsvData>(std::move(with));
         if (error)

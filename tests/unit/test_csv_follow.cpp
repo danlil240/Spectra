@@ -1519,6 +1519,118 @@ TEST(CsvFollow, AStreamThatEndedBeforeItWasPlottedIsWhole)
     EXPECT_FALSE(app.follow.follows(file.path()));
 }
 
+// ─── Units in the row under the names ───────────────────────────────────────
+
+TEST(CsvFileWatch, ARowOfUnitsIsNoRow)
+{
+    for (const std::string options : {"", "header:1;separator:semicolon;decimal:comma"})
+    {
+        SCOPED_TRACE(options);
+        LogFile file;
+        file.write("t;v\ns;V\n");
+        CsvFileWatch watch(file.path(), csv_options_from_text(options), nullptr);
+        EXPECT_FALSE(watch.look()) << "no numbers so far";
+        file.append("0,5;1\n");
+        auto news = watch.look();
+        ASSERT_EQ(kind(news), Kind::Whole);
+        EXPECT_EQ(values(news), std::vector<double>{1});
+        EXPECT_EQ(news->data->units, (std::vector<std::string>{"s", "V"}));
+        EXPECT_EQ(news->data->unreadable_cells, 0u);
+        file.append("1,5;2\n2,5;3\n3,");
+        news = watch.look();
+        ASSERT_EQ(kind(news), Kind::Rows);
+        EXPECT_EQ(values(news), (std::vector<double>{2, 3}));
+        EXPECT_EQ(news->data->rows_before, 1u);
+        EXPECT_EQ(news->data->units, (std::vector<std::string>{"s", "V"}));
+        file.touch();
+        EXPECT_FALSE(watch.look());
+        // It starts over.
+        file.write("t;v\ns;V\n0,5;7\n");
+        EXPECT_FALSE(watch.look());
+        news = watch.look();
+        ASSERT_EQ(kind(news), Kind::Whole);
+        EXPECT_EQ(values(news), std::vector<double>{7});
+        EXPECT_EQ(news->data->rows_before, 0u);
+    }
+}
+
+TEST(CsvFileWatch, UnitsStayWhenAStreamMakesRoom)
+{
+    const std::string names = "t,v\n(s),(V)\n";
+    LogFile           file;
+    file.write(names + rows(0, 250));
+    const auto stream = std::make_shared<TestStream>();
+    stream->file      = &file;
+    CsvFileWatch watch(file.path(), {}, stream);
+    ASSERT_EQ(values(watch.look()).size(), 250u);
+    for (int read = 250; read < 900; read += 50)
+    {
+        file.append(rows(read, read + 50));
+        const auto news = watch.look();
+        ASSERT_EQ(kind(news), Kind::Rows) << "row " << read;
+        EXPECT_EQ(news->data->rows_before, static_cast<size_t>(read));
+        EXPECT_EQ(values(news).front(), 10.0 * read);
+        EXPECT_EQ(values(news).size(), 50u);
+        EXPECT_FALSE(watch.look());
+    }
+    std::ifstream in(file.path(), std::ios::binary);
+    std::string   left(names.size(), ' ');
+    in.read(left.data(), static_cast<std::streamsize>(left.size()));
+    EXPECT_EQ(left, names);
+}
+
+// A session of a version that took the units for a row has a gap first.
+TEST(CsvFollow, ACurveThatBeginsWithTheGapOfTheUnitsIsReadAgain)
+{
+    const double nan = std::nan("");
+    LogFile      file;
+    file.write("t,v\ns,V\n0,1\n1,2\n");
+    Plots       app;
+    LineSeries& now = app.plot(file);
+    EXPECT_EQ(samples(now), (Samples{{0, 1}, {1, 2}}));
+    LineSeries& old =
+        app.axes().line(std::vector<double>{nan, 0, 1}, std::vector<double>{nan, 1, 2});
+    old.set_data_binding(now.data_binding());
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for_points(old, 2));
+    EXPECT_EQ(samples(old), samples(now));
+    file.append("2,3\n");
+    ASSERT_TRUE(app.wait_for_points(old, 3));
+    EXPECT_EQ(samples(old), (Samples{{0, 1}, {1, 2}, {2, 3}}));
+    EXPECT_EQ(samples(now), samples(old));
+}
+
+// ─── An x formula that compares a text column with a word ───────────────────
+
+TEST(CsvFollow, AnXFormulaGetsTheStatesThatCome)
+{
+    const double nan = std::nan("");
+    LogFile      file;
+    file.write("t,state,v\n0,RAMP,1\n1,RAMP,2\n");
+    DataBinding binding{.scheme = BindingScheme::Csv, .source = file.path(), .field = "v"};
+    binding.x_formula = "state == \"STABLE\" ? t : nan";
+    Plots       app;
+    LineSeries& line = app.plot(app.axes(), format_data_binding(binding), file.path());
+    EXPECT_EQ(samples(line).size(), 2u) << "not stable yet";
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.append("2,HOLD,3\n");
+    ASSERT_TRUE(app.wait_for_points(line, 3));
+    file.append("3,STABLE,4\n4,FAULT,5\n5,STABLE,6\n");
+    ASSERT_TRUE(app.wait_for_points(line, 6));
+    expect_same(samples(line),
+                {{nan, 1}, {nan, 2}, {nan, 3}, {3, 4}, {nan, 5}, {5, 6}},
+                "the first run");
+    EXPECT_EQ(app.count(What::Reloaded), 0u);
+
+    // The next run in the same file.
+    file.write("t,state,v\n0,RAMP,7\n");
+    ASSERT_TRUE(app.wait_for_points(line, 1));
+    file.append("1,STABLE,8\n");
+    ASSERT_TRUE(app.wait_for_points(line, 2));
+    expect_same(samples(line), {{nan, 7}, {1, 8}}, "the second run");
+}
+
 // ─── The view ───────────────────────────────────────────────────────────────
 
 namespace

@@ -13,6 +13,7 @@
 #include <spectra/series_states.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -2385,6 +2386,30 @@ TEST(DataSidebar, AFollowedFileKeepsItsXFormulaAndDateOrder)
     EXPECT_EQ(now().rows_before, 3u);
     EXPECT_EQ(now().columns.back(), std::vector<double>{3.0});
     std::filesystem::remove(path);
+}
+
+// The next run in the file has not reached the state that x asks for.
+TEST(DataSidebar, AFollowedFileKeepsAnXFormulaWithAWord)
+{
+    const auto parse = [](const std::string& text)
+    { return std::make_shared<spectra::CsvData>(spectra::parse_csv_text(text)); };
+    const std::string path    = temp_path("follow_word.csv");
+    const std::string formula = "state == \"STABLE\" ? t : nan";
+    CsvProvider       csv;
+    csv.add_file(
+        path,
+        std::make_shared<spectra::CsvData>(
+            spectra::csv_with_x_formula(*parse("t,state\n0,RAMP\n1,STABLE\n"), formula, "")));
+    csv.take_rows(path, parse("t,state\n5,RAMP\n"), nullptr, {});
+    ASSERT_EQ(csv.files().at(0).data->num_cols, 3u);
+    const auto more = parse("t,state\n5,RAMP\n6,STABLE\n");
+    auto       row  = *more;
+    spectra::csv_drop_rows(row, 1);
+    csv.take_rows(path, more, &row, {});
+    const auto& x = csv.files().at(0).data->columns.at(2);
+    ASSERT_EQ(x.size(), 2u);
+    EXPECT_TRUE(std::isnan(x[0]));
+    EXPECT_EQ(x[1], 6.0);
 }
 
 // The files of an opened workspace or layout are listed without being read.

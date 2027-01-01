@@ -91,6 +91,32 @@ void rename_figure_undoable(FigureManager&     fig_mgr,
                                        &UI_STATE_OWNER}));
 }
 
+// Ctrl+click on a legend entry: like a click on the curve, with `add` like one with Shift.
+void select_from_legend(ImGuiIntegration& imgui, Figure& figure, Series& series, bool add)
+{
+    const ui::SelectionContext& now = imgui.selection_context();
+    if (!add)
+    {
+        if (now.type == ui::SelectionType::Series && now.series == &series)
+            imgui.deselect_series();
+        else if (imgui.select_only_series(figure, &series))
+            imgui.set_inspector_section_series();
+        return;
+    }
+    // select_only_series() finds the place of the series.
+    const ui::SelectionContext before = now;
+    if (!imgui.select_only_series(figure, &series))
+        return;
+    const ui::SelectedSeriesEntry entry = now.selected_series.front();
+    imgui.selection_context()           = before;
+    imgui.toggle_series_in_selection(&figure,
+                                     entry.axes.get(),
+                                     entry.axes_base.get(),
+                                     entry.axes_index,
+                                     &series,
+                                     entry.series_index);
+}
+
 // Where the CSV picker and the log browser of a window put what they plot:
 // the figure this window shows, or a new one in it.
 void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
@@ -154,41 +180,39 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
     ui.imgui_ui->set_csv_replaced_callback(
         [&fig_mgr, &registry, undo = &ui.undo_mgr](const std::string& from, const std::string& to)
         {
-            const std::string old_title = std::filesystem::path(from).stem().string();
-            const std::string new_title = std::filesystem::path(to).stem().string();
-            // "run1", or "run1 + 4 more": what follows the name of the file stays.
+            if (std::filesystem::path(from).stem() == std::filesystem::path(to).stem())
+                return;
             struct Tab
             {
                 FigureId    id;
-                std::string rest;
+                std::string before;
+                std::string after;
             };
             std::vector<Tab> renamed;
             for (const FigureId id : fig_mgr.figure_ids())
             {
-                Figure*           fig   = registry.get(id);
-                const std::string title = fig_mgr.get_title(id);
-                if (!fig || old_title == new_title || !title.starts_with(old_title)
-                    || count_csv_series(std::span(&fig, 1), to) == 0)
+                Figure*           fig    = registry.get(id);
+                const std::string before = fig_mgr.get_title(id);
+                const std::string after  = title_after_file_change(before, from, to);
+                if (!fig || after.empty() || count_csv_series(std::span(&fig, 1), to) == 0)
                     continue;
-                std::string rest = title.substr(old_title.size());
-                if (rest.empty() || (rest.starts_with(" + ") && rest.ends_with(" more")))
-                    renamed.push_back({id, std::move(rest)});
+                fig_mgr.set_numbered_title(id, after);
+                renamed.push_back({id, before, fig_mgr.get_title(id)});
             }
-            const auto rename =
-                [&fig_mgr, renamed](const std::string& title, const std::string& other)
-            {
-                for (const Tab& tab : renamed)
-                    if (fig_mgr.get_title(tab.id) == title + tab.rest)
-                        fig_mgr.set_title(tab.id, other + tab.rest);
-            };
             if (renamed.empty())
                 return;
-            rename(old_title, new_title);
+            const auto rename =
+                [&fig_mgr, renamed](std::string Tab::*title, std::string Tab::*other)
+            {
+                for (const Tab& tab : renamed)
+                    if (fig_mgr.get_title(tab.id) == tab.*title)
+                        fig_mgr.set_title(tab.id, tab.*other);
+            };
             UndoAction action;
             action.description = "Rename tab";
             action.owner       = &UI_STATE_OWNER;
-            action.undo_fn     = [=] { rename(new_title, old_title); };
-            action.redo_fn     = [=] { rename(old_title, new_title); };
+            action.undo_fn     = [=] { rename(&Tab::after, &Tab::before); };
+            action.redo_fn     = [=] { rename(&Tab::before, &Tab::after); };
             undo->push(std::move(action));
         });
 
@@ -222,7 +246,7 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
             const FigureId id = fig_mgr.create_figure(FigureConfig{});
             if (!registry.get(id))
                 return nullptr;
-            fig_mgr.set_title(id, title);
+            fig_mgr.set_numbered_title(id, title);
             fig_mgr.switch_to(id);
             return registry.get(id);
         });
@@ -1039,6 +1063,24 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             if (imgui_raw)
                 imgui_raw->select_series_in_rect(entries);
         });
+
+    // On the curve Shift adds; on a legend entry Ctrl selects at all, so it does not add here.
+    if (ui->imgui_ui && ui->fig_mgr && options.registry)
+        ui->data_interaction->legend().set_select_series(
+            [imgui_raw, fm = ui->fig_mgr, registry = options.registry](AxesBase& axes,
+                                                                       Series&   series,
+                                                                       bool      add)
+            {
+                for (const FigureId id : fm->figure_ids())
+                    if (Figure* fig = registry->get(id);
+                        fig && series_ops::figure_owns_axes(*fig, &axes))
+                    {
+                        select_from_legend(*imgui_raw, *fig, series, add);
+                        if (id != fm->active_index())   // in another pane
+                            fm->queue_switch(id);
+                        return;
+                    }
+            });
 
     if (ui->imgui_ui && ui->fig_mgr && options.registry)
         wire_file_plots(*ui, *options.registry);

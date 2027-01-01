@@ -3147,6 +3147,35 @@ TEST(CsvMatch, TheLayoutNamesTheNewFiles)
     EXPECT_EQ(figure.series[2].binding, "csv:///data/run2.csv?x=t#alt");
 }
 
+// Tabs that got a number because they are of one file, and one that the user named.
+TEST(CsvMatch, TheLayoutNamesNumberedTabsAfterTheNewFile)
+{
+    WorkspaceData data;
+    const auto    add = [&](const char* title, const char* file)
+    {
+        auto& figure            = data.figures.emplace_back();
+        figure.custom_tab_title = title;
+        for (const char* field : {"#v", "#w"})
+            figure.series.emplace_back().binding = std::string("csv://") + file + "?x=t" + field;
+    };
+    add("heater", "heater.csv");
+    add("heater (2)", "heater.csv");
+    add("heater cold (2)", "heater.csv");
+    add("run2", "other.csv");
+    add("pump", "pump.csv");
+    add("fan", "fan.csv");
+    use_csv_matches(data,
+                    {{"heater.csv", "/data/run2.csv"},
+                     {"pump.csv", "/data/fan.csv"},
+                     {"fan.csv", "/data/pump.csv"}});
+    std::vector<std::string> titles;
+    for (const auto& figure : data.figures)
+        titles.push_back(figure.custom_tab_title);
+    EXPECT_EQ(titles,
+              (std::vector<
+                  std::string>{"run2 (2)", "run2 (3)", "heater cold (2)", "run2", "fan", "pump"}));
+}
+
 // The curves of logs are named otherwise than their fields: "gps/alt", "/imu/x", "roll".
 TEST(CsvMatch, TheLayoutNamesTheNewLogs)
 {

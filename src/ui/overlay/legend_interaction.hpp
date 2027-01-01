@@ -185,6 +185,11 @@ class LegendInteraction
         take_back_edit_  = std::move(take_back);
     }
 
+    // Ctrl+click on a row (Cmd on macOS): the owner selects its series alone, or with Shift
+    // (@p add) adds it to the selection or takes it out.  Unset: a click like any other.
+    using SelectSeries = std::function<void(AxesBase& axes, Series& series, bool add)>;
+    void set_select_series(SelectSeries fn) { select_series_ = std::move(fn); }
+
     // A legend the user moved, once: the drag ended since the last call.  The
     // offsets are what drag_offset() was and is.  `pulled_in`: it was dragged out
     // of its strip beside the plot into it, and @p after counts from the plot's
@@ -332,6 +337,7 @@ class LegendInteraction
     const limits::Monitor*     limits_ = nullptr;
     VisibilityEdit             visibility_edit_;
     std::function<bool()>      take_back_edit_;
+    SelectSeries               select_series_;
     bool                       rows_fading_  = false;
     bool                       elide_middle_ = false;   // its names start alike
     std::vector<const Series*> selected_series_;

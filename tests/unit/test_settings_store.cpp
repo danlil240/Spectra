@@ -13,6 +13,8 @@
 #include "platform/reduced_motion.hpp"
 #include "ui/settings/settings_store.hpp"
 
+using spectra::ui::settings::MAX_FIT_FORMULAS;
+using spectra::ui::settings::push_fit_formula;
 using spectra::ui::settings::reads_user_settings;
 using spectra::ui::settings::resolve_startup_theme;
 using spectra::ui::settings::SettingsData;
@@ -378,6 +380,36 @@ TEST(PlotDefaults, TickNumberFormatAndDecimalSeparator)
     EXPECT_EQ(spectra::tick_label_style(), spectra::TickLabelStyle{});
 }
 
+TEST(FitFormulas, TheLastEightAreKeptNewestFirst)
+{
+    std::vector<std::string> list;
+    for (int i = 1; i <= 9; ++i)
+        push_fit_formula(list, "a*x^" + std::to_string(i));
+    ASSERT_EQ(list.size(), MAX_FIT_FORMULAS);
+    EXPECT_EQ(list.front(), "a*x^9");
+    EXPECT_EQ(list.back(), "a*x^2");
+    push_fit_formula(list, "a*x^4");   // again: no double
+    push_fit_formula(list, "");
+    EXPECT_EQ(list.size(), MAX_FIT_FORMULAS);
+    EXPECT_EQ(list[0], "a*x^4");
+    EXPECT_EQ(list[1], "a*x^9");
+
+    const auto    path = std::filesystem::temp_directory_path() / "spectra_fit_formulas.json";
+    SettingsStore store;
+    store.data_mut().fit_formulas = {"a*exp(-x/tau)", "say \"hi\""};
+    ASSERT_TRUE(store.save(path.string()));
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    EXPECT_EQ(loaded.data().fit_formulas, store.data().fit_formulas);
+    {
+        std::ofstream f(path);
+        f << R"({"version":1,"ui":{"default_theme":"dark"}})";
+    }
+    ASSERT_TRUE(loaded.load(path.string()));
+    EXPECT_TRUE(loaded.data().fit_formulas.empty());
+    std::filesystem::remove(path);
+}
+
 TEST(DisabledNativePlugins, RoundTripAndOldFilesHaveNone)
 {
     const auto path =
@@ -570,6 +602,7 @@ TEST(SettingsFile, NoSettingOfAnotherProcessIsLost)
     d.addon_windows["px4"]    = d.window;
     d.plugin_scan_dirs        = {"/plugins"};
     d.formula_presets         = {{"double", "2*y"}};
+    d.fit_formulas            = {"a*x + b"};
     ASSERT_TRUE(a.save());
 
     b.data_mut().timeline_visible = true;

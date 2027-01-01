@@ -35,6 +35,7 @@
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/undo_manager.hpp"
+    #include "ui/data/csv_plot.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/docking/dock_system.hpp"
@@ -2552,6 +2553,157 @@ TEST(UiShellWelcomeGpu, ASpectrumOfSeveralSelectedCurvesSaysWhichOneItIsOf)
         ui_ctx.reset();
     }
 
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// Two plots of heater.csv are two tabs of their own name, which follow the file that takes
+// its place.  Ctrl+click on a legend entry selects the curve, with Shift one more.
+TEST(UiShellWelcomeGpu, TabsOfOneFileHaveANumberAndLegendEntriesSelect)
+{
+    namespace fs = std::filesystem;
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    const fs::path dir = fs::temp_directory_path() / "spectra_test_numbered_tabs";
+    fs::create_directories(dir);
+    const std::string heater = (dir / "heater.csv").string();
+    const std::string run2   = (dir / "run2.csv").string();
+    std::ofstream(heater) << "t,v,w\n0,1,5\n1,2,6\n2,4,7\n";
+    std::ofstream(run2) << "t,v,w\n0,3,5\n1,2,4\n2,1,3\n";
+
+    {
+        FigureRegistry registry;
+        const FigureId id = registry.register_figure(
+            std::make_unique<Figure>(FigureConfig{.width = 800, .height = 600}));
+        registry.get(id)->subplot(1, 1, 1);
+
+        Renderer       renderer(backend, tm);
+        SessionRuntime session(backend, renderer, registry);
+        Figure*        active_figure    = registry.get(id);
+        FigureId       active_figure_id = id;
+
+        WindowUIContextBuildOptions options;
+        options.registry                 = &registry;
+        options.theme_mgr                = &tm;
+        options.initial_figure_id        = id;
+        options.active_figure            = &active_figure;
+        options.active_figure_id         = &active_figure_id;
+        options.session                  = &session;
+        options.create_imgui_integration = true;
+        auto ui_ctx                      = build_window_ui_context(options);
+        ASSERT_NE(ui_ctx, nullptr);
+        ASSERT_NE(ui_ctx->imgui_ui, nullptr);
+        auto& ui  = *ui_ctx->imgui_ui;
+        auto& mgr = *ui_ctx->fig_mgr;
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        ImGui::GetIO().ConfigMacOSXBehaviors = false;   // Ctrl is Ctrl
+        ImGuiIntegration::HeadlessFrameInput in{};
+        in.display_w     = 800.0f;
+        in.display_h     = 600.0f;
+        const auto frame = [&]()
+        {
+            Figure& shown = *mgr.active_figure();
+            ui.new_frame_headless(in);
+            ui.build_ui(shown);
+            const Rect canvas = ui.get_layout_manager().canvas_rect();
+            for (const auto& axes : shown.axes())
+                axes->set_viewport(canvas);
+            ImGui::EndFrame();
+            ui_ctx->dock_system.update_layout(canvas);   // as the window does
+        };
+
+        CsvPlotRequest request;
+        request.path   = heater;
+        request.data   = std::make_shared<const CsvData>(parse_csv(heater));
+        request.y_cols = {1, 2};
+        request.layout = CsvPlotLayout::NewFigure;
+        for (int i = 0; i < 3; ++i)
+            ui.csv_plot_callback()(request);
+        const auto titles = [&]()
+        {
+            std::vector<std::string> out;
+            for (const FigureId f : mgr.figure_ids())
+                out.push_back(mgr.get_title(f));
+            return out;
+        };
+        using Titles = std::vector<std::string>;
+        ASSERT_EQ(titles(), (Titles{"heater", "heater (2)", "heater (3)"}));
+        mgr.set_title(mgr.figure_ids()[1], "heater cold");   // typed
+
+        ui.replace_csv_file(heater, run2);
+        for (int i = 0; i < 500 && titles()[0] == "heater"; ++i)
+        {
+            frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        const Titles replaced{"run2", "heater cold", "run2 (2)"};
+        EXPECT_EQ(titles(), replaced);
+        ASSERT_TRUE(ui_ctx->undo_mgr.undo());
+        EXPECT_EQ(titles(), (Titles{"heater", "heater cold", "heater (3)"}));
+        ASSERT_TRUE(ui_ctx->undo_mgr.redo());
+        EXPECT_EQ(titles(), replaced);
+
+        // The legend of the tab in front.
+        Figure& shown           = *mgr.active_figure();
+        shown.legend().visible  = true;
+        shown.legend().position = LegendPosition::TopLeft;
+        const auto& series      = shown.axes()[0]->series();
+        ASSERT_EQ(series.size(), 2u);
+        for (int i = 0; i < 4; ++i)
+            frame();
+        const std::string legend =
+            ui_ctx->data_interaction->legend().window_name(reinterpret_cast<uintptr_t>(&shown), 0);
+        const ImGuiWindow* box = ImGui::FindWindowByName(legend.c_str());
+        ASSERT_NE(box, nullptr);
+        constexpr int SHIFT = 1;
+        constexpr int CTRL  = 2;
+        const auto    click = [&](int row, int mods)
+        {
+            in.mouse_x = box->Pos.x + box->Size.x * 0.5f;
+            in.mouse_y = box->Pos.y + box->Size.y * (row == 0 ? 0.3f : 0.7f);
+            ui.add_headless_key_event(static_cast<int>(ImGuiKey_None), false, mods);
+            frame();
+            in.mouse_down[0] = true;
+            frame();
+            in.mouse_down[0] = false;
+            frame();
+            frame();
+        };
+        const auto selected = [&]()
+        {
+            std::vector<const Series*> out;
+            for (const auto& entry : ui.selection_context().selected_series)
+                out.push_back(entry.series);
+            return out;
+        };
+        using Selected  = std::vector<const Series*>;
+        const Series* a = series[0].get();
+        const Series* b = series[1].get();
+        click(0, CTRL);
+        EXPECT_EQ(selected(), Selected{a});
+        click(1, CTRL);
+        EXPECT_EQ(selected(), Selected{b}) << "only the one clicked";
+        EXPECT_EQ(ui.selection_context().series_index, 1);
+        click(0, CTRL | SHIFT);
+        EXPECT_EQ(selected(), (Selected{b, a}));
+        click(0, CTRL | SHIFT);
+        EXPECT_EQ(selected(), Selected{b});
+        click(1, CTRL);   // as on the curve: once more takes it back
+        EXPECT_TRUE(selected().empty());
+        EXPECT_TRUE(a->visible());
+        EXPECT_TRUE(b->visible());
+
+        ui_ctx.reset();
+    }
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
 }

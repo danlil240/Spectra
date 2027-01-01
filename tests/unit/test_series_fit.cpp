@@ -19,6 +19,7 @@
 #include "ui/commands/undo_manager.hpp"
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/overlay/fit_dialog.hpp"
+    #include "ui/settings/settings_store.hpp"
 #endif
 
 using namespace spectra;
@@ -275,6 +276,84 @@ TEST(FitDialog, FitsWhatIsChosenAndAddsIt)
     EXPECT_FALSE(r->ok());
     EXPECT_FALSE(dialog.apply());
     EXPECT_EQ(p.axes->series().size(), 2u);
+}
+
+// Enter right after a letter that breaks the formula: the fit is still that of the formula
+// before, which is not the one in the field.
+TEST(FitDialog, ABrokenFormulaAddsNothing)
+{
+    Plot                        p;
+    ui::settings::SettingsStore store;
+    FitDialog                   dialog;
+    dialog.set_host({[&]() { return &p.figure; }, nullptr, nullptr, nullptr});
+    dialog.set_settings_store(&store);
+    dialog.open(p.line);
+    dialog.choose_model(FitModel::Formula);
+    dialog.set_formula("a * x");
+    const FitResult* r = wait_for(dialog);
+    ASSERT_NE(r, nullptr);
+    ASSERT_TRUE(r->ok()) << r->problem;
+    const size_t curves = p.figure.axes()[0]->series().size();
+    for (const char* broken : {"a * x +", "2 * x", ""})
+    {
+        SCOPED_TRACE(broken);
+        dialog.set_formula(broken);
+        EXPECT_FALSE(dialog.apply());
+    }
+    EXPECT_EQ(p.figure.axes()[0]->series().size(), curves);
+    EXPECT_TRUE(store.data().fit_formulas.empty());
+    dialog.set_formula("a * x");
+    EXPECT_TRUE(dialog.apply());
+}
+
+// Own formulas with which a curve was added come back after a restart.
+TEST(FitDialog, RemembersTheFormulasOfAddedCurves)
+{
+    Plot                        p;
+    ui::settings::SettingsStore store;
+    int                         saved = 0;
+    store.set_on_change([&]() { ++saved; });
+    const auto& kept = store.data().fit_formulas;
+    {
+        FitDialog dialog;
+        dialog.set_host({[&]() { return &p.figure; }, nullptr, nullptr, nullptr});
+        dialog.set_settings_store(&store);
+        dialog.open(p.line);
+        dialog.choose_model(FitModel::Formula);
+        EXPECT_EQ(dialog.settings().formula, "");   // nothing to offer yet
+        for (const char* formula : {"k * x + d", "a * x + b"})
+        {
+            dialog.set_formula(formula);
+            const FitResult* r = wait_for(dialog);
+            ASSERT_NE(r, nullptr);
+            ASSERT_TRUE(r->ok()) << r->problem;
+            ASSERT_TRUE(dialog.apply());
+        }
+        EXPECT_EQ(kept, (std::vector<std::string>{"a * x + b", "k * x + d"}));
+        EXPECT_EQ(saved, 2);
+        // Typed only, and a curve of another kind: not kept.
+        dialog.set_formula("a * x");
+        dialog.choose_model(FitModel::Line);
+        ASSERT_NE(wait_for(dialog), nullptr);
+        ASSERT_TRUE(dialog.apply());
+        EXPECT_EQ(kept.size(), 2u);
+    }
+
+    FitDialog dialog;   // of the next session
+    dialog.set_host({[&]() { return &p.figure; }, nullptr, nullptr, nullptr});
+    dialog.set_settings_store(&store);
+    dialog.open(p.line);
+    EXPECT_EQ(dialog.settings().formula, "");
+    dialog.choose_model(FitModel::Formula);
+    EXPECT_EQ(dialog.settings().formula, "a * x + b");
+    const FitResult* r = wait_for(dialog);
+    ASSERT_NE(r, nullptr);
+    EXPECT_EQ(r->parameters.size(), 2u);
+    // Only the first time: a field that was cleared stays empty.
+    dialog.set_formula("");
+    dialog.choose_model(FitModel::Line);
+    dialog.choose_model(FitModel::Formula);
+    EXPECT_EQ(dialog.settings().formula, "");
 }
 
 TEST(FitDialog, FollowsALiveSeriesAndLosesARemovedOne)

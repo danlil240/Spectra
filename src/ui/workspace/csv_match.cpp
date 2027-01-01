@@ -6,11 +6,13 @@
 #include <map>
 #include <optional>
 #include <system_error>
+#include <utility>
 
 #include "binding_resolver.hpp"
 #include "core/data_binding.hpp"
 #include "ui/app/launch_files.hpp"
 #include "ui/data/csv_plot.hpp"
+#include "ui/figures/figure_manager.hpp"
 
 namespace spectra
 {
@@ -237,6 +239,7 @@ void use_csv_matches(WorkspaceData& data, const std::vector<CsvMatch>& matches)
         if (const auto match = std::ranges::find(matches, followed, &CsvMatch::source);
             match != matches.end())
             followed = fs::path(match->file).generic_string();
+    std::vector<WorkspaceData::FigureState*> renamed;
     for (auto& figure : data.figures)
     {
         // As the bindings are now: a file may take the name of another source.
@@ -280,9 +283,35 @@ void use_csv_matches(WorkspaceData& data, const std::vector<CsvMatch>& matches)
                 from,
                 sources[i],
                 beside);
-            if (figure.custom_tab_title == fs::path(from).stem().string())
-                figure.custom_tab_title = fs::path(sources[i]).stem().string();
+            if (std::ranges::find(renamed, &figure) != renamed.end())
+                continue;
+            if (std::string title =
+                    title_after_file_change(figure.custom_tab_title, from, sources[i]);
+                !title.empty())
+            {
+                figure.custom_tab_title = std::move(title);
+                renamed.push_back(&figure);
+            }
         }
+    }
+    // Two tabs of one file are told apart by a number.  Those that still wait for theirs do
+    // not count: files may take each other's place.
+    while (!renamed.empty())
+    {
+        auto& figure = *renamed.front();
+        renamed.erase(renamed.begin());
+        figure.custom_tab_title = numbered_title(
+            figure.custom_tab_title,
+            [&](const std::string& title)
+            {
+                return std::ranges::any_of(
+                    data.figures,
+                    [&](const auto& other)
+                    {
+                        return &other != &figure && other.custom_tab_title == title
+                               && std::ranges::find(renamed, &other) == renamed.end();
+                    });
+            });
     }
 }
 

@@ -1341,8 +1341,7 @@ void InputHandler::apply_box_zoom()
     double ymin = std::min(d_y0, d_y1);
     double ymax = std::max(d_y0, d_y1);
 
-    // A click is ignored; a thin, nearly horizontal / vertical band zooms
-    // only the axis along it (instead of being dropped).
+    // A click is ignored; a thin band zooms one axis only (classify_box_zoom()).
     const BoxZoomKind kind = box_zoom_kind();
 
     if (kind != BoxZoomKind::None)

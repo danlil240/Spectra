@@ -201,16 +201,24 @@ void BoxZoomOverlay::draw_dimension_label_impl(float        x0,
     float       w_px = std::abs(x1 - x0);
     float       h_px = std::abs(y1 - y0);
 
+    BoxZoomKind kind  = BoxZoomKind::XY;
+    bool        slice = false;   // narrow, but drawn over the plot
+    if (input_handler_ && input_handler_->active_axes())
+    {
+        kind           = input_handler_->box_zoom_kind();
+        const auto& bz = input_handler_->box_zoom_rect();
+        slice          = (kind == BoxZoomKind::X && std::abs(bz.y1 - bz.y0) >= 30.0)
+                || (kind == BoxZoomKind::Y && std::abs(bz.x1 - bz.x0) >= 30.0);
+    }
+
     // Only show label if selection is large enough
-    if (w_px < 30.0f || h_px < 20.0f)
+    if (!slice && (w_px < 30.0f || h_px < 20.0f))
         return;
 
     // If we have an input handler with active axes, show data-space dimensions
     std::string buf;
-    BoxZoomKind kind = BoxZoomKind::XY;
     if (input_handler_ && input_handler_->active_axes())
     {
-        kind = input_handler_->box_zoom_kind();
         // Convert corners to data space for the label
         double d_x0 = NAN;
         double d_y0 = NAN;

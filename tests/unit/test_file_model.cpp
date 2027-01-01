@@ -3638,6 +3638,26 @@ TEST_F(FileModelFixture, EmptyingAnOpenedFigureOrLayoutAsks)
     fs::remove_all(dir);
 }
 
+// A saved figure opened twice is two tabs, which can be told apart.
+TEST_F(FileModelFixture, AFigureFileOpenedTwiceGetsANumber)
+{
+    const fs::path    dir  = fresh_dir("opened_twice");
+    const std::string path = (dir / "heater.spectra").string();
+    ASSERT_TRUE(FigureSerializer::save(path, *figure_with_line()));
+    auto& ui = build(INVALID_FIGURE_ID);
+    for (int i = 0; i < 2; ++i)
+    {
+        frame(ui);
+        ASSERT_TRUE(ui.open_file_fn(path));
+    }
+    frame(ui);
+    ASSERT_EQ(ui.fig_mgr->figure_ids().size(), 2u);
+    EXPECT_EQ(ui.fig_mgr->get_title(ui.fig_mgr->figure_ids()[0]), "heater");
+    EXPECT_EQ(ui.fig_mgr->get_title(ui.fig_mgr->figure_ids()[1]), "heater (2)");
+    ui_ctx_.reset();
+    fs::remove_all(dir);
+}
+
 // A saved figure, workspace or layout that was only opened is in its file:
 // closing asks nothing, whether the window was empty or had an empty figure.
 TEST_F(FileModelFixture, AFileThatWasOnlyOpenedIsNothingToSave)

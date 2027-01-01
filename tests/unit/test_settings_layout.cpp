@@ -498,6 +498,7 @@ TEST_F(SettingsPanelImGui, ResetAllSettingsKeepsOnlyWhatTheUserCollected)
     d.timeline_visible = true;
     d.recent_files     = {"/data/run.csv"};
     d.plugin_scan_dirs = {"/plugins"};
+    d.fit_formulas     = {"a*x + b"};
     tm_.set_theme("light");
     tm_.set_cvd_preview(spectra::ui::CVDType::Protanopia);
 
@@ -511,6 +512,7 @@ TEST_F(SettingsPanelImGui, ResetAllSettingsKeepsOnlyWhatTheUserCollected)
     EXPECT_EQ(tm_.cvd_preview(), spectra::ui::CVDType::None);
     EXPECT_EQ(d.recent_files, std::vector<std::string>{"/data/run.csv"});
     EXPECT_EQ(d.plugin_scan_dirs, std::vector<std::string>{"/plugins"});
+    EXPECT_EQ(d.fit_formulas, std::vector<std::string>{"a*x + b"});
 }
 
 // A changed shortcut has a third button, "Reset", and its column has room for it.

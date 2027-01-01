@@ -76,6 +76,35 @@ TEST(TimelineEditorPlayback, PlayPauseStop)
     EXPECT_FLOAT_EQ(te.playhead(), 0.0f);
 }
 
+// What goes along when an animation moves to another window.
+TEST(TimelineEditorPlayback, AnotherTimelineGoesOnTheSameWay)
+{
+    TimelineEditor from;
+    from.set_duration(8.0f);
+    from.set_fps(25.0f);
+    from.set_playback_speed(2.0f);
+    from.set_loop_mode(LoopMode::PingPong);
+    from.set_loop_region(1.0f, 3.0f);
+    from.set_playhead(2.9f);
+    from.play();
+    from.advance(0.1f);   // turns at 3 s
+    ASSERT_NEAR(from.playhead(), 2.9f, 1e-4f);
+
+    TimelineEditor to;
+    to.set_playback(from.playback());
+    EXPECT_FLOAT_EQ(to.playhead(), 0.0f) << "the time is the animation's own";
+    to.set_playhead(from.playhead());
+    EXPECT_TRUE(to.is_playing());
+    EXPECT_FLOAT_EQ(to.duration(), 8.0f);
+    EXPECT_FLOAT_EQ(to.fps(), 25.0f);
+    EXPECT_FLOAT_EQ(to.loop_in(), 1.0f);
+    EXPECT_FLOAT_EQ(to.loop_out(), 3.0f);
+    from.advance(0.1f);
+    to.advance(0.1f);
+    EXPECT_NEAR(to.playhead(), 2.7f, 1e-4f) << "backwards, at twice the speed";
+    EXPECT_FLOAT_EQ(to.playhead(), from.playhead());
+}
+
 TEST(TimelineEditorPlayback, TogglePlay)
 {
     TimelineEditor te;

@@ -1,9 +1,11 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <spectra/fwd.hpp>
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/animation/timeline_editor.hpp"
     #include "ui/commands/ops_undo.hpp"
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/overlay_snapshot.hpp"
@@ -48,12 +50,15 @@ std::function<void(float)> make_series_anim_callback(const FigureRegistry&      
 
 #ifdef SPECTRA_USE_IMGUI
 // What a figure takes along to another window besides its FigureState: its
-// unsaved state (and file), undo steps, data tips, notes and dragged legends.
+// unsaved state (and file), undo steps, data tips, notes, dragged legends and
+// whether its animation plays.
 struct MovedFigure
 {
     DocumentSession::HandedFigure document;
     OverlaySnapshot               overlays;
     OpsUndo::FigureSteps          undo;
+    // None: the old window's timeline says nothing about this figure.
+    std::optional<TimelineEditor::Playback> playback;
 };
 // Call before the figure leaves @p from ...
 MovedFigure begin_figure_move(WindowUIContext& from, FigureId id, const Figure* figure);
@@ -64,6 +69,9 @@ void finish_figure_move(WindowUIContext* from,
                         Figure*          figure,
                         MovedFigure      moved);
 
+// The timeline of a window is the clock of its animations: takes duration, rate
+// and loop from @p figure, and plays if it is animated.
+void wire_timeline_from_figure(WindowUIContext& ui_ctx, Figure* figure, bool has_animation);
 void wire_window_ui_runtime(const WindowUIContextRuntimeWireOptions& options);
 void capture_figure_home_limits(FigureRegistry& registry, FigureManager& fig_mgr);
 #endif

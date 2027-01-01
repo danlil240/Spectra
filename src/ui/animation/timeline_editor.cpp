@@ -71,6 +71,37 @@ void TimelineEditor::start_playing()
     state_ = PlaybackState::Playing;
 }
 
+TimelineEditor::Playback TimelineEditor::playback() const
+{
+    std::lock_guard lock(mutex_);
+    return {.state           = state_,
+            .duration        = duration_,
+            .fps             = fps_,
+            .speed           = playback_speed_,
+            .loop_mode       = loop_mode_,
+            .direction       = ping_pong_dir_,
+            .has_loop_region = has_loop_region_,
+            .loop_in         = loop_in_,
+            .loop_out        = loop_out_};
+}
+
+void TimelineEditor::set_playback(const Playback& playback)
+{
+    std::lock_guard lock(mutex_);
+    state_           = playback.state;
+    duration_        = playback.duration;
+    fps_             = playback.fps;
+    playback_speed_  = playback.speed;
+    loop_mode_       = playback.loop_mode;
+    ping_pong_dir_   = playback.direction;
+    has_loop_region_ = playback.has_loop_region;
+    loop_in_         = playback.loop_in;
+    loop_out_        = playback.loop_out;
+    view_end_        = duration_;
+    clamp_playhead();
+    fire_playback_change();
+}
+
 PlaybackState TimelineEditor::playback_state() const
 {
     std::lock_guard lock(mutex_);

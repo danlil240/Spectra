@@ -63,6 +63,23 @@ class TimelineEditor
     void stop();
     void toggle_play();
 
+    // How a timeline plays, without the time it is at: what an animation takes
+    // along to the timeline of another window.
+    struct Playback
+    {
+        PlaybackState state           = PlaybackState::Stopped;
+        float         duration        = 10.0f;
+        float         fps             = 60.0f;
+        float         speed           = 1.0f;
+        LoopMode      loop_mode       = LoopMode::None;
+        int           direction       = 1;
+        bool          has_loop_region = false;
+        float         loop_in         = 0.0f;
+        float         loop_out        = 0.0f;
+    };
+    Playback playback() const;
+    void     set_playback(const Playback& playback);
+
     PlaybackState playback_state() const;
     bool          is_playing() const;
     bool          is_recording() const;

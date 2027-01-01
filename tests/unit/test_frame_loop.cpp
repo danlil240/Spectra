@@ -195,6 +195,64 @@ class FrameLoop : public ::testing::Test
         return ticks;
     }
 
+    // What the callback of an animation was told.  It is called while the animation
+    // stands still too, so calls say nothing.
+    struct Clock
+    {
+        float time     = 0.0f;
+        float earliest = 1e9f;   // since it was torn off
+        bool  paused   = true;
+    };
+    static std::shared_ptr<Clock> show_clock(Figure& fig)
+    {
+        auto clock = std::make_shared<Clock>();
+        fig.animate()
+            .fps(50.0f)
+            .on_frame(
+                [clock](Frame& f)
+                {
+                    clock->time     = f.elapsed_seconds();
+                    clock->earliest = std::min(clock->earliest, clock->time);
+                    clock->paused   = f.paused;
+                })
+            .play();
+        return clock;
+    }
+
+    // A second tab without an animation, behind the one that is shown.
+    void add_tab()
+    {
+        const FigureId shown = window().active_figure_id;
+        FigureManager& figs  = *window().ui_ctx->fig_mgr;
+        auto           still = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+        still->subplot(1, 1, 1);
+        figs.add_figure(app_->figure_registry().register_figure(std::move(still)), FigureState{});
+        figs.switch_to(shown);
+        app_->session()->redraw_tracker().mark_dirty("test");
+        app_->step();
+        ASSERT_EQ(window().active_figure_id, shown);
+        ASSERT_EQ(window().assigned_figures.size(), 2u);
+    }
+
+    // As a drag of its tab out of the first window.
+    WindowContext* tear_off(FigureId id)
+    {
+        app_->session()->queue_detach({id, 400, 300, "A", 70, 60});
+        app_->session()->redraw_tracker().mark_dirty("test");
+        app_->step();
+        for (WindowContext* w : app_->window_manager()->windows())
+            if (w != &window() && w->active_figure_id == id)
+                return w;
+        return nullptr;
+    }
+
+    void run_for(double seconds)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < std::chrono::duration<double>(seconds))
+            app_->step();
+    }
+
     std::unique_ptr<App> app_;
     LineSeries*          line_ = nullptr;
 };
@@ -878,6 +936,80 @@ TEST_F(FrameLoop, TheOnlyTabTakesItsWindowAlong)
     EXPECT_EQ(y, 60);
     EXPECT_EQ(w2, w);
     EXPECT_EQ(h2, h);
+}
+
+// The clock of an animation is the timeline of its window, and that of a new window
+// stood still: an animated tab dragged out of its window froze.
+TEST_F(FrameLoop, AnAnimationGoesOnInTheWindowItIsDraggedTo)
+{
+    const FigureId id    = window().active_figure_id;
+    const auto     clock = show_clock(figure());
+    add_tab();
+    window().ui_ctx->timeline_editor.play();
+    run_for(0.3);
+    ASSERT_GT(clock->time, 0.1f);
+
+    const float before    = clock->time;
+    clock->earliest       = before + 1.0f;
+    WindowContext* second = tear_off(id);
+    ASSERT_NE(second, nullptr);
+    run_for(0.3);
+    EXPECT_FALSE(clock->paused);
+    EXPECT_GT(clock->time, before + 0.1f);
+    EXPECT_GE(clock->earliest, before) << "it began again";
+
+    // And back, next to the tab that stayed.
+    const float there = clock->time;
+    app_->session()->queue_move({.figure_id = id, .target_window_id = window().id});
+    app_->session()->redraw_tracker().mark_dirty("test");
+    app_->step();
+    run_for(0.3);
+    ASSERT_EQ(window().active_figure_id, id);
+    EXPECT_FALSE(clock->paused);
+    EXPECT_GT(clock->time, there + 0.1f);
+}
+
+TEST_F(FrameLoop, APausedAnimationStaysPausedInItsNewWindow)
+{
+    const FigureId id    = window().active_figure_id;
+    const auto     clock = show_clock(figure());
+    add_tab();
+    TimelineEditor& timeline = window().ui_ctx->timeline_editor;
+    timeline.set_loop_mode(LoopMode::PingPong);
+    timeline.set_playback_speed(2.0f);
+    timeline.play();
+    run_for(0.3);
+    timeline.pause();
+    run_for(0.1);
+    const float at = clock->time;
+    ASSERT_GT(at, 0.1f);
+
+    WindowContext* second = tear_off(id);
+    ASSERT_NE(second, nullptr);
+    run_for(0.2);
+    EXPECT_TRUE(clock->paused);
+    EXPECT_FLOAT_EQ(clock->time, at);
+    TimelineEditor& moved = second->ui_ctx->timeline_editor;
+    EXPECT_EQ(moved.playback_state(), PlaybackState::Paused);
+    EXPECT_EQ(moved.loop_mode(), LoopMode::PingPong);
+    EXPECT_FLOAT_EQ(moved.playback_speed(), 2.0f);
+}
+
+// Only the first window of an app played its animation.
+TEST_F(FrameLoop, AWindowThatOpensWithAnAnimationPlaysIt)
+{
+    auto       animated = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    const auto clock    = show_clock(*animated);
+    animated->subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    ASSERT_NE(app_->window_manager()->create_window_with_ui(
+                  640,
+                  480,
+                  "second",
+                  app_->figure_registry().register_figure(std::move(animated))),
+              nullptr);
+    run_for(0.4);
+    EXPECT_FALSE(clock->paused);
+    EXPECT_GT(clock->time, 0.1f);
 }
 
 // Two displays of different scale: each window is drawn at its own.

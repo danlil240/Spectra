@@ -3,6 +3,7 @@
 // topic / CSV providers.
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -2212,6 +2213,46 @@ TEST(LayoutSession, AnXFormulaIsSavedAndComputedAgain)
     fs::remove_all(root);
 }
 
+TEST(LayoutSession, AnXFormulaWithAWordIsSavedAndComputedAgain)
+{
+    const fs::path root = temp_path("xformula_word");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path file = root / "oven.csv";
+    write_text(file, "t,state,v\n0,RAMP,1\n1,STABLE,2\n2,STABLE,3\n");
+    const std::string formula = "state == \"STABLE\" && t != 2 ? t : nan";
+
+    OpenedLayout plotted;
+    plotted.figure =
+        plotted.registry.get(plotted.registry.register_figure(std::make_unique<Figure>()));
+    std::string   error;
+    const CsvData data = csv_with_x_formula(parse_csv(file.string()), formula, "", &error);
+    ASSERT_EQ(error, "");
+    Axes& ax = plotted.figure->subplot(1, 1, 1);
+    ASSERT_NE(plot_csv_column(ax, data, file.string(), 3, 2), nullptr);
+    plotted.export_to((root / "oven.spectra").string());
+
+    OpenedLayout opened((root / "oven.spectra").string());
+    ASSERT_EQ(opened.session.unresolved_count(), 0u);
+    const auto binding = parse_data_binding(opened.series(0).data_binding());
+    ASSERT_TRUE(binding);
+    EXPECT_EQ(binding->x_formula, formula);
+    EXPECT_EQ(opened.figure->axes()[0]->xlabel(), ax.xlabel());
+    ASSERT_EQ(opened.line(0).point_count(), 3u);
+    EXPECT_TRUE(std::isnan(opened.line(0).x_at(0)));
+    EXPECT_DOUBLE_EQ(opened.line(0).x_offset() + opened.line(0).x_at(1), 1.0);
+    EXPECT_TRUE(std::isnan(opened.line(0).x_at(2)));
+
+    // A run that is not stable yet is the same kind of file.
+    write_text(file, "t,state,v\n0,RAMP,5\n");
+    Figure* const figures[] = {plotted.figure};
+    const auto    again     = std::make_shared<const CsvData>(parse_csv(file.string()));
+    const auto    done      = reload_csv(nullptr, figures, file.string(), again);
+    EXPECT_EQ(done.series, 1u) << done.failed;
+    EXPECT_EQ(plotted.line(0).point_count(), 1u);
+    fs::remove_all(root);
+}
+
 TEST(LayoutResolve, AnXFormulaReadsDatesAsTheyWereRead)
 {
     FakeCsv csv;
@@ -2768,6 +2809,14 @@ TEST(CsvMatch, FormulasAndLongFiles)
     ASSERT_EQ(fits.size(), 1u);
     EXPECT_EQ(fits[0].missing, "");
     EXPECT_TRUE(match_csv_files(bindings, {(root / "short.csv").string()}).empty());
+
+    // Its first rows do not have all words of a text column.
+    write_text(root / "states.csv", "t,state,u\n0,RAMP,1\n");
+    const auto stable =
+        match_csv_files({"csv://old.csv?xformula=state %3D%3D \"STABLE\" %3F t : nan#u"},
+                        {(root / "states.csv").string()});
+    ASSERT_EQ(stable.size(), 1u);
+    EXPECT_EQ(stable[0].missing, "");
     fs::remove_all(root);
 }
 

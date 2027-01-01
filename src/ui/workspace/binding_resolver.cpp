@@ -219,14 +219,14 @@ std::vector<double> computed_x(const CsvData&     data,
                                CsvDateOrder       order,
                                std::string&       error)
 {
-    CsvFormula as_read(data, formula);
+    CsvFormula as_read(data, formula, CsvNewWord::MayCome);
     error = as_read.error();
     if (std::none_of(as_read.columns().begin(),
                      as_read.columns().end(),
                      [&](size_t c) { return data.ambiguous_date(c); }))
         return as_read.values();
     const CsvData in_order = csv_with_formula_dates(data, formula, order);
-    return CsvFormula(in_order, formula).values();
+    return CsvFormula(in_order, formula, CsvNewWord::MayCome).values();
 }
 
 std::vector<double> absolute(const data::SampleView& stored, double offset)
@@ -592,7 +592,7 @@ std::string missing_in_csv(const CsvData& data, const DataBinding& binding)
         return y;
     if (!binding.x_formula.empty())
     {
-        const std::string error = CsvFormula(data, binding.x_formula).error();
+        const std::string error = CsvFormula(data, binding.x_formula, CsvNewWord::MayCome).error();
         return error.empty() ? error : "X: " + error;
     }
     return binding.x_field.empty() ? std::string() : missing(binding.x_field);

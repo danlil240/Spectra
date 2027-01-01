@@ -242,14 +242,15 @@ bool ImGuiIntegration::draw_csv_computed_x(const CsvData& data)
     const auto&       colors   = ui::theme();
     const ImGuiStyle& style    = ImGui::GetStyle();
     bool              has_keys = false;
-    // Lists the columns with numbers; true when one is chosen.
+    // Lists the columns with numbers, for a formula (`names`) also those with states; true
+    // when one is chosen.
     const auto choose_column = [&](int& column, const std::vector<std::string>* names)
     {
         bool chosen = false;
         for (int c = 0; c < static_cast<int>(data.num_cols); ++c)
         {
             const size_t i = static_cast<size_t>(c);
-            if (!data.plottable(i))
+            if (!data.plottable(i) && !(names && data.has_states(i)))
                 continue;
             std::string text = visual_order(data.header(i));
             if (names && (*names)[i] != data.header(i))

@@ -69,8 +69,6 @@ size_t find_column(const CsvData&                  data,
         else
             column = number - 1;
     }
-    if (error.empty() && !data.plottable(column))
-        error = data.header(column) + " is a text column";
     return error.empty() ? column : std::string::npos;
 }
 
@@ -108,6 +106,11 @@ std::string constant_for_column(const CsvData&                  data,
     for (size_t i = 0; i < formula.size();)
     {
         const size_t begin = i;
+        if (formula[i] == '"' || formula[i] == '\'')   // a word of a text column
+        {
+            i = std::min(formula.find(formula[i], i + 1), formula.size() - 1) + 1;
+            continue;
+        }
         if (digit(i) || formula[i] == '.')   // a number, such as 1e9
         {
             while (digit(i) || (i < formula.size() && formula[i] == '.'))
@@ -238,7 +241,8 @@ std::vector<std::string> csv_formula_names(const CsvData& data)
     return names;
 }
 
-CsvFormula::CsvFormula(const CsvData& data, const std::string& formula) : data_(&data)
+CsvFormula::CsvFormula(const CsvData& data, const std::string& formula, CsvNewWord new_word)
+    : data_(&data)
 {
     if (std::all_of(formula.begin(),
                     formula.end(),
@@ -250,6 +254,7 @@ CsvFormula::CsvFormula(const CsvData& data, const std::string& formula) : data_(
     const std::vector<std::string> names = csv_formula_names(data);
     CompileOptions                 options;
     options.plain_names          = true;
+    options.state_names          = true;
     const CompileResult compiled = engine_.compile(formula, options);
     error_                       = compiled.error;
     if (compiled.ok)
@@ -266,6 +271,8 @@ CsvFormula::CsvFormula(const CsvData& data, const std::string& formula) : data_(
             error_ = constant_for_column(data, names, formula);
         if (error_.empty() && engine_.is_stateful())
             error_ = "deriv, mean and others that look back need a time, which X is";
+        if (error_.empty())
+            error_ = bind_words(new_word);
     }
     if (error_.empty())
     {
@@ -276,6 +283,37 @@ CsvFormula::CsvFormula(const CsvData& data, const std::string& formula) : data_(
     columns_.clear();
     if (std::string hint = header_as_written(data, names, formula); !hint.empty())
         error_ = std::move(hint);
+}
+
+// Text columns have the index of a word in their cells: gives the engine that of each
+// word it compares with.  Returns what does not fit.
+std::string CsvFormula::bind_words(CsvNewWord new_word)
+{
+    const std::vector<std::string>&       names = engine_.variables();
+    std::vector<std::vector<std::string>> words(names.size());
+    for (size_t v = 0; v < names.size(); ++v)
+    {
+        const size_t c = columns_[v];
+        if (data_->plottable(c))
+            continue;
+        if (engine_.read_as_number(v))
+            return data_->header(c) + " is a text column"
+                   + (data_->has_states(c) ? ": compare it with a word, as in " + names[v]
+                                                 + " == \"" + data_->column_words[c].front() + "\""
+                                           : "");
+        if (data_->has_states(c))
+            words[v] = data_->column_words[c];
+        else if (data_->holds_words(c))
+            return data_->header(c) + ": " + data_->blocked_reason(c);
+        if (new_word == CsvNewWord::MayCome)
+            for (const StateTest& test : engine_.state_tests())
+                if (test.variable == names[v]
+                    && std::ranges::find(words[v], test.state) == words[v].end())
+                    words[v].push_back(test.state);
+    }
+    return bind_states(engine_,
+                       [&](size_t v)
+                       { return data_->plottable(columns_[v]) ? nullptr : &words[v]; });
 }
 
 bool CsvFormula::gives_dates()
@@ -338,7 +376,7 @@ std::vector<double> CsvFormula::values()
 
 CsvData csv_with_formula_dates(CsvData data, const std::string& formula, CsvDateOrder order)
 {
-    std::vector<size_t> dates = CsvFormula(data, formula).columns();
+    std::vector<size_t> dates = CsvFormula(data, formula, CsvNewWord::MayCome).columns();
     std::erase_if(dates, [&](size_t c) { return !data.ambiguous_date(c); });
     if (order == CsvDateOrder::None)
     {
@@ -356,7 +394,8 @@ CsvData csv_with_formula_dates(CsvData data, const std::string& formula, CsvDate
 CsvData csv_with_x_formula(CsvData            data,
                            const std::string& formula,
                            const std::string& label,
-                           std::string*       error)
+                           std::string*       error,
+                           CsvNewWord         new_word)
 {
     data                       = csv_with_formula_dates(std::move(data), formula);
     const size_t        column = file_columns(data);
@@ -364,7 +403,7 @@ CsvData csv_with_x_formula(CsvData            data,
     bool                dates = false;
     CsvDateOrder        order = CsvDateOrder::None;   // of dates that read both ways
     {
-        CsvFormula computed(data, formula);
+        CsvFormula computed(data, formula, new_word);
         if (error)
             *error = computed.error();
         if (!computed.error().empty())

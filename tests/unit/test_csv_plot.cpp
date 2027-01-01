@@ -1036,6 +1036,34 @@ TEST(CsvPickerModel, XFromAFormula)
     EXPECT_TRUE(m.can_plot());
 }
 
+TEST(CsvPickerModel, XWhereAStateIsReached)
+{
+    CsvPickerModel m;
+    m.reset(parse("t,state,v\n0,RAMP,1\n1,STABLE,2\n2,STABLE,3\n"));
+    m.use_x_formula();
+    m.edit_x_formula("state == \"STABEL\" ? t : nan");
+    m.finish_x_formula();
+    EXPECT_EQ(m.x_error(), "state is never \"STABEL\". It has RAMP, STABLE");
+    EXPECT_FALSE(m.can_plot());
+
+    const std::string formula = "state == \"STABLE\" ? t : nan";
+    m.edit_x_formula(formula);
+    m.finish_x_formula();
+    EXPECT_EQ(m.x_error(), "");
+    ASSERT_TRUE(m.can_plot()) << m.blocked_reason();
+    EXPECT_EQ(m.selected_in_column_order(), std::vector<int>{2});
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, m.make_request("oven.csv", false)), 1u);
+    const auto& line = dynamic_cast<const LineSeries&>(*fig.axes()[0]->series()[0]);
+    EXPECT_TRUE(std::isnan(line.x_at(0)));
+    EXPECT_DOUBLE_EQ(line.x_offset() + line.x_at(1), 1.0);
+    EXPECT_DOUBLE_EQ(line.x_offset() + line.x_at(2), 2.0);
+    const auto binding = parse_data_binding(line.data_binding());
+    ASSERT_TRUE(binding) << line.data_binding();
+    EXPECT_EQ(binding->x_formula, formula);
+    EXPECT_EQ(format_data_binding(*binding), line.data_binding());
+}
+
 TEST(CsvPickerModel, TheFormulaStartsWithTheChosenPair)
 {
     CsvPickerModel m;
@@ -1395,6 +1423,24 @@ TEST(CsvRuns, XIsMadeAsInTheFirstFile)
     // No numbers to plot against.
     EXPECT_FALSE(csv_with_x_like(*parse("t,v\n0,1\n1,2\n"), 0, parse("t,v\na,1\nb,2\n"), &error));
     EXPECT_EQ(error, "t is a text column");
+}
+
+// A run without a fault has no such word.
+TEST(CsvRuns, AFormulaMayNameAStateThatARunDoesNotReach)
+{
+    const auto  first = parse("t,state,v\n0,RAMP,1\n1,STABLE,2\n2,FAULT,3\n");
+    const auto  other = parse("t,state,v\n0,RAMP,1\n1,RAMP,2\n");
+    std::string error;
+    auto        with = csv_with_x_formula(*first, "state != \"FAULT\" ? t : nan", "", &error);
+    ASSERT_EQ(error, "");
+    const auto run = csv_with_x_like(with, 3, other, &error);
+    ASSERT_TRUE(run) << error;
+    EXPECT_EQ(run->columns.at(3), (std::vector<double>{0, 1}));
+    // It has no x at all: say why.
+    with = csv_with_x_formula(*first, "state == \"STABLE\" ? t : nan", "", &error);
+    ASSERT_EQ(error, "");
+    EXPECT_FALSE(csv_with_x_like(with, 3, other, &error));
+    EXPECT_EQ(error, "state is never \"STABLE\". It has RAMP");
 }
 
 TEST(CsvRuns, RowsAreSortedInEveryFile)

@@ -1600,6 +1600,37 @@ TEST(CsvFollow, ACurveThatBeginsWithTheGapOfTheUnitsIsReadAgain)
     EXPECT_EQ(samples(now), samples(old));
 }
 
+// ─── An x formula that compares a text column with a word ───────────────────
+
+TEST(CsvFollow, AnXFormulaGetsTheStatesThatCome)
+{
+    const double nan = std::nan("");
+    LogFile      file;
+    file.write("t,state,v\n0,RAMP,1\n1,RAMP,2\n");
+    DataBinding binding{.scheme = BindingScheme::Csv, .source = file.path(), .field = "v"};
+    binding.x_formula = "state == \"STABLE\" ? t : nan";
+    Plots       app;
+    LineSeries& line = app.plot(app.axes(), format_data_binding(binding), file.path());
+    EXPECT_EQ(samples(line).size(), 2u) << "not stable yet";
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.append("2,HOLD,3\n");
+    ASSERT_TRUE(app.wait_for_points(line, 3));
+    file.append("3,STABLE,4\n4,FAULT,5\n5,STABLE,6\n");
+    ASSERT_TRUE(app.wait_for_points(line, 6));
+    expect_same(samples(line),
+                {{nan, 1}, {nan, 2}, {nan, 3}, {3, 4}, {nan, 5}, {5, 6}},
+                "the first run");
+    EXPECT_EQ(app.count(What::Reloaded), 0u);
+
+    // The next run in the same file.
+    file.write("t,state,v\n0,RAMP,7\n");
+    ASSERT_TRUE(app.wait_for_points(line, 1));
+    file.append("1,STABLE,8\n");
+    ASSERT_TRUE(app.wait_for_points(line, 2));
+    expect_same(samples(line), {{nan, 7}, {1, 8}}, "the second run");
+}
+
 // ─── The view ───────────────────────────────────────────────────────────────
 
 namespace

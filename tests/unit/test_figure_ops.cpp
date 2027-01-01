@@ -925,6 +925,58 @@ TEST(FigureOps, LayoutKeepsAxesThatShareWithEachOther)
     EXPECT_DOUBLE_EQ(rebuilt->axes()[0]->y_limits().min, 7.0);
 }
 
+// A new axes brings its link along, to the document and to a figure, both ways.
+TEST(FigureOps, LayoutLinksANewAxes)
+{
+    Figure fig;
+    for (int i = 1; i <= 2; ++i)
+        fig.subplot(2, 1, i).line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
+    fig.axes_mut()[0]->twinx();
+    fig.axes_mut()[1]->sharex(*fig.axes_mut()[0]);
+    auto d = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(d);
+    const auto before = d->doc;
+    const auto shown  = ipc::build_figure(*d);
+    ASSERT_TRUE(shown);
+
+    Axes& made = fig.subplot(3, 1, 3);
+    made.set_node_id(12345);
+    made.sharex(*fig.axes_mut()[1]);
+    made.sharey(*fig.axes_mut()[1]);
+    ipc::SeriesOp op;
+    ASSERT_TRUE(ipc::layout_op(fig, d->doc, op));
+    const std::vector<ipc::SeriesOp> ops{op};
+    std::vector<ipc::SeriesOp>       undo;
+    std::string                      why;
+    ASSERT_TRUE(ipc::invert_ops(*d, ops, undo, &why)) << why;
+    ASSERT_TRUE(ipc::apply_ops(*d, ops, &why)) << why;
+    const auto after = ipc::capture_figure_document(fig, 1);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(after->doc, d->doc);
+
+    const auto linked = [&]
+    {
+        ASSERT_EQ(shown->axes().size(), 3u);
+        shown->axes_mut()[0]->xlim(5.0, 6.0);
+        shown->axes_mut()[1]->ylim(7.0, 8.0);
+        EXPECT_DOUBLE_EQ(shown->axes()[2]->x_limits().min, 5.0);
+        EXPECT_DOUBLE_EQ(shown->axes()[2]->y_limits().min, 7.0);
+        EXPECT_NE(shown->axes()[0]->y_limits().min, 7.0);
+    };
+    ASSERT_TRUE(ipc::apply_ops(*shown, ops, ipc::OpsMode::Strict, &why)) << why;
+    linked();
+
+    std::vector<ipc::SeriesOp> redo;
+    ASSERT_TRUE(ipc::invert_ops(*d, undo, redo, &why)) << why;
+    ASSERT_TRUE(ipc::apply_ops(*d, undo, &why)) << why;
+    EXPECT_EQ(d->doc, before);
+    ASSERT_TRUE(ipc::apply_ops(*shown, undo, ipc::OpsMode::Strict, &why)) << why;
+    EXPECT_EQ(shown->axes().size(), 2u);
+    EXPECT_FALSE(shown->axes()[1]->y_shared());
+    ASSERT_TRUE(ipc::apply_ops(*shown, redo, ipc::OpsMode::Strict, &why)) << why;
+    linked();
+}
+
 // A twinx() twin: the Layout op adds the twin entry after its host; removed
 // again, it drops it.  The host's series and its samples stay.
 TEST(FigureOps, LayoutAddsAndRemovesATwin)

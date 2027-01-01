@@ -877,6 +877,10 @@ bool doc_layout(doc::fb::FigureDocT&        value,
         if (!host[i])
             twin_of_host[layout->axes[i]->twin_of] = i;
 
+    std::vector<uint64_t> listed;   // the IDs in the op's order: new entries move out
+    for (const auto& e : layout->axes)
+        listed.push_back(e->id);
+
     std::vector<std::unique_ptr<doc::fb::AxesEntryT>> fresh;
     std::vector<size_t> old_to_new(value.axes.size(), std::numeric_limits<size_t>::max());
     const auto          take = [&layout, &by_id, &value, &fresh, &old_to_new](size_t i)
@@ -913,22 +917,33 @@ bool doc_layout(doc::fb::FigureDocT&        value,
     // Groups that share an axis name their first axes, which may be another one now.
     for (const auto member : {&doc::fb::AxesEntryT::share_x, &doc::fb::AxesEntryT::share_y})
     {
-        std::vector<int>   group(fresh.size(), -1);
-        std::map<int, int> first;   // of each group, by the old index of its first axes
+        std::vector<int> group(fresh.size(), -1);   // the old index of its first axes
         for (size_t k = 0; k < old_to_new.size(); ++k)
         {
             if (old_to_new[k] >= fresh.size())
                 continue;
-            const int now        = static_cast<int>(old_to_new[k]);
             const int shares     = (*fresh[old_to_new[k]]).*member;
             group[old_to_new[k]] = shares >= 0 ? shares : static_cast<int>(k);
-            const auto at        = first.try_emplace(group[old_to_new[k]], now).first;
-            at->second           = std::min(at->second, now);
         }
+        // A new axes joins the group of the one it names, by its place in the op.
         for (size_t i = 0; i < fresh.size(); ++i)
         {
-            const int to        = group[i] >= 0 ? first[group[i]] : -1;
-            (*fresh[i]).*member = to < static_cast<int>(i) ? to : -1;
+            if (group[i] >= 0)
+                continue;
+            group[i]         = static_cast<int>(old_to_new.size() + i);
+            const int shares = (*fresh[i]).*member;
+            if (shares < 0 || static_cast<size_t>(shares) >= listed.size())
+                continue;
+            for (size_t j = 0; j < i; ++j)
+                if (fresh[j]->id == listed[static_cast<size_t>(shares)])
+                    group[i] = group[j];
+        }
+        std::map<int, int> first;   // the first axes of each group now
+        for (size_t i = 0; i < fresh.size(); ++i)
+        {
+            const int now       = static_cast<int>(i);
+            const int to        = first.try_emplace(group[i], now).first->second;
+            (*fresh[i]).*member = to < now ? to : -1;
         }
     }
     value.axes = std::move(fresh);
@@ -1151,6 +1166,33 @@ bool apply_layout(Figure&                                 figure,
         figure.share_x(figure.share_x());
     if (figure.share_y() != ShareAxes::None)
         figure.share_y(figure.share_y());
+    // The links of the new axes, which take over the view that the others have.
+    for (size_t i = 0; i < layout->axes.size(); ++i)
+    {
+        const auto& e = layout->axes[i];
+        auto* a = ids.count(e->id) == 0 ? dynamic_cast<Axes*>(find_axes(figure, e->id)) : nullptr;
+        if (!a)
+            continue;
+        const auto linked = [&](int index)
+        {
+            const auto at = static_cast<size_t>(index);
+            return index >= 0 && at < i
+                       ? dynamic_cast<Axes*>(find_axes(figure, layout->axes[at]->id))
+                       : nullptr;
+        };
+        if (Axes* x = linked(e->share_x); x && figure.share_x() == ShareAxes::None)
+        {
+            a->clear_xlim();
+            a->sharex(*x);
+            if (Axes* twin = a->twin())
+                twin->sharex(*a);
+        }
+        if (Axes* y = linked(e->share_y); y && figure.share_y() == ShareAxes::None)
+        {
+            a->clear_ylim();
+            a->sharey(*y);
+        }
+    }
     figure.set_grid(rows, cols);
     return true;
 }
@@ -1272,6 +1314,8 @@ bool doc_invert_layout(const doc::fb::FigureDocT& value,
                 fe->axes.Set(doc::fb::AxesStateT(*st));   // the union copies
             else if (const auto* st = e->axes.AsAxes3DState())
                 fe->axes.Set(doc::fb::Axes3DStateT(*st));
+            fe->share_x = e->share_x;
+            fe->share_y = e->share_y;
             for (const auto& ann : e->annotations)
                 if (ann)
                     fe->annotations.push_back(std::make_unique<doc::fb::AnnotationStateT>(*ann));
@@ -2112,7 +2156,18 @@ bool layout_op(const Figure& figure, std::span<const uint8_t> base, SeriesOp& ou
     doc::fb::FigureDocT fresh;
     fresh.grid_rows = rows;
     fresh.grid_cols = cols;
-    const auto add  = [&fresh, &known](const auto& axes, int cell, int twin_of)
+    // The first of the axes listed so far that is one of @p peers, as in a document.
+    const auto first_of = [&fresh](const std::vector<Axes*>& peers)
+    {
+        const auto at = std::ranges::find_if(
+            fresh.axes,
+            [&](const auto& e) {
+                return std::ranges::any_of(peers,
+                                           [&](const Axes* p) { return p->node_id() == e->id; });
+            });
+        return at == fresh.axes.end() ? -1 : static_cast<int>(at - fresh.axes.begin());
+    };
+    const auto add = [&](const auto& axes, int cell, int twin_of)
     {
         auto e     = std::make_unique<doc::fb::AxesEntryT>();
         e->id      = axes.node_id();
@@ -2122,10 +2177,16 @@ bool layout_op(const Figure& figure, std::span<const uint8_t> base, SeriesOp& ou
         {
             e->axes.Set(doc::capture(axes));
             if constexpr (std::is_same_v<std::decay_t<decltype(axes)>, Axes>)
+            {
+                if (twin_of < 0 && figure.share_x() == ShareAxes::None)
+                    e->share_x = first_of(axes.shared_x_axes());
+                if (figure.share_y() == ShareAxes::None)
+                    e->share_y = first_of(axes.shared_y_axes());
                 for (const auto& ann : axes.annotations())
                     if (ann)
                         e->annotations.push_back(
                             std::make_unique<doc::fb::AnnotationStateT>(doc::capture(*ann)));
+            }
         }
         fresh.axes.push_back(std::move(e));
     };

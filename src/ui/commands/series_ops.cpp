@@ -14,6 +14,8 @@
 #include <optional>
 #include <utility>
 
+#include "core/data_binding.hpp"
+#include "core/mathtext.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/figure_ops.hpp"
 #include "ui/commands/doc_edit.hpp"
@@ -816,6 +818,32 @@ Axes* fill_new_subplot(const Host&                       host,
     return filled ? made : nullptr;
 }
 
+namespace
+{
+
+// Whether the y label of @p axes is for @p moved as well: not when it is the name of
+// another curve there ("speed (rpm)", the first column that was plotted).
+bool y_label_is_for(const Axes& axes, const Series& moved)
+{
+    const auto named = [&label = axes.ylabel()](const Series& s)
+    {
+        const auto is = [&label](const std::string& name)
+        {
+            if (name.empty() || !label.starts_with(name))
+                return false;
+            const std::string_view unit = std::string_view(label).substr(name.size());
+            return unit.empty() || unit.starts_with(" (") || unit.starts_with(" [");
+        };
+        const auto from = parse_data_binding(s.data_binding());
+        return is(s.label()) || is(mathtext::literal(s.label()))
+               || (from && is(mathtext::literal(from->field)));
+    };
+    return named(moved)
+           || std::ranges::none_of(axes.series(), [&](const auto& s) { return s && named(*s); });
+}
+
+}   // namespace
+
 Axes* transfer_to_new_subplot(const Host&        host,
                               const SeriesRef&   series,
                               bool               copy,
@@ -824,14 +852,33 @@ Axes* transfer_to_new_subplot(const Host&        host,
     auto* owner = dynamic_cast<Axes*>(resolve(host, series.owner));
     if (!owner || !axes_owns_series(*owner, series.series) || !can_snapshot(*series.series))
         return nullptr;
+    Axes&             plot   = owner->is_twin() ? *owner->twin_host() : *owner;
+    const std::string ylabel = y_label_is_for(*owner, *series.series) ? owner->ylabel() : "";
     return fill_new_subplot(
         host,
         series.owner.figure,
-        owner,
+        &plot,
         description,
-        [&](Axes& made) {
-            return transfer_series(host, {series}, {series.owner.figure, &made}, copy, description)
-                   > 0;
+        [&](Axes& made)
+        {
+            const bool moves = ui::capture_auto_fit_state(plot).x   // with its data
+                               || plot.is_presented_buffer_following();
+            const auto view = moves ? std::nullopt : plot.explicit_xlim();
+            made.xlabel(plot.xlabel());
+            made.ylabel(ylabel);
+            made.xscale(plot.xscale());
+            made.grid(plot.grid_enabled());
+            // The same x: linked before the series comes, as Host::added sends the axes.  A
+            // share mode of the figure has its own say.
+            if (host.figure(series.owner.figure)->share_x() == ShareAxes::None)
+                made.sharex(plot);
+            if (transfer_series(host, {series}, {series.owner.figure, &made}, copy, description)
+                == 0)
+                return false;
+            // The first series of an axes fits it, and with it the ones that share its x.
+            if (view && made.x_shared())
+                plot.xlim(view->min, view->max);
+            return true;
         });
 }
 

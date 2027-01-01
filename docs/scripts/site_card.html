@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- The picture that chats and social sites show with a link to the web site.
+     Draw it again after a change, with Chrome or Edge:
+       chrome --headless --hide-scrollbars --window-size=1200,630 \
+         --screenshot=docs/images/site/card.png docs/scripts/site_card.html -->
+<html lang="en">
+  <meta charset="UTF-8" />
+  <title>Spectra card</title>
+  <link rel="stylesheet" href="../styles.css" />
+  <style>
+    body { width: 1200px; height: 630px; overflow: hidden; display: flex; flex-direction: column;
+           justify-content: space-between; padding: 62px 72px 54px; }
+    .name { display: flex; align-items: center; gap: 22px; font: 400 92px/1 var(--serif); letter-spacing: -0.02em; }
+    .name img { width: 72px; height: 72px; }
+    .what { margin-top: 20px; font-size: 35px; line-height: 1.3; color: var(--muted); }
+    .plot { width: 1056px; height: 282px; }
+  </style>
+  <body>
+    <div>
+      <div class="name"><img src="../images/site/icon.png" alt="" />Spectra</div>
+      <div class="what">GPU-accelerated plotting for C++, Python and Rust</div>
+    </div>
+    <img class="plot" src="../images/site/hero.png" alt="" />
+  </body>
+</html>

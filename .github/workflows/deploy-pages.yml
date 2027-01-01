@@ -148,6 +148,10 @@ jobs:
             cp -r gh-pages-tree/apt/. _site/apt/
           fi
 
+      # Canonical addresses, link previews and sitemap.xml, for search engines.
+      - name: Add the metadata for search engines
+        run: python3 tools/add_site_metadata.py _site
+
       - name: Check the links of the assembled site
         run: python3 tools/check_site_links.py --site _site
 

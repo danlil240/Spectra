@@ -1253,9 +1253,68 @@ void ImGuiIntegration::add_headless_key_event(int key, bool down, int mods)
             case 32:
                 ik = ImGuiKey_Space;
                 break;
+            case 39:
+                ik = ImGuiKey_Apostrophe;
+                break;
+            case 44:
+                ik = ImGuiKey_Comma;
+                break;
+            case 45:
+                ik = ImGuiKey_Minus;
+                break;
+            case 46:
+                ik = ImGuiKey_Period;
+                break;
+            case 47:
+                ik = ImGuiKey_Slash;
+                break;
+            case 59:
+                ik = ImGuiKey_Semicolon;
+                break;
+            case 61:
+                ik = ImGuiKey_Equal;
+                break;
+            case 91:
+                ik = ImGuiKey_LeftBracket;
+                break;
+            case 92:
+                ik = ImGuiKey_Backslash;
+                break;
+            case 93:
+                ik = ImGuiKey_RightBracket;
+                break;
+            case 96:
+                ik = ImGuiKey_GraveAccent;
+                break;
+            case 340:
+                ik = ImGuiKey_LeftShift;
+                break;
+            case 341:
+                ik = ImGuiKey_LeftCtrl;
+                break;
+            case 342:
+                ik = ImGuiKey_LeftAlt;
+                break;
+            case 343:
+                ik = ImGuiKey_LeftSuper;
+                break;
+            case 344:
+                ik = ImGuiKey_RightShift;
+                break;
+            case 345:
+                ik = ImGuiKey_RightCtrl;
+                break;
+            case 346:
+                ik = ImGuiKey_RightAlt;
+                break;
+            case 347:
+                ik = ImGuiKey_RightSuper;
+                break;
             default:
                 if (key >= 290 && key <= 301)   // F1 to F12
                     ik = static_cast<ImGuiKey>(ImGuiKey_F1 + (key - 290));
+                else if (key >= 320 && key <= 336)   // keypad 0 to keypad =
+                    ik = static_cast<ImGuiKey>(ImGuiKey_Keypad0 + (key - 320));
                 break;
         }
     }

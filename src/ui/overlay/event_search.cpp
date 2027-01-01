@@ -411,14 +411,19 @@ class Search
             ExpressionEngine                engine;
             std::optional<ExpressionPoints> points;
         };
+        const auto set_up = [&](Probe& probe, const std::string& formula)
+        {
+            probe.engine.compile(formula, {.plain_names = true, .state_names = true});
+            probe.points.emplace(probe.engine, series);
+            probe.points->set_target(times, origin);
+            probe.points->set_seconds_per_x(task_.seconds_per_x);
+        };
         std::vector<Probe> probes(task_.read.size());
         for (std::size_t r = 0; r < probes.size(); ++r)
-        {
-            const std::string name = "s" + std::to_string(task_.read[r]) + "_y";
-            probes[r].engine.compile(name, {.plain_names = true});
-            probes[r].points.emplace(probes[r].engine, series);
-            probes[r].points->set_target(times, origin);
-        }
+            set_up(probes[r], "s" + std::to_string(task_.read[r]) + "_y");
+        Probe expression;
+        if (!task_.compared.empty())
+            set_up(expression, task_.compared);
 
         const std::size_t n     = times.size();
         const auto        value = [&](std::size_t r, std::size_t i)
@@ -431,8 +436,9 @@ class Search
             return false;
         };
         Stretch     now;
-        long long   came_up = 0;   // hits that the first curve went up to, less the others
+        long long   came_up = 0;   // hits that what is measured went up to, less the others
         std::size_t before  = n;   // the last sample outside
+        double      expression_before = NONE;   // the value of the expression there
         for (std::size_t i = 0; i < n && !stopped(); ++i)
         {
             const double t = times[i];
@@ -441,15 +447,25 @@ class Search
             const double x      = origin + t;
             const double y      = i < first.y.size() ? first.y[i] : NONE;
             const double result = points.evaluate(t, y, i, n);
+            // At every sample: deriv, mean and the others look back.
+            const double expressed =
+                expression.points ? expression.points->evaluate(t, y, i, n) : NONE;
+            const auto leave = [&]()
+            {
+                before            = i;
+                expression_before = expressed;
+            };
             if (result != 0.0 && !std::isnan(result))
             {
-                const double v = value(0, i);
+                const double v = expression.points ? expressed : value(0, i);
                 if (now.high.active)
                     now.add(x, v);
                 else
                 {
                     now.open(x, v);
-                    const double out = before < n ? value(0, before) : NONE;
+                    const double out = expression.points ? expression_before
+                                       : before < n      ? value(0, before)
+                                                         : NONE;
                     came_up += v > out ? 1 : v < out ? -1 : 0;
                 }
             }
@@ -459,12 +475,12 @@ class Search
                 now.close(x);
                 if (!add(std::exchange(now, Stretch{})))
                     break;
-                before = i;
+                leave();
             }
             else if (!now.high.active)
-                before = i;
+                leave();
         }
-        finish(now, came_up < 0);
+        finish(now, task_.lowest.value_or(came_up < 0));
         if (query_.join == 0.0)
             found_.join_at = pieces(times);
     }
@@ -529,6 +545,32 @@ std::uint64_t state_of(const Figure& figure, const AxisLinkManager* links)
         text(c.series->label());
     }
     return h;
+}
+
+// The first comparison that reads the curve `task` measures: when it compares an expression
+// of it, and not the curve alone, the size of a hit is that of the expression.
+void measure_compared_side(const ExpressionEngine& condition, Task& task)
+{
+    for (const NumberComparison& c : condition.comparisons())
+        for (const bool left : {true, false})
+        {
+            const std::string& side = left ? c.left : c.right;
+            ExpressionEngine   engine;
+            if (!engine.compile(side, {.plain_names = true, .state_names = true}).ok)
+                continue;
+            const ExpressionPoints         points(engine, task.series);
+            const std::vector<std::size_t> read = points.series_read();
+            if (!points.reads_target_y()
+                && std::ranges::find(read, task.read.front()) == read.end())
+                continue;
+            if (engine.variables().front() == side)
+                return;
+            task.compared = task.found.measured = side;
+            task.found.y_axes                   = 0;
+            if (c.op != '=')
+                task.lowest = (c.op == '<') == left;
+            return;
+        }
 }
 
 }   // namespace
@@ -651,6 +693,8 @@ Task prepare(const Figure& figure, const Query& query, const AxisLinkManager* li
         found.y_axes = curves[k].axes->instance_id();
         found.measured =
             task.series[k].label.empty() ? ui::formula_name(task.series, k) : task.series[k].label;
+        if (condition)
+            measure_compared_side(engine, task);
     }
     return task;
 }

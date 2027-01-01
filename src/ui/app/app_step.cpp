@@ -1906,17 +1906,16 @@ void App::shutdown_runtime()
         rt.topic_server.reset();
     }
 
+    // No frame will answer a client any more.  The automation server first: the
+    // MCP server waits for its clients, and they wait for that one.
+    if (rt.auto_server)
+        rt.auto_server->stop();
     if (rt.mcp_server)
     {
         rt.mcp_server->stop();
         rt.mcp_server.reset();
     }
-
-    if (rt.auto_server)
-    {
-        rt.auto_server->stop();
-        rt.auto_server.reset();
-    }
+    rt.auto_server.reset();
 
 #ifdef SPECTRA_USE_FFMPEG
     if (rt.video_exporter)

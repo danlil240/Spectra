@@ -98,6 +98,9 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
     if (const auto from = parse_data_binding(series.data_binding());
         from && from->scheme != BindingScheme::Topic)
         snap.file_binding = series.data_binding();
+    snap.computed_from = series.computed_from();
+    if (const AxesBase* axes = StoredSamples::axes(series))
+        snap.axes = axes->instance_id();
 
     // 2D types
     if (const auto* line = dynamic_cast<const LineSeries*>(&series))
@@ -190,7 +193,10 @@ static void apply_style(Series& s, const SeriesSnapshot& snap)
     const bool is_3d =
         dynamic_cast<const LineSeries3D*>(&s) || dynamic_cast<const ScatterSeries3D*>(&s);
     if (is_3d == snap.is_3d())
+    {
         s.set_data_binding(snap.file_binding);
+        s.set_computed_from(snap.computed_from);
+    }
 }
 
 Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& snap)

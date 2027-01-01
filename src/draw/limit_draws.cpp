@@ -1,7 +1,19 @@
 #include "limit_draws.hpp"
 
+#include "draw/data_palette.hpp"
+
 namespace spectra
 {
+
+LimitColors limit_colors(const Color& warning,
+                         const Color& alarm,
+                         const Color& series,
+                         const Color& canvas)
+{
+    const Color shown_alarm = ui::shade_apart_from(alarm, series, warning, canvas);
+    return {.warning = ui::shade_apart_from(warning, series, shown_alarm, canvas),
+            .alarm   = shown_alarm};
+}
 
 void split_at_limits(const Series& series, const LimitColors& colors, SeriesDraws& draws)
 {

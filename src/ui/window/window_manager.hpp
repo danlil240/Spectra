@@ -492,6 +492,13 @@ class WindowManager
     // Shared overlay registry (owned here, shared with all windows and PluginManager).
     OverlayRegistry& overlay_registry() { return shared_overlay_registry_; }
 
+#ifdef SPECTRA_USE_IMGUI
+    // A key of the window @p ui that its ImGui context, the current one, has been
+    // told of: for the shortcuts and the plot, unless a dialog, a list, a panel or
+    // a text field has the keyboard.  In GLFW's numbers; @p now in seconds.
+    static void route_key(WindowUIContext& ui, int key, int action, int mods, double now);
+#endif
+
     // Shutdown: destroy all windows and release resources.
     // After this, the WindowManager is in an uninitialized state.
     void shutdown();

@@ -523,6 +523,7 @@ void capture_generated(const spectra::Series& obj, spectra::doc::fb::SeriesState
     s.reference_line = obj.is_reference_line();
     s.data_binding = obj.data_binding();
     s.time_shift = obj.time_shift();
+    s.computed_from = obj.computed_from();
 }
 
 void apply_generated(const spectra::doc::fb::SeriesStateT& s, spectra::Series& obj)
@@ -538,6 +539,7 @@ void apply_generated(const spectra::doc::fb::SeriesStateT& s, spectra::Series& o
     obj.set_reference_line(s.reference_line);
     obj.set_data_binding(s.data_binding);
     obj.time_shift(s.time_shift);
+    obj.set_computed_from(s.computed_from);
 }
 
 // ─── Shapes3DState (spectra::ShapeSeries3D) ─────────────────────────

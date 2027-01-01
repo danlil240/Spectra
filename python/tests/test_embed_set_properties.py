@@ -149,7 +149,7 @@ NOT_SHOWN = {
         "default_line_width", "default_marker_size",      # for series added later
     },
     "AnnotationState": {"halo"},           # nothing behind the text
-    "SeriesState": {"reference_line", "data_binding"},    # notes about the series
+    "SeriesState": {"reference_line", "data_binding", "computed_from"},    # notes about the series
     "LineState": {"dense_mode"},           # three samples
     "ScatterState": {"colormap", "colormap_reversed", "colormap_range"},      # no colour values
     "Scatter3DState": {"colormap", "colormap_reversed", "colormap_range",

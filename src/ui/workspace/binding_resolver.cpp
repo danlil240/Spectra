@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <set>
 #include <spectra/series.hpp>
 #include <spectra/series_shapes.hpp>
 #include <spectra/series_shapes3d.hpp>
@@ -22,6 +23,7 @@
 #include "core/stored_samples.hpp"
 #include "core/x_unit.hpp"
 #include "math/data_transform.hpp"
+#include "ui/commands/computed_series.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/time_shift.hpp"
 #include "ui/commands/transform_steps.hpp"
@@ -219,14 +221,14 @@ std::vector<double> computed_x(const CsvData&     data,
                                CsvDateOrder       order,
                                std::string&       error)
 {
-    CsvFormula as_read(data, formula);
+    CsvFormula as_read(data, formula, CsvNewWord::MayCome);
     error = as_read.error();
     if (std::none_of(as_read.columns().begin(),
                      as_read.columns().end(),
                      [&](size_t c) { return data.ambiguous_date(c); }))
         return as_read.values();
     const CsvData in_order = csv_with_formula_dates(data, formula, order);
-    return CsvFormula(in_order, formula).values();
+    return CsvFormula(in_order, formula, CsvNewWord::MayCome).values();
 }
 
 std::vector<double> absolute(const data::SampleView& stored, double offset)
@@ -592,7 +594,7 @@ std::string missing_in_csv(const CsvData& data, const DataBinding& binding)
         return y;
     if (!binding.x_formula.empty())
     {
-        const std::string error = CsvFormula(data, binding.x_formula).error();
+        const std::string error = CsvFormula(data, binding.x_formula, CsvNewWord::MayCome).error();
         return error.empty() ? error : "X: " + error;
     }
     return binding.x_field.empty() ? std::string() : missing(binding.x_field);
@@ -635,29 +637,37 @@ std::vector<std::string> sources_on(const Axes& axes)
 }
 
 // Plots that show the time from the start of a recording (Axes::xaxis_time_origin()) and
-// have no other curves than those of @p found, which are of another one now: they count
-// from its start.
-void count_from_start(const std::vector<CsvSeries>& found)
+// have no other curves than those of @p found, which are of another one now, and @p computed
+// from them: they count from its start.
+void count_from_start(const std::vector<CsvSeries>&     found,
+                      const std::vector<ComputedCurve>& computed)
 {
     using Stored = detail::StoredSamples;
     std::vector<Axes*> plots;
-    const auto         only_found = [&](const Axes& axes)
+    std::vector<Axes*> axes;
+    for (const CsvSeries& f : found)
+        axes.push_back(f.axes);
+    for (const ComputedCurve& c : computed)
+        axes.push_back(c.axes);
+    const auto only_found = [&](const Axes& axes)
     {
         return std::ranges::all_of(
             axes.series(),
             [&](const auto& s)
             {
                 return !s || s->is_reference_line() || times_of(*s).empty()
-                       || std::ranges::find(found, s.get(), &CsvSeries::series) != found.end();
+                       || std::ranges::find(found, s.get(), &CsvSeries::series) != found.end()
+                       || std::ranges::find(computed, s.get(), &ComputedCurve::series)
+                              != computed.end();
             });
     };
-    for (const CsvSeries& f : found)
+    for (Axes* ax : axes)
     {
-        const std::vector<Axes*>& linked = f.axes->shared_x_axes();
-        if (!f.axes->is_twin() && !f.axes->twin() && !f.axes->xaxis_datetime() && !shows_xy(*f.axes)
-            && std::ranges::find(plots, f.axes) == plots.end() && only_found(*f.axes)
+        const std::vector<Axes*>& linked = ax->shared_x_axes();
+        if (!ax->is_twin() && !ax->twin() && !ax->xaxis_datetime() && !shows_xy(*ax)
+            && std::ranges::find(plots, ax) == plots.end() && only_found(*ax)
             && std::ranges::all_of(linked, [&](const Axes* a) { return only_found(*a); }))
-            plots.push_back(f.axes);
+            plots.push_back(ax);
     }
     const auto on_plots = [&](const CsvSeries& f)
     { return std::ranges::find(plots, f.axes) != plots.end(); };
@@ -671,8 +681,8 @@ void count_from_start(const std::vector<CsvSeries>& found)
             Stored::source_x_offset(
                 *f.series,
                 Stored::source_x_offset(*f.series) + (f.axes->xaxis_time_origin() - origin));
-    for (Axes* axes : plots)
-        axes->xaxis_time_origin(origin);
+    for (Axes* ax : plots)
+        ax->xaxis_time_origin(origin);
 }
 
 // Gives the series of @p found the data of the file @p to, as one undo step: @p read fills
@@ -821,16 +831,29 @@ CsvReload replace_data(UndoManager*                             undo,
     std::vector<Figure*> changed;
     std::vector<Axes*>   axes;
     std::vector<Axes*>   fitted;   // showing all of their data: they go on doing so
+    const auto           will_change = [&](Figure* figure, Axes* ax)
+    {
+        if (std::find(changed.begin(), changed.end(), figure) == changed.end())
+            changed.push_back(figure);
+        if (std::find(axes.begin(), axes.end(), ax) != axes.end())
+            return;
+        axes.push_back(ax);
+        if (!view_differs_from_fit(*ax))
+            fitted.push_back(ax);
+    };
+    std::set<const Series*> with_computed;
     for (const CsvSeries& s : found)
     {
-        if (std::find(changed.begin(), changed.end(), s.figure) == changed.end())
-            changed.push_back(s.figure);
-        if (std::find(axes.begin(), axes.end(), s.axes) != axes.end())
-            continue;
-        axes.push_back(s.axes);
-        if (!view_differs_from_fit(*s.axes))
-            fitted.push_back(s.axes);
+        will_change(s.figure, s.axes);
+        with_computed.insert(s.series);
     }
+    const std::vector<Figure*> of_file = changed;
+    for (const ComputedCurve& c : computed_curves(figures))
+        if (c.reads(with_computed))
+        {
+            will_change(c.figure, c.axes);
+            with_computed.insert(c.series);
+        }
 
     const std::string from_name = from.empty() ? "the log" : fs::path(from).filename().string();
     const std::string to_name   = fs::path(to).filename().string();
@@ -878,8 +901,18 @@ CsvReload replace_data(UndoManager*                             undo,
                     binding_file(binding),
                     sources_on(*s.axes)));
             }
+            const auto due = curves_to_compute(computed_curves(figures),
+                                               {told.resampled.begin(), told.resampled.end()});
             if (another && result.kept == 0 && from_log)
-                count_from_start(found);
+                count_from_start(found, due);
+            for (const ComputedCurve& c : due)
+            {
+                keep_samples(*c.series);
+                const ComputedInputs inputs = computed_inputs(c);
+                set_computed(*c.series, inputs, compute_samples(inputs));
+                told.resampled.push_back(c.series);
+                result.computed.push_back(c.series);
+            }
             for (Axes* ax : axes)
             {
                 if (std::find(fitted.begin(), fitted.end(), ax) != fitted.end())
@@ -889,8 +922,9 @@ CsvReload replace_data(UndoManager*                             undo,
             }
         });
     if (result.series > 0)
-        for (const Series* s : curves_of_no_file(changed))
-            result.not_updated.push_back(curve_name(*s));
+        for (const Series* s : curves_of_no_file(of_file))
+            if (std::ranges::find(result.computed, s) == result.computed.end())
+                result.not_updated.push_back(curve_name(*s));
     return result;
 }
 

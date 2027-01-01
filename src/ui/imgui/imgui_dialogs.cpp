@@ -242,14 +242,15 @@ bool ImGuiIntegration::draw_csv_computed_x(const CsvData& data)
     const auto&       colors   = ui::theme();
     const ImGuiStyle& style    = ImGui::GetStyle();
     bool              has_keys = false;
-    // Lists the columns with numbers; true when one is chosen.
+    // Lists the columns with numbers, for a formula (`names`) also those with states; true
+    // when one is chosen.
     const auto choose_column = [&](int& column, const std::vector<std::string>* names)
     {
         bool chosen = false;
         for (int c = 0; c < static_cast<int>(data.num_cols); ++c)
         {
             const size_t i = static_cast<size_t>(c);
-            if (!data.plottable(i))
+            if (!data.plottable(i) && !(names && data.has_states(i)))
                 continue;
             std::string text = visual_order(data.header(i));
             if (names && (*names)[i] != data.header(i))
@@ -796,8 +797,10 @@ void ImGuiIntegration::draw_csv_dialog()
                                            : "No column matches the filter");
                 }
                 // A Selectable's hover band reaches half the item spacing above
-                // it: start that much lower so the first row is not clipped.
-                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + spacing_y * 0.5f);
+                // it: start that much lower so the first row is not clipped.  With
+                // no row after it, Dear ImGui takes the moved cursor for an error.
+                else
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + spacing_y * 0.5f);
                 ImDrawList*      dl = ImGui::GetWindowDrawList();
                 ImGuiListClipper clipper;
                 clipper.Begin(static_cast<int>(listed.size()), ROW_H);

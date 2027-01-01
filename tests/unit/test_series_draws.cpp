@@ -36,6 +36,7 @@
 #include <spectra/series_stats.hpp>
 
 #include "draw/series_module.hpp"
+#include "io/html_export.hpp"
 #include "render/renderer.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/viewmodel/figure_view_model.hpp"
@@ -486,6 +487,34 @@ TEST(SeriesDraws, LimitsSplitALineIntoBandsThatMeet)
     EXPECT_NEAR(static_cast<double>(d[1].scissor[3]) / static_cast<double>(whole[0].scissor[3]),
                 0.1,
                 0.02);
+}
+
+// The second curve is orange, nearly the warning colour: another shade of it, in every output.
+TEST(SeriesDraws, LimitsOfACurveInNearlyTheirColourHaveAnotherShade)
+{
+    const Color orange = palette::default_cycle[1];
+    Figure      fig({.width = 400, .height = 300});
+    fig.subplot(1, 1, 1).line(kX, kY).color(orange).value_limits({.warning_high = 3.5});
+    GpuFrame frame;
+    frame.theme.ensure_initialized();   // the real colours
+    frame.draw(fig);
+    const auto d = frame.backend.series_draws();
+    ASSERT_EQ(pipelines(d), "line line");
+    const ui::Color& warning = frame.theme.colors().warning;
+    EXPECT_FLOAT_EQ(d[0].pc.color[0], orange.r);
+    EXPECT_GT(std::abs(d[1].pc.color[0] - warning.r) + std::abs(d[1].pc.color[1] - warning.g)
+                  + std::abs(d[1].pc.color[2] - warning.b),
+              0.05f);
+
+    SvgStyle style;
+    style.background = Color{0.0f, 0.0f, 0.0f, 1.0f};
+    style.warning    = Color{1.0f, 0.6f, 0.2f, 1.0f};   // #ff9933
+    for (const std::string& file :
+         {SvgExporter::to_string(fig, style), html_export_to_string(fig, style, {})})
+    {
+        EXPECT_NE(file.find("#fb923c"), std::string::npos);
+        EXPECT_EQ(file.find("#ff9933"), std::string::npos);
+    }
 }
 
 // A low alarm above the high one: every value is beyond a limit.

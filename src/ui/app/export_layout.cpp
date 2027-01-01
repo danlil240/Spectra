@@ -420,7 +420,7 @@ void replace_data(const GivenFiles& given, const LogFieldsFn& log_fields, Opened
         out.error = log_match_error(log_matches, bindings, given.logs);
 
     // Those that no file is for, and curves that are of none, such as a fit.
-    std::string old;
+    std::vector<const Series*> old;
     for (size_t i = 0; i < curves.size(); ++i)
     {
         const auto  b    = parse_data_binding(bindings[i]);
@@ -431,19 +431,18 @@ void replace_data(const GivenFiles& given, const LogFieldsFn& log_fields, Opened
                 || std::ranges::find(given.logs, binding_file(*b)) != given.logs.end());
         if (!is_new && !curves[i]->is_reference_line()
             && !dynamic_cast<const ShapeSeries*>(curves[i]))
-            old += (old.empty() ? "" : ", ")
-                   + (curves[i]->label().empty() ? "(no name)" : curves[i]->label());
+            old.push_back(curves[i]);
     }
-    if (!old.empty())
-        warn(out, "these curves still show the data that they were saved with: " + old);
 
-    const auto done = [&out](const CsvMatch& m, const CsvReload& curves)
+    std::vector<std::string> shifts;
+    const auto               done = [&](const CsvMatch& m, const CsvReload& curves)
     {
         out.error = curves.failed;
+        for (const Series* computed : curves.computed)
+            std::erase(old, computed);
         if (!curves.shift.empty())
-            warn(out,
-                 file_name(m.file) + " is drawn without the time shift of " + file_name(m.source)
-                     + " (" + curves.shift + ")");
+            shifts.push_back(file_name(m.file) + " is drawn without the time shift of "
+                             + file_name(m.source) + " (" + curves.shift + ")");
     };
     ui::logs::LogBrowserPanel logs;
     logs.set_figure_access([&out] { return out.figures; }, [](const Figure&) { return false; });
@@ -471,6 +470,13 @@ void replace_data(const GivenFiles& given, const LogFieldsFn& log_fields, Opened
         else
             out.error = file_name(m.file) + ": " + data->error;
     }
+    std::string names;
+    for (const Series* curve : old)
+        names += (names.empty() ? "" : ", ") + curve_name(*curve);
+    if (!names.empty())
+        warn(out, "these curves still show the data that they were saved with: " + names);
+    for (const std::string& shift : shifts)
+        warn(out, shift);
 }
 
 // The data tips show what their samples are now.  One without its sample goes: it

@@ -247,9 +247,9 @@ Right-click a line or a scatter > **Limits...**, or pick **Tools > Limits and Al
 levels: low alarm, low warning, high warning, high alarm. An empty field is no limit. A value on a limit is
 still within it.
 
-- **In the plot** the parts of the curve beyond a limit have the warning or the alarm colour, also in exported
-  images.
-- **In the legend** the name has that colour while the last sample is beyond a limit. A dot on the line sample
+- **In the plot** the parts of the curve beyond a limit have the warning or the alarm colour, in a lighter or darker
+  shade when the curve has nearly that colour, also in exported images.
+- **In the legend** the name has the warning or the alarm colour while the last sample is beyond a limit. A dot on the line sample
   stays when the signal was beyond one earlier. The **Topics** panel colours the topic in the same way.
 - **The Limits window** lists every violation in the figure, the newest first: the signal, the level, when it
   started, how long it lasted and the peak. Click one to zoom to it. Right-click one to keep it as an
@@ -264,7 +264,8 @@ again when the data or the limits change, and it is not saved. The limits are sa
 
 Press **Ctrl+F** and type a condition over the curves of the figure, such as `current_a > 8` or
 `speed > 1400 && current_a < 2`. The **Events** window lists every time it is true, with the start, the end, the
-duration and the highest value (the lowest, for a condition such as `speed < 300`). Names, numbers and functions
+duration and the highest value of what the condition compares, such as `abs(a - b)` in `abs(a - b) > 1` (the
+lowest, for a condition such as `speed < 300`). Names, numbers and functions
 are those of [Custom Formula](#custom-formula); **Insert curve** lists the names. Combine conditions with `&&`
 (and) and `||` (or).
 
@@ -350,7 +351,8 @@ as `-v7` in MATLAB, or with `numpy.savez` in Python.
 
 Spectra finds out how a CSV file is written: the separator, the decimal sign, dates, and where the names of the
 columns are. They are in the row above the numbers, or in a comment above them, as `numpy.savetxt(header="time,a,b")`
-writes it: `# time,a,b`. The text can be UTF-8, UTF-16 with a byte order mark (**Unicode Text** in Excel, `>` in
+writes it: `# time,a,b`. A row of units directly under the names, such as `s,V` or `(s),(V)`, is not data: the axis
+labels show the units. The text can be UTF-8, UTF-16 with a byte order mark (**Unicode Text** in Excel, `>` in
 Windows PowerShell) or Windows-1252. If something was read wrong, choose it under **Import options...** in the column
 picker.
 
@@ -373,10 +375,11 @@ not undo steps. Only complete lines are read. A followed file keeps at most its 
 values, or as many as it had at first when these are more.
 
 Saving the figure or exporting a [layout](layouts.md) keeps which files are followed. A curve that you move, copy, paste or
-duplicate stays with its file. Histograms, bars, 3D plots, fits and the results of custom formulas and of several curves
-do not: they neither grow with it nor change with **Reload**. The message about the file names those in the same figure:
-"Not updated: setpoint - temp". Apply the formula or the fit again for the new data.
-Strips of states do. Excel, NumPy and MATLAB files cannot be followed, only reloaded, as their new rows are not at the end.
+duplicate stays with its file. The results of custom formulas and of **Combine** are computed again when their curves get
+new data, and strips of states grow too. Histograms, bars, 3D plots and fits do neither: make them again for the new
+data. The same goes for a result that you edited or moved, whose curve is gone, or that was saved by an older version of
+Spectra. The message about the file names those in the same figure: "Not updated: fit of temp".
+Excel, NumPy and MATLAB files cannot be followed, only reloaded, as their new rows are not at the end.
 
 To load a *different* file into the same plots, right-click the file in the Data panel and choose
 **Replace File...** ([more about it](layouts.md#the-same-plots-with-new-data)). This works for CSV files, ULog

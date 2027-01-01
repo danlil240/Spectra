@@ -92,6 +92,8 @@ Axes* csv_axes_at(Figure& fig, float x, float y);
 // Unit named in a header: "Voltage (V)" and "Time [ms]" give "V" and "ms",
 // "" when there is none.
 std::string csv_header_unit(std::string_view header);
+// The unit of a column: from the row of units of the file, else the one in its header.
+std::string csv_column_unit(const CsvData& data, size_t column);
 
 // Lowest / highest absolute value of a column (NaN cells ignored).  False
 // when it holds no finite value.

@@ -367,9 +367,16 @@ class Series
     const std::string& data_binding() const { return data_binding_; }
     void               set_data_binding(std::string uri) { data_binding_ = std::move(uri); }
 
+    /// @brief How the app computed the samples from other curves of the figure (a custom
+    /// formula, a sum), as text; empty for any other curve.  Such a curve is computed again
+    /// when they get new data from their file.  Clear it when you change the samples.
+    const std::string& computed_from() const { return computed_from_; }
+    void               set_computed_from(std::string text) { computed_from_ = std::move(text); }
+
     /// @brief Warning and alarm levels.  The parts of a 2D line or scatter beyond one are
-    /// drawn in the theme's warning or error colour, and the app lists every time the
-    /// samples went beyond.  A level that is not finite counts as none.
+    /// drawn in the theme's warning or error colour (another shade of it when the series has
+    /// nearly that colour), and the app lists every time the samples went beyond.  A level that is
+    /// not finite counts as none.
     const ValueLimits& value_limits() const { return value_limits_; }
     Series&            value_limits(const ValueLimits& limits);
 
@@ -558,7 +565,8 @@ class Series
     bool                 excluded_from_autoscale_ = false;
     bool                 show_in_legend_          = true;
     bool                 is_reference_line_       = false;
-    std::string          data_binding_;   ///< layout binding URI, "" = none
+    std::string          data_binding_;    ///< layout binding URI, "" = none
+    std::string          computed_from_;   // see computed_from()
     ValueLimits          value_limits_;
     SeriesDirtyFlag      dirty_{true};
     static std::uint64_t next_instance_id();

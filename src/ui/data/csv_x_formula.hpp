@@ -24,11 +24,21 @@ namespace spectra
 // be one (empty, "e", the same as another's) have their number: "col3".
 std::vector<std::string> csv_formula_names(const CsvData& data);
 
-// A formula over the columns of `data`, which must outlive it.
+// A word in quotes that its column does not have, as in state == "STABLE".
+enum class CsvNewWord : uint8_t
+{
+    Error,     // for who types the formula
+    MayCome,   // no cell is equal to it: the file may have it later, or never
+};
+
+// A formula over the columns of `data`, which must outlive it.  A text column is only
+// compared with the words it has.
 class CsvFormula
 {
    public:
-    CsvFormula(const CsvData& data, const std::string& formula);
+    CsvFormula(const CsvData&     data,
+               const std::string& formula,
+               CsvNewWord         new_word = CsvNewWord::Error);
 
     // Why it cannot be used, for the user; "" when it can.
     const std::string& error() const { return error_; }
@@ -43,7 +53,8 @@ class CsvFormula
     std::vector<double> values();
 
    private:
-    bool gives_dates();
+    std::string bind_words(CsvNewWord new_word);
+    bool        gives_dates();
 
     const CsvData*      data_;
     ExpressionEngine    engine_;
@@ -64,7 +75,8 @@ CsvData csv_with_formula_dates(CsvData            data,
 CsvData csv_with_x_formula(CsvData            data,
                            const std::string& formula,
                            const std::string& label,
-                           std::string*       error = nullptr);
+                           std::string*       error    = nullptr,
+                           CsvNewWord         new_word = CsvNewWord::Error);
 
 // ─── Seconds in one column, the rest in another ─────────────────────────────
 

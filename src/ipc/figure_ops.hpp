@@ -138,7 +138,7 @@ bool move_op_for(const Figure& figure, const Series& series, SeriesOp& out);
 
 // The Layout op that brings document @p base's axes structure (grid, axes
 // by node ID, cells, twins) to @p figure's: an axes base does not have goes
-// with its state and annotations, the others by ID only.  False when the two
+// with its state, annotations and links, the others by ID only.  False when the two
 // have the same structure, when base does not decode, or when an axes of the
 // figure has node ID 0 (the caller gives it one).
 bool layout_op(const Figure& figure, std::span<const uint8_t> base, SeriesOp& out);

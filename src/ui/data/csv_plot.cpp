@@ -47,10 +47,13 @@ std::vector<double> row_index(const CsvData& data, size_t n)
     return index;
 }
 
-// A column's name as an axis label: "Price ($), Fee ($)" is no math.
+// A column's name as an axis label, with its unit: "TIME (s)".  "Price ($), Fee ($)"
+// is no math.
 std::string axis_label(const CsvData& data, size_t column)
 {
-    return mathtext::literal(data.header(column));
+    const std::string name = data.header(column);
+    const std::string unit = csv_column_unit(data, column);
+    return mathtext::literal(unit == csv_header_unit(name) ? name : name + " (" + unit + ")");
 }
 
 // The y label for `columns` on one axes: the header of a single column, the
@@ -63,12 +66,12 @@ std::string shared_y_label(const CsvData& data, std::vector<int> columns)
         return {};
     if (columns.size() == 1)
         return axis_label(data, static_cast<size_t>(columns.front()));
-    const std::string unit = csv_header_unit(data.header(static_cast<size_t>(columns.front())));
+    const std::string unit = csv_column_unit(data, static_cast<size_t>(columns.front()));
     if (unit.empty())
         return {};
     for (int c : columns)
     {
-        if (csv_header_unit(data.header(static_cast<size_t>(c))) != unit)
+        if (csv_column_unit(data, static_cast<size_t>(c)) != unit)
             return {};
     }
     return unit;
@@ -286,6 +289,14 @@ std::string csv_header_unit(std::string_view header)
     // The place in an array: q[0], pos(:,1).
     return unit.find_first_not_of("0123456789:, ") == std::string_view::npos ? std::string()
                                                                              : std::string(unit);
+}
+
+std::string csv_column_unit(const CsvData& data, size_t column)
+{
+    // "yyyy-mm-dd" above dates is no unit.
+    if (column < data.units.size() && !data.units[column].empty() && !data.is_datetime(column))
+        return data.units[column];
+    return csv_header_unit(data.header(column));
 }
 
 bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi)
@@ -604,7 +615,7 @@ namespace
 // The picker's "Plot as" choice for a column just plotted as `line` on `ax`.
 // A blocked conversion (too many rows for bars, words) keeps it.  Returns the
 // axes the result is on (a histogram may go to a new subplot).
-Axes* draw_as(Figure& fig, Axes& ax, Series& line, PlotKind kind)
+Axes* draw_as(Figure& fig, Axes& ax, Series& line, PlotKind kind, const std::string& values_label)
 {
     if (kind != PlotKind::Histogram)
     {
@@ -617,7 +628,11 @@ Axes* draw_as(Figure& fig, Axes& ax, Series& line, PlotKind kind)
         if (a && made)
             for (const auto& sp : a->series())
                 if (sp.get() == made)
+                {
+                    if (a->series().size() == 1)
+                        a->xlabel(values_label);
                     return a.get();
+                }
     return &ax;
 }
 
@@ -775,7 +790,11 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
                 if (Series* line = plot(*on[k], y_cols[k], r))
                 {
                     line->set_auto_color_index(slots[r]);
-                    draw_as(fig, *on[k], *line, request.kind);
+                    draw_as(fig,
+                            *on[k],
+                            *line,
+                            request.kind,
+                            axis_label(data, static_cast<size_t>(y_cols[k])));
                     ++added;
                 }
             }
@@ -819,7 +838,7 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
                 // palette colour per column, as lines on one axes get.
                 else if (request.kind == PlotKind::Histogram && line->has_auto_color())
                     line->set_auto_color_index(static_cast<int>(k));
-                draw_as(fig, ax, *line, request.kind);
+                draw_as(fig, ax, *line, request.kind, y_name);
                 any = true;
                 ++added;
             }
@@ -860,7 +879,11 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         {
             if (Series* line = plot(*col_ax, c, r))
             {
-                Axes* on = draw_as(fig, *col_ax, *line, request.kind);
+                Axes* on = draw_as(fig,
+                                   *col_ax,
+                                   *line,
+                                   request.kind,
+                                   axis_label(data, static_cast<size_t>(c)));
                 if (request.kind == PlotKind::Histogram)
                     col_ax = on;
                 ++added;

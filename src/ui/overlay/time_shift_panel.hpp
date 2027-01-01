@@ -50,7 +50,8 @@ class TimeShiftPanel
 
     bool is_open() const { return open_; }
     void set_open(bool open) { open_ = open; }
-    /// Opens the window on @p series; null: on the one it had, or the first of a second file.
+    /// Opens the window on @p series; null: on a curve of the figure shown, the one it had
+    /// or the first of a second file.
     void open(Series* series);
 
     void draw(const Context& context);
@@ -94,7 +95,8 @@ class TimeShiftPanel
     void poll(const std::string& unit);
     void stop_job();
 
-    bool                         open_ = false;
+    bool                         open_        = false;
+    bool                         figure_only_ = false;   // opened on no curve, not drawn yet
     SeriesRef<Series>            moving_;
     SeriesRef<Series>            fixed_;
     bool                         to_zero_ = false;   // instead of to another curve

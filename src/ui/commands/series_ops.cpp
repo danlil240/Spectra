@@ -14,8 +14,12 @@
 #include <optional>
 #include <utility>
 
+#include "core/data_binding.hpp"
+#include "core/figure_lookup.hpp"
+#include "core/mathtext.hpp"
 #include "ipc/figure_document.hpp"
 #include "ipc/figure_ops.hpp"
+#include "ui/commands/computed_series.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/time_shift.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -392,6 +396,21 @@ size_t place_without(const AxesBase& axes, const Series* made, const Pending& pe
     return place;
 }
 
+// How a pasted curve was computed, for the figure that @p to is in; "" when the one it was
+// taken from is not open any more.
+std::string computed_from_on(const Host& host, const AxesRef& to, const SeriesSnapshot& snap)
+{
+    const Figure* target = host.figure ? host.figure(to.figure) : nullptr;
+    if (!target)
+        return {};
+    if (spectra::find_axes(*target, snap.axes))
+        return snap.computed_from;
+    for (const FigureId id : host.figure_ids ? host.figure_ids() : std::vector<FigureId>{})
+        if (const Figure* from = host.figure(id); from && spectra::find_axes(*from, snap.axes))
+            return computed_from_in(snap.computed_from, *from, *target);
+    return {};
+}
+
 // Create every item that is not there, each at its recorded place: lowest
 // place first, so every place counts the series restored before it.
 void make_present(Transaction& t, const Pending& pending = {})
@@ -424,6 +443,8 @@ void make_present(Transaction& t, const Pending& pending = {})
                           });
             make_distinct(it.snap, plot, t.joins == Transaction::Joins::Copied);
         }
+        if (!it.snap.computed_from.empty())
+            it.snap.computed_from = computed_from_on(t.host, it.owner, it.snap);
         Series* made = SeriesClipboard::paste_to(*axes, it.snap);
         if (made)
         {
@@ -816,6 +837,32 @@ Axes* fill_new_subplot(const Host&                       host,
     return filled ? made : nullptr;
 }
 
+namespace
+{
+
+// Whether the y label of @p axes is for @p moved as well: not when it is the name of
+// another curve there ("speed (rpm)", the first column that was plotted).
+bool y_label_is_for(const Axes& axes, const Series& moved)
+{
+    const auto named = [&label = axes.ylabel()](const Series& s)
+    {
+        const auto is = [&label](const std::string& name)
+        {
+            if (name.empty() || !label.starts_with(name))
+                return false;
+            const std::string_view unit = std::string_view(label).substr(name.size());
+            return unit.empty() || unit.starts_with(" (") || unit.starts_with(" [");
+        };
+        const auto from = parse_data_binding(s.data_binding());
+        return is(s.label()) || is(mathtext::literal(s.label()))
+               || (from && is(mathtext::literal(from->field)));
+    };
+    return named(moved)
+           || std::ranges::none_of(axes.series(), [&](const auto& s) { return s && named(*s); });
+}
+
+}   // namespace
+
 Axes* transfer_to_new_subplot(const Host&        host,
                               const SeriesRef&   series,
                               bool               copy,
@@ -824,14 +871,33 @@ Axes* transfer_to_new_subplot(const Host&        host,
     auto* owner = dynamic_cast<Axes*>(resolve(host, series.owner));
     if (!owner || !axes_owns_series(*owner, series.series) || !can_snapshot(*series.series))
         return nullptr;
+    Axes&             plot   = owner->is_twin() ? *owner->twin_host() : *owner;
+    const std::string ylabel = y_label_is_for(*owner, *series.series) ? owner->ylabel() : "";
     return fill_new_subplot(
         host,
         series.owner.figure,
-        owner,
+        &plot,
         description,
-        [&](Axes& made) {
-            return transfer_series(host, {series}, {series.owner.figure, &made}, copy, description)
-                   > 0;
+        [&](Axes& made)
+        {
+            const bool moves = ui::capture_auto_fit_state(plot).x   // with its data
+                               || plot.is_presented_buffer_following();
+            const auto view = moves ? std::nullopt : plot.explicit_xlim();
+            made.xlabel(plot.xlabel());
+            made.ylabel(ylabel);
+            made.xscale(plot.xscale());
+            made.grid(plot.grid_enabled());
+            // The same x: linked before the series comes, as Host::added sends the axes.  A
+            // share mode of the figure has its own say.
+            if (host.figure(series.owner.figure)->share_x() == ShareAxes::None)
+                made.sharex(plot);
+            if (transfer_series(host, {series}, {series.owner.figure, &made}, copy, description)
+                == 0)
+                return false;
+            // The first series of an axes fits it, and with it the ones that share its x.
+            if (view && made.x_shared())
+                plot.xlim(view->min, view->max);
+            return true;
         });
 }
 

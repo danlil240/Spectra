@@ -1247,6 +1247,87 @@ TableStart find_table(const std::vector<SampleRow>& rows, bool complete, const F
     return table;
 }
 
+// "(s)" and "[s]" are "s".
+std::string_view without_brackets(std::string_view unit)
+{
+    if (unit.size() < 2
+        || !((unit.front() == '(' && unit.back() == ')')
+             || (unit.front() == '[' && unit.back() == ']')))
+        return unit;
+    const std::string_view inner = trim_view(unit.substr(1, unit.size() - 2));
+    return inner.find_first_of("()[]") == std::string_view::npos ? inner : unit;   // "(m)/(s)"
+}
+
+struct UnitsRow
+{
+    size_t                   end = 0;   // position below it, 0 when there is none
+    std::vector<std::string> units{};
+    bool                     sure = false;   // rows that come later change nothing
+};
+
+// The units in the first row at `begin`, where the rows under the names start.
+// Only words that stand above numbers are units.  A mixed row is one too when it has
+// nothing ("s;V;", "s;V;-") above a column of words: a word there ("s;V;OK") makes all of
+// it data, as the first state must not get lost.
+UnitsRow find_units(std::string_view text, size_t begin, const Format& format, size_t columns)
+{
+    static constexpr size_t LOOK_AT = 50;
+    static constexpr size_t LONGEST = 24;   // more is a remark
+    std::vector<SampleRow>  rows;
+    size_t                  end = 0;
+    for (size_t pos = begin; pos < text.size() && rows.size() <= LOOK_AT;)
+    {
+        bool                   open = false;
+        const std::string_view line = next_line(text, pos, &open);
+        if (open)
+            break;
+        if (is_skippable_line(line))
+            continue;
+        if (rows.empty())
+            end = pos;
+        rows.emplace_back().text = line;
+    }
+    split_sample(rows, format);
+    UnitsRow found{.sure = rows.size() > LOOK_AT};
+    if (rows.size() < 2 || rows[0].values > 0 || rows[0].words == 0 || rows[1].values == 0)
+        return found;
+
+    std::vector<std::string> units(columns);
+    bool                     above_numbers = false;
+    for (size_t c = 0; c < rows[0].cells.size(); ++c)
+    {
+        const std::string& unit = rows[0].cells[c];
+        if (unit.empty() || says_no_value(unit))
+            continue;
+        if (c >= columns || unit.size() > LONGEST)
+            return found;
+        size_t values = 0;
+        size_t words  = 0;
+        for (size_t r = 1; r < rows.size(); ++r)
+        {
+            if (c >= rows[r].cells.size())
+                continue;
+            const std::string& cell = rows[r].cells[c];
+            if (cell == unit)
+                return found;   // a state that comes again
+            if (!cell.empty() && !says_no_value(cell))
+                ++(is_value(cell, format) ? values : words);
+        }
+        if (words > values)
+            return found;
+        above_numbers               = above_numbers || values > 0;
+        const std::string_view bare = without_brackets(unit);
+        if (!says_no_value(bare))
+            units[c] = single_line(bare);
+    }
+    if (above_numbers)
+    {
+        found.end   = end;
+        found.units = std::move(units);
+    }
+    return found;
+}
+
 // "# time,a,b" above rows of three cells: the names in it, none when it holds
 // something else.
 std::vector<std::string> names_in_comment(std::string_view line,
@@ -1711,6 +1792,7 @@ struct TailState
     Format format{};
 
     std::vector<std::string> headers{};
+    std::vector<std::string> units{};
     size_t                   header_line = 0;
 
     struct Column
@@ -2202,6 +2284,16 @@ static CsvData parse_table(std::string_view         text,
     }
     const size_t ncols = result.num_cols;
 
+    bool units_sure = true;
+    if (has_header)
+    {
+        UnitsRow row = find_units(text, data_start, format, ncols);
+        units_sure   = row.sure;
+        if (row.end > 0)
+            data_start = row.end;
+        result.units = std::move(row.units);
+    }
+
     // Rows are parsed straight from the buffer into the columns, a large file in
     // several pieces at once.
     const std::string_view body     = text.substr(data_start);
@@ -2372,7 +2464,7 @@ static CsvData parse_table(std::string_view         text,
     const std::string_view done    = text.substr(0, pieces.back().open_row.value_or(text.size()));
     const auto             in_file = [&](std::string_view part)
     { return mark + (tail->latin1 ? bytes_before_utf8(part) : part.size()); };
-    tail->settled     = !complete;
+    tail->settled     = !complete && units_sure;
     tail->latin1      = !transcoded.empty();
     tail->taken       = in_file(done);
     tail->data_start  = in_file(text.substr(0, data_start));
@@ -2382,6 +2474,7 @@ static CsvData parse_table(std::string_view         text,
     tail->long_line   = result.first_long_line;
     tail->format      = format;
     tail->headers     = result.headers;
+    tail->units       = result.units;
     tail->header_line = result.header_line;
     for (size_t c = 0; c < ncols; ++c)
     {
@@ -2459,8 +2552,9 @@ CsvData CsvTail::start(std::string_view         text,
 // The rows of `before` are the first ones of `now`, read the same way.
 static bool goes_on(const CsvData& before, const CsvData& now)
 {
-    if (before.headers != now.headers || before.delimiter != now.delimiter
-        || before.header_line != now.header_line || before.num_rows > now.num_rows
+    if (before.headers != now.headers || before.units != now.units
+        || before.delimiter != now.delimiter || before.header_line != now.header_line
+        || before.num_rows > now.num_rows
         || before.column_date_ambiguous != now.column_date_ambiguous)
         return false;
     for (size_t c = 0; c < before.columns.size(); ++c)
@@ -2523,6 +2617,7 @@ static std::optional<CsvData> parse_rows(std::string_view  text,
     CsvData      result;
     result.options     = options;
     result.headers     = state.headers;
+    result.units       = state.units;
     result.header_line = state.header_line;
     result.delimiter   = state.format.delim;
     result.num_cols    = ncols;

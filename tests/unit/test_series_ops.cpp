@@ -14,7 +14,10 @@
 #include <utility>
 #include <vector>
 
+#include "computed_curves.hpp"
+#include "core/computed_from.hpp"
 #include "ipc/figure_document.hpp"
+#include "ui/commands/computed_series.hpp"
 #include "ui/commands/ops_undo.hpp"
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -185,6 +188,48 @@ TEST(SeriesOps, MoveBetweenAxesIsOneUndoStep)
     EXPECT_EQ(f.ax(2).series().size(), 1u);
 }
 
+// Wherever a result goes, it is computed from the curves it was made of.
+TEST(SeriesOps, AComputedCurveKeepsItsInputsWhereTheyCanBeFound)
+{
+    Fixture f;
+    auto&   a     = f.add_line(1, 0.0f, 1.0f, "a");
+    Series& twice = test::add_formula(*f.figures[1], f.undo, "a * 2", f.ax(1), a);
+    f.add_line(2, 5.0f, 6.0f, "other");
+    const std::vector<Figure*> figures{f.figures[1].get(), f.figures[2].get()};
+    const auto                 input_of = [&](const Series& s) -> const Series*
+    {
+        for (const ComputedCurve& c : computed_curves(figures))
+            if (c.series == &s)
+                return c.target;
+        return nullptr;
+    };
+    const auto transfer = [&](FigureId from, Series& s, FigureId to, bool copy) -> Series&
+    {
+        series_ops::transfer_series(f.host, {{f.ref(from), &s}}, f.ref(to), copy, "Move");
+        return *f.ax(to).series_mut().back();
+    };
+    ASSERT_EQ(input_of(twice), &a);
+    Series& again = transfer(1, twice, 1, true);
+    EXPECT_NE(&again, &twice);
+    EXPECT_EQ(input_of(again), &a);
+    Series& there = transfer(1, twice, 2, true);
+    EXPECT_EQ(input_of(there), &a) << there.computed_from();
+    Series& moved = transfer(1, twice, 2, false);
+    EXPECT_EQ(input_of(moved), &a) << moved.computed_from();
+    Series& back = transfer(2, moved, 1, false);
+    EXPECT_EQ(input_of(back), &a) << back.computed_from();
+    EXPECT_EQ(parse_computed_from(back.computed_from())->figure, 0u);
+
+    // Without the figure of its inputs it is a picture.
+    const SeriesSnapshot copied = SeriesClipboard::snapshot(back);
+    f.figures.erase(1);
+    const auto pasted = series_ops::add_series(f.host, f.ref(2), {copied}, "Paste");
+    ASSERT_EQ(pasted.size(), 1u);
+    EXPECT_EQ(pasted[0]->computed_from(), "");
+    const std::vector<Figure*> left{f.figures[2].get()};
+    EXPECT_TRUE(computed_curves(left).empty());
+}
+
 TEST(SeriesOps, CopyKeepsTheSource)
 {
     Fixture f;
@@ -342,6 +387,140 @@ TEST(SeriesOps, MoveToNewSubplotAddsARowAndIsOneUndoStep)
     ASSERT_EQ(made->series().size(), 1u);
     EXPECT_EQ(made->series()[0]->label(), "a");
     EXPECT_EQ(f.ax(1).series().size(), 1u);
+}
+
+// The new subplot has the x axis of its source: its label, its view and its zoom
+// and pan, also after a redo.
+TEST(SeriesOps, ANewSubplotIsLinkedInXWithItsSource)
+{
+    for (const bool copy : {false, true})
+    {
+        SCOPED_TRACE(copy);
+        Fixture f;
+        auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+        f.add_line(1, 5.0f, 6.0f, "b");
+        f.ax(1).xlabel("time (s)");
+        f.ax(1).ylabel("speed (m/s)");
+        f.ax(1).xlim(0.5, 1.5);
+        // A window sends the new axes to its backend as they are here.
+        bool linked  = false;
+        f.host.added = [&](AxesBase& owner, Series&, bool, size_t)
+        { linked = dynamic_cast<Axes&>(owner).x_shared(); };
+
+        Axes* made = series_ops::transfer_to_new_subplot(f.host, {f.ref(1), &a}, copy, "Move");
+        ASSERT_NE(made, nullptr);
+        EXPECT_TRUE(linked);
+        EXPECT_EQ(made->xlabel(), "time (s)");
+        EXPECT_EQ(made->ylabel(), "speed (m/s)");
+        EXPECT_EQ(f.undo.undo_count(), 1u);
+        for (const Axes* axes : {made, &f.ax(1)})   // the view stays
+        {
+            EXPECT_DOUBLE_EQ(axes->x_limits().min, 0.5);
+            EXPECT_DOUBLE_EQ(axes->x_limits().max, 1.5);
+        }
+        f.ax(1).xlim(0.25, 0.75);
+        EXPECT_DOUBLE_EQ(made->x_limits().min, 0.25);
+        made->xlim(1.0, 2.0);
+        EXPECT_DOUBLE_EQ(f.ax(1).x_limits().min, 1.0);
+
+        ASSERT_TRUE(f.undo.undo());
+        ASSERT_EQ(f.figures[1]->axes().size(), 1u);
+        EXPECT_FALSE(f.ax(1).x_shared());
+        EXPECT_EQ(f.ax(1).series().size(), 2u);
+        f.ax(1).xlim(0.1, 0.9);
+
+        ASSERT_TRUE(f.undo.redo());
+        ASSERT_EQ(f.figures[1]->axes().size(), 2u);
+        made = f.figures[1]->axes_mut()[1].get();
+        EXPECT_DOUBLE_EQ(f.ax(1).x_limits().max, 0.9);
+        EXPECT_DOUBLE_EQ(made->x_limits().max, 0.9);
+        f.ax(1).xlim(0.25, 0.75);
+        EXPECT_DOUBLE_EQ(made->x_limits().min, 0.25);
+    }
+}
+
+// A view of all the data goes on showing all of it, also of the curve that left.
+TEST(SeriesOps, ANewSubplotShowsAllOfItsCurveWhenTheSourceDid)
+{
+    Fixture f;
+    auto&   a = f.ax(1).line(std::vector<float>{0.0f, 10.0f}, std::vector<float>{0.0f, 1.0f});
+    f.add_line(1, 5.0f, 6.0f, "b");
+    const AxisLimits all = f.ax(1).x_limits();
+    f.ax(1).xlim(all.min, all.max);
+    Axes* made = series_ops::transfer_to_new_subplot(f.host, {f.ref(1), &a}, false, "Move");
+    ASSERT_NE(made, nullptr);
+    EXPECT_TRUE(made->x_shared());
+    EXPECT_GE(made->x_limits().max, 10.0);
+    EXPECT_GE(f.ax(1).x_limits().max, 10.0);
+}
+
+// The links the source has are as before after an undo.
+TEST(SeriesOps, UndoOfANewSubplotKeepsTheLinksOfItsSource)
+{
+    for (const bool by_mode : {false, true})
+    {
+        SCOPED_TRACE(by_mode);
+        Fixture f;
+        auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+        f.add_line(1, 5.0f, 6.0f, "b");
+        Axes& low = f.figures[1]->subplot(2, 1, 2);
+        low.line(std::vector<float>{0.0f, 2.0f}, std::vector<float>{0.0f, 1.0f});
+        if (by_mode)
+            f.figures[1]->share_x(ShareAxes::All);
+        else
+            low.sharex(f.ax(1));
+        f.ax(1).xlim(0.5, 1.5);
+
+        Axes* made = series_ops::transfer_to_new_subplot(f.host, {f.ref(1), &a}, false, "Move");
+        ASSERT_NE(made, nullptr);
+        EXPECT_EQ(made->shared_x_axes().size(), 2u);
+        EXPECT_DOUBLE_EQ(low.x_limits().min, 0.5);
+        ASSERT_TRUE(f.undo.undo());
+        ASSERT_EQ(f.figures[1]->axes().size(), 2u);
+        EXPECT_EQ(f.ax(1).shared_x_axes(), std::vector<Axes*>{f.figures[1]->axes_mut()[1].get()});
+        EXPECT_DOUBLE_EQ(f.ax(1).x_limits().min, 0.5);
+        ASSERT_TRUE(f.undo.redo());
+        ASSERT_EQ(f.figures[1]->axes().size(), 3u);
+        EXPECT_EQ(f.ax(1).shared_x_axes().size(), 2u);
+    }
+}
+
+// A plot of a file has the y label of its first curve, also with more curves on it.
+TEST(SeriesOps, ANewSubplotHasNoYLabelOfAnotherCurve)
+{
+    for (const bool second : {false, true})
+    {
+        SCOPED_TRACE(second);
+        Fixture f;
+        auto&   speed   = f.add_line(1, 0.0f, 1.0f, "speed");
+        auto&   current = f.add_line(1, 5.0f, 6.0f, "current");
+        f.ax(1).ylabel("speed (rpm)");
+        Axes* made = series_ops::transfer_to_new_subplot(f.host,
+                                                         {f.ref(1), second ? &current : &speed},
+                                                         false,
+                                                         "Move");
+        ASSERT_NE(made, nullptr);
+        EXPECT_EQ(made->ylabel(), second ? "" : "speed (rpm)");
+    }
+}
+
+TEST(SeriesOps, ANewSubplotOfACurveOnTheRightAxisHasTheLabelsOfThatSide)
+{
+    Fixture f;
+    f.figures[1]->subplot(1, 2, 2);   // the plot is not the first one
+    Axes& plot = *f.figures[1]->axes_mut()[1];
+    plot.line(std::vector<float>{0.0f, 2.0f}, std::vector<float>{0.0f, 1.0f});
+    plot.xlabel("time (s)");
+    plot.ylabel("left");
+    Axes& right = plot.twinx();
+    right.ylabel("right");
+    auto& s    = right.line(std::vector<float>{0.0f, 2.0f}, std::vector<float>{0.0f, 1.0f});
+    Axes* made = series_ops::transfer_to_new_subplot(f.host, {{1, &right}, &s}, false, "Move");
+    ASSERT_NE(made, nullptr);
+    EXPECT_EQ(made->xlabel(), "time (s)");
+    EXPECT_EQ(made->ylabel(), "right");
+    plot.xlim(0.5, 1.0);
+    EXPECT_DOUBLE_EQ(made->x_limits().min, 0.5);
 }
 
 // X3 with the app's deferred removal and shared x axes: undo still takes the

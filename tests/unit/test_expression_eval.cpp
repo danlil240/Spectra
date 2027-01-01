@@ -904,3 +904,27 @@ TEST(ExprStates, TheEngineTakesTheNumbersOfTheNames)
     ASSERT_TRUE(compile_states(engine, "x == 1").ok);
     EXPECT_TRUE(engine.state_tests().empty());
 }
+
+TEST(ExprComparisons, AreGivenWithTheirSidesAsWritten)
+{
+    const auto listed = [](const std::string& formula)
+    {
+        ExpressionEngine engine;
+        EXPECT_TRUE(compile_states(engine, formula).ok) << formula;
+        std::string out;
+        for (const NumberComparison& c : engine.comparisons())
+            out += "[" + c.left + "|" + c.op + "|" + c.right + "]";
+        return out;
+    };
+    EXPECT_EQ(listed("x > 8"), "[x|>|8]");
+    EXPECT_EQ(listed(" abs( x - y )  >=  1 "), "[abs( x - y )|>|1]");
+    EXPECT_EQ(listed("1<=x+y"), "[1|<|x+y]");
+    EXPECT_EQ(listed("((x) != (y * 2))"), "[x|=|(y * 2)]");
+    EXPECT_EQ(listed("(x > 1 && y < 2) || t == 3"), "[x|>|1][y|<|2][t|=|3]");
+    EXPECT_EQ(listed("state == \"FAULT\" && x > 2"), "[x|>|2]");
+    // Not of numbers, or only a part of something else.
+    EXPECT_EQ(listed("(x > 1) == 0"), "");
+    EXPECT_EQ(listed("x > 1 ? y > 2 : 0"), "");
+    EXPECT_EQ(listed("abs(x > 1)"), "");
+    EXPECT_EQ(listed("x + y"), "");
+}

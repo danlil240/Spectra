@@ -542,7 +542,8 @@ struct SeriesOp
     // doc::encode_samples() buffers in the order they apply (the first
     // replaces, the rest append).  Layout: a doc::fb::FigureDoc buffer with
     // only grid_rows, grid_cols and the figure's axes after the change
-    // (ipc::layout_op()): an entry with a state is a new axes, one without
+    // (ipc::layout_op()): an entry with a state is a new axes (its share_x
+    // and share_y name an earlier entry it is linked with), one without
     // keeps its state, an axes not listed is removed.  Samples: the series'
     // samples as Create's (one buffer at least; the first replaces them all).
     // Points: one doc::encode_points() buffer, whose x, y (and z) overwrite

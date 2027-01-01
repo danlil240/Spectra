@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "draw/limit_draws.hpp"
 #include "ui/theme/theme.hpp"
 
 using spectra::ui::CVDType;
@@ -394,6 +395,79 @@ TEST_F(PaletteVisibilityTest, ColoursDoNotRepeatAfterTheLastShade)
                 }
             }
         }
+    }
+}
+
+// The parts of a curve beyond its limits are not taken for the rest of it.
+TEST_F(PaletteVisibilityTest, LimitColoursCanBeToldFromEveryCurve)
+{
+    const auto apart = [](const auto& x, const auto& y)
+    {
+        const Lab a = oklab(UiColor(x.r, x.g, x.b));
+        const Lab b = oklab(UiColor(y.r, y.g, y.b));
+        return std::hypot(a.L - b.L, a.a - b.a, a.b - b.b);
+    };
+    const auto core = [](const UiColor& c) { return spectra::Color(c.r, c.g, c.b); };
+    for (const char* theme : kThemes)
+        for (const char* palette : kPalettes)
+        {
+            tm_.set_theme(theme);
+            tm_.set_data_palette(palette);
+            const auto&          tc     = tm_.colors();
+            const spectra::Color canvas = core(tc.bg_canvas);
+            const auto&          slots  = tm_.displayed_data_palette("").colors;
+            ASSERT_FALSE(slots.empty());
+            for (size_t i = 0; i < slots.size(); ++i)
+            {
+                SCOPED_TRACE(std::string(theme) + "/" + palette + " slot " + std::to_string(i + 1));
+                const spectra::Color       curve = core(slots[i]);
+                const spectra::LimitColors limits =
+                    spectra::limit_colors(core(tc.warning), core(tc.error), curve, canvas);
+                EXPECT_GE(apart(limits.warning, curve), 0.12);
+                EXPECT_GE(apart(limits.alarm, curve), 0.12);
+                EXPECT_GE(apart(limits.warning, limits.alarm), 0.12);
+                // As easy to see as the colours of the theme.
+                EXPECT_GE(contrast(limits.warning, canvas), 4.5);
+                EXPECT_GE(contrast(limits.alarm, canvas), 4.5);
+                // The colour of the theme wherever that will do.
+                if (apart(tc.warning, curve) >= 0.121)
+                {
+                    EXPECT_TRUE(
+                        same_rgb(UiColor(limits.warning.r, limits.warning.g, limits.warning.b),
+                                 UiColor(tc.warning.r, tc.warning.g, tc.warning.b)));
+                }
+            }
+        }
+}
+
+// A shade that one of them takes because of the curve is not that of the other one.
+TEST_F(PaletteVisibilityTest, AShiftedLimitColourIsNotTakenForTheOtherOne)
+{
+    const auto apart = [](const spectra::Color& x, const spectra::Color& y)
+    {
+        const Lab a = oklab(UiColor(x.r, x.g, x.b));
+        const Lab b = oklab(UiColor(y.r, y.g, y.b));
+        return std::hypot(a.L - b.L, a.a - b.a, a.b - b.b);
+    };
+    const auto           gray  = [](float v) { return spectra::rgb(v, v, v); };
+    const spectra::Color black = gray(0.0f);
+    const auto check = [&](const spectra::LimitColors& limits, const spectra::Color& curve)
+    {
+        EXPECT_GE(apart(limits.warning, curve), 0.12);
+        EXPECT_GE(apart(limits.alarm, curve), 0.12);
+        EXPECT_GE(apart(limits.warning, limits.alarm), 0.12);
+    };
+    {
+        SCOPED_TRACE("the warning moves");
+        check(spectra::limit_colors(gray(0.5f), gray(0.65f), gray(0.5f), black), gray(0.5f));
+    }
+    {
+        SCOPED_TRACE("the alarm moves");
+        check(spectra::limit_colors(gray(0.65f), gray(0.5f), gray(0.5f), black), gray(0.5f));
+    }
+    {
+        SCOPED_TRACE("both move");
+        check(spectra::limit_colors(gray(0.5f), gray(0.62f), gray(0.56f), black), gray(0.56f));
     }
 }
 

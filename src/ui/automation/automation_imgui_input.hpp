@@ -4,12 +4,7 @@
 
     #include "imgui.h"
     #include "ui/app/window_ui_context.hpp"
-
-    #ifdef SPECTRA_USE_GLFW
-        #define GLFW_INCLUDE_NONE
-        #include <GLFW/glfw3.h>
-        #include "backends/imgui_impl_glfw.h"
-    #endif
+    #include "ui/window/window_manager.hpp"
 
 namespace spectra::automation
 {
@@ -87,24 +82,35 @@ inline void dismiss_ui_capture(WindowUIContext* ui_ctx)
         ui_ctx->imgui_ui->dismiss_automation_capture();
 }
 
+// One event of a key, the way of a real one: ImGui first, then whoever has the keyboard.
+inline void inject_key_event(WindowUIContext* ui_ctx, int key, bool down, int mods)
+{
+    ScopedImGuiContext scope(ui_ctx);
+    if (scope.active())
+        ui_ctx->imgui_ui->add_headless_key_event(key, down, mods);
+    // An injected key is released at once: no time passes.
+    WindowManager::route_key(*ui_ctx, key, down ? 1 : 0, mods, 0.0);
+}
+
+// Presses and releases @p key with @p mods held, whose own keys go down before it
+// and up after it as on a keyboard.
 inline void inject_key(WindowUIContext* ui_ctx, int key, int mods)
 {
-    #ifdef SPECTRA_USE_GLFW
-    if (ui_ctx && ui_ctx->glfw_window)
+    constexpr int MODIFIERS = 4;     // Shift, Ctrl, Alt, Super: bits 0 to 3
+    constexpr int LEFT      = 340;   // the left key of the first; the others follow
+    int           held      = 0;
+    for (int i = 0; i < MODIFIERS; ++i)
     {
-        auto* win = static_cast<GLFWwindow*>(ui_ctx->glfw_window);
-        ImGui_ImplGlfw_KeyCallback(win, key, 0, GLFW_PRESS, mods);
-        ImGui_ImplGlfw_KeyCallback(win, key, 0, GLFW_RELEASE, mods);
-        return;
+        if (mods & (1 << i))
+            inject_key_event(ui_ctx, LEFT + i, true, held |= 1 << i);
     }
-    #else
-    (void)mods;
-    #endif
-    ScopedImGuiContext scope(ui_ctx);
-    if (!scope.active())
-        return;
-    if (key >= 32 && key <= 126)
-        ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(key));
+    inject_key_event(ui_ctx, key, true, held);
+    inject_key_event(ui_ctx, key, false, held);
+    for (int i = MODIFIERS - 1; i >= 0; --i)
+    {
+        if (mods & (1 << i))
+            inject_key_event(ui_ctx, LEFT + i, false, held &= ~(1 << i));
+    }
 }
 
 }   // namespace spectra::automation

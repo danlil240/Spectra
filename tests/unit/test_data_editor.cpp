@@ -558,6 +558,26 @@ TEST_F(DataEditorEdit, ADoubleClickSelectsTheWholeValue)
     EXPECT_EQ(line.y_data()[0], 0.5f);
 }
 
+TEST_F(DataEditorEdit, AnEditedCurveIsNoLongerComputed)
+{
+    LineSeries& line =
+        fig_.subplot(1, 1, 1).line(std::vector<float>{1.0f, 2.0f}, std::vector<float>{3.0f, 4.0f});
+    line.set_computed_from("formula=y&of=1");
+    UndoManager undo;
+    editor_.set_undo_manager(&undo);
+    const ImVec2 cell = last_row_cell(2);
+    const ImVec2 at{cell.x + 4.0f, cell.y};
+    click(at);
+    click(at);
+    type_and_enter("5");
+    EXPECT_EQ(line.y_data()[1], 5.0f);
+    EXPECT_EQ(line.computed_from(), "");
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(line.y_data()[1], 4.0f);
+    EXPECT_EQ(line.computed_from(), "formula=y&of=1");
+    editor_.set_undo_manager(nullptr);
+}
+
 TEST_F(DataEditorEdit, ADoubleClickSelectsTheWholeValueOf3DData)
 {
     const std::vector<float> v    = {0.5f, 0.0699f};

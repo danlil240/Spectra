@@ -14,15 +14,13 @@
     #include <cmath>
     #include <cstdio>
     #include <cstring>
-    #include <deque>
-    #include <limits>
     #include <memory>
     #include <optional>
 
-    #include "core/stored_samples.hpp"
     #include "math/data_transform.hpp"
     #include "math/expression_engine.hpp"
     #include "math/expression_points.hpp"
+    #include "ui/commands/computed_series.hpp"
     #include "ui/overlay/formula_series.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -54,98 +52,6 @@ void for_each_side(const Figure& figure, Fn&& fn)
     }
 }
 
-// Every series of the figure, in order: the formula's s0, s1, ...  Lines, scatters and
-// strips of states have samples.
-// x is as stored (with its offset), y is logical (Series::y_offset() added).
-struct FormulaSeries
-{
-    std::vector<ExpressionSeriesData> refs;
-    std::deque<data::Column>          storage;   // shifted or copied samples; refs point into it
-};
-
-// `copy`: with samples of its own, for a preset that reads other series (s0_y,
-// a series name): the Transforms menu runs it later, on any figure, with these.
-std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure, bool copy = false)
-{
-    auto out = std::make_shared<FormulaSeries>();
-    if (!figure)
-        return out;
-    for_each_side(
-        *figure,
-        [&](size_t, const Axes& ax)
-        {
-            for (auto& sp : ax.series())
-            {
-                if (!sp)
-                    continue;
-                ExpressionSeriesData ref = formula_data(*sp);
-                if (copy)
-                    ref.x = out->storage.emplace_back(detail::column_of(ref.x));
-                if (copy || sp->y_offset() != 0.0)
-                    ref.y = out->storage.emplace_back(detail::column_of(ref.y, sp->y_offset()));
-                out->refs.push_back(std::move(ref));
-            }
-        });
-    return out;
-}
-
-CompileResult compile_formula(ExpressionEngine& engine, const std::string& formula)
-{
-    CompileOptions options;
-    options.plain_names = true;
-    options.state_names = true;
-    return engine.compile(formula, options);
-}
-
-// The compiled formula on the samples (x_in, y_in) of a series whose x offset
-// is `x_origin` (none: x is taken as the time).  One unit of x is `seconds_per_x`
-// seconds.  A formula of named series
-// that does not read y gets the times of all of them instead.  Computes the
-// first `limit` samples; returns how many there are.
-size_t run_formula(ExpressionEngine&                 engine,
-                   std::vector<ExpressionSeriesData> series,
-                   bool                              to_x,
-                   std::optional<double>             x_origin,
-                   double                            seconds_per_x,
-                   data::SampleView                  x_in,
-                   data::SampleView                  y_in,
-                   std::vector<double>&              x_out,
-                   std::vector<double>&              y_out,
-                   size_t                            limit = std::numeric_limits<size_t>::max())
-{
-    // A new binding per series: deriv / integ / lowpass start over.
-    ExpressionPoints   points(engine, series);
-    data::Column       times;
-    std::vector<float> no_y;
-    if (x_origin && !to_x && !points.reads_target_y())
-    {
-        std::vector<ExpressionSeriesData> read;
-        for (const size_t k : points.series_read())
-            read.push_back(series[k]);
-        if (const auto merged = merged_times(read, *x_origin))
-        {
-            times.append(std::span<const double>(*merged));
-            no_y.assign(merged->size(), std::numeric_limits<float>::quiet_NaN());
-            x_in = times;
-            y_in = no_y;
-        }
-    }
-    const size_t n    = std::min(x_in.size(), y_in.size());
-    const size_t used = std::min(n, limit);
-    x_out.resize(used);
-    y_out.resize(used);
-    if (x_origin)
-        points.set_target(x_in, *x_origin);
-    points.set_seconds_per_x(seconds_per_x);
-    for (size_t i = 0; i < used; ++i)
-    {
-        const double result = points.evaluate(x_in[i], y_in[i], i, n);
-        x_out[i]            = to_x ? result - x_origin.value_or(0.0) : x_in[i];
-        y_out[i]            = to_x ? y_in[i] : result;
-    }
-    return n;
-}
-
 ImVec4 opaque(const ui::Color& c)
 {
     return ImVec4(c.r, c.g, c.b, 1.0f);
@@ -174,6 +80,7 @@ bool register_formula_preset(const std::string& name,
             return false;
         one_result = reads_series && !ExpressionPoints(engine).reads_target_y();
     }
+    // Samples of its own: the Transforms menu runs it later, on any figure, with these.
     const auto snapped = formula_series(reads_series ? series_from : nullptr, true);
     // x_origin: the target's x offset, so s<k>_y is matched by absolute time
     // as in Apply (nullopt: x is taken as the time, for registry callers
@@ -1354,6 +1261,15 @@ bool CustomTransformDialog::apply()
                     result_x,
                     result_y);
     };
+    std::vector<const Series*> curves;
+    for (const FormulaCurve& curve : formula_curves(*figure_))
+        curves.push_back(curve.series);
+    spec.computed_from =
+        [curves,
+         read = ExpressionPoints(*engine, series->refs).series_read(),
+         from = ComputedFrom{.formula = formula_buf_, .to_x = to_x}](const Series& source,
+                                                                     double        seconds_per_x)
+    { return computed_from_curves(from, curves, read, source, seconds_per_x); };
 
     std::string formula = formula_buf_;
     std::string suffix  = name_buf_[0] != '\0' ? std::string(name_buf_) : formula;

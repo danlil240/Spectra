@@ -45,7 +45,26 @@ summarise the main changes rather than listing every commit.
   give it the new data like the other curves. It kept the old data without a word. To keep a run for comparison, save it
   under another name and open both files.
 - When a CSV file is read again or grows, or a file or log is replaced with another one, the message names the curves in
-  the same figure that stay as they are, such as the result of a custom formula or a fit: "Not updated: setpoint - temp".
+  the same figure that stay as they are, such as a fit, or a formula whose curve was deleted: "Not updated: fit of temp".
+- The result of **Custom Formula** or **Combine** is computed again when its curves get new data: with **Reload**,
+  **Replace File...**, **Follow** and a live pipe. It kept the old data. One undo step takes back the new data and the
+  results.
+- CSV files with a row of units under the column names, as oscilloscopes and loggers write them, open without a
+  warning or a gap at the start. The units show in the axis labels and the Cursors panel.
+- The x formula in the CSV column picker can compare a text column with a word, such as `state == "STABLE" ? t : nan`.
+- A filter that no column matches no longer puts a red error message over the CSV column picker.
+- **Shift in Time**, opened with nothing selected, takes a curve of the plot in front instead of one in another tab.
+- **Move to** or **Copy to > New Subplot Below** keeps the x label, and zooms and pans together with the plot the
+  curve came from.
+- **Show Spectrum** and **Show Spectrogram** say which curve they used when several are selected.
+- **Find Events** shows the highest or lowest value of what the condition compares: for `abs(a - b) > 1` that of
+  `abs(a - b)`, not of `a`.
+- The parts of a curve beyond its limits can be told from the curve also when it is orange or red: they get a lighter
+  or darker shade of the warning or alarm colour.
+- Automation: `key_press` goes to the dialog, list or text field that has the keyboard, with its modifiers, and no
+  longer to the plot behind it.
+- Automation: closing the app while a client waits for an answer no longer hangs for up to 30 seconds. The client gets
+  the error "The app is closing".
 - An animation goes on when its tab is dragged out into a new window or into another one, from where it was. It stood
   still until you pressed play. A paused one stays paused, and loop and speed go along.
 - C++ programs that open several windows at once: the animation in front plays in each of them, not only in the first.

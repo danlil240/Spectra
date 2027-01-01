@@ -98,6 +98,11 @@ std::optional<DataBinding> parse_data_binding(std::string_view uri, std::string*
 // Formats a binding as a URI; parse_data_binding(format_data_binding(b)) == b.
 std::string format_data_binding(const DataBinding& binding);
 
+// Percent-encodes a component of such a text, and back: nothing when a '%' is not followed
+// by two hex digits.
+std::string                encode_component(std::string_view s);
+std::optional<std::string> decode_component(std::string_view s);
+
 // Shorthands for the bindings recorded when series are created.
 std::string topic_binding_uri(std::string_view topic_name);
 std::string csv_binding_uri(std::string_view file_name,

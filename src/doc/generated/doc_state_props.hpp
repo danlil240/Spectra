@@ -2140,9 +2140,10 @@ enum class SeriesProp : uint16_t
     AlarmLow = 14,
     AlarmHigh = 15,
     TimeShift = 16,
+    ComputedFrom = 17,
 };
 
-inline constexpr std::array<PropInfo, 16> SERIES_PROPS = {{
+inline constexpr std::array<PropInfo, 17> SERIES_PROPS = {{
     {0, "label", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "color", PROP_SAVE | PROP_UNDO, Affects::Style},
     {3, "visible", PROP_SAVE | PROP_UNDO, Affects::View},
@@ -2159,6 +2160,7 @@ inline constexpr std::array<PropInfo, 16> SERIES_PROPS = {{
     {14, "alarm_low", PROP_SAVE | PROP_UNDO, Affects::Style},
     {15, "alarm_high", PROP_SAVE | PROP_UNDO, Affects::Style},
     {16, "time_shift", PROP_SAVE | PROP_UNDO, Affects::View},
+    {17, "computed_from", PROP_SAVE | PROP_UNDO, Affects::None},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -2197,6 +2199,8 @@ inline std::vector<SeriesProp> diff(const spectra::doc::fb::SeriesStateT& a, con
         out.push_back(SeriesProp::AlarmHigh);
     if (!detail::same_value(a.time_shift, b.time_shift))
         out.push_back(SeriesProp::TimeShift);
+    if (!detail::same_value(a.computed_from, b.computed_from))
+        out.push_back(SeriesProp::ComputedFrom);
     return out;
 }
 
@@ -2255,6 +2259,9 @@ inline void copy_props(spectra::doc::fb::SeriesStateT& dst, const spectra::doc::
             break;
         case SeriesProp::TimeShift:
             detail::copy_value(dst.time_shift, src.time_shift);
+            break;
+        case SeriesProp::ComputedFrom:
+            detail::copy_value(dst.computed_from, src.computed_from);
             break;
         }
     }

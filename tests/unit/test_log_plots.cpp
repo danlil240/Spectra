@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "computed_curves.hpp"
 #include "core/data_binding.hpp"
 #include "io/logs/log_reader_registry.hpp"
 #include "ui/commands/doc_edit.hpp"
@@ -181,6 +182,25 @@ TEST_F(Logs, CurvesOfNoFileAreNamed)
     EXPECT_EQ(replace(a, b).curves.not_updated, Names{"alt - lat"});
 }
 
+TEST_F(Logs, FormulasAreComputedFromTheOtherLog)
+{
+    const uint32_t old = open(a);
+    LineSeries*    alt = plot(old, "alt", top);
+    ASSERT_TRUE(alt && plot(old, "lat", bottom));
+    Series& twice = test::add_formula(figure, undo, "y * 2", top, *alt);
+    Series& error = test::add_formula(figure, undo, "s2_y - s0_y", top, *alt);
+    open(b);
+    const size_t steps = undo.undo_count();
+    EXPECT_EQ(replace(a, b).curves.not_updated, Names{});
+    EXPECT_EQ(first_y(&dynamic_cast<LineSeries&>(twice)), 200.0);
+    EXPECT_EQ(first_y(&dynamic_cast<LineSeries&>(error)), 10.0);
+    EXPECT_EQ(xs(twice), (std::vector<double>{5.0, 6.0, 7.0, 8.0}));
+    EXPECT_EQ(xs(error), (std::vector<double>{5.0, 6.0, 7.0, 8.0}));
+    EXPECT_EQ(undo.undo_count(), steps + 1);
+    undo.undo();
+    EXPECT_EQ(first_y(&dynamic_cast<LineSeries&>(twice)), 2.0);
+}
+
 TEST_F(Logs, FieldsThatTheOtherLogDoesNotHaveKeepTheirCurves)
 {
     const uint32_t old = open(a);
@@ -239,6 +259,31 @@ TEST_F(Logs, TheOtherLogDoesNotGetTheTimeShift)
     undo.undo();
     EXPECT_EQ(alt->time_shift(), 1.7);
     EXPECT_NEAR(xs(*alt)[0], 2.7, 1e-9);
+}
+
+TEST_F(Logs, FormulasCountFromTheStartOfTheOtherRecording)
+{
+    constexpr double  MONDAY  = 1.7e9;
+    constexpr double  TUESDAY = MONDAY + 86400.0;
+    const std::string monday  = write_log("monday.ulg", {"alt"}, 1.0f, MONDAY);
+    const std::string tuesday = write_log("tuesday.ulg", {"alt"}, 100.0f, TUESDAY);
+    LineSeries*       alt     = plot(open(monday), "alt", top);
+    ASSERT_TRUE(alt);
+    Series& twice = test::add_formula(figure, undo, "y * 2", top, *alt);
+    Series& apart =
+        test::add_formula(figure, undo, "y * 3", top, *alt, SeriesTransformMode::NewSubplot);
+    const Axes& its_plot = *figure.axes().back();
+    ASSERT_EQ(its_plot.xaxis_time_origin(), MONDAY);
+
+    open(tuesday);
+    EXPECT_EQ(replace(monday, tuesday).curves.not_updated, Names{});
+    const std::vector<double> from_start{0.0, 1.0, 2.0, 3.0};
+    EXPECT_EQ(top.xaxis_time_origin(), TUESDAY);
+    EXPECT_EQ(its_plot.xaxis_time_origin(), TUESDAY);
+    EXPECT_EQ(xs(twice), from_start);
+    EXPECT_EQ(xs(apart), from_start);
+    for (const std::string& path : {monday, tuesday})
+        std::filesystem::remove(path);
 }
 
 // Recordings with Unix times are shown from their start: each from its own.

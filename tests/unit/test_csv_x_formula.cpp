@@ -103,6 +103,87 @@ TEST(CsvXFormula, SaysWhatIsWrong)
         << error_of(ros_log(), "header.stamp.sec * 2");
 }
 
+// ─── Text columns, compared with a word ─────────────────────────────────────
+
+namespace
+{
+
+CsvData oven_log()
+{
+    return parse_csv_text("t,state,v\n0,RAMP,1\n1,STABLE,2\n2,,3\n3,STABLE,4\n4,FAULT,5\n");
+}
+
+// "0 1 - 3": the values, "-" for none.
+std::string text_of(const std::vector<double>& values)
+{
+    std::string out;
+    for (const double v : values)
+        out += (out.empty() ? "" : " ") + (std::isnan(v) ? "-" : std::to_string(std::lround(v)));
+    return out;
+}
+
+}   // namespace
+
+TEST(CsvXFormula, ATextColumnIsComparedWithAWord)
+{
+    const CsvData data = oven_log();
+    CsvFormula    stable(data, "state == \"STABLE\" ? t : nan");
+    ASSERT_EQ(stable.error(), "");
+    EXPECT_EQ(stable.columns(), (std::vector<size_t>{1, 0}));
+    EXPECT_EQ(text_of(stable.values()), "- 1 - 3 -");
+    EXPECT_EQ(text_of(CsvFormula(data, "state != 'FAULT' ? t : nan").values()), "0 1 - 3 -");
+    EXPECT_EQ(text_of(CsvFormula(data, "t + 10 * (col2 == \"RAMP\")").values()), "10 1 - 3 4");
+
+    // A word is no name, also when it reads like a number that a column is called after.
+    const CsvData named = parse_csv_text("t,e,heater state\n0,5,e\n1,6,f\n");
+    CsvFormula    e(named, "heater_state == \"e\" ? t : nan");
+    EXPECT_EQ(e.error(), "");
+    EXPECT_EQ(text_of(e.values()), "0 -");
+
+    const CsvData days = parse_csv_text("day,state\n2024-03-10,A\n2024-03-11,B\n");
+    EXPECT_TRUE(CsvFormula(days, "state == \"B\" ? day : nan").is_datetime());
+}
+
+TEST(CsvXFormula, SaysWhichWordsATextColumnHas)
+{
+    const CsvData data = oven_log();
+    EXPECT_EQ(error_of(data, "state == \"STABEL\" ? t : nan"),
+              "state is never \"STABEL\". It has RAMP, STABLE, FAULT");
+    EXPECT_EQ(error_of(data, "v == \"OK\" ? t : nan"),
+              "v holds numbers, it cannot be compared with \"OK\"");
+    EXPECT_EQ(error_of(data, "state == \"RAMP\" ? state : t"),
+              "state is a text column: compare it with a word, as in state == \"RAMP\"");
+    std::string many = "t,id\n";
+    for (int i = 0; i < 200; ++i)
+        many += std::to_string(i) + ",n" + std::to_string(i) + "\n";
+    EXPECT_NE(error_of(parse_csv_text(many), "id == \"n1\" ? t : nan").find("too many"),
+              std::string::npos);
+}
+
+// The file grows, or is another run: nothing is equal to a word that is not there.
+TEST(CsvXFormula, AWordMayComeLater)
+{
+    const CsvData data = parse_csv_text("t,state,late\n0,RAMP,\n1,RAMP,\n");
+    const auto    x_of = [&](const std::string& formula)
+    {
+        CsvFormula x(data, formula, CsvNewWord::MayCome);
+        EXPECT_EQ(x.error(), "") << formula;
+        return text_of(x.values());
+    };
+    EXPECT_NE(error_of(data, "state != \"FAULT\" ? t : nan"), "");
+    EXPECT_EQ(x_of("state != \"FAULT\" ? t : nan"), "0 1");
+    EXPECT_EQ(x_of("state == \"STABLE\" ? t : nan"), "- -");
+    EXPECT_EQ(x_of("state == \"STABLE\" || state == \"RAMP\" ? t : nan"), "0 1");
+    EXPECT_EQ(x_of("late == \"ON\" ? t : nan"), "- -") << "no word so far";
+    EXPECT_NE(CsvFormula(data, "t == \"ON\"", CsvNewWord::MayCome).error(), "");
+
+    std::string   error = "?";
+    const CsvData with =
+        csv_with_x_formula(data, "state != \"FAULT\" ? t : nan", "", &error, CsvNewWord::MayCome);
+    EXPECT_EQ(error, "");
+    EXPECT_EQ(with.num_cols, 4u);
+}
+
 TEST(CsvXFormula, AMissingValueIsAGap)
 {
     const CsvData data = parse_csv_text("sec,nanosec,v\n1,0,1\n2,,2\n,5,3\n4,0,4\n");

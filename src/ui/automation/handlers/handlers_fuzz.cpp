@@ -376,9 +376,10 @@ std::string run_fuzz_action(FuzzAction       action,
             const int                          k = key(rng);
 #ifdef SPECTRA_USE_IMGUI
             automation::inject_key(ui_ctx, k, 0);
-#endif
+#else
             ui_ctx->input_handler.on_key(k, 1, 0);
             ui_ctx->input_handler.on_key(k, 0, 0);
+#endif
             ui::log_ui_action("fuzz_key", std::to_string(k), "ok");
             mark_dirty(app, "fuzz_key_press");
             details << "\"key\":" << k;

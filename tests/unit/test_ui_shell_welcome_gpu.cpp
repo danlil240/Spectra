@@ -1916,6 +1916,87 @@ TEST(UiShellWelcomeGpu, DataFieldDropLandsInThePaneUnderTheMouse)
     backend.shutdown();
 }
 
+// The commands make the spectrum of one curve: with more selected they say of which.
+TEST(UiShellWelcomeGpu, ASpectrumOfSeveralSelectedCurvesSaysWhichOneItIsOf)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        FigureRegistry registry;
+        auto           owned = std::make_unique<Figure>(FigureConfig{.width = 800, .height = 600});
+        Axes&          ax    = owned->subplot(1, 1, 1);
+        std::vector<float> x(256);
+        std::vector<float> y(256);
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            x[i] = 0.01f * static_cast<float>(i);
+            y[i] = std::sin(x[i]);
+        }
+        Series&        speed   = ax.line(x, y).label("speed");
+        Series&        current = ax.line(x, y).label("current");
+        Figure*        fig     = owned.get();
+        const FigureId id      = registry.register_figure(std::move(owned));
+
+        Renderer       renderer(backend, tm);
+        SessionRuntime session(backend, renderer, registry);
+        Figure*        active_figure    = fig;
+        FigureId       active_figure_id = id;
+
+        WindowUIContextBuildOptions options;
+        options.registry                 = &registry;
+        options.theme_mgr                = &tm;
+        options.initial_figure_id        = id;
+        options.active_figure            = &active_figure;
+        options.active_figure_id         = &active_figure_id;
+        options.session                  = &session;
+        options.create_imgui_integration = true;
+        auto ui_ctx                      = build_window_ui_context(options);
+        ASSERT_NE(ui_ctx, nullptr);
+        ASSERT_NE(ui_ctx->imgui_ui, nullptr);
+        auto& ui = *ui_ctx->imgui_ui;
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        ImGuiIntegration::HeadlessFrameInput in{};
+        in.display_w = 800.0f;
+        in.display_h = 600.0f;
+        ui.new_frame_headless(in);
+        ui.build_ui(*fig);
+        ImGui::EndFrame();
+
+        auto& toasts = ui_ctx->toasts;
+        for (const char* command : {"data.show_spectrum", "data.show_spectrogram"})
+        {
+            SCOPED_TRACE(command);
+            auto& selection = ui.selection_context();
+            selection.select_series(fig, &ax, 0, &current, 1);
+            toasts.clear();
+            ASSERT_TRUE(ui_ctx->cmd_registry.execute(command));
+            EXPECT_TRUE(toasts.empty()) << toasts.toasts().back().title;
+
+            selection.add_series(fig, &ax, &ax, 0, &speed, 0);
+            const size_t figures = registry.all_ids().size();
+            ASSERT_TRUE(ui_ctx->cmd_registry.execute(command));
+            EXPECT_EQ(registry.all_ids().size(), figures + 1);
+            ASSERT_EQ(toasts.size(), 1u);
+            const ui::Toast& toast = toasts.toasts().front();
+            EXPECT_EQ(toast.kind, ui::ToastKind::Info);
+            EXPECT_NE(toast.title.find(" of current"), std::string::npos) << toast.title;
+            EXPECT_NE(toast.detail.find("one curve at a time"), std::string::npos) << toast.detail;
+        }
+
+        ui_ctx.reset();
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 // Figure::axes() has no axes where the plot is 3D, and all_axes() none where it is
 // 2D: what goes to "the first plot" did nothing in a figure with both.
 TEST(UiShellWelcomeGpu, TheFirstPlotOfAMixedFigureTakesWhatHasNoPlotOfItsOwn)

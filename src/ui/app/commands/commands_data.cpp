@@ -254,6 +254,7 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
             ui_ctx.toasts.error(std::string("No ") + what, error);
             return;
         }
+        const std::string name = source.name;
         // A live plot keeps growing: the spectrum is a snapshot and says so
         // (Refresh Spectrum reads the series again).  S5-32.
         source.live       = src_axes && src_axes->has_presented_buffer();
@@ -271,6 +272,11 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
         std::erase_if(*sources,
                       [&](const auto& entry) { return !ui_ctx.fig_mgr->get_figure(entry.first); });
         (*sources)[id] = std::move(source);
+        if (targets.targets.size() > 1)
+            ui_ctx.toasts.info(
+                (view == SpectrumView::Spectrum ? "Spectrum of " : "Spectrogram of ") + name,
+                "It takes one curve at a time, and " + std::to_string(targets.targets.size())
+                    + " are selected");
     };
 
     cmds.push_back({"data.show_spectrum",

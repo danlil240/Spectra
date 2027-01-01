@@ -170,6 +170,44 @@ TEST(TimeCursorDifference, DatesAreSecondsApart)
     EXPECT_EQ(cursors::length_unit(axes), "s");
 }
 
+// 5 µs, not 5e-06 s; numbers that read well stay as they are.
+TEST(TimeCursorDifference, VeryShortTimesAndHighFrequenciesHaveAPrefix)
+{
+    Figure figure;
+    Axes&  axes = figure.subplot(1, 1, 1);
+    axes.xlabel("Time (s)");
+    const auto lines = [&](double to) { return cursors::difference_lines(axes, 0.0, to); };
+    const auto time  = [&](double to) { return lines(to).at(0).substr(5); };
+    const auto rate  = [&](double to) { return lines(to).at(1).substr(7); };
+
+    EXPECT_EQ(time(5e-6), "5 \xC2\xB5s");
+    EXPECT_EQ(rate(5e-6), "200 kHz");
+    EXPECT_EQ(time(-5e-6), "-5 \xC2\xB5s");
+    EXPECT_EQ(time(0.0125), "12.5 ms");
+    EXPECT_EQ(rate(0.0125), "80 Hz");
+    EXPECT_EQ(time(1.23456789e-7), "123.457 ns");
+    EXPECT_EQ(rate(1e-9), "1 GHz");
+    // To the next prefix once the digits shown say so.
+    EXPECT_EQ(time(0.999999999e-3), "1 ms");
+    EXPECT_EQ(time(0.0999999999), "0.1 s");
+
+    EXPECT_EQ(time(312.709), "312.709 s");
+    EXPECT_EQ(rate(312.709), "0.003198 Hz");
+    EXPECT_EQ(time(0.25), "0.25 s");
+    EXPECT_EQ(time(0.0), "0 s");
+    EXPECT_EQ(time(86400.0), "86400 s");
+    EXPECT_EQ(rate(2e-4), "5000 Hz");
+    EXPECT_EQ(rate(1e-4), "10 kHz");
+    EXPECT_EQ(rate(40000.0), "25 \xC2\xB5Hz");
+
+    // Another unit is not taken apart; the frequency is in Hz all the same.
+    axes.xlabel("t (ms)");
+    EXPECT_EQ(time(0.005), "0.005 ms");
+    EXPECT_EQ(rate(0.005), "200 kHz");
+    axes.xlabel("Distance (m)");
+    EXPECT_EQ(time(5e-6), "5e-06 m");
+}
+
 TEST(TimeCursorStep, SampleBySampleAndToThePeaks)
 {
     Figure fig;

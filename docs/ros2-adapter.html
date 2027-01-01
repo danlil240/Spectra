@@ -8,186 +8,34 @@
       name="description"
       content="Spectra ROS2 Adapter — GPU-accelerated topic monitoring, live plotting, bag playback, TF tree, node graph, parameter editor, headless CSV export, and more."
     />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Sora:wght@400;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="theme-color" content="#262824" />
+    <link rel="icon" href="images/site/icon.png" />
     <link rel="stylesheet" href="styles.css" />
-    <style>
-      .badge-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.45rem;
-        margin-top: 0.9rem;
-      }
-      .badge {
-        background: rgba(48, 213, 200, 0.12);
-        border: 1px solid rgba(48, 213, 200, 0.35);
-        color: var(--accent);
-        padding: 0.25rem 0.6rem;
-        border-radius: 999px;
-        font-size: 0.78rem;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-      }
-      .phase-label {
-        font-size: 0.72rem;
-        font-weight: 700;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-        color: var(--accent);
-        margin-bottom: 0.4rem;
-      }
-      .feature-grid {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 1rem;
-        margin-top: 1.25rem;
-      }
-      @media (max-width: 900px) {
-        .feature-grid { grid-template-columns: 1fr; }
-      }
-      .step-list {
-        counter-reset: steps;
-        list-style: none;
-        padding: 0;
-        margin: 1rem 0 0;
-      }
-      .step-list li {
-        counter-increment: steps;
-        display: flex;
-        gap: 0.9rem;
-        align-items: flex-start;
-        margin: 0.75rem 0;
-        color: var(--muted);
-      }
-      .step-list li::before {
-        content: counter(steps);
-        flex-shrink: 0;
-        width: 1.7rem;
-        height: 1.7rem;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        border-radius: 50%;
-        background: linear-gradient(135deg, var(--accent), var(--accent-2));
-        color: #081321;
-        font-weight: 800;
-        font-size: 0.82rem;
-      }
-      .cmd-block {
-        background: #071120;
-        border: 1px solid var(--line);
-        border-radius: 12px;
-        padding: 1rem 1.1rem;
-        margin-top: 0.9rem;
-        font-family: "JetBrains Mono", "Fira Code", monospace;
-        font-size: 0.87rem;
-        color: #a8d0ff;
-        overflow-x: auto;
-      }
-      .cmd-block .comment { color: #4a6f9e; }
-      .cmd-block .flag    { color: #30d5c8; }
-      .panel-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 1rem;
-        margin-top: 1.25rem;
-      }
-      @media (max-width: 900px) {
-        .panel-grid { grid-template-columns: 1fr; }
-      }
-      .toc {
-        background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: 14px;
-        padding: 1rem 1.25rem;
-        margin-top: 1.5rem;
-      }
-      .toc h3 {
-        margin: 0 0 0.65rem;
-        font-size: 0.95rem;
-        color: var(--muted);
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-      }
-      .toc ul {
-        margin: 0;
-        padding-left: 1rem;
-        columns: 2;
-        column-gap: 2rem;
-      }
-      @media (max-width: 600px) { .toc ul { columns: 1; } }
-      .toc li { margin: 0.3rem 0; }
-      .toc a { color: var(--accent); text-decoration: none; font-size: 0.92rem; }
-      .toc a:hover { color: #9ae4dd; }
-      main p a, main li a, main td a { color: var(--accent); }
-      main h3[id] { scroll-margin-top: 5rem; }
-      .status-ok   { color: #30d5c8; font-weight: 700; }
-      .status-warn { color: var(--warn); font-weight: 700; }
-      .arch-row {
-        display: grid;
-        grid-template-columns: 1fr 2px 1fr 2px 1fr;
-        align-items: stretch;
-        gap: 0;
-        margin-top: 1.25rem;
-      }
-      .arch-box {
-        background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: 12px;
-        padding: 0.9rem 1rem;
-      }
-      .arch-box h4 { margin: 0 0 0.5rem; font-size: 0.95rem; }
-      .arch-box ul { margin: 0; padding-left: 1rem; }
-      .arch-box li { margin: 0.3rem 0; color: var(--muted); font-size: 0.88rem; }
-      .arch-sep {
-        background: var(--line);
-        margin: 1rem 0;
-        align-self: center;
-        height: 60%;
-      }
-      @media (max-width: 900px) {
-        .arch-row { grid-template-columns: 1fr; }
-        .arch-sep { height: 2px; width: 100%; margin: 0; }
-      }
-      .shortcut-table td:first-child {
-        font-family: "JetBrains Mono", monospace;
-        font-size: 0.88rem;
-        color: var(--accent);
-        white-space: nowrap;
-      }
-    </style>
   </head>
   <body id="top" class="docs-page ros2-doc">
-    <nav class="top-nav">
-      <div class="container nav-wrap">
-        <a href="index.html">Home</a>
-        <a href="getting-started.html">Getting Started</a>
-        <a href="features.html">Feature Guide</a>
+    <a class="skip" href="#content">Skip to the text</a>
+    <header class="site-head">
+      <div class="masthead">
+        <a class="brand" href="index.html">Spectra</a>
+        <p><a href="https://github.com/danlil240/Spectra">GitHub</a></p>
+      </div>
+      <nav class="axis-nav" aria-label="Main">
+        <a href="getting-started.html">Getting started</a>
+        <a href="features.html">Features</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
         <a href="diagrams.html">Diagrams</a>
-        <a href="ros2-adapter.html" aria-current="page">ROS2</a>
+        <a href="ros2-adapter.html" aria-current="page">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
-        <a href="qt-embed.html">Qt Embed</a>
+        <a href="qt-embed.html">Qt</a>
         <a href="webgpu.html">WebGPU</a>
-      </div>
-    </nav>
+        <a href="api/html/index.html">API reference</a>
+      </nav>
+    </header>
 
-    <header class="page-hero">
+    <div class="page-hero" id="content">
       <div class="container">
         <div class="breadcrumb"><a href="index.html">Docs</a><span>/</span><span>ROS2 Adapter</span></div>
-        <div class="status-row" aria-label="ROS2 adapter scope">
-          <span class="status-chip">ROS2 Humble+</span>
-          <span class="status-chip">Vulkan GPU</span>
-          <span class="status-chip">C++20</span>
-          <span class="status-chip">Thread-safe</span>
-          <span class="status-chip">Zero rqt dependency</span>
-          <span class="status-chip">SPECTRA_USE_ROS2</span>
-        </div>
         <h1>ROS2 Adapter</h1>
         <p class="lead">
           GPU-accelerated ROS2 visualization, debugging, and analysis.
@@ -195,45 +43,42 @@
           monitor, live plotter, bag player, TF tree, node graph,
           parameter editor, and more.
         </p>
-        <div class="hero-cta" style="margin-top:1.4rem">
-          <a class="btn btn-primary" href="#quick-start">Quick Start</a>
-          <a class="btn btn-ghost" href="#install">Install</a>
-          <a class="btn btn-ghost" href="#panels">Feature Panels</a>
-          <a class="btn btn-ghost" href="index.html">← Back to Docs</a>
+        <div class="links">
+          <a href="#quick-start">Quick Start</a>
+          <a href="#install">Install</a>
+          <a href="#panels">Feature Panels</a>
+          <a href="index.html">← Back to Docs</a>
         </div>
       </div>
-    </header>
+    </div>
 
-    <main>
+    <div class="layout with-toc">
+      <nav class="toc" id="toc-section" aria-label="On this page">
+        <h2>On this page</h2>
+        <ul>
+          <li><a href="#install">Install spectra-ros</a></li>
+          <li><a href="#quick-start">Quick Start (10 seconds)</a></li>
+          <li><a href="#main-app">ROS 2 in the Spectra app</a></li>
+          <li><a href="#workflows">Named Workflows &amp; Presets</a></li>
+          <li><a href="ros2-comparison.html">Tool Comparison</a></li>
+          <li><a href="#architecture">Architecture</a></li>
+          <li><a href="#panels">Panel Overview</a></li>
+          <li><a href="#live-plotting">Live Plotting</a></li>
+          <li><a href="#expressions">Expression Fields</a></li>
+          <li><a href="#bag-tools">Bag Player</a></li>
+          <li><a href="#node-graph">Node Graph</a></li>
+          <li><a href="#tf-tree">TF Tree Viewer</a></li>
+          <li><a href="#param-editor">Parameter Editor</a></li>
+          <li><a href="#service-caller">Service Caller</a></li>
+          <li><a href="#export">Export Tools</a></li>
+          <li><a href="#cmake">CMake Options</a></li>
+          <li><a href="#cli">CLI Reference</a></li>
+          <li><a href="#shortcuts">Keyboard Shortcuts</a></li>
+        </ul>
+      </nav>
+      <main class="content">
 
       <!-- TABLE OF CONTENTS -->
-      <section class="section" id="toc-section">
-        <div class="container">
-          <div class="toc">
-            <h3>On This Page</h3>
-            <ul>
-              <li><a href="#install">Install spectra-ros</a></li>
-              <li><a href="#quick-start">Quick Start (10 seconds)</a></li>
-              <li><a href="#main-app">ROS 2 in the Spectra app</a></li>
-              <li><a href="#workflows">Named Workflows &amp; Presets</a></li>
-              <li><a href="ros2-comparison.html">Tool Comparison</a></li>
-              <li><a href="#architecture">Architecture</a></li>
-              <li><a href="#panels">Panel Overview</a></li>
-              <li><a href="#live-plotting">Live Plotting</a></li>
-              <li><a href="#expressions">Expression Fields</a></li>
-              <li><a href="#bag-tools">Bag Player</a></li>
-              <li><a href="#node-graph">Node Graph</a></li>
-              <li><a href="#tf-tree">TF Tree Viewer</a></li>
-              <li><a href="#param-editor">Parameter Editor</a></li>
-              <li><a href="#service-caller">Service Caller</a></li>
-              <li><a href="#export">Export Tools</a></li>
-              <li><a href="#cmake">CMake Options</a></li>
-              <li><a href="#cli">CLI Reference</a></li>
-              <li><a href="#shortcuts">Keyboard Shortcuts</a></li>
-            </ul>
-          </div>
-        </div>
-      </section>
 
       <!-- INSTALL -->
       <section class="section" id="install">
@@ -358,24 +203,24 @@ cmake --build build -j$(nproc)
             </li>
           </ol>
 
-          <p style="margin-top:1.2rem;color:var(--muted)">
+          <p>
             The default layout opens <strong>Topic Monitor</strong>, <strong>Topic Echo</strong> and
             <strong>Topic Stats</strong> beside the plots.
           </p>
 
-          <div class="callout" style="margin-top:1.2rem">
+          <div class="callout">
             <strong>Session presets.</strong> Checked-in layouts live under
             <code>sessions/presets/</code>. Load at startup with
             <code>--session</code>, or open them with <em>File &gt; Open</em>. Layouts and
             workspaces of Spectra keep ROS plots and settings too. One that was saved with a bag
             opens that bag again. The plots of a saved workspace show their saved samples until you
             choose <em>ROS &gt; Reconnect Saved Plots</em>.
-            <div class="cmd-block" style="margin-top:0.6rem">
+            <div class="cmd-block">
               ./build/spectra-ros --session sessions/presets/tuning.spectra-ros-session
             </div>
           </div>
 
-          <div class="callout" style="margin-top:1rem">
+          <div class="callout">
             <strong>Zero impact when OFF.</strong> With <code>SPECTRA_USE_ROS2=OFF</code>
             (the default, also with ROS 2 sourced), no ROS2 headers are
             included and no ROS2 dependencies are required. Spectra's release packages and
@@ -476,7 +321,7 @@ cmake --build build -j$(nproc)
             core library.
           </p>
 
-          <article class="diagram-feature" style="margin-bottom: 1.25rem">
+          <article class="diagram-feature">
             <div class="diagram-feature-head">
               <h3>ROS2 → Spectra data path</h3>
               <p>Background executor introspects DDS messages; SPSC ring buffers decouple the Vulkan render thread.</p>
@@ -524,7 +369,7 @@ cmake --build build -j$(nproc)
             </div>
           </div>
 
-          <div class="callout" style="margin-top:1.2rem">
+          <div class="callout">
             <strong>Message introspection at runtime.</strong>
             Spectra uses <code>rosidl_typesupport_introspection_cpp</code> to
             walk any message type's field tree without code generation.
@@ -659,7 +504,7 @@ cmake --build build -j$(nproc)
 
           </div>
 
-          <div class="callout" style="margin-top:1.2rem">
+          <div class="callout">
             <strong>What the app subscribes to.</strong>
             A topic is subscribed only while something uses it: a plot, an
             expression, the echo panel, or its row in the Topic Monitor being
@@ -691,10 +536,10 @@ cmake --build build -j$(nproc)
                 Pick a numeric field in the Data sidebar or the Topic Monitor, or
                 <strong>drag it</strong> onto a plot.
               </p>
-              <p style="margin-top:0.75rem">
+              <p>
                 Alternatively, use the <strong>CLI</strong>:
               </p>
-              <div class="cmd-block" style="margin-top:0.5rem">
+              <div class="cmd-block">
                 ./spectra-ros --topics /imu/data:linear_acceleration.x /imu/data:angular_velocity.z
               </div>
             </article>
@@ -730,7 +575,7 @@ cmake --build build -j$(nproc)
                 Any scalar-typed field in a ROS2 message can be plotted using
                 dot-separated paths. Arrays index with <code>[N]</code>.
               </p>
-              <div class="cmd-block" style="margin-top:0.5rem">
+              <div class="cmd-block">
                 <span class="comment"># Nested struct field</span><br>
                 pose.position.x<br><br>
                 <span class="comment"># Covariance matrix element</span><br>
@@ -762,7 +607,7 @@ cmake --build build -j$(nproc)
                 expression: it has one point per message of the first variable, the others
                 hold their latest value.
               </p>
-              <div class="cmd-block" style="margin-top:0.6rem">
+              <div class="cmd-block">
                 <span class="comment"># IMU linear acceleration magnitude</span><br>
                 sqrt($imu.linear_acceleration.x^2<br>
                 &nbsp;&nbsp;&nbsp;&nbsp; + $imu.linear_acceleration.y^2<br>
@@ -775,17 +620,19 @@ cmake --build build -j$(nproc)
             </article>
             <article class="card">
               <h3>Supported Operators</h3>
-              <table>
-                <thead><tr><th>Category</th><th>Operators / Functions</th></tr></thead>
-                <tbody>
-                  <tr><td>Arithmetic</td><td><code>+ − * / ^</code></td></tr>
-                  <tr><td>Comparison</td><td><code>&lt; &gt; &lt;= &gt;= == !=</code></td></tr>
-                  <tr><td>Math</td><td><code>sqrt abs sin cos atan2 log exp</code></td></tr>
-                  <tr><td>Over time (seconds)</td><td><code>deriv integ lowpass highpass bandstop mean median rmin rmax rstd delay cummax cummin hold since</code></td></tr>
-                  <tr><td>Constants</td><td><code>pi e</code></td></tr>
-                </tbody>
-              </table>
-              <p style="margin-top:0.75rem">
+              <div class="scroll" tabindex="0" role="region" aria-label="Table">
+                <table>
+                  <thead><tr><th>Category</th><th>Operators / Functions</th></tr></thead>
+                  <tbody>
+                    <tr><td>Arithmetic</td><td><code>+ − * / ^</code></td></tr>
+                    <tr><td>Comparison</td><td><code>&lt; &gt; &lt;= &gt;= == !=</code></td></tr>
+                    <tr><td>Math</td><td><code>sqrt abs sin cos atan2 log exp</code></td></tr>
+                    <tr><td>Over time (seconds)</td><td><code>deriv integ lowpass highpass bandstop mean median rmin rmax rstd delay cummax cummin hold since</code></td></tr>
+                    <tr><td>Constants</td><td><code>pi e</code></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p>
                 Parse errors are shown below the expression with their column.
                 Expressions can be saved as presets by name; <em>Syntax Help</em> lists all
                 functions.
@@ -816,7 +663,7 @@ cmake --build build -j$(nproc)
                 <li><em>File &gt; Open</em>, or <em>ROS &gt; Open Bag</em></li>
                 <li>Drag-and-drop a <code>.db3</code> / <code>.mcap</code> file onto the window</li>
               </ul>
-              <p style="margin-top:0.75rem">
+              <p>
                 The Bag Info panel shows metadata (duration, topic count, message
                 count, start/end timestamps) and a topic table. Double-click a topic
                 to plot it. The Data sidebar lists the topics of the bag too.
@@ -952,7 +799,7 @@ cmake --build build -j$(nproc)
                 <li><strong>String</strong> → text input</li>
                 <li><strong>Arrays</strong> → text input, <code>[1.0, 0.1, 0.01]</code></li>
               </ul>
-              <p style="margin-top:0.75rem">
+              <p>
                 <strong>Apply mode</strong> (default): stages all edits, then
                 sends them via the Apply button. <strong>Live-edit mode</strong>:
                 sends each value when you finish editing it. Spectra remembers
@@ -1049,39 +896,41 @@ cmake --build build -j$(nproc)
       <section class="section" id="cmake">
         <div class="container">
           <h2>CMake Options</h2>
-          <table>
-            <thead>
-              <tr>
-                <th>Option</th>
-                <th>Default</th>
-                <th>Description</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><code>SPECTRA_USE_ROS2</code></td>
-                <td><code>OFF</code></td>
-                <td>Enable the ROS2 adapter. Requires ROS2 workspace sourced.</td>
-              </tr>
-              <tr>
-                <td><code>SPECTRA_ROS2_BAG</code></td>
-                <td><code>ON</code></td>
-                <td>Enable rosbag2 reader/writer/player. Requires <code>rosbag2</code> packages.</td>
-              </tr>
-              <tr>
-                <td><code>SPECTRA_BUILD_ROS_PLUGIN</code></td>
-                <td><code>ON</code> with ROS 2 on Linux</td>
-                <td>Build the main app's ROS 2 plugin (the ROS menu in <code>spectra</code>).</td>
-              </tr>
-              <tr>
-                <td><code>SPECTRA_USE_ROS2</code> + <code>SPECTRA_USE_FFMPEG</code></td>
-                <td>—</td>
-                <td>Enables MP4 video export from the recording panel.</td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Option</th>
+                  <th>Default</th>
+                  <th>Description</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>SPECTRA_USE_ROS2</code></td>
+                  <td><code>OFF</code></td>
+                  <td>Enable the ROS2 adapter. Requires ROS2 workspace sourced.</td>
+                </tr>
+                <tr>
+                  <td><code>SPECTRA_ROS2_BAG</code></td>
+                  <td><code>ON</code></td>
+                  <td>Enable rosbag2 reader/writer/player. Requires <code>rosbag2</code> packages.</td>
+                </tr>
+                <tr>
+                  <td><code>SPECTRA_BUILD_ROS_PLUGIN</code></td>
+                  <td><code>ON</code> with ROS 2 on Linux</td>
+                  <td>Build the main app's ROS 2 plugin (the ROS menu in <code>spectra</code>).</td>
+                </tr>
+                <tr>
+                  <td><code>SPECTRA_USE_ROS2</code> + <code>SPECTRA_USE_FFMPEG</code></td>
+                  <td>—</td>
+                  <td>Enables MP4 video export from the recording panel.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
-          <div class="callout warn" style="margin-top:1.1rem">
+          <div class="callout warn">
             <strong>ROS2 workspace must be sourced</strong> before running
             <code>cmake</code>. Without the sourced environment,
             <code>find_package(rclcpp)</code> will fail and the adapter will
@@ -1098,65 +947,67 @@ cmake --build build -j$(nproc)
             All options can be combined. <code>--topics</code> and
             <code>--bag</code> can be used together.
           </p>
-          <table>
-            <thead>
-              <tr><th>Flag</th><th>Example</th><th>Description</th></tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><code>--topics</code> / <code>-t</code></td>
-                <td><code>--topics /cmd_vel:linear.x /imu/data:angular_velocity.z</code></td>
-                <td>Subscribe and plot topic or <code>topic:field_path</code> at startup. A topic nobody publishes yet is waited for</td>
-              </tr>
-              <tr>
-                <td><code>--bag</code> / <code>-b</code></td>
-                <td><code>--bag /path/to/recording.db3</code></td>
-                <td>Open a rosbag immediately on launch. <code>--rate</code> sets its playback speed, <code>--loop true</code> plays it again when it ends</td>
-              </tr>
-              <tr>
-                <td><code>--sim-time</code></td>
-                <td><code>--sim-time</code></td>
-                <td>Run on simulated time (<code>/clock</code>). While nothing moves the clock, samples placed by receive time are left out and the status bar says so</td>
-              </tr>
-              <tr>
-                <td><code>--session</code> / <code>-s</code></td>
-                <td><code>--session sessions/presets/tuning.spectra-ros-session</code></td>
-                <td>Load a <code>.spectra-ros-session</code> preset (plots, panels, layout)</td>
-              </tr>
-              <tr>
-                <td><code>--no-restore</code></td>
-                <td><code>--no-restore</code></td>
-                <td>Start empty. Without <code>--session</code>, <code>--topics</code> or this flag the last session comes back (<code>ros_autosave.session.json</code> in the config directory)</td>
-              </tr>
-              <tr>
-                <td><code>--layout</code> / <code>-l</code></td>
-                <td><code>--layout plot-only</code></td>
-                <td>The ROS panels to show: <code>default</code>, <code>plot-only</code>, <code>debug</code>, <code>monitor</code>, <code>bag-review</code>, <code>rviz</code>, <code>rviz-plot</code></td>
-              </tr>
-              <tr>
-                <td><code>--window-s</code> / <code>-w</code></td>
-                <td><code>--window-s 60</code></td>
-                <td>Auto-scroll time window in seconds (default 30)</td>
-              </tr>
-              <tr>
-                <td><code>--node-name</code> / <code>-n</code></td>
-                <td><code>--node-name spectra_debug</code></td>
-                <td>Override the ROS2 node name (default: <code>spectra_ros</code>)</td>
-              </tr>
-              <tr>
-                <td><code>--rows</code> / <code>--cols</code></td>
-                <td><code>--rows 2 --cols 2</code></td>
-                <td>Initial subplot grid dimensions</td>
-              </tr>
-              <tr>
-                <td><code>--ros-args</code></td>
-                <td><code>--ros-args -r /odom:=/robot1/odom</code></td>
-                <td>Arguments for ROS itself: remappings, parameters</td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead>
+                <tr><th>Flag</th><th>Example</th><th>Description</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>--topics</code> / <code>-t</code></td>
+                  <td><code>--topics /cmd_vel:linear.x /imu/data:angular_velocity.z</code></td>
+                  <td>Subscribe and plot topic or <code>topic:field_path</code> at startup. A topic nobody publishes yet is waited for</td>
+                </tr>
+                <tr>
+                  <td><code>--bag</code> / <code>-b</code></td>
+                  <td><code>--bag /path/to/recording.db3</code></td>
+                  <td>Open a rosbag immediately on launch. <code>--rate</code> sets its playback speed, <code>--loop true</code> plays it again when it ends</td>
+                </tr>
+                <tr>
+                  <td><code>--sim-time</code></td>
+                  <td><code>--sim-time</code></td>
+                  <td>Run on simulated time (<code>/clock</code>). While nothing moves the clock, samples placed by receive time are left out and the status bar says so</td>
+                </tr>
+                <tr>
+                  <td><code>--session</code> / <code>-s</code></td>
+                  <td><code>--session sessions/presets/tuning.spectra-ros-session</code></td>
+                  <td>Load a <code>.spectra-ros-session</code> preset (plots, panels, layout)</td>
+                </tr>
+                <tr>
+                  <td><code>--no-restore</code></td>
+                  <td><code>--no-restore</code></td>
+                  <td>Start empty. Without <code>--session</code>, <code>--topics</code> or this flag the last session comes back (<code>ros_autosave.session.json</code> in the config directory)</td>
+                </tr>
+                <tr>
+                  <td><code>--layout</code> / <code>-l</code></td>
+                  <td><code>--layout plot-only</code></td>
+                  <td>The ROS panels to show: <code>default</code>, <code>plot-only</code>, <code>debug</code>, <code>monitor</code>, <code>bag-review</code>, <code>rviz</code>, <code>rviz-plot</code></td>
+                </tr>
+                <tr>
+                  <td><code>--window-s</code> / <code>-w</code></td>
+                  <td><code>--window-s 60</code></td>
+                  <td>Auto-scroll time window in seconds (default 30)</td>
+                </tr>
+                <tr>
+                  <td><code>--node-name</code> / <code>-n</code></td>
+                  <td><code>--node-name spectra_debug</code></td>
+                  <td>Override the ROS2 node name (default: <code>spectra_ros</code>)</td>
+                </tr>
+                <tr>
+                  <td><code>--rows</code> / <code>--cols</code></td>
+                  <td><code>--rows 2 --cols 2</code></td>
+                  <td>Initial subplot grid dimensions</td>
+                </tr>
+                <tr>
+                  <td><code>--ros-args</code></td>
+                  <td><code>--ros-args -r /odom:=/robot1/odom</code></td>
+                  <td>Arguments for ROS itself: remappings, parameters</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
-          <div class="cmd-block" style="margin-top:1rem">
+          <div class="cmd-block">
             <span class="comment"># Example: tuning preset + 60 s scroll window</span><br>
             ./spectra-ros \<br>
             &nbsp;&nbsp;<span class="flag">--session</span> sessions/presets/tuning.spectra-ros-session \<br>
@@ -1234,16 +1085,18 @@ cmake --build build -j$(nproc)
             recording, the live plot settings and the fixed frame. While a bag is open, these keys
             control it:
           </p>
-          <table class="shortcut-table">
-            <thead>
-              <tr><th>Shortcut</th><th>Action</th></tr>
-            </thead>
-            <tbody>
-              <tr><td>Space</td><td>Play / pause the bag</td></tr>
-              <tr><td>Left / Right</td><td>Step back / forward</td></tr>
-              <tr><td>Home / End</td><td>Go to the start / end of the bag</td></tr>
-            </tbody>
-          </table>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table class="shortcut-table">
+              <thead>
+                <tr><th>Shortcut</th><th>Action</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Space</td><td>Play / pause the bag</td></tr>
+                <tr><td>Left / Right</td><td>Step back / forward</td></tr>
+                <tr><td>Home / End</td><td>Go to the start / end of the bag</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -1285,12 +1138,15 @@ cmake --build build -j$(nproc)
       </section>
 
     </main>
+    </div>
 
     <footer class="site-footer">
-      <div class="container footer-wrap">
-        <p>Spectra ROS2 Adapter — GPU-accelerated ROS2 visualization</p>
+      <div>
+        <span>Spectra is a 0.x preview: the API may change before 1.0.</span>
         <a href="#top">Back to top</a>
+        <a href="https://github.com/danlil240/Spectra">Source on GitHub</a>
       </div>
     </footer>
+    <script src="site/site.js" type="module"></script>
   </body>
 </html>

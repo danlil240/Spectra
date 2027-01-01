@@ -8,38 +8,32 @@
       name="description"
       content="Honest comparison of Spectra ROS vs rqt, PlotJuggler, RViz2, and Foxglove — strengths, gaps, and when to use each."
     />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Sora:wght@400;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="theme-color" content="#262824" />
+    <link rel="icon" href="images/site/icon.png" />
     <link rel="stylesheet" href="styles.css" />
-    <style>
-      .cmp-yes { color: #30d5c8; font-weight: 700; }
-      .cmp-part { color: var(--warn); font-weight: 700; }
-      .cmp-no { color: #6b7f99; }
-      table.cmp td, table.cmp th { vertical-align: top; }
-      table.cmp td:first-child { font-weight: 600; color: var(--text); }
-    </style>
   </head>
   <body id="top" class="docs-page ros2-doc">
-    <nav class="top-nav">
-      <div class="container nav-wrap">
-        <a href="index.html">Home</a>
-        <a href="getting-started.html">Getting Started</a>
-        <a href="features.html">Feature Guide</a>
+    <a class="skip" href="#content">Skip to the text</a>
+    <header class="site-head">
+      <div class="masthead">
+        <a class="brand" href="index.html">Spectra</a>
+        <p><a href="https://github.com/danlil240/Spectra">GitHub</a></p>
+      </div>
+      <nav class="axis-nav" aria-label="Main">
+        <a href="getting-started.html">Getting started</a>
+        <a href="features.html">Features</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
         <a href="diagrams.html">Diagrams</a>
-        <a href="ros2-adapter.html">ROS2</a>
+        <a href="ros2-adapter.html" aria-current="page">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
-        <a href="qt-embed.html">Qt Embed</a>
+        <a href="qt-embed.html">Qt</a>
         <a href="webgpu.html">WebGPU</a>
-      </div>
-    </nav>
+        <a href="api/html/index.html">API reference</a>
+      </nav>
+    </header>
 
-    <header class="page-hero">
+    <div class="page-hero" id="content">
       <div class="container">
         <div class="breadcrumb">
           <a href="index.html">Docs</a><span>/</span>
@@ -52,101 +46,104 @@
           timeline, with native GPU performance. This page is intentionally honest about
           what we do better and what we do not claim yet.
         </p>
-        <div class="hero-cta" style="margin-top:1.4rem">
-          <a class="btn btn-primary" href="ros2-adapter.html#quick-start">10-Second Quick Start</a>
-          <a class="btn btn-ghost" href="ros2-adapter.html">ROS2 Adapter Guide</a>
+        <div class="links">
+          <a href="ros2-adapter.html#quick-start">10-Second Quick Start</a>
+          <a href="ros2-adapter.html">ROS2 Adapter Guide</a>
         </div>
       </div>
-    </header>
+    </div>
 
-    <main>
+    <div class="layout">
+      <main class="content">
       <section class="section">
         <div class="container">
-          <h2>At a Glance</h2>
-          <table class="cmp">
-            <thead>
-              <tr>
-                <th>Capability</th>
-                <th>rqt</th>
-                <th>PlotJuggler</th>
-                <th>RViz2</th>
-                <th>Foxglove</th>
-                <th>Spectra ROS</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Live time-series plots</td>
-                <td class="cmp-part">Basic (Qt)</td>
-                <td class="cmp-yes">Best-in-class</td>
-                <td class="cmp-no">No</td>
-                <td class="cmp-yes">Good (web)</td>
-                <td class="cmp-yes">GPU + introspection</td>
-              </tr>
-              <tr>
-                <td>Plot any numeric field without plugins</td>
-                <td class="cmp-no">Per-type plugins</td>
-                <td class="cmp-part">Plugins / parsers</td>
-                <td class="cmp-no">N/A</td>
-                <td class="cmp-part">Schema-dependent</td>
-                <td class="cmp-yes">Runtime introspection</td>
-              </tr>
-              <tr>
-                <td>Bag scrub + plots synced</td>
-                <td class="cmp-no">Limited</td>
-                <td class="cmp-yes">Excellent</td>
-                <td class="cmp-part">Separate tools</td>
-                <td class="cmp-yes">Good</td>
-                <td class="cmp-yes">Unified session (roadmap)</td>
-              </tr>
-              <tr>
-                <td>3D / TF / robot model</td>
-                <td class="cmp-no">Separate RViz</td>
-                <td class="cmp-no">No</td>
-                <td class="cmp-yes">Industry standard</td>
-                <td class="cmp-yes">Good</td>
-                <td class="cmp-part">Core displays, not full RViz plugins</td>
-              </tr>
-              <tr>
-                <td>Spatiotemporal (bag + 3D + plots)</td>
-                <td class="cmp-no">No</td>
-                <td class="cmp-no">No</td>
-                <td class="cmp-no">No serious plots</td>
-                <td class="cmp-part">Web latency</td>
-                <td class="cmp-yes">Native unified session</td>
-              </tr>
-              <tr>
-                <td>Shareable layout artifact</td>
-                <td class="cmp-part">rqt perspective</td>
-                <td class="cmp-yes">.xml layouts</td>
-                <td class="cmp-yes">.rviz config</td>
-                <td class="cmp-yes">Foxglove layouts</td>
-                <td class="cmp-yes">.spectra-ros-session</td>
-              </tr>
-              <tr>
-                <td>Offline / air-gapped</td>
-                <td class="cmp-yes">Yes</td>
-                <td class="cmp-yes">Yes</td>
-                <td class="cmp-yes">Yes</td>
-                <td class="cmp-part">Cloud features optional</td>
-                <td class="cmp-yes">Native binary</td>
-              </tr>
-              <tr>
-                <td>Expression / derived series</td>
-                <td class="cmp-no">No</td>
-                <td class="cmp-yes">Yes</td>
-                <td class="cmp-no">No</td>
-                <td class="cmp-part">Limited</td>
-                <td class="cmp-no">Not yet functional</td>
-              </tr>
-            </tbody>
-          </table>
+          <h2 id="at-a-glance">At a Glance</h2>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table class="cmp">
+              <thead>
+                <tr>
+                  <th>Capability</th>
+                  <th>rqt</th>
+                  <th>PlotJuggler</th>
+                  <th>RViz2</th>
+                  <th>Foxglove</th>
+                  <th>Spectra ROS</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Live time-series plots</td>
+                  <td class="cmp-part">Basic (Qt)</td>
+                  <td class="cmp-yes">Best-in-class</td>
+                  <td class="cmp-no">No</td>
+                  <td class="cmp-yes">Good (web)</td>
+                  <td class="cmp-yes">GPU + introspection</td>
+                </tr>
+                <tr>
+                  <td>Plot any numeric field without plugins</td>
+                  <td class="cmp-no">Per-type plugins</td>
+                  <td class="cmp-part">Plugins / parsers</td>
+                  <td class="cmp-no">N/A</td>
+                  <td class="cmp-part">Schema-dependent</td>
+                  <td class="cmp-yes">Runtime introspection</td>
+                </tr>
+                <tr>
+                  <td>Bag scrub + plots synced</td>
+                  <td class="cmp-no">Limited</td>
+                  <td class="cmp-yes">Excellent</td>
+                  <td class="cmp-part">Separate tools</td>
+                  <td class="cmp-yes">Good</td>
+                  <td class="cmp-yes">Unified session (roadmap)</td>
+                </tr>
+                <tr>
+                  <td>3D / TF / robot model</td>
+                  <td class="cmp-no">Separate RViz</td>
+                  <td class="cmp-no">No</td>
+                  <td class="cmp-yes">Industry standard</td>
+                  <td class="cmp-yes">Good</td>
+                  <td class="cmp-part">Core displays, not full RViz plugins</td>
+                </tr>
+                <tr>
+                  <td>Spatiotemporal (bag + 3D + plots)</td>
+                  <td class="cmp-no">No</td>
+                  <td class="cmp-no">No</td>
+                  <td class="cmp-no">No serious plots</td>
+                  <td class="cmp-part">Web latency</td>
+                  <td class="cmp-yes">Native unified session</td>
+                </tr>
+                <tr>
+                  <td>Shareable layout artifact</td>
+                  <td class="cmp-part">rqt perspective</td>
+                  <td class="cmp-yes">.xml layouts</td>
+                  <td class="cmp-yes">.rviz config</td>
+                  <td class="cmp-yes">Foxglove layouts</td>
+                  <td class="cmp-yes">.spectra-ros-session</td>
+                </tr>
+                <tr>
+                  <td>Offline / air-gapped</td>
+                  <td class="cmp-yes">Yes</td>
+                  <td class="cmp-yes">Yes</td>
+                  <td class="cmp-yes">Yes</td>
+                  <td class="cmp-part">Cloud features optional</td>
+                  <td class="cmp-yes">Native binary</td>
+                </tr>
+                <tr>
+                  <td>Expression / derived series</td>
+                  <td class="cmp-no">No</td>
+                  <td class="cmp-yes">Yes</td>
+                  <td class="cmp-no">No</td>
+                  <td class="cmp-part">Limited</td>
+                  <td class="cmp-no">Not yet functional</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <section class="section">
         <div class="container">
-          <h2>When Spectra Wins</h2>
+          <h2 id="when-spectra-wins">When Spectra Wins</h2>
           <div class="grid cards-2">
             <article class="card">
               <h3>Live tuning afternoon</h3>
@@ -185,7 +182,7 @@
 
       <section class="section">
         <div class="container">
-          <h2>When to Keep Using Something Else</h2>
+          <h2 id="when-to-keep-using-something-else">When to Keep Using Something Else</h2>
           <ul>
             <li>
               <strong>RViz plugin ecosystem</strong> — custom costmap layers, Nav2 panels,
@@ -207,7 +204,7 @@
             </li>
           </ul>
 
-          <div class="callout warn" style="margin-top:1.2rem">
+          <div class="callout warn">
             <strong>Claims we ship evidence for.</strong> Phase A–C gates in the product
             plan define falsifiable benchmarks (time-to-first-plot, bag scrub sync,
             spatiotemporal nav demo). See the
@@ -217,12 +214,15 @@
         </div>
       </section>
     </main>
+    </div>
 
     <footer class="site-footer">
-      <div class="container footer-inner">
-        <span>Spectra · ROS2 comparison</span>
-        <a href="ros2-adapter.html">← Back to ROS2 Adapter</a>
+      <div>
+        <span>Spectra is a 0.x preview: the API may change before 1.0.</span>
+        <a href="#top">Back to top</a>
+        <a href="https://github.com/danlil240/Spectra">Source on GitHub</a>
       </div>
     </footer>
+    <script src="site/site.js" type="module"></script>
   </body>
 </html>

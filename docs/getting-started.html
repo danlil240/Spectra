@@ -5,96 +5,108 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Getting Started | Spectra Docs</title>
     <meta name="description" content="Install, build, and run Spectra for C++20, Python and Rust — platform setup, CMake options, packaging, deployment, and CI/CD." />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Sora:wght@400;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="theme-color" content="#262824" />
+    <link rel="icon" href="images/site/icon.png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body id="top" class="docs-page getting-started-doc">
-    <nav class="top-nav">
-      <div class="container nav-wrap">
-        <a href="index.html">Home</a>
-        <a href="getting-started.html" aria-current="page">Getting Started</a>
-        <a href="features.html">Feature Guide</a>
+    <a class="skip" href="#content">Skip to the text</a>
+    <header class="site-head">
+      <div class="masthead">
+        <a class="brand" href="index.html">Spectra</a>
+        <p><a href="https://github.com/danlil240/Spectra">GitHub</a></p>
+      </div>
+      <nav class="axis-nav" aria-label="Main">
+        <a href="getting-started.html" aria-current="page">Getting started</a>
+        <a href="features.html">Features</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
         <a href="diagrams.html">Diagrams</a>
-        <a href="ros2-adapter.html">ROS2</a>
+        <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
-        <a href="qt-embed.html">Qt Embed</a>
+        <a href="qt-embed.html">Qt</a>
         <a href="webgpu.html">WebGPU</a>
-      </div>
-    </nav>
-
-    <header class="page-hero">
-      <div class="container">
-        <div class="breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Getting Started</span></div>
-        <div class="status-row" aria-label="Guide scope">
-          <span class="status-chip">C++20</span>
-          <span class="status-chip">Python 3.9+</span>
-          <span class="status-chip">Vulkan runtime</span>
-        </div>
-        <h1>Getting Started with Spectra</h1>
-        <p class="lead">From zero to GPU-accelerated plots in under five minutes, from C++, Python or Rust.</p>
-        <div class="metric-strip" aria-label="Setup flow">
-          <div class="metric-tile"><strong>1</strong><span>install prerequisites</span></div>
-          <div class="metric-tile"><strong>2</strong><span>configure CMake</span></div>
-          <div class="metric-tile"><strong>3</strong><span>build examples</span></div>
-          <div class="metric-tile"><strong>4</strong><span>run C++ or Python</span></div>
-        </div>
-      </div>
+        <a href="api/html/index.html">API reference</a>
+      </nav>
     </header>
 
-    <main>
+    <div class="page-hero" id="content">
+      <div class="container">
+        <div class="breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Getting Started</span></div>
+        <h1>Getting Started with Spectra</h1>
+        <p class="lead">From zero to GPU-accelerated plots in under five minutes, from C++, Python or Rust.</p>
+      </div>
+    </div>
+
+    <div class="layout with-toc">
+      <nav class="toc" aria-label="On this page">
+        <h2>On this page</h2>
+        <ul>
+          <li><a href="#prerequisites">1. Prerequisites</a></li>
+          <li><a href="#platform-specific-setup">2. Platform-Specific Setup</a></li>
+          <li><a href="#build-from-source">3. Build from Source</a></li>
+          <li><a href="#cmake-options">4. CMake Options</a></li>
+          <li><a href="#first-plot-cpp">5. First Plot (C++)</a></li>
+          <li><a href="#python-api">6. Python Quick Start</a></li>
+          <li><a href="#eigen-integration">7. Eigen Integration</a></li>
+          <li><a href="#cmake-integration-downstream-projects">8. CMake Integration (Downstream Projects)</a></li>
+          <li><a href="#deployment-packaging">9. Deployment &amp; Packaging</a></li>
+          <li><a href="#docker">10. Docker</a></li>
+          <li><a href="#testing">11. Testing</a></li>
+          <li><a href="#ci-cd">12. CI/CD</a></li>
+          <li><a href="#verify-installation">Verify Installation</a></li>
+          <li><a href="#where-next">Where Next?</a></li>
+        </ul>
+      </nav>
+      <main class="content">
 
       <!-- PREREQUISITES -->
       <section class="section section-tight">
         <div class="container">
-          <h2>1. Prerequisites</h2>
-          <table>
-            <thead>
-              <tr><th>Dependency</th><th>Required</th><th>Notes</th></tr>
-            </thead>
-            <tbody>
-              <tr><td><strong>C++20 compiler</strong></td><td>Yes</td><td>GCC 13+, Clang 17+, or MSVC 2022+</td></tr>
-              <tr><td><strong>CMake 3.20+</strong></td><td>Yes</td><td>Build system</td></tr>
-              <tr><td><strong>Vulkan runtime / drivers</strong></td><td>Yes</td><td>Required to run Spectra binaries; usually installed with graphics drivers</td></tr>
-              <tr><td><strong>Vulkan development files</strong></td><td>Source builds only</td><td><code>libvulkan-dev</code> on Linux, Vulkan SDK on Windows, <code>vulkan-headers</code> + <code>vulkan-loader</code> on macOS</td></tr>
-              <tr><td><strong>glslangValidator</strong></td><td>Source builds only</td><td><code>glslang-tools</code> on Linux, <code>glslang</code> on macOS</td></tr>
-              <tr><td><strong>Python 3.9+</strong></td><td>Optional</td><td>For the Python API</td></tr>
-            </tbody>
-          </table>
+          <h2 id="prerequisites">1. Prerequisites</h2>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead>
+                <tr><th>Dependency</th><th>Required</th><th>Notes</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>C++20 compiler</strong></td><td>Yes</td><td>GCC 13+, Clang 17+, or MSVC 2022+</td></tr>
+                <tr><td><strong>CMake 3.20+</strong></td><td>Yes</td><td>Build system</td></tr>
+                <tr><td><strong>Vulkan runtime / drivers</strong></td><td>Yes</td><td>Required to run Spectra binaries; usually installed with graphics drivers</td></tr>
+                <tr><td><strong>Vulkan development files</strong></td><td>Source builds only</td><td><code>libvulkan-dev</code> on Linux, Vulkan SDK on Windows, <code>vulkan-headers</code> + <code>vulkan-loader</code> on macOS</td></tr>
+                <tr><td><strong>glslangValidator</strong></td><td>Source builds only</td><td><code>glslang-tools</code> on Linux, <code>glslang</code> on macOS</td></tr>
+                <tr><td><strong>Python 3.9+</strong></td><td>Optional</td><td>For the Python API</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <!-- PLATFORM SETUP -->
       <section class="section">
         <div class="container">
-          <h2>2. Platform-Specific Setup</h2>
-          <div class="grid cards-3">
-            <article class="card">
+          <h2 id="platform-specific-setup">2. Platform-Specific Setup</h2>
+          <div class="samples" data-label="Platform">
+            <section data-tab="Linux (Ubuntu / Debian)">
               <h3>Linux (Ubuntu / Debian)</h3>
               <pre><code>sudo apt install build-essential cmake git \
     libvulkan-dev libglfw3-dev glslang-tools</code></pre>
               <p>To draw without a display, build as usual and set <code>AppConfig::headless</code>: figures are then drawn offscreen and saved, and no window opens.</p>
-            </article>
-            <article class="card">
+            </section>
+            <section data-tab="macOS">
               <h3>macOS</h3>
               <pre><code>xcode-select --install
 brew install cmake vulkan-headers \
     vulkan-loader glslang molten-vk</code></pre>
-            </article>
-            <article class="card">
+            </section>
+            <section data-tab="Windows">
               <h3>Windows</h3>
               <ul>
                 <li>Install Visual Studio 2022 with C++ workload</li>
                 <li>Install <a href="https://vulkan.lunarg.com/sdk/home">Vulkan SDK</a> (1.2+)</li>
                 <li>CMake auto-detects MSVC and Vulkan SDK path</li>
               </ul>
-            </article>
+            </section>
           </div>
         </div>
       </section>
@@ -102,70 +114,76 @@ brew install cmake vulkan-headers \
       <!-- BUILD -->
       <section class="section">
         <div class="container">
-          <h2>3. Build from Source</h2>
+          <h2 id="build-from-source">3. Build from Source</h2>
           <pre><code>git clone https://github.com/danlil240/Spectra.git
 cd Spectra
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)</code></pre>
           <div class="callout">The build system requires Vulkan development files and <code>glslangValidator</code> for source builds. GLFW is optional as a system package and is fetched automatically if missing.</div>
 
-          <h3 style="margin-top:1.5rem">Makefile Shortcuts</h3>
-          <table>
-            <thead><tr><th>Command</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><code>make build</code></td><td>Configure + build (Release)</td></tr>
-              <tr><td><code>make test</code></td><td>Build + run tests</td></tr>
-              <tr><td><code>make install</code></td><td>Install to /usr/local</td></tr>
-              <tr><td><code>make package</code></td><td>Create .deb/.rpm/.tar.gz via CPack</td></tr>
-              <tr><td><code>make clean</code></td><td>Remove build directory</td></tr>
-              <tr><td><code>make format</code></td><td>Run clang-format</td></tr>
-            </tbody>
-          </table>
+          <h3>Makefile Shortcuts</h3>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Command</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><code>make build</code></td><td>Configure + build (Release)</td></tr>
+                <tr><td><code>make test</code></td><td>Build + run tests</td></tr>
+                <tr><td><code>make install</code></td><td>Install to /usr/local</td></tr>
+                <tr><td><code>make package</code></td><td>Create .deb/.rpm/.tar.gz via CPack</td></tr>
+                <tr><td><code>make clean</code></td><td>Remove build directory</td></tr>
+                <tr><td><code>make format</code></td><td>Run clang-format</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <!-- CMAKE OPTIONS -->
       <section class="section">
         <div class="container">
-          <h2>4. CMake Options</h2>
+          <h2 id="cmake-options">4. CMake Options</h2>
           <pre><code>cmake -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DSPECTRA_BUILD_TESTS=ON \
     -DSPECTRA_BUILD_EXAMPLES=ON \
     -DSPECTRA_BUILD_GOLDEN_TESTS=ON \
     -DSPECTRA_USE_FFMPEG=ON</code></pre>
-          <table>
-            <thead><tr><th>Feature</th><th>CMake Flag</th></tr></thead>
-            <tbody>
-              <tr><td>Video export (MP4)</td><td><code>-DSPECTRA_USE_FFMPEG=ON</code> (requires <code>ffmpeg</code> in PATH)</td></tr>
-              <tr><td>Eigen support</td><td><code>-DSPECTRA_USE_EIGEN=ON</code></td></tr>
-              <tr><td>Build tests</td><td><code>-DSPECTRA_BUILD_TESTS=ON</code></td></tr>
-              <tr><td>Build examples</td><td><code>-DSPECTRA_BUILD_EXAMPLES=ON</code></td></tr>
-              <tr><td>Golden image tests</td><td><code>-DSPECTRA_BUILD_GOLDEN_TESTS=ON</code></td></tr>
-              <tr><td>ROS2 adapter</td><td><code>-DSPECTRA_USE_ROS2=ON</code></td></tr>
-              <tr><td>ROS2 bag support</td><td><code>-DSPECTRA_ROS2_BAG=ON</code></td></tr>
-            </tbody>
-          </table>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Feature</th><th>CMake Flag</th></tr></thead>
+              <tbody>
+                <tr><td>Video export (MP4)</td><td><code>-DSPECTRA_USE_FFMPEG=ON</code> (requires <code>ffmpeg</code> in PATH)</td></tr>
+                <tr><td>Eigen support</td><td><code>-DSPECTRA_USE_EIGEN=ON</code></td></tr>
+                <tr><td>Build tests</td><td><code>-DSPECTRA_BUILD_TESTS=ON</code></td></tr>
+                <tr><td>Build examples</td><td><code>-DSPECTRA_BUILD_EXAMPLES=ON</code></td></tr>
+                <tr><td>Golden image tests</td><td><code>-DSPECTRA_BUILD_GOLDEN_TESTS=ON</code></td></tr>
+                <tr><td>ROS2 adapter</td><td><code>-DSPECTRA_USE_ROS2=ON</code></td></tr>
+                <tr><td>ROS2 bag support</td><td><code>-DSPECTRA_ROS2_BAG=ON</code></td></tr>
+              </tbody>
+            </table>
+          </div>
 
-          <h3 style="margin-top:1.5rem">Build Targets</h3>
-          <table>
-            <thead><tr><th>Target</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><code>spectra</code></td><td>Core library (static)</td></tr>
-              <tr><td><code>spectra-backend</code></td><td>Multiproc daemon (IPC server)</td></tr>
-              <tr><td><code>spectra-window</code></td><td>Multiproc window agent</td></tr>
-              <tr><td><code>spectra-ros</code></td><td>ROS2 adapter (requires <code>SPECTRA_USE_ROS2</code>)</td></tr>
-              <tr><td><code>examples/*</code></td><td>All example programs</td></tr>
-              <tr><td><code>unit_test_*</code></td><td>Individual unit test executables</td></tr>
-            </tbody>
-          </table>
+          <h3>Build Targets</h3>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Target</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><code>spectra</code></td><td>Core library (static)</td></tr>
+                <tr><td><code>spectra-backend</code></td><td>Multiproc daemon (IPC server)</td></tr>
+                <tr><td><code>spectra-window</code></td><td>Multiproc window agent</td></tr>
+                <tr><td><code>spectra-ros</code></td><td>ROS2 adapter (requires <code>SPECTRA_USE_ROS2</code>)</td></tr>
+                <tr><td><code>examples/*</code></td><td>All example programs</td></tr>
+                <tr><td><code>unit_test_*</code></td><td>Individual unit test executables</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <!-- FIRST PLOT C++ -->
       <section class="section">
         <div class="container">
-          <h2>5. First Plot (C++)</h2>
+          <h2 id="first-plot-cpp">5. First Plot (C++)</h2>
           <pre><code>#include &lt;spectra/easy.hpp&gt;
 
 int main() {
@@ -189,7 +207,7 @@ int main() {
 
     fig.show();
 }</code></pre>
-          <h3 style="margin-top:1.5rem">Run an Example</h3>
+          <h3>Run an Example</h3>
           <pre><code># Linux / macOS
 ./build/examples/basic_line
 ./build/examples/easy_api_demo
@@ -211,7 +229,7 @@ spectra            # launch the desktop app from the same environment
 # Or a development install from the repository root (pure Python, uses ./build/ for the backend)
 pip install -e ".[dev]" -Cwheel.cmake=false</code></pre>
           <p>The Python package (<code>spectra-plot</code>) communicates with the <code>spectra-backend</code> daemon over a local socket. The backend ships inside the wheel and is auto-launched on first connection. Since 0.5.3 the wheel also installs the <code>spectra</code> command, which starts the desktop app (<code>spectra --help</code> lists its options), and a <code>spectra-backend</code> command that other clients, such as the Rust crate, find on <code>PATH</code>. Wheels are available for Linux, macOS and Windows (Windows 10 1803 or newer), for Python 3.9 or newer. The wheel does not contain the ROS 2 add-on; see <a href="ros2-adapter.html#install-pip">spectra-ros with Spectra from pip</a>. On Windows, plot windows, live data, <code>savefig</code> and notebooks work, but the wheel does not contain the desktop app, so there is no <code>spectra</code> command: get the app from the <a href="https://github.com/danlil240/Spectra/releases/latest">installer</a>.</p>
-          <article class="diagram-feature" style="margin: 1.25rem 0">
+          <article class="diagram-feature">
             <div class="diagram-feature-head">
               <h3>Python IPC sequence</h3>
               <p>Session lifecycle from socket connect through figure creation, series updates, and GPU render.</p>
@@ -227,7 +245,7 @@ pip install -e ".[dev]" -Cwheel.cmake=false</code></pre>
 sp.plot([1, 4, 9, 16, 25])
 sp.show()</code></pre>
           <p>Existing matplotlib code can switch with one import: <code>import spectra.pyplot as plt</code> covers <code>subplots</code>, <code>plot</code>, <code>errorbar</code>, <code>imshow</code>, <code>twinx</code>, <code>savefig</code> and more. In Jupyter, figures appear inline under each cell.</p>
-          <h3 style="margin-top:1.5rem">Rust</h3>
+          <h3>Rust</h3>
           <pre><code>cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.10.0</code></pre>
           <p>The <code>spectra-plot</code> crate is pure Rust and talks to the same backend; install Spectra (<code>pip install spectra-plot</code>, a release package or the apt repository) so <code>spectra-backend</code> is on your <code>PATH</code>. See the <a href="https://github.com/danlil240/Spectra/blob/main/rust/README.md">Rust README</a>.</p>
           <div class="callout warn">For Qt embed mode, build with <code>-DSPECTRA_BUILD_EMBED_SHARED=ON</code>.</div>
@@ -237,7 +255,7 @@ sp.show()</code></pre>
       <!-- EIGEN -->
       <section class="section">
         <div class="container">
-          <h2>7. Eigen Integration</h2>
+          <h2 id="eigen-integration">7. Eigen Integration</h2>
           <p>Spectra accepts <a href="https://eigen.tuxfamily.org">Eigen</a> vectors directly — no conversions needed. Build with <code>-DSPECTRA_USE_EIGEN=ON</code> (requires Eigen3 headers).</p>
           <pre><code>#include &lt;spectra/eigen_easy.hpp&gt;
 
@@ -252,7 +270,7 @@ spectra::show();</code></pre>
       <!-- CMake INTEGRATION -->
       <section class="section">
         <div class="container">
-          <h2>8. CMake Integration (Downstream Projects)</h2>
+          <h2 id="cmake-integration-downstream-projects">8. CMake Integration (Downstream Projects)</h2>
           <p>After installing Spectra (<code>cmake --install build</code>), use it from your project:</p>
           <pre><code>find_package(spectra 0.1 REQUIRED)
 target_link_libraries(myapp PRIVATE spectra::spectra)</code></pre>
@@ -262,7 +280,7 @@ target_link_libraries(myapp PRIVATE spectra::spectra)</code></pre>
       <!-- DEPLOYMENT -->
       <section class="section">
         <div class="container">
-          <h2>9. Deployment &amp; Packaging</h2>
+          <h2 id="deployment-packaging">9. Deployment &amp; Packaging</h2>
 
           <h3>One Line (Linux and macOS)</h3>
           <pre><code>curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh</code></pre>
@@ -270,7 +288,7 @@ target_link_libraries(myapp PRIVATE spectra::spectra)</code></pre>
           <p>Options go after <code>sh -s --</code>: <code>--user</code> (no <code>sudo</code> on Ubuntu either), <code>--prefix DIR</code>, <code>--version X</code>, <code>--uninstall</code>:</p>
           <pre><code>curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh -s -- --uninstall</code></pre>
 
-          <h3 style="margin-top:1.5rem">APT Repository (Ubuntu 22.04 / 24.04 / 26.04)</h3>
+          <h3>APT Repository (Ubuntu 22.04 / 24.04 / 26.04)</h3>
           <p>The same by hand — adds the Spectra repo so <code>apt</code> handles updates automatically:</p>
           <pre><code># Import the signing key
 curl -fsSL https://danlil240.github.io/Spectra/apt/spectra-archive-keyring.asc \
@@ -288,43 +306,47 @@ sudo apt install spectra
 sudo apt install spectra-dev</code></pre>
           <div class="callout">Supported codenames: <strong>jammy</strong> (22.04), <strong>noble</strong> (24.04) and <strong>resolute</strong> (26.04). The <code>$(lsb_release -cs)</code> command auto-detects the correct one.</div>
 
-          <h3 style="margin-top:1.5rem">Install from Source</h3>
+          <h3>Install from Source</h3>
           <pre><code>cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
 sudo cmake --install build --prefix /usr/local</code></pre>
           <p>This installs headers to <code>include/spectra/</code>, libraries to <code>lib/</code>, binaries (<code>spectra-backend</code>, <code>spectra-window</code>) to <code>bin/</code>, and fonts/icons to <code>share/spectra/</code>.</p>
 
-          <h3 style="margin-top:1.5rem">Runtime Dependencies by Artifact</h3>
-          <table>
-            <thead><tr><th>Artifact</th><th>How to install</th><th>What the user must install manually first</th></tr></thead>
-            <tbody>
-              <tr><td>Debian package</td><td><code>sudo apt install ./spectra_&lt;version&gt;_amd64.deb</code></td><td>Nothing in the common case. Do not preinstall <code>-dev</code> packages; <code>apt</code> resolves runtime dependencies.</td></tr>
-              <tr><td>ROS 2 add-on</td><td><code>sudo apt install spectra-ros</code></td><td>Ubuntu 24.04 (ROS 2 Jazzy) or, from Spectra 0.9.2 on, Ubuntu 26.04 (ROS 2 Lyrical), with the ROS 2 package source and Spectra's APT repository. <a href="ros2-adapter.html#install">All steps, and other systems</a>.</td></tr>
-              <tr><td>AppImage</td><td>Run the downloaded <code>.AppImage</code></td><td>Usually nothing beyond a working Vulkan-capable driver/runtime.</td></tr>
-              <tr><td>Python wheel</td><td><code>pip install spectra-plot</code></td><td>No compiler, CMake, or Vulkan SDK. A working Vulkan runtime/driver is still required. Installs the Python API, the <code>spectra</code> desktop app command and <code>spectra-backend</code>.</td></tr>
-              <tr><td>Windows installer</td><td>Run <code>spectra-&lt;version&gt;-win64.exe</code> (or unpack the <code>.zip</code>)</td><td>A Vulkan-capable graphics driver. To compile C++ programs that use Spectra, unpack <code>spectra-dev-&lt;version&gt;-win64.zip</code> and pass its folder as <code>-DCMAKE_PREFIX_PATH</code>. Python has its own wheel: <code>pip install spectra-plot</code>.</td></tr>
-              <tr><td>Source build</td><td>Build from the repository</td><td><code>libvulkan-dev</code> and <code>glslang-tools</code> on Linux, plus optional <code>libglfw3-dev</code> for system GLFW.</td></tr>
-            </tbody>
-          </table>
+          <h3>Runtime Dependencies by Artifact</h3>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Artifact</th><th>How to install</th><th>What the user must install manually first</th></tr></thead>
+              <tbody>
+                <tr><td>Debian package</td><td><code>sudo apt install ./spectra_&lt;version&gt;_amd64.deb</code></td><td>Nothing in the common case. Do not preinstall <code>-dev</code> packages; <code>apt</code> resolves runtime dependencies.</td></tr>
+                <tr><td>ROS 2 add-on</td><td><code>sudo apt install spectra-ros</code></td><td>Ubuntu 24.04 (ROS 2 Jazzy) or, from Spectra 0.9.2 on, Ubuntu 26.04 (ROS 2 Lyrical), with the ROS 2 package source and Spectra's APT repository. <a href="ros2-adapter.html#install">All steps, and other systems</a>.</td></tr>
+                <tr><td>AppImage</td><td>Run the downloaded <code>.AppImage</code></td><td>Usually nothing beyond a working Vulkan-capable driver/runtime.</td></tr>
+                <tr><td>Python wheel</td><td><code>pip install spectra-plot</code></td><td>No compiler, CMake, or Vulkan SDK. A working Vulkan runtime/driver is still required. Installs the Python API, the <code>spectra</code> desktop app command and <code>spectra-backend</code>.</td></tr>
+                <tr><td>Windows installer</td><td>Run <code>spectra-&lt;version&gt;-win64.exe</code> (or unpack the <code>.zip</code>)</td><td>A Vulkan-capable graphics driver. To compile C++ programs that use Spectra, unpack <code>spectra-dev-&lt;version&gt;-win64.zip</code> and pass its folder as <code>-DCMAKE_PREFIX_PATH</code>. Python has its own wheel: <code>pip install spectra-plot</code>.</td></tr>
+                <tr><td>Source build</td><td>Build from the repository</td><td><code>libvulkan-dev</code> and <code>glslang-tools</code> on Linux, plus optional <code>libglfw3-dev</code> for system GLFW.</td></tr>
+              </tbody>
+            </table>
+          </div>
 
-          <h3 style="margin-top:1.5rem">CPack Packages</h3>
-          <table>
-            <thead><tr><th>Format</th><th>Command</th><th>Output</th></tr></thead>
-            <tbody>
-              <tr><td>Debian</td><td><code>cpack -G DEB</code></td><td><code>spectra_&lt;version&gt;_amd64.deb</code></td></tr>
-              <tr><td>Debian, C++ library</td><td><code>cpack -G DEB -D SPECTRA_CPACK_FLAVOR=dev</code></td><td><code>spectra-dev_&lt;version&gt;_amd64.deb</code></td></tr>
-              <tr><td>RPM</td><td><code>cpack -G RPM</code></td><td><code>spectra-&lt;version&gt;-1.x86_64.rpm</code></td></tr>
-              <tr><td>Tarball</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Linux.tar.gz</code></td></tr>
-              <tr><td>Windows</td><td><code>cpack -G NSIS</code></td><td><code>spectra-&lt;version&gt;-win64.exe</code></td></tr>
-              <tr><td>Windows</td><td><code>cpack -G ZIP</code></td><td><code>spectra-&lt;version&gt;-win64.zip</code></td></tr>
-              <tr><td>Windows, C++ library</td><td><code>cpack -G ZIP -D SPECTRA_CPACK_FLAVOR=dev</code></td><td><code>spectra-dev-&lt;version&gt;-win64.zip</code></td></tr>
-              <tr><td>macOS</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Darwin.tar.gz</code></td></tr>
-            </tbody>
-          </table>
+          <h3>CPack Packages</h3>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Format</th><th>Command</th><th>Output</th></tr></thead>
+              <tbody>
+                <tr><td>Debian</td><td><code>cpack -G DEB</code></td><td><code>spectra_&lt;version&gt;_amd64.deb</code></td></tr>
+                <tr><td>Debian, C++ library</td><td><code>cpack -G DEB -D SPECTRA_CPACK_FLAVOR=dev</code></td><td><code>spectra-dev_&lt;version&gt;_amd64.deb</code></td></tr>
+                <tr><td>RPM</td><td><code>cpack -G RPM</code></td><td><code>spectra-&lt;version&gt;-1.x86_64.rpm</code></td></tr>
+                <tr><td>Tarball</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Linux.tar.gz</code></td></tr>
+                <tr><td>Windows</td><td><code>cpack -G NSIS</code></td><td><code>spectra-&lt;version&gt;-win64.exe</code></td></tr>
+                <tr><td>Windows</td><td><code>cpack -G ZIP</code></td><td><code>spectra-&lt;version&gt;-win64.zip</code></td></tr>
+                <tr><td>Windows, C++ library</td><td><code>cpack -G ZIP -D SPECTRA_CPACK_FLAVOR=dev</code></td><td><code>spectra-dev-&lt;version&gt;-win64.zip</code></td></tr>
+                <tr><td>macOS</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Darwin.tar.gz</code></td></tr>
+              </tbody>
+            </table>
+          </div>
           <p>The <code>.deb</code>, the <code>.rpm</code> and the Windows packages of Spectra hold the programs; the C++ library is in <code>spectra-dev</code> (<code>spectra-devel</code> as <code>.rpm</code>). The <code>.tar.gz</code> archives hold both.</p>
           <p>Spectra's own packages hold only Spectra. Add-on packages are built from the same build with a flavor: <code>cpack -D SPECTRA_CPACK_FLAVOR=px4</code> gives the <code>spectra-px4</code> packages (the PX4 plugin and <code>spectra-px4</code>, which starts Spectra with it), and <code>cpack -D SPECTRA_CPACK_FLAVOR=ros</code> (from a ROS 2 build) gives <code>spectra-ros</code>.</p>
 
-          <h3 style="margin-top:1.5rem">Additional Package Formats</h3>
+          <h3>Additional Package Formats</h3>
           <div class="grid cards-3">
             <article class="card">
               <h3>Python Wheel</h3>
@@ -348,7 +370,7 @@ python -m build</code></pre>
       <!-- DOCKER -->
       <section class="section">
         <div class="container">
-          <h2>10. Docker</h2>
+          <h2 id="docker">10. Docker</h2>
           <pre><code># Full deployment test
 ./docker/ubuntu22/run_tests.sh
 
@@ -363,21 +385,23 @@ cd docker &amp;&amp; docker compose up --build spectra-xvfb</code></pre>
       <!-- TESTING -->
       <section class="section">
         <div class="container">
-          <h2>11. Testing</h2>
+          <h2 id="testing">11. Testing</h2>
           <pre><code>cmake -B build -DSPECTRA_BUILD_TESTS=ON -DSPECTRA_BUILD_GOLDEN_TESTS=ON
 cmake --build build -j$(nproc)
 cd build &amp;&amp; ctest --output-on-failure</code></pre>
-          <table>
-            <thead><tr><th>Category</th><th>Count</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><strong>Unit tests</strong></td><td>1,200+</td><td>All core systems, UI, animation, serialization, 3D, IPC</td></tr>
-              <tr><td><strong>Golden image tests</strong></td><td>50+</td><td>Headless renders compared pixel-by-pixel (2D + 3D)</td></tr>
-              <tr><td><strong>Integration tests</strong></td><td>100+</td><td>Cross-component workflows, 3D regression</td></tr>
-              <tr><td><strong>Benchmarks</strong></td><td>100+</td><td>Rendering, data structures, animation, 3D scaling</td></tr>
-              <tr><td><strong>Python tests</strong></td><td>50+</td><td>Codec, transport, session, easy API</td></tr>
-            </tbody>
-          </table>
-          <h3 style="margin-top:1.5rem">Running Specific Tests</h3>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Category</th><th>Count</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><strong>Unit tests</strong></td><td>1,200+</td><td>All core systems, UI, animation, serialization, 3D, IPC</td></tr>
+                <tr><td><strong>Golden image tests</strong></td><td>50+</td><td>Headless renders compared pixel-by-pixel (2D + 3D)</td></tr>
+                <tr><td><strong>Integration tests</strong></td><td>100+</td><td>Cross-component workflows, 3D regression</td></tr>
+                <tr><td><strong>Benchmarks</strong></td><td>100+</td><td>Rendering, data structures, animation, 3D scaling</td></tr>
+                <tr><td><strong>Python tests</strong></td><td>50+</td><td>Codec, transport, session, easy API</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <h3>Running Specific Tests</h3>
           <pre><code># Single test suite
 cd build &amp;&amp; ./tests/unit/unit_test_math3d
 
@@ -399,21 +423,23 @@ cmake --build build-asan &amp;&amp; cd build-asan &amp;&amp; ctest --output-on-f
       <!-- CI/CD -->
       <section class="section">
         <div class="container">
-          <h2>12. CI/CD</h2>
+          <h2 id="ci-cd">12. CI/CD</h2>
           <h3>Continuous Integration</h3>
           <p>Every push to <code>main</code> and every PR triggers (<code>.github/workflows/ci.yml</code>); PRs skip some of the variants:</p>
-          <table>
-            <thead><tr><th>Job</th><th>Platform</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><strong>build-linux</strong></td><td>Ubuntu 24.04</td><td>GCC 13 + Clang 17 matrix, unit tests</td></tr>
-              <tr><td><strong>build-macos</strong></td><td>macOS 14/15 (ARM)</td><td>Apple Clang, unit tests (no GPU)</td></tr>
-              <tr><td><strong>build-windows</strong></td><td>Windows 2022</td><td>MSVC, Vulkan SDK install, unit tests</td></tr>
-              <tr><td><strong>golden-tests</strong></td><td>Ubuntu 24.04</td><td>Headless golden tests with lavapipe</td></tr>
-              <tr><td><strong>sanitizers</strong></td><td>Ubuntu 24.04</td><td>ASan with leak detection; UBSan and TSan on <code>main</code></td></tr>
-            </tbody>
-          </table>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Job</th><th>Platform</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><strong>build-linux</strong></td><td>Ubuntu 24.04</td><td>GCC 13 + Clang 17 matrix, unit tests</td></tr>
+                <tr><td><strong>build-macos</strong></td><td>macOS 14/15 (ARM)</td><td>Apple Clang, unit tests (no GPU)</td></tr>
+                <tr><td><strong>build-windows</strong></td><td>Windows 2022</td><td>MSVC, Vulkan SDK install, unit tests</td></tr>
+                <tr><td><strong>golden-tests</strong></td><td>Ubuntu 24.04</td><td>Headless golden tests with lavapipe</td></tr>
+                <tr><td><strong>sanitizers</strong></td><td>Ubuntu 24.04</td><td>ASan with leak detection; UBSan and TSan on <code>main</code></td></tr>
+              </tbody>
+            </table>
+          </div>
 
-          <h3 style="margin-top:1.5rem">Release Pipeline</h3>
+          <h3>Release Pipeline</h3>
           <p>Triggered on <code>v*</code> tag push (<code>.github/workflows/release.yml</code>):</p>
           <ol>
             <li><strong>package-linux</strong> — <code>.deb</code>, <code>.rpm</code>, <code>.tar.gz</code> and AppImage for Ubuntu 22.04, 24.04 and 26.04, plus <code>spectra-dev</code> (<code>.deb</code>, <code>.rpm</code>) and the <code>spectra-px4</code> add-on <code>.deb</code>, <code>.rpm</code> and <code>.tar.gz</code></li>
@@ -431,7 +457,7 @@ git tag vX.Y.Z &amp;&amp; git push origin vX.Y.Z</code></pre>
       <!-- VERIFY -->
       <section class="section">
         <div class="container">
-          <h2>Verify Installation</h2>
+          <h2 id="verify-installation">Verify Installation</h2>
           <pre><code>cd build &amp;&amp; ctest --output-on-failure
 vulkaninfo --summary</code></pre>
         </div>
@@ -440,7 +466,7 @@ vulkaninfo --summary</code></pre>
       <!-- WHERE NEXT -->
       <section class="section">
         <div class="container">
-          <h2>Where Next?</h2>
+          <h2 id="where-next">Where Next?</h2>
           <div class="grid cards-2 docs-grid">
             <article class="card link-card">
               <h3>Feature Guide</h3>
@@ -476,12 +502,15 @@ vulkaninfo --summary</code></pre>
         </div>
       </section>
     </main>
+    </div>
 
     <footer class="site-footer">
-      <div class="container footer-wrap">
-        <p>Spectra Docs</p>
+      <div>
+        <span>Spectra is a 0.x preview: the API may change before 1.0.</span>
         <a href="#top">Back to top</a>
+        <a href="https://github.com/danlil240/Spectra">Source on GitHub</a>
       </div>
     </footer>
+    <script src="site/site.js" type="module"></script>
   </body>
 </html>

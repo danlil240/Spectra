@@ -43,6 +43,7 @@ packaging/apt/* text eol=lf
 *.mcap          binary
 *.xz            binary
 *.ttf           binary
+*.woff2         binary
 *.otf           binary
 *.spv           binary
 *.spectra       binary

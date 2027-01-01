@@ -8,38 +8,34 @@
       name="description"
       content="Spectra PX4 Adapter — GPU-accelerated ULog file analysis and real-time MAVLink telemetry visualization for PX4 autopilot."
     />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Sora:wght@400;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="theme-color" content="#262824" />
+    <link rel="icon" href="images/site/icon.png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body id="top" class="docs-page px4-doc">
-    <nav class="top-nav">
-      <div class="container nav-wrap">
-        <a href="index.html">Home</a>
-        <a href="getting-started.html">Getting Started</a>
-        <a href="features.html">Feature Guide</a>
+    <a class="skip" href="#content">Skip to the text</a>
+    <header class="site-head">
+      <div class="masthead">
+        <a class="brand" href="index.html">Spectra</a>
+        <p><a href="https://github.com/danlil240/Spectra">GitHub</a></p>
+      </div>
+      <nav class="axis-nav" aria-label="Main">
+        <a href="getting-started.html">Getting started</a>
+        <a href="features.html">Features</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
         <a href="diagrams.html">Diagrams</a>
-        <a href="ros2-adapter.html">ROS2</a>
+        <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html" aria-current="page">PX4</a>
-        <a href="qt-embed.html">Qt Embed</a>
+        <a href="qt-embed.html">Qt</a>
         <a href="webgpu.html">WebGPU</a>
-      </div>
-    </nav>
+        <a href="api/html/index.html">API reference</a>
+      </nav>
+    </header>
 
-    <header class="page-hero">
+    <div class="page-hero" id="content">
       <div class="container">
         <div class="breadcrumb"><a href="index.html">Docs</a><span>/</span><span>PX4 Adapter</span></div>
-        <div class="status-row" aria-label="PX4 adapter scope">
-          <span class="status-chip">ULog</span>
-          <span class="status-chip">MAVLink</span>
-          <span class="status-chip">spectra-px4</span>
-        </div>
         <h1>PX4 / ULog Adapter</h1>
         <p class="lead">
           The PX4 add-on of Spectra: flight logs (ULog) and live MAVLink telemetry
@@ -47,13 +43,14 @@
           with it.
         </p>
       </div>
-    </header>
+    </div>
 
-    <main>
+    <div class="layout">
+      <main class="content">
       <section class="section section-tight">
         <div class="container">
-          <h2>What It Does</h2>
-          <article class="diagram-feature" style="margin-bottom: 1.25rem">
+          <h2 id="what-it-does">What It Does</h2>
+          <article class="diagram-feature">
             <div class="diagram-feature-head">
               <h3>ULog + MAVLink workflows</h3>
               <p>Flight logs and live telemetry share the plots of the Spectra app.</p>
@@ -149,29 +146,31 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
 
       <section class="section">
         <div class="container">
-          <h2>Command-Line Usage</h2>
+          <h2 id="command-line-usage">Command-Line Usage</h2>
           <p><code>spectra --addon PX4 flight.ulg</code> does the same as <code>spectra-px4 flight.ulg</code>, with the same options after <code>PX4</code>.</p>
-          <table>
-            <thead><tr><th>Flag</th><th>Description</th><th>Default</th></tr></thead>
-            <tbody>
-              <tr><td><code>--ulog FILE</code></td><td>Open a ULog file on launch</td><td>—</td></tr>
-              <tr><td><code>--compare FILE</code></td><td>Open a second ULog and compare it with the first</td><td>—</td></tr>
-              <tr><td><code>--host HOST</code></td><td>Unused, accepted for compatibility (use <code>--link</code>)</td><td>—</td></tr>
-              <tr><td><code>--port PORT</code></td><td>MAVLink UDP listen port (14550 = GCS link, 14540 = SITL offboard)</td><td><code>14540</code></td></tr>
-              <tr><td><code>--connect</code></td><td>Auto-connect to MAVLink on launch</td><td>off</td></tr>
-              <tr><td><code>--link LINK</code></td><td>Connect to this link on launch (see <a href="#live-links">Live links</a>)</td><td>—</td></tr>
-              <tr><td><code>--heartbeat</code></td><td>Send a ground station heartbeat (see <a href="#live-links">What Spectra sends</a>); <code>--no-heartbeat</code> overrides a saved session</td><td>off</td></tr>
-              <tr><td><code>--no-rate-requests</code></td><td>Do not offer message rate requests</td><td>offered</td></tr>
-              <tr><td><code>--window-s SEC</code></td><td>History window for real-time plots</td><td><code>60</code></td></tr>
-              <tr><td><code>--chunked</code>, <code>--budget BYTES</code></td><td>Unused, accepted for compatibility</td><td>—</td></tr>
-            </tbody>
-          </table>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Flag</th><th>Description</th><th>Default</th></tr></thead>
+              <tbody>
+                <tr><td><code>--ulog FILE</code></td><td>Open a ULog file on launch</td><td>—</td></tr>
+                <tr><td><code>--compare FILE</code></td><td>Open a second ULog and compare it with the first</td><td>—</td></tr>
+                <tr><td><code>--host HOST</code></td><td>Unused, accepted for compatibility (use <code>--link</code>)</td><td>—</td></tr>
+                <tr><td><code>--port PORT</code></td><td>MAVLink UDP listen port (14550 = GCS link, 14540 = SITL offboard)</td><td><code>14540</code></td></tr>
+                <tr><td><code>--connect</code></td><td>Auto-connect to MAVLink on launch</td><td>off</td></tr>
+                <tr><td><code>--link LINK</code></td><td>Connect to this link on launch (see <a href="#live-links">Live links</a>)</td><td>—</td></tr>
+                <tr><td><code>--heartbeat</code></td><td>Send a ground station heartbeat (see <a href="#live-links">What Spectra sends</a>); <code>--no-heartbeat</code> overrides a saved session</td><td>off</td></tr>
+                <tr><td><code>--no-rate-requests</code></td><td>Do not offer message rate requests</td><td>offered</td></tr>
+                <tr><td><code>--window-s SEC</code></td><td>History window for real-time plots</td><td><code>60</code></td></tr>
+                <tr><td><code>--chunked</code>, <code>--budget BYTES</code></td><td>Unused, accepted for compatibility</td><td>—</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <section class="section">
         <div class="container">
-          <h2>Common Workflows</h2>
+          <h2 id="common-workflows">Common Workflows</h2>
           <h3>Offline log inspection</h3>
           <pre><code># Open a single log file
 ./build/spectra-px4 flight.ulg
@@ -203,16 +202,18 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
         <div class="container">
           <h2>Live Links</h2>
           <p>The MAVLink panel and <code>--link</code> take the same connection strings.</p>
-          <table>
-            <thead><tr><th>Link</th><th>Meaning</th></tr></thead>
-            <tbody>
-              <tr><td><code>udp://:14540</code></td><td>Listen for UDP on a port (also <code>udpin://</code>, or just the number). With an address in front of the port, listen on that local address only</td></tr>
-              <tr><td><code>udpout://192.168.1.10:14550</code></td><td>Send to a UDP address and receive from it</td></tr>
-              <tr><td><code>tcp://127.0.0.1:5760</code></td><td>TCP client</td></tr>
-              <tr><td><code>serial:///dev/ttyACM0:115200</code></td><td>Serial port, 57600 baud when no rate is given (also <code>/dev/ttyACM0,115200</code>)</td></tr>
-              <tr><td><code>serial://COM3:57600</code></td><td>The same on Windows (also <code>COM3</code>)</td></tr>
-            </tbody>
-          </table>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Link</th><th>Meaning</th></tr></thead>
+              <tbody>
+                <tr><td><code>udp://:14540</code></td><td>Listen for UDP on a port (also <code>udpin://</code>, or just the number). With an address in front of the port, listen on that local address only</td></tr>
+                <tr><td><code>udpout://192.168.1.10:14550</code></td><td>Send to a UDP address and receive from it</td></tr>
+                <tr><td><code>tcp://127.0.0.1:5760</code></td><td>TCP client</td></tr>
+                <tr><td><code>serial:///dev/ttyACM0:115200</code></td><td>Serial port, 57600 baud when no rate is given (also <code>/dev/ttyACM0,115200</code>)</td></tr>
+                <tr><td><code>serial://COM3:57600</code></td><td>The same on Windows (also <code>COM3</code>)</td></tr>
+              </tbody>
+            </table>
+          </div>
           <p>A link that breaks, or a vehicle that is not there yet, is tried again
           every second until you disconnect.</p>
           <h3>Several vehicles</h3>
@@ -245,7 +246,7 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
 
       <section class="section">
         <div class="container">
-          <h2>Damaged Logs</h2>
+          <h2 id="damaged-logs">Damaged Logs</h2>
           <p>A log with a damaged block (a bad SD card, a power cut) still opens.
           Spectra skips the bytes it cannot read, goes on at the next valid record
           and says so: the Info tab shows that the log is damaged and how many
@@ -283,7 +284,7 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
 
       <section class="section">
         <div class="container">
-          <h2>UI Panels</h2>
+          <h2 id="ui-panels">UI Panels</h2>
           <div class="grid cards-2">
             <article class="card">
               <h3>Log Browser</h3>
@@ -334,7 +335,7 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
 
       <section class="section">
         <div class="container">
-          <h2>Related</h2>
+          <h2 id="related">Related</h2>
           <ul>
             <li><a href="ros2-adapter.html">ROS2 Adapter</a> — for ROS-based workflows</li>
             <li><a href="features.html">Feature Guide</a> — full Spectra capability matrix</li>
@@ -343,12 +344,15 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
         </div>
       </section>
     </main>
+    </div>
 
     <footer class="site-footer">
-      <div class="container footer-wrap">
-        <p>Spectra Docs</p>
-        <a href="index.html">Back to home</a>
+      <div>
+        <span>Spectra is a 0.x preview: the API may change before 1.0.</span>
+        <a href="#top">Back to top</a>
+        <a href="https://github.com/danlil240/Spectra">Source on GitHub</a>
       </div>
     </footer>
+    <script src="site/site.js" type="module"></script>
   </body>
 </html>

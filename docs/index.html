@@ -3,617 +3,187 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Spectra — GPU-accelerated plotting for C++, Python and Rust</title>
-    <meta
-      name="description"
-      content="Spectra is a GPU-accelerated 2D and 3D plotting library and desktop app for C++20, Python and Rust: live data, millions of points, Jupyter, headless export."
-    />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Sora:wght@400;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <title>Spectra – GPU-accelerated plotting for C++, Python and Rust</title>
+    <meta name="description" content="Plotting library and desktop app for C++20, Python and Rust that draws 2D and 3D plots on the GPU. Ten million points redraw in about a millisecond." />
+    <meta name="theme-color" content="#262824" />
+    <link rel="icon" href="images/site/icon.png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
-  <body id="top" class="docs-page home-doc">
-    <nav class="top-nav">
-      <div class="container nav-wrap">
-        <a href="index.html" aria-current="page">Home</a>
-        <a href="getting-started.html">Getting Started</a>
-        <a href="features.html">Feature Guide</a>
+  <body id="top" class="home">
+    <svg class="light" viewBox="0 0 1280 2100" preserveAspectRatio="none" aria-hidden="true">
+      <g fill="none" stroke="#b9c2aa">
+        <path d="M-20 224L24 259L68 292L112 321L156 345L200 361L244 368L288 367L332 359L376 343L420 323L464 301L508 278L552 257L596 240L640 229L684 223L728 224L772 230L816 240L860 252L904 265L948 276L992 283L1036 285L1080 281L1124 270L1168 253L1212 230L1256 204L1300 176" stroke-width="44" stroke-opacity="0.16" />
+        <path d="M-20 710L24 704L68 694L112 680L156 664L200 650L244 638L288 631L332 629L376 633L420 643L464 657L508 674L552 692L596 709L640 722L684 730L728 731L772 725L816 710L860 688L904 661L948 629L992 596L1036 563L1080 533L1124 510L1168 493L1212 485L1256 486L1300 495" stroke-width="30" stroke-opacity="0.14" />
+        <path d="M-20 986L24 992L68 1005L112 1024L156 1048L200 1073L244 1099L288 1123L332 1143L376 1156L420 1161L464 1158L508 1145L552 1125L596 1098L640 1066L684 1032L728 999L772 968L816 942L860 922L904 911L948 908L992 912L1036 923L1080 939L1124 958L1168 978L1212 996L1256 1011L1300 1021" stroke-width="50" stroke-opacity="0.12" />
+        <path d="M-20 1500L24 1526L68 1545L112 1556L156 1558L200 1551L244 1537L288 1515L332 1488L376 1459L420 1430L464 1404L508 1381L552 1365L596 1355L640 1352L684 1356L728 1364L772 1376L816 1390L860 1403L904 1413L948 1418L992 1419L1036 1413L1080 1402L1124 1385L1168 1365L1212 1344L1256 1324L1300 1307" stroke-width="32" stroke-opacity="0.14" />
+        <path d="M-20 1895L24 1876L68 1855L112 1834L156 1816L200 1801L244 1793L288 1790L332 1793L376 1801L420 1813L464 1826L508 1839L552 1850L596 1856L640 1856L684 1850L728 1836L772 1817L816 1792L860 1764L904 1735L948 1707L992 1683L1036 1665L1080 1654L1124 1652L1168 1659L1212 1675L1256 1698L1300 1727" stroke-width="42" stroke-opacity="0.14" />
+      </g>
+    </svg>
+    <a class="skip" href="#content">Skip to the text</a>
+    <header class="site-head">
+      <div class="masthead">
+        <a class="brand" href="index.html">Spectra</a>
+        <p><span>Version 0.10.0, MIT licence</span><a href="https://github.com/danlil240/Spectra">GitHub</a></p>
+      </div>
+      <nav class="axis-nav" aria-label="Main">
+        <a href="getting-started.html">Getting started</a>
+        <a href="features.html">Features</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
         <a href="diagrams.html">Diagrams</a>
-        <a href="ros2-adapter.html">ROS2</a>
+        <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
-        <a href="qt-embed.html">Qt Embed</a>
+        <a href="qt-embed.html">Qt</a>
         <a href="webgpu.html">WebGPU</a>
-      </div>
-    </nav>
-
-    <header class="docs-hero">
-      <div class="container docs-hero-grid">
-        <div>
-          <p class="eyebrow">Spectra 0.10.0 · open source, MIT</p>
-          <h1>GPU-accelerated plotting for C++, Python and Rust</h1>
-          <p class="lead">
-            Spectra draws 2D and 3D plots on the GPU with Vulkan. Plot ten million
-            points and still redraw in about a millisecond, stream live data at
-            display rate, and explore it in a desktop app with linked axes,
-            an inspector and drag-and-drop data files.
-          </p>
-          <div class="pill-row" aria-label="project highlights">
-            <span class="pill">Vulkan 1.2+</span>
-            <span class="pill">2D + 3D</span>
-            <span class="pill">C++20 · Python · Rust</span>
-            <span class="pill">Interactive + headless</span>
-          </div>
-          <div class="hero-cta">
-            <a class="btn btn-primary" href="getting-started.html">Start Building</a>
-            <a class="btn btn-ghost" href="https://github.com/danlil240/Spectra">View on GitHub</a>
-          </div>
-          <div class="metric-strip" aria-label="Documentation coverage">
-            <div class="metric-tile"><strong>Core</strong><span>plotting, UI, export</span></div>
-            <div class="metric-tile"><strong>1.2 ms</strong><span>redraw at 10M points</span></div>
-            <div class="metric-tile"><strong>APIs</strong><span>C++, Python, Rust</span></div>
-            <div class="metric-tile"><strong>Files</strong><span>CSV, ULog, MCAP</span></div>
-          </div>
-        </div>
-
-        <figure class="hero-shot">
-          <img src="images/hero/wave.gif" width="1000" height="524" alt="The Spectra window: one line of a signal lifts into a ridge of lines, fills in to a lit 3D surface, flattens into a heatmap and returns to the line" />
-        </figure>
-      </div>
+        <a href="api/html/index.html">API reference</a>
+      </nav>
     </header>
 
-    <main>
-      <section class="section" id="feature-map">
-        <div class="container">
-          <h2>Feature Map</h2>
-          <p class="section-intro">
-            Spectra spans rendering, interaction, animation, desktop workflows,
-            and Python and Rust clients.
-          </p>
-          <div class="grid cards-3">
-            <article class="card">
-              <h3>Rendering Engine</h3>
-              <ul>
-                <li>Vulkan 1.2+ GPU backend</li>
-                <li>2D + 3D plotting pipelines</li>
-                <li>Depth buffer + MSAA + high-quality text</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Interactive Workflows</h3>
-              <ul>
-                <li>Multi-window tabs + docking + split view</li>
-                <li>Crosshair, markers, linked axes, shared cursor</li>
-                <li>Undo/redo, command palette, configurable shortcuts</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Animation + Automation</h3>
-              <ul>
-                <li>Frame callbacks and real-time streaming</li>
-                <li>Timeline with scrubbing and loop modes</li>
-                <li>PNG, SVG and PDF export; MP4, WebM and GIF recording from code; GIF and MP4 recording in spectra-ros</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Your Data In</h3>
-              <ul>
-                <li>CSV, PX4 ULog and MCAP logs by drag and drop</li>
-                <li>Named live topics from any process, UDP bridge</li>
-                <li>Layout files that reopen a dashboard on new data</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Python</h3>
-              <ul>
-                <li>One-liners and a matplotlib-style <code>spectra.pyplot</code></li>
-                <li>pandas DataFrames, NumPy fast path, <code>savefig()</code></li>
-                <li>Inline plots and a live canvas in Jupyter</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Rust</h3>
-              <ul>
-                <li>Pure-Rust <code>spectra-plot</code> crate, no C++ toolchain</li>
-                <li>Same figures, series, streaming and export as Python</li>
-                <li>Topics and knobs for live tools</li>
-              </ul>
-            </article>
+    <main id="content">
+      <section class="opening">
+        <h1>A plotting library for C++, Python and Rust that draws on the GPU</h1>
+        <figure>
+          <div class="call" data-figure="hero">sp.plot(x, y, "<b data-says="red">r</b><b data-says="dashed">--</b><b data-says="circles">o</b>")</div>
+          <picture>
+            <source media="(max-width: 760px)" srcset="images/site/hero-small.png" width="420" height="300" />
+            <img src="images/site/hero.png" width="1200" height="320" alt="The plot of that call, drawn by Spectra: a red dashed line with a circle at each of its 23 points" />
+          </picture>
+          <figcaption>
+            <p class="caption"><em>Figure 1.</em> The format strings you know from MATLAB and matplotlib. The same call runs on ten points or ten million, on a saved array or a live stream.</p>
+            <p class="install"><code class="pane">pip install spectra-plot</code><a href="getting-started.html">C++ and Rust setup</a></p>
+          </figcaption>
+        </figure>
+      </section>
+
+      <section id="figures">
+        <div class="figure-row">
+          <div class="words">
+            <pre data-figure="lines">sp.plot(t, a, label="sin")
+sp.plot(t, b, label="cos")
+sp.xlabel("Time (s)")
+sp.legend()
+sp.savefig("fig2.pdf")</pre>
+            <p class="caption"><em>Figure 2.</em> Saved as PDF, SVG or PNG. No window is needed, so it also runs in CI and batch jobs.</p>
+          </div>
+          <img class="pane" src="images/site/lines.png" width="560" height="390" alt="A sine and a cosine over ten seconds, with a legend" />
+        </div>
+        <div class="figure-row three">
+          <div class="words">
+            <img class="pane" src="images/site/heatmap.png" width="360" height="290" alt="A heatmap of four rows and five days, with the value in every cell" />
+            <pre data-figure="heatmap">sp.heatmap(v, days, rows)</pre>
+            <p class="caption"><em>Figure 3.</em> Each cell carries its value.</p>
+          </div>
+          <div class="words">
+            <img class="pane" src="images/site/imshow.png" width="360" height="290" alt="A smooth image with a dark and a bright spot in the magma colormap, and its colour scale" />
+            <pre data-figure="imshow">sp.imshow(z, cmap="magma",
+          interpolation="bilinear")
+sp.colorbar()</pre>
+            <p class="caption"><em>Figure 4.</em> Images, with nearest or bilinear sampling.</p>
+          </div>
+          <div class="words">
+            <img class="pane" src="images/site/surface.png" width="360" height="290" alt="A 3D surface with a peak in the middle and a ring around it, in the viridis colormap" />
+            <pre data-figure="surface">sp.surf(X, Y, Z, cmap="viridis")</pre>
+            <p class="caption"><em>Figure 5.</em> Lit 3D surfaces you can turn by hand.</p>
+          </div>
+        </div>
+        <div class="figure-row">
+          <img class="pane" src="images/site/contour.png" width="560" height="300" alt="Filled contours beside contour lines of the same two hills" />
+          <div class="words">
+            <pre data-figure="contour">sp.subplot(1, 2, 1)
+sp.contourf(z, levels=8)
+sp.subplot(1, 2, 2)
+sp.contour(z, levels=10, cmap="coolwarm")</pre>
+            <p class="caption"><em>Figure 6.</em> Filled contours and contour lines.</p>
           </div>
         </div>
       </section>
 
-      <section class="section" id="performance">
-        <div class="container">
-          <h2>How Fast?</h2>
-          <p class="section-intro">
-            Time to redraw one 1600x900 line plot, rendered offscreen and read back to the CPU
-            (median of 30 frames, lower is better). Dense lines are reduced to what the screen
-            can show without dropping a single spike, so the cost stays flat as data grows.
-          </p>
-          <div class="table-scroll">
+      <section id="app">
+        <div class="two">
+          <h2>Open a log and look around in the desktop app</h2>
+          <p>Drop a CSV, MCAP or PX4 ULog file on the window and drag its fields onto plots. Linked axes, markers, transforms and an inspector help you read them. Save the layout and open it again on the next log. <a href="https://github.com/danlil240/Spectra/blob/main/docs/using_the_app.md">Using the app</a></p>
+        </div>
+        <img class="pane app-shot" src="images/screenshots/app_flight_log.png" width="2560" height="1600" loading="lazy" alt="The Spectra app with a flight log: three linked plots over time, the tool bar on the left and the inspector on the right" />
+      </section>
+
+      <section id="performance" class="two">
+        <div class="words">
+          <h2>A redraw costs the same at ten thousand points and ten million</h2>
+          <p>Dense lines are reduced to what the screen can show: the first, last, lowest and highest point in each pixel column. No spike is lost.</p>
+          <p class="note">One 1600×900 line plot, rendered offscreen and read back; median of 30 frames. Spectra 0.5.1 and Python 3.12 on one machine: RTX 5080, Ryzen 9 9950X3D, Windows 11. Run <a href="https://github.com/danlil240/Spectra/blob/main/tools/bench_compare/bench_compare.py"><code>bench_compare.py</code></a> on yours.</p>
+        </div>
+        <div class="pane scroll" tabindex="0" role="region" aria-label="Time to redraw one line plot">
           <table>
-            <thead>
-              <tr><th>Points</th><th>Spectra</th><th>matplotlib</th><th>pyqtgraph</th><th>Spectra, streaming</th></tr>
-            </thead>
+            <thead><tr><th scope="col">Points</th><th scope="col">Spectra</th><th scope="col">Spectra, live</th><th scope="col">matplotlib</th><th scope="col">pyqtgraph</th></tr></thead>
             <tbody>
-              <tr><td>10k</td><td><strong>1.2 ms</strong></td><td>12.3 ms</td><td>1.9 ms</td><td>1.2 ms</td></tr>
-              <tr><td>100k</td><td><strong>1.1 ms</strong></td><td>21.7 ms</td><td>4.9 ms</td><td>1.3 ms</td></tr>
-              <tr><td>1M</td><td><strong>1.2 ms</strong></td><td>43.7 ms</td><td>27.3 ms</td><td>1.9 ms</td></tr>
-              <tr><td>10M</td><td><strong>1.2 ms</strong></td><td>221.4 ms</td><td>207.0 ms</td><td>6.1 ms</td></tr>
+              <tr><th scope="row">10k</th><td><strong>1.2 ms</strong></td><td>1.2 ms</td><td>12.3 ms</td><td>1.9 ms</td></tr>
+              <tr><th scope="row">100k</th><td><strong>1.1 ms</strong></td><td>1.3 ms</td><td>21.7 ms</td><td>4.9 ms</td></tr>
+              <tr><th scope="row">1M</th><td><strong>1.2 ms</strong></td><td>1.9 ms</td><td>43.7 ms</td><td>27.3 ms</td></tr>
+              <tr><th scope="row">10M</th><td><strong>1.2 ms</strong></td><td>6.1 ms</td><td>221.4 ms</td><td>207.0 ms</td></tr>
             </tbody>
           </table>
-          </div>
-          <p class="muted">
-            NVIDIA RTX 5080, Ryzen 9 9950X3D, Windows 11, Python 3.12, Spectra 0.5.1. Full table and
-            method in the <a href="https://github.com/danlil240/Spectra#how-fast">README</a>; run
-            <a href="https://github.com/danlil240/Spectra/blob/main/tools/bench_compare/bench_compare.py"><code>bench_compare.py</code></a>
-            on your own hardware.
-          </p>
         </div>
       </section>
 
-      <section class="section" id="architecture-diagrams">
-        <div class="container">
-          <h2>Architecture Diagrams</h2>
-          <p class="section-intro">
-            Visual maps for runtime topology, GPU pipeline, and live topics.
-          </p>
-          <div class="diagram-gallery compact">
-            <article class="diagram-card">
-              <figure>
-                <img src="images/diagrams/multiproc-architecture.png" alt="Spectra multiproc architecture diagram" loading="lazy" />
-                <figcaption>
-                  <h3>Multiproc Runtime</h3>
-                  <p>C++, Python and Rust clients, backend daemon, window agents.</p>
-                  <a href="diagrams.html">Explore diagrams</a>
-                </figcaption>
-              </figure>
-            </article>
-            <article class="diagram-card">
-              <figure>
-                <img src="images/diagrams/render-pipeline.png" alt="Spectra Vulkan render pipeline diagram" loading="lazy" />
-                <figcaption>
-                  <h3>Render Pipeline</h3>
-                  <p>From figure state to SPIR-V shaders on the GPU.</p>
-                  <a href="architecture.html#render-pipeline">Read pipeline</a>
-                </figcaption>
-              </figure>
-            </article>
-            <article class="diagram-card">
-              <figure>
-                <img src="images/diagrams/topics-flow.png" alt="Spectra topics publish and subscribe flow" loading="lazy" />
-                <figcaption>
-                  <h3>Live Topics</h3>
-                  <p>Publisher-first streams into any open window.</p>
-                  <a href="https://github.com/danlil240/Spectra/blob/main/docs/topics.md">Topics guide</a>
-                </figcaption>
-              </figure>
-            </article>
-          </div>
+      <section id="quick-start" class="two">
+        <div class="words">
+          <h2>First figure in three languages</h2>
+          <p>The Python and Rust clients start the Spectra backend for you. Every platform needs a Vulkan 1.2 driver; Linux is supported, macOS and Windows are experimental.</p>
+          <p class="links"><a href="getting-started.html">Getting started</a><a href="examples.html">Examples</a></p>
         </div>
-      </section>
-
-      <section class="section" id="subpages">
-        <div class="container">
-          <h2>Browse by Topic</h2>
-          <p class="section-intro">
-            Prefer smaller pages? Use these focused guides.
-          </p>
-          <div class="grid cards-2 docs-grid">
-            <article class="card link-card">
-              <h3>Getting Started</h3>
-              <p>Install, build, and run your first C++, Python and Rust plots.</p>
-              <a href="getting-started.html">Open guide →</a>
-            </article>
-            <article class="card link-card">
-              <h3>Using the App</h3>
-              <p>Tabs, panels, reading values, editing data, transforms, export and settings in the desktop app.</p>
-              <a href="https://github.com/danlil240/Spectra/blob/main/docs/using_the_app.md">Open guide →</a>
-            </article>
-            <article class="card link-card">
-              <h3>Feature Guide</h3>
-              <p>Complete capability matrix with APIs and key use cases.</p>
-              <a href="features.html">View features →</a>
-            </article>
-            <article class="card link-card">
-              <h3>Examples</h3>
-              <p>Recipe-style entry points mapped to repository examples.</p>
-              <a href="examples.html">Browse examples →</a>
-            </article>
-            <article class="card link-card">
-              <h3>Architecture</h3>
-              <p>Rendering pipeline, window model, and IPC runtime modes.</p>
-              <a href="architecture.html">Read architecture →</a>
-            </article>
-            <article class="card link-card">
-              <h3>Architecture Diagrams</h3>
-              <p>Core runtime, adapters, plugins, embed, and WebGPU.</p>
-              <a href="diagrams.html">View diagrams →</a>
-            </article>
-            <article class="card link-card">
-              <h3>ROS 2 add-on</h3>
-              <p>Optional add-on: live ROS 2 topic plotting, bag tools, TF tree and node graph, as <code>spectra-ros</code> or as a plugin that you switch on in Spectra.</p>
-              <a href="ros2-adapter.html">View ROS2 docs →</a>
-            </article>
-            <article class="card link-card">
-              <h3>PX4 add-on</h3>
-              <p>Optional add-on with its own installer: <code>spectra-px4</code> for ULog flight logs and live MAVLink telemetry.</p>
-              <a href="px4-adapter.html">View PX4 docs →</a>
-            </article>
-            <article class="card link-card">
-              <h3>Qt Embedding</h3>
-              <p>Embed Spectra's Vulkan rendering inside a Qt6 application via <code>QtRuntime</code>.</p>
-              <a href="qt-embed.html">View Qt guide →</a>
-            </article>
-            <article class="card link-card">
-              <h3>WebGPU / WASM</h3>
-              <p>Experimental WebGPU backend — same C++ code runs natively or in the browser.</p>
-              <a href="webgpu.html">View WebGPU docs →</a>
-            </article>
-            <article class="card link-card">
-              <h3>Easy Embed (Headless)</h3>
-              <p>One-liner offscreen rendering for web services, batch reports, and notebooks.</p>
-              <a href="https://github.com/danlil240/Spectra/blob/main/docs/easy_embed_guide.md">Open guide →</a>
-            </article>
-            <article class="card link-card">
-              <h3>Plugin Developer Guide</h3>
-              <p>Write shared-library plugins for commands, transforms, overlays, data sources, and export formats.</p>
-              <a href="https://github.com/danlil240/Spectra/blob/main/docs/plugin_developer_guide.md">Open guide →</a>
-            </article>
-            <article class="card link-card">
-              <h3>Topics (Live Streams)</h3>
-              <p>ROS-style named topics published into <code>spectra-backend</code> and plotted from any window.</p>
-              <a href="https://github.com/danlil240/Spectra/blob/main/docs/topics.md">Open guide →</a>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="core-rendering">
-        <div class="container">
-          <h2>Core Rendering</h2>
-          <div class="grid cards-2">
-            <article class="card">
-              <h3>GPU Pipeline</h3>
-              <ul>
-                <li>Explicit Vulkan resource and frame management</li>
-                <li>Asynchronous uploads and multi-buffered rendering</li>
-                <li>Depth-tested rendering, smoothed with 4x MSAA by default</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>2D Plot Quality</h3>
-              <ul>
-                <li>Anti-aliased lines with SDF smoothing</li>
-                <li>19 marker shapes and dash patterns</li>
-                <li>MATLAB-style format strings (e.g., <code>"r--o"</code>)</li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="visualization-3d">
-        <div class="container">
-          <h2>3D Visualization</h2>
-          <div class="grid cards-2">
-            <article class="card">
-              <h3>Series + Shading</h3>
-              <ul>
-                <li><code>LineSeries3D</code>, <code>ScatterSeries3D</code>, <code>SurfaceSeries</code>, <code>MeshSeries</code></li>
-                <li>Blinn-Phong lighting and material controls</li>
-                <li>Colormaps: Viridis, Plasma, Inferno, Magma, Jet, Coolwarm, Grayscale</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Camera + Scene</h3>
-              <ul>
-                <li>Quaternion-based orbit camera with pan/zoom</li>
-                <li>Wireframe mode and transparency sorting</li>
-                <li>3D axes, grids, bounding box, depth-aware tick labels</li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="easy-api">
-        <div class="container">
-          <h2>Easy API (MATLAB-style)</h2>
-          <p class="section-intro">
-            Start with one-liners, scale to full object control when needed.
-          </p>
-          <div class="grid cards-2">
-            <article class="card">
-              <h3>2D + Statistical</h3>
-              <ul>
-                <li><code>plot()</code>, <code>scatter()</code>, <code>subplot()</code></li>
-                <li><code>histogram()</code>, <code>bar()</code>, <code>box_plot()</code>, <code>violin()</code></li>
-                <li>Axis titles, labels, limits, legends, and styling helpers</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>3D + State Access</h3>
-              <ul>
-                <li><code>plot3()</code>, <code>scatter3()</code>, <code>surf()</code>, <code>mesh()</code></li>
-                <li>Window + tab helpers (<code>figure()</code>, <code>tab()</code>)</li>
-                <li>MATLAB-like accessors (<code>gcf()</code>, <code>gca()</code>, <code>cla()</code>)</li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="animation-recording">
-        <div class="container">
-          <h2>Animation & Recording</h2>
-          <div class="grid cards-3">
-            <article class="card">
-              <h3>Real-time Engine</h3>
-              <ul>
-                <li>Frame callbacks with configurable FPS</li>
-                <li>Stable frame scheduling + delta-time updates</li>
-                <li>Live streaming append paths</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Timeline Tools</h3>
-              <ul>
-                <li>Timeline editor with play/pause/scrub</li>
-                <li>Loop, ping-pong and loop regions</li>
-                <li>Frame and beat snapping</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Output Formats</h3>
-              <ul>
-                <li>PNG sequences</li>
-                <li>MP4, WebM and GIF recording from code (<code>animate().record()</code>, ffmpeg pipeline)</li>
-                <li>GIF and MP4 recording of plots in spectra-ros</li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="ui-productivity">
-        <div class="container">
-          <h2>UI & Productivity</h2>
-          <div class="grid cards-2">
-            <article class="card">
-              <h3>Workflow Acceleration</h3>
-              <ul>
-                <li>Command palette (Ctrl+K)</li>
-                <li>Custom shortcuts with JSON persistence</li>
-                <li>Undo/redo with grouped operations</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Workspace Management</h3>
-              <ul>
-                <li>Multi-figure tabs and tab context operations</li>
-                <li>Docking + split panes + drag-to-dock</li>
-                <li>Workspace save/load with backward compatibility</li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="data-interaction">
-        <div class="container">
-          <h2>Data Interaction</h2>
-          <div class="grid cards-3">
-            <article class="card">
-              <h3>Exploration</h3>
-              <ul>
-                <li>Nearest-point hover tooltips</li>
-                <li>Crosshair overlays with axis labels</li>
-                <li>Persistent data markers</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Coordination</h3>
-              <ul>
-                <li>Multi-axis linking across subplots</li>
-                <li>Shared cursor + interpolated Y readout</li>
-                <li>Linked zoom/pan/auto-fit behaviors</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Transform Pipeline</h3>
-              <ul>
-                <li>14 built-in data transforms</li>
-                <li>Chained transform pipelines</li>
-                <li>Custom transform registration</li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="themes-accessibility">
-        <div class="container">
-          <h2>Themes & Accessibility</h2>
-          <div class="grid cards-2">
-            <article class="card">
-              <h3>Theme System</h3>
-              <ul>
-                <li>Dark and light themes</li>
-                <li>Design tokens for spacing, color, typography</li>
-                <li>Theme export/import in JSON</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Accessible Visualization</h3>
-              <ul>
-                <li>8 colorblind-safe palettes</li>
-                <li>CVD simulation modes</li>
-                <li>WCAG contrast utilities</li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="multi-window-multiprocess">
-        <div class="container">
-          <h2>Multi-Window & Multi-Process</h2>
-          <div class="grid cards-2">
-            <article class="card">
-              <h3>Window Runtime</h3>
-              <ul>
-                <li>Independent OS windows with per-window swapchains</li>
-                <li>Tab tear-off into new windows</li>
-                <li>Stable figure ownership with <code>FigureId</code></li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Dual Runtime Modes</h3>
-              <ul>
-                <li>In-process mode for local app workflows</li>
-                <li>Multi-process mode: backend daemon + window agent</li>
-                <li>Protocol-driven state sync and diffs</li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="python-api">
-        <div class="container">
-          <h2>Python API</h2>
-          <div class="grid cards-2">
-            <article class="card">
-              <h3>Core API</h3>
-              <ul>
-                <li>Easy one-liners: <code>spectra.plot()</code>, <code>spectra.scatter()</code>, <code>spectra.show()</code></li>
-                <li>matplotlib-style <code>spectra.pyplot</code>: <code>subplots</code>, <code>errorbar</code>, <code>imshow</code>, <code>twinx</code>, <code>savefig</code></li>
-                <li>pandas DataFrames and Series, datetime axes, 3D <code>plot3()</code>, <code>surf()</code></li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Performance + Streaming</h3>
-              <ul>
-                <li>Thread-safe live streaming with <code>spectra.live()</code></li>
-                <li>NumPy arrays sent as one contiguous block</li>
-                <li>Inline PNGs and an interactive canvas in Jupyter</li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="export-integration">
-        <div class="container">
-          <h2>Export & Integration</h2>
-          <div class="grid cards-3">
-            <article class="card">
-              <h3>Headless Rendering</h3>
-              <ul>
-                <li>Offscreen PNG, SVG and PDF for CI and servers</li>
-                <li>Export dialog with size, DPI, theme and transparency</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Packaging</h3>
-              <ul>
-                <li>CMake install + <code>find_package(spectra)</code></li>
-                <li>Linux, macOS, Windows release artifacts</li>
-                <li>apt repository, AppImage, Homebrew formula, AUR PKGBUILD, Python wheels</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Optional Extensions</h3>
-              <ul>
-                <li>FFmpeg-backed MP4 recording flag</li>
-                <li>Optional Eigen adapters</li>
-                <li>Plugin API for external command extensions</li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="quality">
-        <div class="container">
-          <h2>Quality & Reliability</h2>
-          <div class="grid cards-2">
-            <article class="card">
-              <h3>Verification</h3>
-              <ul>
-                <li>Nearly 7,000 unit tests</li>
-                <li>Golden image regression tests for 2D and 3D</li>
-                <li>Integration tests + benchmarks</li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>CI + Release</h3>
-              <ul>
-                <li>Cross-platform CI (Linux/macOS/Windows)</li>
-                <li>Sanitizer jobs and release packaging</li>
-                <li>Automated artifact publishing workflows</li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="quick-start">
-        <div class="container">
-          <h2>Quick Start</h2>
-          <pre><code>#include &lt;spectra/easy.hpp&gt;
-
-int main() {
-    std::vector&lt;float&gt; x = {0.f, 1.f, 2.f, 3.f};
-    std::vector&lt;float&gt; y = {0.f, 1.f, 0.5f, 1.5f};
-
-    spectra::plot(x, y, "c-o").label("example");
-    spectra::title("Spectra Feature Demo");
-    spectra::xlabel("X");
-    spectra::ylabel("Y");
-    spectra::show();
-}</code></pre>
-          <p class="muted">
-            Python (Linux, macOS and Windows; the Windows wheel does not contain the desktop app):
-          </p>
-          <pre><code>pip install spectra-plot
-spectra    # the desktop app comes with the wheel</code></pre>
-          <pre><code>import numpy as np
+        <div class="pane samples">
+          <section data-tab="Python">
+            <h3>Python</h3>
+            <pre>import numpy as np
 import spectra as sp
 
 x = np.linspace(0, 10, 500)
 sp.plot(x, np.sin(x), "r--", label="sin")
-sp.title("Hello Spectra")
-sp.show()</code></pre>
-          <p class="muted">Rust:</p>
-          <pre><code>use spectra_plot::{linspace, Session};
+sp.show()</pre>
+          </section>
+          <section data-tab="C++">
+            <h3>C++</h3>
+            <pre>#include &lt;spectra/easy.hpp&gt;
+
+int main() {
+    spectra::plot({0.f, 1.f, 2.f, 3.f},
+                  {0.f, 1.f, 0.5f, 1.5f}, "c-o");
+    spectra::show();
+}</pre>
+          </section>
+          <section data-tab="Rust">
+            <h3>Rust</h3>
+            <pre>use spectra_plot::{linspace, Session};
 
 let session = Session::new()?;
 let ax = session.figure("Hello")?.subplot(1, 1, 1)?;
 let x = linspace(0.0, 10.0, 500);
 let y: Vec&lt;f64&gt; = x.iter().map(|v| v.sin()).collect();
 ax.plot(&amp;x, &amp;y, "r--")?;
-session.show()?;</code></pre>
-          <p class="muted">
-            More in the <a href="getting-started.html">Getting Started guide</a> and the
-            <a href="examples.html">examples</a>.
-          </p>
+session.show()?;</pre>
+          </section>
         </div>
+      </section>
+
+      <section class="links-grid">
+        <div><span id="feature-map"></span><span id="subpages"></span><span id="core-rendering"></span><span id="visualization-3d"></span><span id="animation-recording"></span><span id="themes-accessibility"></span><span id="quality"></span><h3><a href="features.html">Features</a></h3><p>Every plot type, colormap, style and export format, with the names to call.</p></div>
+        <div><span id="ui-productivity"></span><span id="data-interaction"></span><span id="multi-window-multiprocess"></span><h3><a href="https://github.com/danlil240/Spectra/blob/main/docs/using_the_app.md">Using the app</a></h3><p>Tabs and panels, reading values, editing data, transforms, export and settings.</p></div>
+        <div><span id="python-api"></span><span id="easy-api"></span><h3><a href="features.html#python-api">Python</a></h3><p>One-liners, a matplotlib-style module, pandas, and live plots in Jupyter.</p></div>
+        <div><h3><a href="topics.md">Live topics</a></h3><p>Publish named streams from any process and plot them in any window.</p></div>
+        <div><span id="export-integration"></span><h3><a href="easy_embed_guide.md">Embedding</a></h3><p>Render without a window in <a href="easy_embed_guide.md">services and reports</a>, or inside a <a href="qt-embed.html">Qt 6 app</a>.</p></div>
+        <div><h3><a href="plugin_developer_guide.md">Plugins</a></h3><p>Add commands, transforms, overlays, data sources and export formats.</p></div>
+        <div><h3><a href="ros2-adapter.html">ROS 2 and PX4</a></h3><p>Optional add-ons for <a href="ros2-adapter.html">live topics and bags</a> and for <a href="px4-adapter.html">flight logs and MAVLink</a>.</p></div>
+        <div><span id="architecture-diagrams"></span><h3><a href="architecture.html">Architecture</a></h3><p>How the renderer, the windows and the processes fit together, with diagrams.</p></div>
       </section>
     </main>
 
     <footer class="site-footer">
-      <div class="container footer-wrap">
-        <p>Spectra · GPU-accelerated plotting for C++, Python and Rust · <a href="https://github.com/danlil240/Spectra">GitHub</a></p>
+      <div>
+        <span>Spectra is a 0.x preview: the API may change before 1.0.</span>
         <a href="#top">Back to top</a>
+        <a href="https://github.com/danlil240/Spectra">Source on GitHub</a>
       </div>
     </footer>
+    <script src="site/site.js" type="module"></script>
   </body>
 </html>

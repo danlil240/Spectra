@@ -73,6 +73,11 @@ jobs:
       - name: Check every public setter is saved or excluded
         run: python3 tools/check_doc_properties.py
 
+      # The pages of the web site: links between them, links to them from the
+      # README and the release notes, and anchors that others link to.
+      - name: Check the links of the web site
+        run: python3 tools/check_site_links.py
+
       # Scripts must stay LF (see .gitattributes); a CRLF shebang breaks them
       # under WSL / Linux with "env: 'bash\r': No such file or directory".
       - name: Check scripts have LF line endings

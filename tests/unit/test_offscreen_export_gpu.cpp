@@ -25,6 +25,7 @@
 #include <thread>
 #include <vector>
 
+#include "computed_curves.hpp"
 #include "core/data_binding.hpp"
 #include "env_guard.hpp"
 #include "render/backend.hpp"
@@ -1133,6 +1134,9 @@ TEST_F(LayoutExport, AFigureSavedWithItsDataWorksToo)
         .label("speed")
         .set_data_binding("csv://run.csv?x=t#speed");
     fig.axes()[0]->line(std::vector<float>{0, 2}, std::vector<float>{1, 3}).label("fit");
+    UndoManager undo;
+    Axes&       ax = *fig.axes_mut()[0];
+    test::add_formula(fig, undo, "speed * 2", ax, *ax.series_mut()[0]);
     fig.axes()[0]
         ->line(std::vector<float>{0, 2}, std::vector<float>{2, 2})
         .set_reference_line(true);

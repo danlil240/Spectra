@@ -52,6 +52,9 @@ struct StoredSamples
     static double source_x_offset(const Series& s) { return s.x_offset_; }
     static void   source_x_offset(Series& s, double offset);
 
+    // The axes it is on; nullptr when on none.
+    static const AxesBase* axes(const Series& s) { return s.owning_axes_; }
+
     // Give the points of `s` a third coordinate (SeriesColumns::depth()); none when
     // there is not one per point.
     static void set_depth(LineSeries& s, data::Column depth);

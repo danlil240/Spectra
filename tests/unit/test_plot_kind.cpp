@@ -1053,6 +1053,10 @@ TEST(PlotKind, OnlyLinesAndPointsStayWithTheirFile)
     EXPECT_EQ(snapshot_as(line, PlotKind::Scatter)->file_binding, uri);
     EXPECT_EQ(snapshot_as(line, PlotKind::Bar)->file_binding, "");
     EXPECT_EQ(snapshot_as(line, PlotKind::Histogram)->file_binding, "");
+    line.set_computed_from("formula=y&of=1");
+    EXPECT_EQ(snapshot_as(line, PlotKind::Scatter)->computed_from, "formula=y&of=1");
+    EXPECT_EQ(snapshot_as(line, PlotKind::Bar)->computed_from, "");
+    EXPECT_EQ(snapshot_as(line, PlotKind::Histogram)->computed_from, "");
 
     StateSeries               states;
     const std::vector<double> t{0.0, 1.0};

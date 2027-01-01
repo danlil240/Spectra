@@ -667,6 +667,7 @@ impl Sampled for SeriesProp {
             (14, Self::AlarmLow(Some(0.25))),
             (15, Self::AlarmHigh(Some(0.25))),
             (16, Self::TimeShift(1.5)),
+            (17, Self::ComputedFrom("computed_from".into())),
         ]
     }
     fn is_in(&self, s: &Self::State<'_>) -> bool {
@@ -687,6 +688,7 @@ impl Sampled for SeriesProp {
             Self::AlarmLow(v) => v.same(s.alarm_low()),
             Self::AlarmHigh(v) => v.same(s.alarm_high()),
             Self::TimeShift(v) => v.same(s.time_shift()),
+            Self::ComputedFrom(v) => v.same(s.computed_from()),
         }
     }
     fn root(state: &[u8]) -> Self::State<'_> {

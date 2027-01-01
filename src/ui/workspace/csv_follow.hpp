@@ -9,6 +9,7 @@
 //    with every curve that is not a part of the new file read again;
 //  - each curve is compared with the rows of the file before it gets any, so one
 //    that the user made from other data stays as it is;
+//  - what was computed from the curves (Series::computed_from()) is computed again;
 //  - an axes that shows all of its data goes on showing all of it, one that shows
 //    its newest samples moves with them, any other view stays;
 //  - the oldest rows go when there are too many (MAX_ROWS).
@@ -31,6 +32,7 @@
 #include <utility>
 #include <vector>
 
+#include "ui/commands/computed_series.hpp"
 #include "ui/data/csv_loader.hpp"
 #include "ui/data/csv_watch.hpp"
 
@@ -183,6 +185,16 @@ class CsvFollow
         bool                        ended      = false;   // the stream
         std::set<std::uint64_t>     left{};               // curves that were named as such
     };
+    // A curve that is being computed from others, on another thread.
+    struct Result
+    {
+        ComputedInputs    inputs{};
+        ComputedSamples   samples{};
+        std::atomic<bool> done{false};
+        std::uint64_t     revision = 0;       // of the curve when it began
+        bool              stale    = false;   // the others changed since
+        std::future<void> computing{};        // last: ends before the rest goes
+    };
     // The live window that an axes got here.
     struct View
     {
@@ -226,7 +238,12 @@ class CsvFollow
     bool computed() const;
     void take_computed(const std::vector<Place>& places);
 
-    void start_view(const Curve& curve, const Place& place);
+    // The curves that get the rows of followed files, and those that are computed from them,
+    // each with whether its x goes forward.
+    std::map<const Series*, std::pair<Axes*, bool>> growing(const std::vector<Place>& places) const;
+    void update_results(const std::vector<Place>& places);
+
+    void start_view(bool forward, Axes& of);
     void move_views();
     void end_views(const std::vector<Place>& places);
     void changing();
@@ -237,11 +254,13 @@ class CsvFollow
     std::map<std::string, File>                                            files_;
     std::vector<std::string>                                               later_;
     std::unordered_map<std::uint64_t, std::pair<std::string, std::string>> located_;
-    std::unordered_map<std::uint64_t, View> views_;   // by Axes::instance_id()
-    std::vector<CsvFollowEvent>             events_;
-    std::uint64_t                           signature_ = 0;
-    bool                                    look_      = false;
-    bool                                    changing_  = false;
+    std::unordered_map<std::uint64_t, View>          views_;     // by Axes::instance_id()
+    std::set<const Series*>                          changed_;   // in this update()
+    std::map<std::uint64_t, std::unique_ptr<Result>> results_;   // by Series::instance_id()
+    std::vector<CsvFollowEvent>                      events_;
+    std::uint64_t                                    signature_ = 0;
+    bool                                             look_      = false;
+    bool                                             changing_  = false;
 };
 
 }   // namespace spectra

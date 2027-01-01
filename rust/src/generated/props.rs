@@ -792,6 +792,8 @@ pub enum SeriesProp {
     AlarmHigh(Option<f64>),
     /// `time_shift`, default `0`. How far the data is moved along x, in x units, to line it up with other data.  0 shows it where it was.
     TimeShift(f64),
+    /// `computed_from`, default empty. How it was computed from other curves of the figure (a custom formula, a sum), for a curve that is computed again when they get other data.
+    ComputedFrom(String),
 }
 
 impl Prop for SeriesProp {
@@ -814,6 +816,7 @@ impl Prop for SeriesProp {
             Self::AlarmLow(v) => Field::new("alarm_low", doc::SeriesState::VT_ALARM_LOW, Value::Coordinate(*v), None),
             Self::AlarmHigh(v) => Field::new("alarm_high", doc::SeriesState::VT_ALARM_HIGH, Value::Coordinate(*v), None),
             Self::TimeShift(v) => Field::new("time_shift", doc::SeriesState::VT_TIME_SHIFT, Value::Double(*v), None),
+            Self::ComputedFrom(v) => Field::new("computed_from", doc::SeriesState::VT_COMPUTED_FROM, Value::Str(v), None),
         }
     }
 }

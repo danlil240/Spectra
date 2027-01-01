@@ -25,12 +25,14 @@
 #include <thread>
 #include <vector>
 
+#include "computed_curves.hpp"
 #include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
 #include "io/file_type.hpp"
 #include "io/shared_file.hpp"
 #include "table_file_makers.hpp"
 #include "ui/app/stdin_spool.hpp"
+#include "ui/commands/computed_series.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/csv_plot.hpp"
@@ -1257,6 +1259,205 @@ TEST(CsvFollow, ACurveWithOlderRowsIsNamed)
                                    app.events.rend(),
                                    [](const auto& e) { return e.kind == What::Reloaded; });
     EXPECT_EQ(told->not_updated, std::vector<std::string>{"v (2)"});
+}
+
+// ─── Curves that are computed from those of a followed file ─────────────────
+
+namespace
+{
+
+// @p of the value of each sample.
+Samples mapped(const Series& s, const std::function<double(double)>& of)
+{
+    Samples out = samples(s);
+    for (auto& [x, y] : out)
+        y = of(y);
+    return out;
+}
+
+// The rows @p from to @p to (not included), whose v is twice their t.
+std::string doubled_rows(int from, int to)
+{
+    std::string out;
+    for (int i = from; i < to; ++i)
+        out += std::to_string(i) + "," + std::to_string(2 * i) + "\n";
+    return out;
+}
+
+}   // namespace
+
+TEST(CsvFollowComputed, AFormulaGrowsWithItsCurve)
+{
+    LogFile file;
+    file.write("t,v\n0,10\n1,20\n");
+    Plots       app;
+    LineSeries& v = app.plot(file);
+    v.label("v");
+    Series& twice  = test::add_formula(*app.figures[0], app.undo, "y * 2 + 1", app.axes(), v);
+    Series& change = test::add_formula(*app.figures[0], app.undo, "v - 10", app.axes(), v);
+    change.label("change");
+    Series& more = test::add_formula(*app.figures[0], app.undo, "change * 3", app.axes(), v);
+    app.axes().auto_fit();
+    const size_t steps = app.undo.undo_count();
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.append("2,30\n");
+    ASSERT_TRUE(app.wait_for_points(v, 3));
+    EXPECT_EQ(samples(twice), (Samples{{0, 21}, {1, 41}, {2, 61}})) << "in the same frame";
+    EXPECT_EQ(samples(change), (Samples{{0, 0}, {1, 10}, {2, 20}}));
+    EXPECT_EQ(samples(more), (Samples{{0, 0}, {1, 30}, {2, 60}}));
+    EXPECT_GE(app.axes().y_limits().max, 61.0);
+    EXPECT_EQ(app.undo.undo_count(), steps) << "rows are no undo steps";
+    EXPECT_EQ(app.count(What::Left), 0u);
+
+    file.write("t,v\n0,5\n");
+    ASSERT_TRUE(app.wait_for(What::Reloaded));
+    const auto told = std::ranges::find(app.events, What::Reloaded, &CsvFollowEvent::kind);
+    EXPECT_EQ(told->not_updated, std::vector<std::string>{});
+    EXPECT_EQ(samples(twice), (Samples{{0, 11}}));
+    EXPECT_EQ(samples(more), (Samples{{0, -15}}));
+    EXPECT_EQ(app.undo.undo_count(), steps + 1);
+    ASSERT_TRUE(app.undo.undo());
+    EXPECT_EQ(samples(twice), (Samples{{0, 21}, {1, 41}, {2, 61}}));
+}
+
+TEST(CsvFollowComputed, AResultOfItsOwnPlotGoesOnShowingAll)
+{
+    LogFile file;
+    file.write("t,v\n0,10\n1,20\n");
+    Plots       app;
+    LineSeries& v     = app.plot(file);
+    Series&     twice = test::add_formula(*app.figures[0],
+                                      app.undo,
+                                      "y * 2",
+                                      app.axes(),
+                                      v,
+                                      SeriesTransformMode::NewSubplot);
+    Axes&       apart = *app.figures[0]->axes()[1];
+    apart.auto_fit();
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.append("2,30\n9,90\n");
+    ASSERT_TRUE(app.wait_for_points(v, 4));
+    app.a_while();
+    EXPECT_EQ(samples(twice), mapped(v, [](double y) { return 2 * y; }));
+    EXPECT_GE(apart.x_limits().max, 9.0);
+    EXPECT_GE(apart.y_limits().max, 180.0);
+}
+
+// As many rows as are worked out on another thread.
+TEST(CsvFollowComputed, AFormulaOfManyRowsGetsThemToo)
+{
+    constexpr int MANY = 120'000;
+    LogFile       file;
+    file.write("t,v\n" + doubled_rows(0, MANY));
+    Plots       app;
+    LineSeries& v     = app.plot(file);
+    Series&     twice = test::add_formula(*app.figures[0], app.undo, "y * 2", app.axes(), v);
+    twice.label("twice");
+    Series& more = test::add_formula(*app.figures[0], app.undo, "twice + 1", app.axes(), twice);
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    for (int i = 0; i < 5; ++i)
+    {
+        file.append(doubled_rows(MANY + 10 * i, MANY + 10 * (i + 1)));
+        app.a_while();
+    }
+    ASSERT_TRUE(app.wait_for_points(more, MANY + 50));
+    expect_same(samples(twice), mapped(v, [](double y) { return 2 * y; }), "twice");
+    expect_same(samples(more), mapped(v, [](double y) { return 2 * y + 1; }), "more");
+    EXPECT_EQ(app.count(What::Left), 0u);
+
+    file.write("t,v\n" + doubled_rows(3, MANY));
+    ASSERT_TRUE(app.wait_for(What::Reloaded));
+    EXPECT_EQ(app.events.back().not_updated, std::vector<std::string>{});
+    ASSERT_TRUE(app.wait_for_points(more, MANY - 3));
+    expect_same(samples(more), mapped(v, [](double y) { return 2 * y + 1; }), "started over");
+}
+
+// As when a program that writes to the app ends.
+TEST(CsvFollowComputed, AFormulaGetsTheLastRowsAfterFollowingEnded)
+{
+    constexpr int MANY = 120'000;
+    LogFile       file;
+    file.write("t,v\n" + doubled_rows(0, MANY));
+    Plots       app;
+    LineSeries& v     = app.plot(file);
+    Series&     twice = test::add_formula(*app.figures[0], app.undo, "y * 2", app.axes(), v);
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.append(doubled_rows(MANY, MANY + 1));
+    ASSERT_TRUE(app.wait_for_points(v, MANY + 1));
+    app.follow.unfollow(file.path());
+    ASSERT_TRUE(app.wait_for_points(twice, MANY + 1));
+}
+
+TEST(CsvFollowComputed, AResultThatChangesWhileItIsComputedIsLeftAlone)
+{
+    constexpr int MANY = 120'000;
+    LogFile       file;
+    file.write("t,v\n" + doubled_rows(0, MANY));
+    Plots       app;
+    LineSeries& v     = app.plot(file);
+    Series&     twice = test::add_formula(*app.figures[0], app.undo, "y * 2", app.axes(), v);
+    Series&     gone  = test::add_formula(*app.figures[0], app.undo, "y * 3", app.axes(), v);
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.append(doubled_rows(MANY, MANY + 1));
+    // The frame in which the curve gets the row begins to work out the others.
+    ASSERT_TRUE(app.wait_for_points(v, MANY + 1));
+    dynamic_cast<LineSeries&>(twice).set_x(std::vector<double>{1}).set_y(std::vector<double>{7});
+    twice.set_computed_from({});
+    auto& list = app.axes().series_mut();
+    std::erase_if(list, [&](const auto& s) { return s.get() == &gone; });
+    app.a_while();
+    app.a_while();
+    EXPECT_EQ(samples(twice), (Samples{{1, 7}}));
+    file.append(doubled_rows(MANY + 1, MANY + 2));
+    ASSERT_TRUE(app.wait_for(What::Left));
+    EXPECT_EQ(app.events.back().not_updated, std::vector<std::string>{twice.label()});
+    EXPECT_EQ(samples(twice), (Samples{{1, 7}}));
+}
+
+TEST(CsvFollowComputed, OldRowsGoFromAFormulaToo)
+{
+    LogFile file;
+    file.write("t,v\n" + doubled_rows(0, 90));
+    Plots       app(100);
+    LineSeries& v     = app.plot(file);
+    Series&     twice = test::add_formula(*app.figures[0], app.undo, "y * 2", app.axes(), v);
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.append(doubled_rows(90, 200));
+    ASSERT_TRUE(app.wait_for(What::Trimmed));
+    app.a_while();
+    EXPECT_LE(samples(v).size(), 110u);
+    EXPECT_EQ(samples(twice), mapped(v, [](double y) { return 2 * y; }));
+}
+
+TEST(CsvFollowComputed, AResultInAnotherFigureIsOfTheSameStep)
+{
+    LogFile file;
+    file.write("t,v\n0,10\n1,20\n");
+    Plots       app;
+    LineSeries& v     = app.plot(file);
+    Series&     twice = test::add_formula(*app.figures[0], app.undo, "y * 2", app.axes(), v);
+    app.add_figure();
+    LineSeries& there = app.axes(1).line();
+    there.set_computed_from(
+        computed_from_in(twice.computed_from(), *app.figures[0], *app.figures[1]));
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.append("2,30\n");
+    ASSERT_TRUE(app.wait_for_points(v, 3));
+    EXPECT_EQ(samples(there), (Samples{{0, 20}, {1, 40}, {2, 60}}));
+    const size_t steps = app.undo.undo_count();
+    file.write("t,v\n0,5\n");
+    ASSERT_TRUE(app.wait_for(What::Reloaded));
+    EXPECT_EQ(samples(there), (Samples{{0, 10}}));
+    EXPECT_EQ(app.undo.undo_count(), steps + 1);
+    ASSERT_TRUE(app.undo.undo());
+    EXPECT_EQ(samples(there), (Samples{{0, 20}, {1, 40}, {2, 60}}));
 }
 
 // A layout can name its file with a folder, from where the layout is.

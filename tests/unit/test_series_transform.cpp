@@ -24,10 +24,12 @@
 #include "ui/commands/transform_commands.hpp"
 #include "ui/commands/transform_steps.hpp"
 #include "ui/commands/command_registry.hpp"
+#include "ui/commands/computed_series.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/input/selection_context.hpp"
 #include "ui/settings/settings_store.hpp"
 #ifdef SPECTRA_USE_IMGUI
+    #include "computed_curves.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
     #include "ui/overlay/filter_dialog.hpp"
 #endif
@@ -1068,6 +1070,61 @@ TEST(SeriesCombine, RatioLeavesAGapWhereTheSecondIsZero)
     EXPECT_EQ(result.gaps, 1u);
 }
 
+TEST(SeriesCombine, TheResultKnowsTheCurvesItWasComputedFrom)
+{
+    TwoPlots                                 p;
+    UndoManager                              undo;
+    SeriesTransformSpec                      spec;
+    const std::vector<SeriesTransformTarget> targets{{p.top, p.accel}, {p.top, p.speed}};
+    ASSERT_TRUE(make_combine_spec(targets, SeriesCombineOp::Mean, spec));
+    const auto done =
+        apply_series_transform(targets, spec, SeriesTransformMode::Copy, &undo, hooks_for(p.fig));
+    ASSERT_EQ(done.created.size(), 1u);
+    const auto from = parse_computed_from(done.created[0]->computed_from());
+    ASSERT_TRUE(from) << done.created[0]->computed_from();
+    EXPECT_EQ(from->combine, "mean");
+    EXPECT_EQ(from->target, p.accel->node_id());
+    EXPECT_EQ(from->inputs,
+              (std::vector<ComputedFrom::Input>{{0, p.accel->node_id(), "accel"},
+                                                {1, p.speed->node_id(), "speed"}}));
+}
+
+TEST(ComputedFromText, IsReadAsItWasWritten)
+{
+    ComputedFrom from;
+    from.formula       = "`a&b=1%` - y * 2";
+    from.to_x          = true;
+    from.seconds_per_x = 1e-9;
+    from.target        = 12;
+    from.inputs        = {{3, 15, "a&b=1%"}, {0, 7, ""}};
+    from.figure        = 4;
+    from.process       = ComputedFrom::session();
+    EXPECT_EQ(parse_computed_from(computed_from_text(from)), from);
+
+    from         = {};
+    from.combine = "mean";
+    from.target  = 1;
+    EXPECT_EQ(parse_computed_from(computed_from_text(from)), from);
+    const auto in_ms = parse_computed_from(computed_from_scaled(computed_from_text(from), 1e-3));
+    ASSERT_TRUE(in_ms);
+    EXPECT_DOUBLE_EQ(in_ms->seconds_per_x, 1000.0);
+
+    for (const char* text : {"",
+                             "formula=y",
+                             "of=12",
+                             "formula=y&combine=mean&of=12",
+                             "formula=y&of=0",
+                             "formula=y&of=twelve",
+                             "formula=y&seconds=0&of=12",
+                             "formula=y&seconds=nan&of=12",
+                             "formula=y&of=12&s0=7",
+                             "formula=y&of=12&s0=0:a",
+                             "formula=y&of=12&s99999999=7:a",
+                             "formula=%zz&of=12",
+                             "formula=y&of=12&later=1"})
+        EXPECT_FALSE(parse_computed_from(text)) << text;
+}
+
 // A replaced source would lose one of the series the result came from.
 TEST(SeriesCombine, NeverReplacesASource)
 {
@@ -1455,6 +1512,63 @@ TEST(SeriesTransformDialog, AFormulaOfOtherSeriesGivesOneResult)
     ASSERT_EQ(p.fig.axes()[2]->series().size(), 1u);
     EXPECT_EQ(p.fig.axes()[2]->series()[0]->label(), "error");
     EXPECT_TRUE(p.fig.axes()[2]->ylabel().empty()) << "the units are not known";
+}
+
+TEST(SeriesTransformDialog, AResultKnowsTheCurvesItWasComputedFrom)
+{
+    TwoPlots    p;
+    UndoManager undo;
+    Series&     error = test::add_formula(p.fig, undo, "speed - s2_y", *p.top, *p.speed);
+    const auto  from  = parse_computed_from(error.computed_from());
+    ASSERT_TRUE(from) << error.computed_from();
+    EXPECT_EQ(from->formula, "speed - s2_y");
+    EXPECT_EQ(from->target, p.speed->node_id());
+    EXPECT_EQ(from->inputs,
+              (std::vector<ComputedFrom::Input>{{0, p.speed->node_id(), "speed"},
+                                                {2, p.temp->node_id(), "temp"}}));
+    EXPECT_EQ(error.data_binding(), "") << "it is not from a file";
+
+    Series&    twice = test::add_formula(p.fig, undo, "y * 2", *p.top, *p.accel);
+    const auto of_y  = parse_computed_from(twice.computed_from());
+    ASSERT_TRUE(of_y) << twice.computed_from();
+    EXPECT_EQ(of_y->target, p.accel->node_id());
+    EXPECT_TRUE(of_y->inputs.empty());
+
+    Series& apart = test::add_formula(p.fig,
+                                      undo,
+                                      "speed + 1",
+                                      *p.top,
+                                      *p.speed,
+                                      SeriesTransformMode::NewSubplot);
+    EXPECT_TRUE(parse_computed_from(apart.computed_from())) << "in a new subplot";
+}
+
+TEST(SeriesTransformDialog, AnotherTransformOfAResultIsNotTheFormula)
+{
+    TwoPlots    p;
+    UndoManager undo;
+    Series&     error = test::add_formula(p.fig, undo, "speed - accel", *p.top, *p.speed);
+    const auto  was   = error.computed_from();
+    ASSERT_NE(was, "");
+    const auto negate = [&](SeriesTransformMode mode)
+    {
+        return apply_series_transform({{p.top, &error}},
+                                      registry_spec("Negate"),
+                                      mode,
+                                      &undo,
+                                      hooks_for(p.fig));
+    };
+    const auto copy = negate(SeriesTransformMode::Copy);
+    ASSERT_EQ(copy.created.size(), 1u);
+    EXPECT_EQ(copy.created[0]->computed_from(), "");
+    EXPECT_EQ(error.computed_from(), was);
+
+    negate(SeriesTransformMode::Overwrite);
+    EXPECT_EQ(error.computed_from(), "");
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(error.computed_from(), was);
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(error.computed_from(), "");
 }
 
 TEST(SeriesTransformDialog, AFormulaComparesASeriesOfStatesWithAName)

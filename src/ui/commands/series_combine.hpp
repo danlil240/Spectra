@@ -17,6 +17,7 @@
 namespace spectra
 {
 
+// computed_series.cpp names them in this order.
 enum class SeriesCombineOp : uint8_t
 {
     Difference,          // first - second; exactly two series

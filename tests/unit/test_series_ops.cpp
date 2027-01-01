@@ -14,7 +14,10 @@
 #include <utility>
 #include <vector>
 
+#include "computed_curves.hpp"
+#include "core/computed_from.hpp"
 #include "ipc/figure_document.hpp"
+#include "ui/commands/computed_series.hpp"
 #include "ui/commands/ops_undo.hpp"
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
@@ -183,6 +186,48 @@ TEST(SeriesOps, MoveBetweenAxesIsOneUndoStep)
     EXPECT_TRUE(f.undo.redo());
     EXPECT_TRUE(f.ax(1).series().empty());
     EXPECT_EQ(f.ax(2).series().size(), 1u);
+}
+
+// Wherever a result goes, it is computed from the curves it was made of.
+TEST(SeriesOps, AComputedCurveKeepsItsInputsWhereTheyCanBeFound)
+{
+    Fixture f;
+    auto&   a     = f.add_line(1, 0.0f, 1.0f, "a");
+    Series& twice = test::add_formula(*f.figures[1], f.undo, "a * 2", f.ax(1), a);
+    f.add_line(2, 5.0f, 6.0f, "other");
+    const std::vector<Figure*> figures{f.figures[1].get(), f.figures[2].get()};
+    const auto                 input_of = [&](const Series& s) -> const Series*
+    {
+        for (const ComputedCurve& c : computed_curves(figures))
+            if (c.series == &s)
+                return c.target;
+        return nullptr;
+    };
+    const auto transfer = [&](FigureId from, Series& s, FigureId to, bool copy) -> Series&
+    {
+        series_ops::transfer_series(f.host, {{f.ref(from), &s}}, f.ref(to), copy, "Move");
+        return *f.ax(to).series_mut().back();
+    };
+    ASSERT_EQ(input_of(twice), &a);
+    Series& again = transfer(1, twice, 1, true);
+    EXPECT_NE(&again, &twice);
+    EXPECT_EQ(input_of(again), &a);
+    Series& there = transfer(1, twice, 2, true);
+    EXPECT_EQ(input_of(there), &a) << there.computed_from();
+    Series& moved = transfer(1, twice, 2, false);
+    EXPECT_EQ(input_of(moved), &a) << moved.computed_from();
+    Series& back = transfer(2, moved, 1, false);
+    EXPECT_EQ(input_of(back), &a) << back.computed_from();
+    EXPECT_EQ(parse_computed_from(back.computed_from())->figure, 0u);
+
+    // Without the figure of its inputs it is a picture.
+    const SeriesSnapshot copied = SeriesClipboard::snapshot(back);
+    f.figures.erase(1);
+    const auto pasted = series_ops::add_series(f.host, f.ref(2), {copied}, "Paste");
+    ASSERT_EQ(pasted.size(), 1u);
+    EXPECT_EQ(pasted[0]->computed_from(), "");
+    const std::vector<Figure*> left{f.figures[2].get()};
+    EXPECT_TRUE(computed_curves(left).empty());
 }
 
 TEST(SeriesOps, CopyKeepsTheSource)

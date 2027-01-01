@@ -2687,6 +2687,13 @@ TEST(DocStateSeries, TimeShift)
     check_property(s, SeriesProp::TimeShift);
 }
 
+TEST(DocStateSeries, ComputedFrom)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.computed_from = "computed_from";
+    check_property(s, SeriesProp::ComputedFrom);
+}
+
 TEST(DocStateSeries, AllProperties)
 {
     spectra::doc::fb::SeriesStateT s;
@@ -2708,6 +2715,7 @@ TEST(DocStateSeries, AllProperties)
     s.alarm_low = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     s.alarm_high = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     s.time_shift = 1.5;
+    s.computed_from = "computed_from";
     check_state(s);
 }
 
@@ -2732,6 +2740,7 @@ TEST(DocStateSeries, ResetsToDefaults)
     s.alarm_low = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     s.alarm_high = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     s.time_shift = 1.5;
+    s.computed_from = "computed_from";
     check_reset(s);
 }
 

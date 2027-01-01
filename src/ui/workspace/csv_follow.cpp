@@ -517,11 +517,13 @@ std::vector<CsvFollowEvent> CsvFollow::update()
     for (CsvNews& n : news)
         take_news(n, all);
     take_computed(all);
+    update_results(all);
     end_views(all);
     move_views();
     if (std::exchange(changing_, false))
         host_.after();
     signature_ = signature();
+    changed_.clear();
     return std::exchange(events_, {});
 }
 
@@ -658,6 +660,11 @@ void CsvFollow::take_whole(const std::string&        path,
         if (std::ranges::find(in, place->figure) == in.end())
             in.push_back(place->figure);
     }
+    // What was computed from them may be in others.
+    for (Figure* figure : host_.figures())
+        if (const auto in = figures.find(host_.undo(*figure));
+            in != figures.end() && std::ranges::find(in->second, figure) == in->second.end())
+            in->second.push_back(figure);
     changing();
     CsvFollowEvent event{.kind = CsvFollowEvent::Kind::Reloaded, .path = path, .data = tail.all};
     for (const auto& [undo, in] : figures)
@@ -702,10 +709,13 @@ std::vector<std::string> CsvFollow::newly_left(const std::string&        path,
             if (const auto at = tail.curves.find(place->series->instance_id());
                 at != tail.curves.end() && at->second.how == Curve::How::Own)
                 still.push_back(place->series);
+    const auto               grows = growing(places);
     std::vector<std::string> names;
     std::set<std::uint64_t>  left;
     for (const Series* s : still)
     {
+        if (grows.contains(s))
+            continue;
         left.insert(s->instance_id());
         if (!file.left.contains(s->instance_id()))
             names.push_back(curve_name(*s));
@@ -788,6 +798,7 @@ bool CsvFollow::let_old_rows_go(Tail& tail, const std::vector<Place>& places)
         const size_t has  = Shown(*place->series).size();
         changing();
         place->series->trim_to_max_points(has - std::min(gone, has));
+        changed_.insert(place->series);
         curve.first    = first;
         curve.count    = curve.count - gone;
         curve.revision = place->series->data_revision();
@@ -864,7 +875,7 @@ bool CsvFollow::attach(Tail& tail, const Place& place, bool exactly)
             curve.how   = Curve::How::Sorted;
             curve.count = n;
             goes_forward(by_x, curve.last_x);
-            start_view(curve, place);
+            start_view(curve.forward, *place.axes);
             if (n < x.size())
                 sort_again(tail, curve, place);
             return true;
@@ -889,10 +900,10 @@ bool CsvFollow::attach(Tail& tail, const Place& place, bool exactly)
     const auto rest_x = rest(x);
     const auto rest_y = rest(y);
     if (n > 0)
-        start_view(curve, place);
+        start_view(curve.forward, *place.axes);
     add(curve, place, rest_x, rest_y, samples->states);
     if (n == 0)
-        start_view(curve, place);
+        start_view(curve.forward, *place.axes);
     return true;
 }
 
@@ -907,7 +918,8 @@ void CsvFollow::add(Curve&                          curve,
         return;
     changing();
     Series& series = *place.series;
-    auto*   strip  = dynamic_cast<StateSeries*>(&series);
+    changed_.insert(&series);
+    auto* strip = dynamic_cast<StateSeries*>(&series);
     if (strip && (curve.half_row || curve.count == 0))
     {
         // The word of its last row may have been cut short, too: it is no state then.
@@ -967,6 +979,7 @@ void CsvFollow::sort_again(Tail& tail, Curve& curve, const Place& place)
     const std::vector<size_t> order = order_by(samples->x);
     const std::vector<double> x     = in_order(samples->x, order);
     set_all(*place.series, x, in_order(samples->y, order), samples->states);
+    changed_.insert(place.series);
     curve.last_x = std::numeric_limits<double>::lowest();
     goes_forward(x, curve.last_x);
     curve.count    = x.size();
@@ -1027,7 +1040,7 @@ bool CsvFollow::attach_steps(Tail& tail, Curve& curve, const Place& place, bool 
         double last   = std::numeric_limits<double>::lowest();
         curve.forward = count == sx.size() && std::equal(sx.begin(), sx.end(), x.begin())
                         && goes_forward(x, last);
-        start_view(curve, place);
+        start_view(curve.forward, *place.axes);
         if (count < x.size())
             compute(tail, curve, place);
         return true;
@@ -1076,7 +1089,7 @@ bool CsvFollow::computed() const
             for (const auto& [id, curve] : tail.curves)
                 if (curve.computed && curve.computed->done)
                     return true;
-    return false;
+    return std::ranges::any_of(results_, [](const auto& item) { return item.second->done.load(); });
 }
 
 void CsvFollow::take_computed(const std::vector<Place>& places)
@@ -1094,11 +1107,106 @@ void CsvFollow::take_computed(const std::vector<Place>& places)
                 {
                     changing();
                     set_samples(*place->series, result->x, result->y);
+                    changed_.insert(place->series);
                     curve.revision = place->series->data_revision();
                 }
                 if (curve.stale)
                     compute(tail, curve, *place);
             }
+}
+
+// ─── Results ────────────────────────────────────────────────────────────────
+
+std::map<const Series*, std::pair<Axes*, bool>> CsvFollow::growing(
+    const std::vector<Place>& places) const
+{
+    std::map<const Series*, std::pair<Axes*, bool>> out;
+    std::set<const Series*>                         of_files;
+    for (const auto& [path, file] : files_)
+        for (const auto& [read, tail] : file.tails)
+            for (const Place* place : curves_of(tail, places))
+            {
+                const auto it = tail.curves.find(place->series->instance_id());
+                if (it == tail.curves.end() || it->second.how == Curve::How::Own)
+                    continue;
+                out.emplace(place->series, std::pair(place->axes, it->second.forward));
+                of_files.insert(place->series);
+            }
+    if (of_files.empty())
+        return out;
+    for (const ComputedCurve& curve : curves_to_compute(computed_curves(host_.figures()), of_files))
+    {
+        const auto goes = [&](const Series* s)
+        {
+            const auto it = out.find(s);
+            return it == out.end() || it->second.second;
+        };
+        const bool forward =
+            !curve.from.to_x && goes(curve.target) && std::ranges::all_of(curve.inputs, goes);
+        out.emplace(curve.series, std::pair(curve.axes, forward));
+    }
+    return out;
+}
+
+// Computes the curves again that were computed from those that changed.
+void CsvFollow::update_results(const std::vector<Place>& places)
+{
+    if (changed_.empty() && results_.empty())
+        return;
+    const std::vector<Figure*> figures = host_.figures();
+    const auto                 grows   = growing(places);
+    const auto                 set     = [&](const ComputedCurve& curve, const Result& result)
+    {
+        changing();
+        if (const auto at = grows.find(curve.series); at != grows.end())
+            start_view(at->second.second, *curve.axes);
+        set_computed(*curve.series, result.inputs, result.samples);
+        changed_.insert(curve.series);
+    };
+    std::set<std::uint64_t> here;
+    for (const ComputedCurve& curve : computed_curves(figures))
+    {
+        const std::uint64_t id    = curve.series->instance_id();
+        bool                stale = curve.reads(changed_);
+        if (const auto it = results_.find(id); it != results_.end())
+        {
+            Result& result = *it->second;
+            result.stale   = result.stale || stale;
+            here.insert(id);
+            if (!result.done)
+                continue;
+            // Not when the user changed it meanwhile, or the formula.
+            if (result.revision == curve.series->data_revision()
+                && result.inputs.from == curve.from)
+                set(curve, result);
+            stale = result.stale;
+            results_.erase(it);
+        }
+        if (!stale || !can_compute(curve))
+            continue;
+        auto result      = std::make_unique<Result>();
+        result->inputs   = computed_inputs(curve);
+        result->revision = curve.series->data_revision();
+        if (result->inputs.most_samples() <= ROWS_AT_ONCE)
+        {
+            result->samples = compute_samples(result->inputs);
+            set(curve, *result);
+            continue;
+        }
+        result->computing = std::async(std::launch::async,
+                                       [&work = *result, wake = host_.wake]
+                                       {
+                                           work.samples = compute_samples(work.inputs);
+                                           work.done    = true;
+                                           if (wake)
+                                               wake();
+                                       });
+        here.insert(id);
+        results_.emplace(id, std::move(result));
+    }
+    std::erase_if(results_,
+                  [&](const auto& item)
+                  { return item.second->done && !here.contains(item.first); });
 }
 
 // ─── Views ──────────────────────────────────────────────────────────────────
@@ -1124,10 +1232,10 @@ bool nearly(float a, float b)
 
 }   // namespace
 
-void CsvFollow::start_view(const Curve& curve, const Place& place)
+void CsvFollow::start_view(bool forward, Axes& of)
 {
-    Axes& axes = view_axes(*place.axes);
-    if (!curve.forward || is_log_scale(axes.xscale()) || views_.contains(axes.instance_id())
+    Axes& axes = view_axes(of);
+    if (!forward || is_log_scale(axes.xscale()) || views_.contains(axes.instance_id())
         || axes.autoscale_mode() == AutoscaleMode::Manual)
         return;
     changing();
@@ -1214,23 +1322,17 @@ void CsvFollow::end_views(const std::vector<Place>& places)
     if (views_.empty())
         return;
     std::map<std::uint64_t, bool> live;   // false: x does not go forward any more
-    for (const auto& [path, file] : files_)
-        for (const auto& [read, tail] : file.tails)
-            for (const Place* place : curves_of(tail, places))
-            {
-                const auto it = tail.curves.find(place->series->instance_id());
-                if (it == tail.curves.end() || it->second.how == Curve::How::Own)
-                    continue;
-                for (Axes* axes : view_axes(*place->axes).shared_x_axes())
-                {
-                    bool& forward =
-                        live.try_emplace(view_axes(*axes).instance_id(), true).first->second;
-                    forward = forward && it->second.forward;
-                }
-                bool& forward =
-                    live.try_emplace(view_axes(*place->axes).instance_id(), true).first->second;
-                forward = forward && it->second.forward;
-            }
+    for (const auto& [series, on] : growing(places))
+    {
+        const auto add = [&live, goes = on.second](Axes& axes)
+        {
+            bool& forward = live.try_emplace(view_axes(axes).instance_id(), true).first->second;
+            forward       = forward && goes;
+        };
+        for (Axes* axes : view_axes(*on.first).shared_x_axes())
+            add(*axes);
+        add(*on.first);
+    }
     std::set<std::uint64_t> here;
     for (Figure* figure : host_.figures())
         for (const auto& axes : figure->axes())

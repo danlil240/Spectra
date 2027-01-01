@@ -100,6 +100,7 @@ void copy_series(const Series& from, Series& to, const std::string& binding, boo
     fb::SeriesStateT state = doc::capture(from);
     state.data_binding     = binding;
     state.time_shift       = 0.0;   // in the samples
+    state.computed_from.clear();
     if (!keep_limits)
     {
         state.warning_low.reset();

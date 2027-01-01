@@ -183,6 +183,7 @@ These, and the ones of the series' type below.
 | `alarm_low` | number or None | `None` | Absent = no level.  Parts of a line or scatter beyond it are drawn as an alarm. |
 | `alarm_high` | number or None | `None` | Absent = no level. |
 | `time_shift` | number | `0.0` | How far the data is moved along x, in x units, to line it up with other data.  0 shows it where it was. |
+| `computed_from` | string | `""` | How it was computed from other curves of the figure (a custom formula, a sum), for a curve that is computed again when they get other data. |
 
 ## `line` series
 

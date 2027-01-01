@@ -15,28 +15,6 @@ bool needs_escape(unsigned char c)
     return c < 0x20 || c == 0x7f || c == '%' || c == '#' || c == '?' || c == '&' || c == '=';
 }
 
-std::string encode_component(std::string_view s)
-{
-    static constexpr char HEX[] = "0123456789ABCDEF";
-    std::string           out;
-    out.reserve(s.size());
-    for (char ch : s)
-    {
-        const auto c = static_cast<unsigned char>(ch);
-        if (needs_escape(c))
-        {
-            out += '%';
-            out += HEX[c >> 4];
-            out += HEX[c & 0x0f];
-        }
-        else
-        {
-            out += ch;
-        }
-    }
-    return out;
-}
-
 int hex_value(char c)
 {
     if (c >= '0' && c <= '9')
@@ -46,30 +24,6 @@ int hex_value(char c)
     if (c >= 'A' && c <= 'F')
         return c - 'A' + 10;
     return -1;
-}
-
-// Percent-decodes @p s.  A '%' not followed by two hex digits is an error.
-std::optional<std::string> decode_component(std::string_view s)
-{
-    std::string out;
-    out.reserve(s.size());
-    for (size_t i = 0; i < s.size(); ++i)
-    {
-        if (s[i] != '%')
-        {
-            out += s[i];
-            continue;
-        }
-        if (i + 2 >= s.size())
-            return std::nullopt;
-        const int hi = hex_value(s[i + 1]);
-        const int lo = hex_value(s[i + 2]);
-        if (hi < 0 || lo < 0)
-            return std::nullopt;
-        out += static_cast<char>((hi << 4) | lo);
-        i += 2;
-    }
-    return out;
 }
 
 bool iequals_prefix(std::string_view s, std::string_view prefix)
@@ -92,6 +46,51 @@ std::optional<DataBinding> fail(std::string* error, std::string msg)
 }
 
 }   // namespace
+
+std::string encode_component(std::string_view s)
+{
+    static constexpr char HEX[] = "0123456789ABCDEF";
+    std::string           out;
+    out.reserve(s.size());
+    for (char ch : s)
+    {
+        const auto c = static_cast<unsigned char>(ch);
+        if (needs_escape(c))
+        {
+            out += '%';
+            out += HEX[c >> 4];
+            out += HEX[c & 0x0f];
+        }
+        else
+        {
+            out += ch;
+        }
+    }
+    return out;
+}
+
+std::optional<std::string> decode_component(std::string_view s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i)
+    {
+        if (s[i] != '%')
+        {
+            out += s[i];
+            continue;
+        }
+        if (i + 2 >= s.size())
+            return std::nullopt;
+        const int hi = hex_value(s[i + 1]);
+        const int lo = hex_value(s[i + 2]);
+        if (hi < 0 || lo < 0)
+            return std::nullopt;
+        out += static_cast<char>((hi << 4) | lo);
+        i += 2;
+    }
+    return out;
+}
 
 const char* binding_scheme_name(BindingScheme scheme)
 {

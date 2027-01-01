@@ -427,6 +427,8 @@ std::optional<SeriesSnapshot> snapshot_as(const Series& s, PlotKind kind)
     snap.bar_categories = {};
     if (kind == PlotKind::Bar || kind == PlotKind::Histogram)
         snap.file_binding.clear();   // they are not read from a file again
+    if (kind != PlotKind::Line && kind != PlotKind::Scatter)
+        snap.computed_from.clear();   // nor computed
     std::span<const float> x;
     std::span<const float> y;
     samples_of(s, x, y);

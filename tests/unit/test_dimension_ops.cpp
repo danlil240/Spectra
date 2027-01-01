@@ -164,7 +164,8 @@ TEST_P(EveryPlane, AFlatPlotIsAReal2DPlotOfTheTwoAxes)
     Window     w;
     Axes3D&    from = w.add_3d();
     const auto id   = from.series()[0]->node_id();
-    Axes*      ax   = dim::flatten(&w.mgr, *w.fig, from, GetParam());
+    from.series_mut()[0]->set_computed_from("formula=y&of=1");
+    Axes* ax = dim::flatten(&w.mgr, *w.fig, from, GetParam());
     ASSERT_NE(ax, nullptr);
     EXPECT_TRUE(w.fig->all_axes().empty());
     ASSERT_EQ(w.fig->axes().size(), 1u);
@@ -182,6 +183,7 @@ TEST_P(EveryPlane, AFlatPlotIsAReal2DPlotOfTheTwoAxes)
     expect_near(read(y_samples(line), line.y_offset()), *data[shown[1]], "y");
     expect_near(read(line.columns().depth()), *data[shown[2]], "depth");
     EXPECT_EQ(line.label(), "track");
+    EXPECT_EQ(line.computed_from(), "") << "its y can be another coordinate";
     EXPECT_FLOAT_EQ(line.width(), 3.5f);
     EXPECT_FLOAT_EQ(line.color().r, 0.8f);
     EXPECT_NE(line.node_id(), 0u);

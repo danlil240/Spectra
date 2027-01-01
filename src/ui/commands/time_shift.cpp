@@ -104,7 +104,10 @@ void move_curves(Figure& figure, const std::vector<ShiftGroup::Curve>& curves, d
     }
     for (const auto& curve : curves)
         if (curve.figure == &figure)
+        {
             curve.series->time_shift(shift / curve.unit);
+            curve.series->set_computed_from({});   // it is not where the formula puts it
+        }
     for (Axes* axes : fitted)
         axes->auto_fit();
     for (const auto& axes : figure.axes())

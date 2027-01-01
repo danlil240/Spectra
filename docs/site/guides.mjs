@@ -29,6 +29,16 @@ function target(link, file) {
   return `${github}/${to.endsWith("/") ? "tree" : "blob"}/main/${to}${hash}`;
 }
 
+// A phone stacks the cells of a row: in a table of three columns each value then needs the name of its column.
+function label(table) {
+  const names = [...table.matchAll(/<th\b[^>]*>([^]*?)<\/th>/g)].map(([, name]) => plain(name));
+  if (names.length !== 3) return table;
+  return table.replace(/<tr>[^]*?<\/tr>/g, (row) => {
+    let column = 0;
+    return row.replace(/<td\b/g, (cell) => (column++ ? `${cell} data-label="${names[column - 1]}"` : cell));
+  });
+}
+
 function build(file, { page, title, nav = page }) {
   const slugger = new GithubSlugger(); // the same #anchors as on GitHub
   const marked = new Marked({
@@ -45,6 +55,7 @@ function build(file, { page, title, nav = page }) {
   });
   const html = marked
     .parse(read(file).replace(/<!--[^]*?-->/g, ""))
+    .replace(/<table>[^]*?<\/table>/g, label)
     .replaceAll("<table>", '<div class="scroll" tabindex="0" role="region" aria-label="Table"><table>')
     .replaceAll("</table>", "</table></div>")
     .replace(/<p>(<img src="images\/diagrams[^>]*>)<\/p>/g, '<div class="diagram" tabindex="0" role="region" aria-label="Diagram">$1</div>')

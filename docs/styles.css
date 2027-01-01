@@ -169,6 +169,8 @@ td code { overflow-wrap: normal; }
   .content table:not(:has(th:nth-child(4))) td { padding: 0; border: 0; overflow-wrap: anywhere; }
   .content table:not(:has(th:nth-child(4))) td:first-child { font-weight: 600; }
   .content table:not(:has(th:nth-child(4))) td + td { margin-top: 3px; color: var(--muted); }
+  td[data-label]::before { content: attr(data-label) ": "; color: var(--text); }
+  .content td[data-label]:empty { display: none !important; }
   td code { overflow-wrap: anywhere; }
   /* Wider tables scroll sideways: a name in them stays in one piece. */
   .content table:has(th:nth-child(4)) td:not(:last-child) code { white-space: nowrap; }

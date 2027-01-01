@@ -70,12 +70,12 @@
                 <tr><th>Dependency</th><th>Required</th><th>Notes</th></tr>
               </thead>
               <tbody>
-                <tr><td><strong>C++20 compiler</strong></td><td>Yes</td><td>GCC 13+, Clang 17+, or MSVC 2022+</td></tr>
-                <tr><td><strong>CMake 3.20+</strong></td><td>Yes</td><td>Build system</td></tr>
-                <tr><td><strong>Vulkan runtime / drivers</strong></td><td>Yes</td><td>Required to run Spectra binaries; usually installed with graphics drivers</td></tr>
-                <tr><td><strong>Vulkan development files</strong></td><td>Source builds only</td><td><code>libvulkan-dev</code> on Linux, Vulkan SDK on Windows, <code>vulkan-headers</code> + <code>vulkan-loader</code> on macOS</td></tr>
-                <tr><td><strong>glslangValidator</strong></td><td>Source builds only</td><td><code>glslang-tools</code> on Linux, <code>glslang</code> on macOS</td></tr>
-                <tr><td><strong>Python 3.9+</strong></td><td>Optional</td><td>For the Python API</td></tr>
+                <tr><td><strong>C++20 compiler</strong></td><td data-label="Required">Yes</td><td data-label="Notes">GCC 13+, Clang 17+, or MSVC 2022+</td></tr>
+                <tr><td><strong>CMake 3.20+</strong></td><td data-label="Required">Yes</td><td data-label="Notes">Build system</td></tr>
+                <tr><td><strong>Vulkan runtime / drivers</strong></td><td data-label="Required">Yes</td><td data-label="Notes">Required to run Spectra binaries; usually installed with graphics drivers</td></tr>
+                <tr><td><strong>Vulkan development files</strong></td><td data-label="Required">Source builds only</td><td data-label="Notes"><code>libvulkan-dev</code> on Linux, Vulkan SDK on Windows, <code>vulkan-headers</code> + <code>vulkan-loader</code> on macOS</td></tr>
+                <tr><td><strong>glslangValidator</strong></td><td data-label="Required">Source builds only</td><td data-label="Notes"><code>glslang-tools</code> on Linux, <code>glslang</code> on macOS</td></tr>
+                <tr><td><strong>Python 3.9+</strong></td><td data-label="Required">Optional</td><td data-label="Notes">For the Python API</td></tr>
               </tbody>
             </table>
           </div>
@@ -305,12 +305,12 @@ sudo cmake --install build --prefix /usr/local</code></pre>
             <table>
               <thead><tr><th>Artifact</th><th>How to install</th><th>What the user must install manually first</th></tr></thead>
               <tbody>
-                <tr><td>Debian package</td><td><code>sudo apt install ./spectra_&lt;version&gt;_amd64.deb</code></td><td>Nothing in the common case. Do not preinstall <code>-dev</code> packages; <code>apt</code> resolves runtime dependencies.</td></tr>
-                <tr><td>ROS 2 add-on</td><td><code>sudo apt install spectra-ros</code></td><td>Ubuntu 24.04 (ROS 2 Jazzy) or, from Spectra 0.9.2 on, Ubuntu 26.04 (ROS 2 Lyrical), with the ROS 2 package source and Spectra's APT repository. <a href="ros2-adapter.html#install">All steps, and other systems</a>.</td></tr>
-                <tr><td>AppImage</td><td>Run the downloaded <code>.AppImage</code></td><td>Usually nothing beyond a working Vulkan-capable driver/runtime.</td></tr>
-                <tr><td>Python wheel</td><td><code>pip install spectra-plot</code></td><td>No compiler, CMake, or Vulkan SDK. A working Vulkan runtime/driver is still required. Installs the Python API, the <code>spectra</code> desktop app command and <code>spectra-backend</code>.</td></tr>
-                <tr><td>Windows installer</td><td>Run <code>spectra-&lt;version&gt;-win64.exe</code> (or unpack the <code>.zip</code>)</td><td>A Vulkan-capable graphics driver. To compile C++ programs that use Spectra, unpack <code>spectra-dev-&lt;version&gt;-win64.zip</code> and pass its folder as <code>-DCMAKE_PREFIX_PATH</code>. Python has its own wheel: <code>pip install spectra-plot</code>.</td></tr>
-                <tr><td>Source build</td><td>Build from the repository</td><td><code>libvulkan-dev</code> and <code>glslang-tools</code> on Linux, plus optional <code>libglfw3-dev</code> for system GLFW.</td></tr>
+                <tr><td>Debian package</td><td data-label="How to install"><code>sudo apt install ./spectra_&lt;version&gt;_amd64.deb</code></td><td data-label="What the user must install manually first">Nothing in the common case. Do not preinstall <code>-dev</code> packages; <code>apt</code> resolves runtime dependencies.</td></tr>
+                <tr><td>ROS 2 add-on</td><td data-label="How to install"><code>sudo apt install spectra-ros</code></td><td data-label="What the user must install manually first">Ubuntu 24.04 (ROS 2 Jazzy) or, from Spectra 0.9.2 on, Ubuntu 26.04 (ROS 2 Lyrical), with the ROS 2 package source and Spectra's APT repository. <a href="ros2-adapter.html#install">All steps, and other systems</a>.</td></tr>
+                <tr><td>AppImage</td><td data-label="How to install">Run the downloaded <code>.AppImage</code></td><td data-label="What the user must install manually first">Usually nothing beyond a working Vulkan-capable driver/runtime.</td></tr>
+                <tr><td>Python wheel</td><td data-label="How to install"><code>pip install spectra-plot</code></td><td data-label="What the user must install manually first">No compiler, CMake, or Vulkan SDK. A working Vulkan runtime/driver is still required. Installs the Python API, the <code>spectra</code> desktop app command and <code>spectra-backend</code>.</td></tr>
+                <tr><td>Windows installer</td><td data-label="How to install">Run <code>spectra-&lt;version&gt;-win64.exe</code> (or unpack the <code>.zip</code>)</td><td data-label="What the user must install manually first">A Vulkan-capable graphics driver. To compile C++ programs that use Spectra, unpack <code>spectra-dev-&lt;version&gt;-win64.zip</code> and pass its folder as <code>-DCMAKE_PREFIX_PATH</code>. Python has its own wheel: <code>pip install spectra-plot</code>.</td></tr>
+                <tr><td>Source build</td><td data-label="How to install">Build from the repository</td><td data-label="What the user must install manually first"><code>libvulkan-dev</code> and <code>glslang-tools</code> on Linux, plus optional <code>libglfw3-dev</code> for system GLFW.</td></tr>
               </tbody>
             </table>
           </div>
@@ -320,14 +320,14 @@ sudo cmake --install build --prefix /usr/local</code></pre>
             <table>
               <thead><tr><th>Format</th><th>Command</th><th>Output</th></tr></thead>
               <tbody>
-                <tr><td>Debian</td><td><code>cpack -G DEB</code></td><td><code>spectra_&lt;version&gt;_amd64.deb</code></td></tr>
-                <tr><td>Debian, C++ library</td><td><code>cpack -G DEB -D SPECTRA_CPACK_FLAVOR=dev</code></td><td><code>spectra-dev_&lt;version&gt;_amd64.deb</code></td></tr>
-                <tr><td>RPM</td><td><code>cpack -G RPM</code></td><td><code>spectra-&lt;version&gt;-1.x86_64.rpm</code></td></tr>
-                <tr><td>Tarball</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Linux.tar.gz</code></td></tr>
-                <tr><td>Windows</td><td><code>cpack -G NSIS</code></td><td><code>spectra-&lt;version&gt;-win64.exe</code></td></tr>
-                <tr><td>Windows</td><td><code>cpack -G ZIP</code></td><td><code>spectra-&lt;version&gt;-win64.zip</code></td></tr>
-                <tr><td>Windows, C++ library</td><td><code>cpack -G ZIP -D SPECTRA_CPACK_FLAVOR=dev</code></td><td><code>spectra-dev-&lt;version&gt;-win64.zip</code></td></tr>
-                <tr><td>macOS</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Darwin.tar.gz</code></td></tr>
+                <tr><td>Debian</td><td data-label="Command"><code>cpack -G DEB</code></td><td data-label="Output"><code>spectra_&lt;version&gt;_amd64.deb</code></td></tr>
+                <tr><td>Debian, C++ library</td><td data-label="Command"><code>cpack -G DEB -D SPECTRA_CPACK_FLAVOR=dev</code></td><td data-label="Output"><code>spectra-dev_&lt;version&gt;_amd64.deb</code></td></tr>
+                <tr><td>RPM</td><td data-label="Command"><code>cpack -G RPM</code></td><td data-label="Output"><code>spectra-&lt;version&gt;-1.x86_64.rpm</code></td></tr>
+                <tr><td>Tarball</td><td data-label="Command"><code>cpack -G TGZ</code></td><td data-label="Output"><code>spectra-&lt;version&gt;-Linux.tar.gz</code></td></tr>
+                <tr><td>Windows</td><td data-label="Command"><code>cpack -G NSIS</code></td><td data-label="Output"><code>spectra-&lt;version&gt;-win64.exe</code></td></tr>
+                <tr><td>Windows</td><td data-label="Command"><code>cpack -G ZIP</code></td><td data-label="Output"><code>spectra-&lt;version&gt;-win64.zip</code></td></tr>
+                <tr><td>Windows, C++ library</td><td data-label="Command"><code>cpack -G ZIP -D SPECTRA_CPACK_FLAVOR=dev</code></td><td data-label="Output"><code>spectra-dev-&lt;version&gt;-win64.zip</code></td></tr>
+                <tr><td>macOS</td><td data-label="Command"><code>cpack -G TGZ</code></td><td data-label="Output"><code>spectra-&lt;version&gt;-Darwin.tar.gz</code></td></tr>
               </tbody>
             </table>
           </div>
@@ -418,11 +418,11 @@ cmake --build build-asan &amp;&amp; cd build-asan &amp;&amp; ctest --output-on-f
             <table>
               <thead><tr><th>Job</th><th>Platform</th><th>Description</th></tr></thead>
               <tbody>
-                <tr><td><strong>build-linux</strong></td><td>Ubuntu 24.04</td><td>GCC 13 + Clang 17 matrix, unit tests</td></tr>
-                <tr><td><strong>build-macos</strong></td><td>macOS 14/15 (ARM)</td><td>Apple Clang, unit tests (no GPU)</td></tr>
-                <tr><td><strong>build-windows</strong></td><td>Windows 2022</td><td>MSVC, Vulkan SDK install, unit tests</td></tr>
-                <tr><td><strong>golden-tests</strong></td><td>Ubuntu 24.04</td><td>Headless golden tests with lavapipe</td></tr>
-                <tr><td><strong>sanitizers</strong></td><td>Ubuntu 24.04</td><td>ASan with leak detection; UBSan and TSan on <code>main</code></td></tr>
+                <tr><td><strong>build-linux</strong></td><td data-label="Platform">Ubuntu 24.04</td><td data-label="Description">GCC 13 + Clang 17 matrix, unit tests</td></tr>
+                <tr><td><strong>build-macos</strong></td><td data-label="Platform">macOS 14/15 (ARM)</td><td data-label="Description">Apple Clang, unit tests (no GPU)</td></tr>
+                <tr><td><strong>build-windows</strong></td><td data-label="Platform">Windows 2022</td><td data-label="Description">MSVC, Vulkan SDK install, unit tests</td></tr>
+                <tr><td><strong>golden-tests</strong></td><td data-label="Platform">Ubuntu 24.04</td><td data-label="Description">Headless golden tests with lavapipe</td></tr>
+                <tr><td><strong>sanitizers</strong></td><td data-label="Platform">Ubuntu 24.04</td><td data-label="Description">ASan with leak detection; UBSan and TSan on <code>main</code></td></tr>
               </tbody>
             </table>
           </div>

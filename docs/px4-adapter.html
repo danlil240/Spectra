@@ -143,16 +143,16 @@ cmake --build build --target spectra-px4 -j$(nproc)   # also builds spectra and 
             <table>
               <thead><tr><th>Flag</th><th>Description</th><th>Default</th></tr></thead>
               <tbody>
-                <tr><td><code>--ulog FILE</code></td><td>Open a ULog file on launch</td><td>—</td></tr>
-                <tr><td><code>--compare FILE</code></td><td>Open a second ULog and compare it with the first</td><td>—</td></tr>
-                <tr><td><code>--host HOST</code></td><td>Unused, accepted for compatibility (use <code>--link</code>)</td><td>—</td></tr>
-                <tr><td><code>--port PORT</code></td><td>MAVLink UDP listen port (14550 = GCS link, 14540 = SITL offboard)</td><td><code>14540</code></td></tr>
-                <tr><td><code>--connect</code></td><td>Auto-connect to MAVLink on launch</td><td>off</td></tr>
-                <tr><td><code>--link LINK</code></td><td>Connect to this link on launch (see <a href="#live-links">Live links</a>)</td><td>—</td></tr>
-                <tr><td><code>--heartbeat</code></td><td>Send a ground station heartbeat (see <a href="#live-links">What Spectra sends</a>); <code>--no-heartbeat</code> overrides a saved session</td><td>off</td></tr>
-                <tr><td><code>--no-rate-requests</code></td><td>Do not offer message rate requests</td><td>offered</td></tr>
-                <tr><td><code>--window-s SEC</code></td><td>History window for real-time plots</td><td><code>60</code></td></tr>
-                <tr><td><code>--chunked</code>, <code>--budget BYTES</code></td><td>Unused, accepted for compatibility</td><td>—</td></tr>
+                <tr><td><code>--ulog FILE</code></td><td data-label="Description">Open a ULog file on launch</td><td data-label="Default">—</td></tr>
+                <tr><td><code>--compare FILE</code></td><td data-label="Description">Open a second ULog and compare it with the first</td><td data-label="Default">—</td></tr>
+                <tr><td><code>--host HOST</code></td><td data-label="Description">Unused, accepted for compatibility (use <code>--link</code>)</td><td data-label="Default">—</td></tr>
+                <tr><td><code>--port PORT</code></td><td data-label="Description">MAVLink UDP listen port (14550 = GCS link, 14540 = SITL offboard)</td><td data-label="Default"><code>14540</code></td></tr>
+                <tr><td><code>--connect</code></td><td data-label="Description">Auto-connect to MAVLink on launch</td><td data-label="Default">off</td></tr>
+                <tr><td><code>--link LINK</code></td><td data-label="Description">Connect to this link on launch (see <a href="#live-links">Live links</a>)</td><td data-label="Default">—</td></tr>
+                <tr><td><code>--heartbeat</code></td><td data-label="Description">Send a ground station heartbeat (see <a href="#live-links">What Spectra sends</a>); <code>--no-heartbeat</code> overrides a saved session</td><td data-label="Default">off</td></tr>
+                <tr><td><code>--no-rate-requests</code></td><td data-label="Description">Do not offer message rate requests</td><td data-label="Default">offered</td></tr>
+                <tr><td><code>--window-s SEC</code></td><td data-label="Description">History window for real-time plots</td><td data-label="Default"><code>60</code></td></tr>
+                <tr><td><code>--chunked</code>, <code>--budget BYTES</code></td><td data-label="Description">Unused, accepted for compatibility</td><td data-label="Default">—</td></tr>
               </tbody>
             </table>
           </div>

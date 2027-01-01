@@ -849,23 +849,23 @@ cmake --build build -j$(nproc)
               <tbody>
                 <tr>
                   <td><code>SPECTRA_USE_ROS2</code></td>
-                  <td><code>OFF</code></td>
-                  <td>Enable the ROS2 adapter. Requires ROS2 workspace sourced.</td>
+                  <td data-label="Default"><code>OFF</code></td>
+                  <td data-label="Description">Enable the ROS2 adapter. Requires ROS2 workspace sourced.</td>
                 </tr>
                 <tr>
                   <td><code>SPECTRA_ROS2_BAG</code></td>
-                  <td><code>ON</code></td>
-                  <td>Enable rosbag2 reader/writer/player. Requires <code>rosbag2</code> packages.</td>
+                  <td data-label="Default"><code>ON</code></td>
+                  <td data-label="Description">Enable rosbag2 reader/writer/player. Requires <code>rosbag2</code> packages.</td>
                 </tr>
                 <tr>
                   <td><code>SPECTRA_BUILD_ROS_PLUGIN</code></td>
-                  <td><code>ON</code> with ROS 2 on Linux</td>
-                  <td>Build the main app's ROS 2 plugin (the ROS menu in <code>spectra</code>).</td>
+                  <td data-label="Default"><code>ON</code> with ROS 2 on Linux</td>
+                  <td data-label="Description">Build the main app's ROS 2 plugin (the ROS menu in <code>spectra</code>).</td>
                 </tr>
                 <tr>
                   <td><code>SPECTRA_USE_ROS2</code> + <code>SPECTRA_USE_FFMPEG</code></td>
-                  <td>—</td>
-                  <td>Enables MP4 video export from the recording panel.</td>
+                  <td data-label="Default">—</td>
+                  <td data-label="Description">Enables MP4 video export from the recording panel.</td>
                 </tr>
               </tbody>
             </table>
@@ -896,53 +896,53 @@ cmake --build build -j$(nproc)
               <tbody>
                 <tr>
                   <td><code>--topics</code> / <code>-t</code></td>
-                  <td><code>--topics /cmd_vel:linear.x /imu/data:angular_velocity.z</code></td>
-                  <td>Subscribe and plot topic or <code>topic:field_path</code> at startup. A topic nobody publishes yet is waited for</td>
+                  <td data-label="Example"><code>--topics /cmd_vel:linear.x /imu/data:angular_velocity.z</code></td>
+                  <td data-label="Description">Subscribe and plot topic or <code>topic:field_path</code> at startup. A topic nobody publishes yet is waited for</td>
                 </tr>
                 <tr>
                   <td><code>--bag</code> / <code>-b</code></td>
-                  <td><code>--bag /path/to/recording.db3</code></td>
-                  <td>Open a rosbag immediately on launch. <code>--rate</code> sets its playback speed, <code>--loop true</code> plays it again when it ends</td>
+                  <td data-label="Example"><code>--bag /path/to/recording.db3</code></td>
+                  <td data-label="Description">Open a rosbag immediately on launch. <code>--rate</code> sets its playback speed, <code>--loop true</code> plays it again when it ends</td>
                 </tr>
                 <tr>
                   <td><code>--sim-time</code></td>
-                  <td><code>--sim-time</code></td>
-                  <td>Run on simulated time (<code>/clock</code>). While nothing moves the clock, samples placed by receive time are left out and the status bar says so</td>
+                  <td data-label="Example"><code>--sim-time</code></td>
+                  <td data-label="Description">Run on simulated time (<code>/clock</code>). While nothing moves the clock, samples placed by receive time are left out and the status bar says so</td>
                 </tr>
                 <tr>
                   <td><code>--session</code> / <code>-s</code></td>
-                  <td><code>--session sessions/presets/tuning.spectra-ros-session</code></td>
-                  <td>Load a <code>.spectra-ros-session</code> preset (plots, panels, layout)</td>
+                  <td data-label="Example"><code>--session sessions/presets/tuning.spectra-ros-session</code></td>
+                  <td data-label="Description">Load a <code>.spectra-ros-session</code> preset (plots, panels, layout)</td>
                 </tr>
                 <tr>
                   <td><code>--no-restore</code></td>
-                  <td><code>--no-restore</code></td>
-                  <td>Start empty. Without <code>--session</code>, <code>--topics</code> or this flag the last session comes back (<code>ros_autosave.session.json</code> in the config directory)</td>
+                  <td data-label="Example"><code>--no-restore</code></td>
+                  <td data-label="Description">Start empty. Without <code>--session</code>, <code>--topics</code> or this flag the last session comes back (<code>ros_autosave.session.json</code> in the config directory)</td>
                 </tr>
                 <tr>
                   <td><code>--layout</code> / <code>-l</code></td>
-                  <td><code>--layout plot-only</code></td>
-                  <td>The ROS panels to show: <code>default</code>, <code>plot-only</code>, <code>debug</code>, <code>monitor</code>, <code>bag-review</code>, <code>rviz</code>, <code>rviz-plot</code></td>
+                  <td data-label="Example"><code>--layout plot-only</code></td>
+                  <td data-label="Description">The ROS panels to show: <code>default</code>, <code>plot-only</code>, <code>debug</code>, <code>monitor</code>, <code>bag-review</code>, <code>rviz</code>, <code>rviz-plot</code></td>
                 </tr>
                 <tr>
                   <td><code>--window-s</code> / <code>-w</code></td>
-                  <td><code>--window-s 60</code></td>
-                  <td>Auto-scroll time window in seconds (default 30)</td>
+                  <td data-label="Example"><code>--window-s 60</code></td>
+                  <td data-label="Description">Auto-scroll time window in seconds (default 30)</td>
                 </tr>
                 <tr>
                   <td><code>--node-name</code> / <code>-n</code></td>
-                  <td><code>--node-name spectra_debug</code></td>
-                  <td>Override the ROS2 node name (default: <code>spectra_ros</code>)</td>
+                  <td data-label="Example"><code>--node-name spectra_debug</code></td>
+                  <td data-label="Description">Override the ROS2 node name (default: <code>spectra_ros</code>)</td>
                 </tr>
                 <tr>
                   <td><code>--rows</code> / <code>--cols</code></td>
-                  <td><code>--rows 2 --cols 2</code></td>
-                  <td>Initial subplot grid dimensions</td>
+                  <td data-label="Example"><code>--rows 2 --cols 2</code></td>
+                  <td data-label="Description">Initial subplot grid dimensions</td>
                 </tr>
                 <tr>
                   <td><code>--ros-args</code></td>
-                  <td><code>--ros-args -r /odom:=/robot1/odom</code></td>
-                  <td>Arguments for ROS itself: remappings, parameters</td>
+                  <td data-label="Example"><code>--ros-args -r /odom:=/robot1/odom</code></td>
+                  <td data-label="Description">Arguments for ROS itself: remappings, parameters</td>
                 </tr>
               </tbody>
             </table>

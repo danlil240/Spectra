@@ -17,9 +17,12 @@ set -eu
 
 RELEASES=https://github.com/danlil240/Spectra/releases
 APT_URL=https://danlil240.github.io/Spectra/apt
+# Another folder is for the tests.
+ETC="${SPECTRA_INSTALL_ETC:-/etc}"
 # The app looks for this file when it says how to update (update_check.cpp).
-APT_LIST=/etc/apt/sources.list.d/spectra.list
-APT_KEY=/etc/apt/keyrings/spectra.asc
+APT_LIST="$ETC/apt/sources.list.d/spectra.list"
+# Not the name that the README uses: a list that names this key is from this script.
+APT_KEY="$ETC/apt/keyrings/spectra-install-sh.asc"
 PROGRAMS="spectra spectra-backend spectra-window"
 BREW_PACKAGES="zstd lz4 vulkan-loader molten-vk"
 
@@ -61,10 +64,8 @@ fetch() {
 os_release() {
     (
         eval "$1="
-        # Another file is for the tests.
-        file="${SPECTRA_INSTALL_OS_RELEASE:-/etc/os-release}"
-        # shellcheck disable=SC1090
-        [ ! -r "$file" ] || . "$file"
+        # shellcheck disable=SC1091
+        [ ! -r "$ETC/os-release" ] || . "$ETC/os-release"
         eval "printf '%s' \"\${$1:-}\""
     )
 }
@@ -102,6 +103,39 @@ as_root() {
 install_apt() {
     say "Installing Spectra from its APT repository ($1)."
     [ "$(id -u)" -eq 0 ] || say "This uses sudo. To install without it: --user"
+    by_hand="$(apt_entry_by_hand)"
+    if is_our_apt_list || [ -z "$by_hand" ]; then
+        write_apt_files "$1"
+    else
+        say "Using the entry for it in $by_hand."
+        grep -v '^[[:space:]]*#' "$by_hand" | grep -q -w "$1" \
+            || die "the entry in $by_hand is not for this Ubuntu ($1). Correct or remove it, then run this again"
+    fi
+    # Some other repository of this system may be broken: that is no reason to stop.
+    as_root apt-get update -q || warn "apt-get update reported a problem (see above)"
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q spectra \
+        || die "apt could not install Spectra (see above)"
+    say "Installed $(/usr/bin/spectra --version). Updates come with: sudo apt update && sudo apt upgrade"
+    check_path /usr/bin
+}
+
+# The first file with an entry for Spectra's repository that is not from this
+# script, or nothing. Files with other endings are not read by APT.
+apt_entry_by_hand() {
+    for file in "$ETC/apt/sources.list" "$ETC"/apt/sources.list.d/*.list "$ETC"/apt/sources.list.d/*.sources; do
+        if [ "$file" = "$APT_LIST" ] && is_our_apt_list; then continue; fi
+        if grep -q -s "^[^#]*$APT_URL" "$file"; then
+            printf '%s' "$file"
+            return 0
+        fi
+    done
+}
+
+# write_apt_files CODENAME
+write_apt_files() {
+    if [ -e "$APT_LIST" ] && ! is_our_apt_list; then
+        die "$APT_LIST is there already, and not from this script. Remove it, or install with --user"
+    fi
     WORK="$(mktemp -d)"
     fetch "$APT_URL/spectra-archive-keyring.asc" "$WORK/key" || die "cannot download the signing key"
     echo "deb [arch=amd64 signed-by=$APT_KEY] $APT_URL $1 main" > "$WORK/list"
@@ -109,12 +143,6 @@ install_apt() {
         || die "no administrator rights. To install without them: --user"
     as_root install -m 0644 "$WORK/key" "$APT_KEY"
     as_root install -m 0644 "$WORK/list" "$APT_LIST"
-    # Some other repository of this system may be broken: that is no reason to stop.
-    as_root apt-get update -q || warn "apt-get update reported a problem (see above)"
-    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q spectra \
-        || die "apt could not install Spectra (see above)"
-    say "Installed $(/usr/bin/spectra --version). Updates come with: sudo apt update && sudo apt upgrade"
-    check_path /usr/bin
 }
 
 is_our_apt_list() { grep -q -s -F "signed-by=$APT_KEY]" "$APT_LIST"; }
@@ -345,7 +373,11 @@ uninstall() {
         uninstall_apt
         removed=1
     fi
-    [ -n "$removed" ] || die "found no Spectra that this script installed"
+    if [ -z "$removed" ]; then
+        [ -n "$USER_ONLY" ] || [ ! -e /usr/bin/spectra ] \
+            || say "There is a package of Spectra. To remove it: sudo apt remove spectra"
+        die "found no Spectra that this script installed"
+    fi
     say "Spectra is removed. Your settings are still in ~/.config/spectra."
 }
 

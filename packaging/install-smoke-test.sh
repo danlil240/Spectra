@@ -58,7 +58,24 @@ if [ "$want" = apt ]; then
     /usr/bin/spectra --version || fail "the package went with the copy of one user"
     sh -s -- --uninstall < "$script"
     expect_gone /usr/bin/spectra
-    expect_gone /etc/apt/sources.list.d/spectra.list
+    list=/etc/apt/sources.list.d/spectra.list
+    expect_gone "$list"
+
+    # An APT entry made by hand is used, and stays.
+    curl -fsSL https://danlil240.github.io/Spectra/apt/spectra-archive-keyring.asc \
+        | sudo tee /etc/apt/keyrings/spectra.asc > /dev/null
+    # shellcheck disable=SC1091
+    codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+    # shellcheck disable=SC2024
+    echo "deb [signed-by=/etc/apt/keyrings/spectra.asc] https://danlil240.github.io/Spectra/apt $codename main" \
+        | sudo tee "$list" > "$HOME/list"
+    sh -s < "$script"
+    spectra --version
+    if sh -s -- --uninstall < "$script"; then fail "it removed a package that is not its own"; fi
+    cmp "$list" "$HOME/list" || fail "$list was changed"
+    spectra --version
+    sudo apt-get remove -y -q spectra > /dev/null
+    sudo rm "$list" /etc/apt/keyrings/spectra.asc
 fi
 
 # Everywhere, also where APT would be the default.

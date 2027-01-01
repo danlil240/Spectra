@@ -14,7 +14,8 @@ WORK="$(cd "$WORK" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
 FAILED=0
 SITE="$WORK/site"
-mkdir -p "$WORK/stub" "$SITE" "$WORK/home"
+ETC="$WORK/etc"
+mkdir -p "$WORK/stub" "$SITE" "$WORK/home" "$ETC/apt/sources.list.d"
 
 # ─── Stubs ───────────────────────────────────────────────────────────────────
 
@@ -36,9 +37,9 @@ cp "$TEST_SITE/${url#*/Spectra/}" "$out" 2> /dev/null || exit 22
 STUB
 stub sudo <<'STUB'
 echo "sudo $*" >> "$TEST_LOG"
-for a in "$@"; do
-    case "$a" in */list) cat "$a" >> "$TEST_LOG" ;; esac
-done
+case "$1 $*" in
+    "install "* | "rm "*) case "$*" in *"$TEST_ETC"*) exec "$@" ;; esac; exit 1 ;;
+esac
 STUB
 stub uname <<'STUB'
 case "$1" in -s) echo "${TEST_OS:-Linux}" ;; -m) echo "${TEST_ARCH:-x86_64}" ;; esac
@@ -102,7 +103,7 @@ echo key > "$SITE/apt/spectra-archive-keyring.asc"
 
 # ─── Checks ──────────────────────────────────────────────────────────────────
 
-export TEST_LOG="$WORK/log" TEST_SITE="$SITE" TEST_ARM64=0
+export TEST_LOG="$WORK/log" TEST_SITE="$SITE" TEST_ETC="$ETC" TEST_ARM64=0
 SYSTEM_PATH="$PATH"
 fail() {
     printf 'FAIL %s\n' "$*"
@@ -115,7 +116,7 @@ run() {
     shift
     : > "$TEST_LOG"
     OUT="$(env HOME="$WORK/home" PATH="$WORK/stub:$SYSTEM_PATH" \
-        SPECTRA_INSTALL_OS_RELEASE="$WORK/os-release" ${vars[@]+"${vars[@]}"} \
+        SPECTRA_INSTALL_ETC="$ETC" ${vars[@]+"${vars[@]}"} \
         "${TEST_SHELL:-sh}" -s -- "$@" < "$SCRIPT" 2>&1)"
     RC=$?
 }
@@ -135,15 +136,58 @@ empty_home() { [ -z "$(find "$WORK/home" ! -type d)" ] || fail "$1: files left: 
 release 1.0.0
 
 # Ubuntu and systems made from it: APT, with the codename of Ubuntu.
-printf 'ID=ubuntu\nVERSION_CODENAME=noble\n' > "$WORK/os-release"
+printf 'ID=ubuntu\nVERSION_CODENAME=noble\n' > "$ETC/os-release"
+LIST="$ETC/apt/sources.list.d/spectra.list"
+URL=https://danlil240.github.io/Spectra/apt
+installed() { grep -q "sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -q spectra" "$TEST_LOG"; }
+apt_files() { find "$ETC/apt" -type f | sort | while read -r file; do echo "$file:"; cat "$file"; done; }
+
+no_apt_files="$(apt_files)"
 run --
 want "Ubuntu" 0 "from its APT repository (noble)"
-grep -q "signed-by=/etc/apt/keyrings/spectra.asc] https://danlil240.github.io/Spectra/apt noble main" "$TEST_LOG" \
-    || fail "Ubuntu: wrong source list: $(cat "$TEST_LOG")"
-grep -q "sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -q spectra" "$TEST_LOG" || fail "Ubuntu: no apt-get install"
-printf 'ID=linuxmint\nVERSION_CODENAME=xia\nUBUNTU_CODENAME=noble\n' > "$WORK/os-release"
+installed || fail "Ubuntu: no apt-get install"
+grep -q "^deb \[arch=amd64 signed-by=$ETC/apt/keyrings/[a-z-]*.asc\] $URL noble main\$" "$LIST" \
+    || fail "Ubuntu: wrong source list: $(cat "$LIST")"
+with_apt_files="$(apt_files)"
+# An upgrade of Ubuntu switches the entries of others off.
+sed 's/^deb/# deb/' "$LIST" > "$WORK/list" && cp "$WORK/list" "$LIST"
+run --
+[ "$(apt_files)" = "$with_apt_files" ] || fail "Ubuntu again: $(apt_files)"
+run -- --uninstall
+want "Ubuntu --uninstall" 0 "Spectra is removed"
+grep -q "apt-get remove -y -q spectra" "$TEST_LOG" || fail "Ubuntu --uninstall: no apt-get remove"
+[ "$(apt_files)" = "$no_apt_files" ] || fail "Ubuntu --uninstall: files left: $(apt_files)"
+
+# Entries made by hand, as the README says or in another file, are used and stay.
+for file in spectra.list my.list my.sources; do
+    case "$file" in
+        *.list) printf '# my own\ndeb [signed-by=/etc/apt/keyrings/spectra.gpg] %s noble main\n' "$URL" ;;
+        *) printf 'Types: deb\nURIs: %s\nSuites: noble\nComponents: main\n' "$URL" ;;
+    esac > "$ETC/apt/sources.list.d/$file"
+    by_hand="$(apt_files)"
+    run --
+    want "$file by hand" 0 "$ETC/apt/sources.list.d/$file"
+    installed || fail "$file by hand: no apt-get install"
+    [ "$(apt_files)" = "$by_hand" ] || fail "$file by hand: changed to $(apt_files)"
+    run -- --uninstall
+    want "$file by hand, --uninstall" 1 "found no Spectra that this script installed"
+    if grep -q sudo "$TEST_LOG"; then fail "$file by hand, --uninstall used sudo"; fi
+    [ "$(apt_files)" = "$by_hand" ] || fail "$file by hand, --uninstall: changed to $(apt_files)"
+    rm "$ETC/apt/sources.list.d/$file"
+done
+echo "deb $URL jammy main" > "$LIST"
+run --
+want "entry for another Ubuntu" 1 "is not for this Ubuntu (noble)"
+echo "deb https://example.com/mirror noble main" > "$LIST"
+run --
+want "another spectra.list" 1 "$LIST is there already"
+[ "$(cat "$LIST")" = "deb https://example.com/mirror noble main" ] || fail "another spectra.list was changed"
+rm "$LIST"
+
+printf 'ID=linuxmint\nVERSION_CODENAME=xia\nUBUNTU_CODENAME=noble\n' > "$ETC/os-release"
 run --
 want "Mint" 0 "from its APT repository (noble)"
+run -- --uninstall
 empty_home "APT"
 
 # One user.
@@ -279,7 +323,7 @@ empty_home "home behind a link"
 cd "$WORK" || exit 2
 
 # Systems without a download.
-echo 'ID=alpine' > "$WORK/os-release"
+echo 'ID=alpine' > "$ETC/os-release"
 run TEST_GLIBC= --
 want "musl" 1 "needs a Linux system with glibc"
 run TEST_GLIBC=2.31 --

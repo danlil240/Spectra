@@ -453,3 +453,117 @@ TEST_F(EventsPanelRoom, ALowWindowScrollsAndKeepsFourRows)
     EXPECT_GE(list_rows().first, 4.0f);
 }
 
+// ─── Limits ─────────────────────────────────────────────────────────────────
+
+class LimitsPanelTest : public EventsPanelTest
+{
+   protected:
+    void SetUp() override
+    {
+        EventsPanelTest::SetUp();
+        first_ = axes_.series_mut()[0].get();
+    }
+
+    void draw(int count = 3)
+    {
+        for (; count > 0; --count)
+        {
+            monitor_.update({&figure_});
+            ImGui::NewFrame();
+            limits_.draw(&figure_, monitor_, &undo_);
+            ImGui::Render();
+        }
+    }
+
+    std::string texts()
+    {
+        draw();
+        ImGui::NewFrame();
+        ImGui::LogToBuffer();
+        limits_.draw(&figure_, monitor_, &undo_);
+        std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::Render();
+        return text;
+    }
+
+    // Types a level of the field below @p label; clicks it with the mouse first.
+    void set_level(const char* label, const char* text)
+    {
+        draw();
+        const ImGuiWindow* window = ImGui::FindWindowByName(ui::LimitsPanel::TITLE);
+        ASSERT_NE(window, nullptr);
+        const ImGuiID levels = ImHashStr("##levels", 0, window->ID);
+        const ImGuiID field  = ImHashStr("##level", 0, ImHashStr(label, 0, levels));
+        ImGuiIO&      io     = ImGui::GetIO();
+        bool          found  = false;
+        for (float y = 0.0f; y < window->Size.y && !found; y += 5.0f)
+            for (float x = 4.0f; x < window->Size.x && !found; x += 30.0f)
+            {
+                io.AddMousePosEvent(window->Pos.x + x, window->Pos.y + y);
+                draw(1);
+                found = ImGui::GetCurrentContext()->HoveredId == field;
+            }
+        ASSERT_TRUE(found) << label;
+        io.AddMouseButtonEvent(0, true);
+        draw(2);
+        io.AddMouseButtonEvent(0, false);
+        draw(2);
+        io.AddInputCharactersUTF8(text);
+        draw(2);
+        ImGui::ClearActiveID();   // leaves the field
+        draw(2);
+    }
+
+    Series*         first_ = nullptr;
+    limits::Monitor monitor_;
+    ui::LimitsPanel limits_;
+};
+
+TEST_F(LimitsPanelTest, TheOnlyCurveIsTaken)
+{
+    limits_.open(nullptr);
+    EXPECT_NE(texts().find("current_a"), std::string::npos);
+    set_level("High alarm", "8");
+    EXPECT_EQ(first_->value_limits().alarm_high, 8.0);
+}
+
+TEST_F(LimitsPanelTest, OfSeveralCurvesOneIsChosenFirst)
+{
+    std::vector<float> x{0, 1, 2, 3}, y{1, 2, 3, 4};
+    Series&            second = axes_.line(x, y).label("temp_C");
+    limits_.open(nullptr);
+    EXPECT_NE(texts().find("Choose a curve"), std::string::npos) << texts();
+    set_level("High alarm", "3");
+    EXPECT_EQ(first_->value_limits(), ValueLimits{});
+    EXPECT_EQ(second.value_limits(), ValueLimits{});
+    EXPECT_EQ(undo_.undo_count(), 0u);
+
+    // That of a selection, or of the menu of a curve.
+    limits_.open(&second);
+    EXPECT_EQ(texts().find("Choose a curve"), std::string::npos) << texts();
+    set_level("High alarm", "3");
+    EXPECT_EQ(first_->value_limits(), ValueLimits{});
+    EXPECT_EQ(second.value_limits().alarm_high, 3.0);
+
+    // Opened on no curve, what went beyond its limits is listed all the same.
+    limits_.open(nullptr);
+    const std::string text = texts();
+    EXPECT_NE(text.find("Choose a curve"), std::string::npos) << text;
+    EXPECT_NE(text.find("High alarm"), std::string::npos) << text;
+    EXPECT_NE(text.find("Copy as TSV"), std::string::npos) << text;
+    EXPECT_NE(text.find("temp_C"), std::string::npos) << text;
+}
+
+TEST_F(LimitsPanelTest, AFigureWithoutTheChosenCurveAsksAgain)
+{
+    limits_.open(first_);
+    EXPECT_EQ(texts().find("Choose a curve"), std::string::npos);
+    std::vector<float> x{0, 1, 2, 3}, y{1, 2, 3, 4};
+    axes_.line(x, y).label("a");
+    axes_.line(x, y).label("b");
+    EXPECT_EQ(texts().find("Choose a curve"), std::string::npos);
+    axes_.remove_series(0);
+    EXPECT_NE(texts().find("Choose a curve"), std::string::npos) << texts();
+}
+

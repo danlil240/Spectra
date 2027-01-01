@@ -72,7 +72,7 @@ void LimitsPanel::open(Series* series)
     series_ = series;
 }
 
-void LimitsPanel::draw_levels(Figure& figure, Series& series, UndoManager* undo)
+void LimitsPanel::draw_levels(Figure& figure, Series* chosen, UndoManager* undo)
 {
     if (!ImGui::BeginTable("##levels", static_cast<int>(std::size(FIELDS))))
         return;
@@ -81,6 +81,7 @@ void LimitsPanel::draw_levels(Figure& figure, Series& series, UndoManager* undo)
         ImGui::TableNextColumn();
         ImGui::TextColored(level_color(field.kind), "%s", field.label);
     }
+    ImGui::BeginDisabled(!chosen);
     for (std::size_t i = 0; i < std::size(FIELDS); ++i)
     {
         const Field& field = FIELDS[i];
@@ -97,33 +98,36 @@ void LimitsPanel::draw_levels(Figure& figure, Series& series, UndoManager* undo)
         const bool typing = ImGui::IsItemActive();
         ImGui::PopID();
 
-        if (done)
+        if (done && chosen)
         {
             char*        end   = nullptr;
             const double value = std::strtod(text.data(), &end);
             const bool   blank = std::strspn(text.data(), " ") == std::strlen(text.data());
-            ValueLimits  next  = series.value_limits();
+            ValueLimits  next  = chosen->value_limits();
             if (blank)
                 next.*field.level = std::nullopt;
             else if (end != text.data())
                 next.*field.level = value;
-            if (!(next == series.value_limits()))
+            if (!(next == chosen->value_limits()))
                 edit(undo,
                      figure,
-                     "Set limits of " + name_of(series),
-                     [&]() { series.value_limits(next); });
+                     "Set limits of " + name_of(*chosen),
+                     [&]() { chosen->value_limits(next); });
         }
         if (!typing)
         {
-            const auto& level = series.value_limits().*field.level;
+            const ValueLimits levels = chosen ? chosen->value_limits() : ValueLimits{};
+            const auto&       level  = levels.*field.level;
             std::snprintf(text.data(),
                           text.size(),
                           "%s",
                           level ? std::format("{}", *level).c_str() : "");
         }
     }
+    ImGui::EndDisabled();
     ImGui::EndTable();
-    if (const std::string wrong = limits::problem(series.value_limits()); !wrong.empty())
+    if (const std::string wrong = chosen ? limits::problem(chosen->value_limits()) : "";
+        !wrong.empty())
         ImGui::TextColored(level_color(LimitLevel::Warning), "%s", wrong.c_str());
 }
 
@@ -228,28 +232,27 @@ std::optional<LimitsPanel::GoTo> LimitsPanel::draw(Figure*                figure
     }
 
     // ── Whose limits ────────────────────────────────────────────────────
-    auto chosen = std::ranges::find(entries, series_.get(), &Entry::series);
-    if (chosen == entries.end())
-        chosen = std::ranges::find_if(entries, [](const Entry& e) { return e.log != nullptr; });
-    if (chosen == entries.end())
-        chosen = entries.begin();
-    series_ = chosen->series;
+    if (entries.size() == 1)
+        series_ = entries.front().series;
+    const auto  found  = std::ranges::find(entries, series_.get(), &Entry::series);
+    const Entry chosen = found != entries.end() ? *found : Entry{};
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::BeginCombo("##series", name_of(*chosen->series).c_str()))
+    if (ImGui::BeginCombo("##series",
+                          chosen.series ? name_of(*chosen.series).c_str() : "Choose a curve"))
     {
         for (const Entry& e : entries)
         {
             ImGui::PushID(e.series);
-            if (ImGui::Selectable(name_of(*e.series).c_str(), e.series == chosen->series))
+            if (ImGui::Selectable(name_of(*e.series).c_str(), e.series == chosen.series))
                 series_ = e.series;
             ImGui::PopID();
         }
         ImGui::EndCombo();
     }
-    draw_levels(*figure, *chosen->series, undo);
-    if (chosen->log)
+    draw_levels(*figure, chosen.series, undo);
+    if (chosen.log)
     {
-        const limits::SeriesLog& log = *chosen->log;
+        const limits::SeriesLog& log = *chosen.log;
         ImGui::TextColored(level_color(log.now),
                            "%s",
                            log.now == LimitLevel::Alarm     ? "Last sample: beyond an alarm limit"

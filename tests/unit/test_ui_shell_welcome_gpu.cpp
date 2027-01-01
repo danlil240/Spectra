@@ -1627,6 +1627,165 @@ TEST(UiShellWelcomeGpu, FftNeverGoesOnTheTimeAxes)
     backend.shutdown();
 }
 
+// The Custom Formula dialog while a formula is typed: what is below the field keeps its
+// place, whatever the formula is, and everything but the list of functions is in view.
+TEST(UiShellWelcomeGpu, TheFormulaDialogStaysInPlaceWhileTyping)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(1440, 864));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    for (const int plots : {1, 2})
+    {
+        SCOPED_TRACE(testing::Message() << plots << " plots");
+        const std::vector<float> t{0.0f, 1.0f, 2.0f};
+        Figure                   fig(FigureConfig{.width = 1440, .height = 864});
+        Axes&                    ax = fig.subplot(plots, 1, 1);
+        ax.line(t, std::vector<float>{60.0f, 60.0f, 60.0f}).label("setpoint_C");
+        ax.line(t, std::vector<float>{25.0f, 40.0f, 61.0f}).label("temp_C");
+        ax.line(t, std::vector<float>{0.0f, 100.0f, 50.0f}).label("duty_pct");
+        if (plots == 2)
+            fig.subplot(2, 1, 2).line(t, t).label("error");
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 1440, 864));
+        ImGuiIntegration::HeadlessFrameInput fi{};
+        fi.display_w     = 1440.0f;
+        fi.display_h     = 864.0f;
+        const auto frame = [&]
+        {
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            const ImGuiID under_mouse = ImGui::GetCurrentContext()->HoveredId;
+            ImGui::EndFrame();
+            return under_mouse;
+        };
+
+        struct Places
+        {
+            float targets = 0.0f, output = 0.0f, name = 0.0f, functions = 0.0f;
+        };
+        // Where each field begins: the mouse goes down over the dialog.  The bottom of it
+        // for a field that is not there.
+        const auto places = [&](const char* formula)
+        {
+            Places out;
+            ui.close_transform_dialog();
+            frame();
+            ui.open_transform_dialog();
+            for (int i = 0; i < 4; ++i)
+                frame();
+            ImGui::GetIO().AddInputCharactersUTF8(formula);
+            for (int i = 0; i < 4; ++i)
+                frame();
+            ImGuiWindow* body = nullptr;
+            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+            {
+                // Not the windows inside it, which have its name in theirs.
+                const std::string_view title = w->Name;
+                const size_t           at    = title.find("/##xform_body");
+                if (w->Active && at != title.npos && title.find('/', at + 1) == title.npos)
+                    body = w;
+            }
+            EXPECT_NE(body, nullptr) << "dialog not opened";
+            if (!body)
+                return out;
+            EXPECT_EQ(body->ScrollMax.y, 0.0f) << "not all of it is in view";
+            const ImGuiID targets   = body->GetID("##xform_targets");
+            const ImGuiID name      = body->GetID("##xform_name");
+            const ImGuiID functions = body->GetID("Functions and variables");
+            const ImGuiID output    = ImHashStr("Same plot", 0, body->GetID("Same plot"));
+            fi.mouse_x              = body->Pos.x + 40.0f;
+            const auto is_at        = [&](ImGuiID id, float y)
+            {
+                fi.mouse_y = y;
+                return frame() == id;
+            };
+            float y = body->Pos.y;
+            for (const auto& [id, place] : {std::pair{targets, &out.targets},
+                                            std::pair{output, &out.output},
+                                            std::pair{name, &out.name},
+                                            std::pair{functions, &out.functions}})
+            {
+                while (y < body->Pos.y + body->Size.y && !is_at(id, y))
+                    y += 8.0f;
+                float top = y;
+                while (top > body->Pos.y && is_at(id, top - 1.0f))
+                    top -= 1.0f;
+                *place = top;
+            }
+            fi.mouse_x = fi.mouse_y = -FLT_MAX;
+            return out;
+        };
+
+        const Places empty = places("");
+        EXPECT_GT(empty.targets, 0.0f);
+        EXPECT_GT(empty.output, empty.targets);
+        EXPECT_GT(empty.name, empty.output);
+        EXPECT_GT(empty.functions, empty.name);
+        for (const char* formula : {"y *",                   // no formula yet
+                                    "setpoi",                // a name begun: a long message
+                                    "y * 2",                 // on each series
+                                    "setpoint_C - temp_C",   // one result: no choice of series
+                                    "deriv(y)",              // asks for the unit of x
+                                    "deriv(temp_C) * 1.5",   // the same for one result
+                                    "sqrt(temp_C - 50)"})    // the preview tells of gaps
+        {
+            SCOPED_TRACE(formula);
+            const Places now = places(formula);
+            EXPECT_EQ(now.targets, empty.targets);
+            EXPECT_EQ(now.output, empty.output);
+            EXPECT_EQ(now.name, empty.name);
+            EXPECT_EQ(now.functions, empty.functions);
+        }
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// Custom Formula... is above the long list of transforms, not below it.
+TEST(UiShellWelcomeGpu, TransformsMenuHasTheCustomFormulaAboveTheTransforms)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 1, 1);
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        ImGuiIntegration::HeadlessFrameInput fi{};
+        ui.new_frame_headless(fi);
+        ui.build_ui(fig);
+        ImGui::EndFrame();
+
+        std::vector<std::string> labels;
+        for (const auto& item : ui.transforms_menu_items())
+            labels.push_back(item.label);
+        const auto formula = std::find(labels.begin(), labels.end(), "Custom Formula...");
+        ASSERT_NE(formula, labels.end());
+        ASSERT_GE(formula - labels.begin(), 2);
+        ASSERT_GE(labels.end() - formula, 3);
+        EXPECT_EQ(*(formula - 2), "Replace Source");
+        EXPECT_EQ(*(formula - 1), "") << "a separator";
+        EXPECT_EQ(*(formula + 1), "Combine Selected Series");
+        EXPECT_EQ(*(formula + 2), "Math");
+        EXPECT_EQ(std::count(labels.begin(), labels.end(), "Custom Formula..."), 1);
+        EXPECT_FALSE(labels.back().empty()) << "a separator with nothing below";
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 // With nothing selected and two series in the plot, a Transforms menu item
 // does not transform both; with one selected it transforms that one (QA S2-08).
 TEST(UiShellWelcomeGpu, MenuTransformNeedsASelectionWhenThePlotHasSeveralSeries)

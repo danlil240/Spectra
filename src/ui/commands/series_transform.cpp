@@ -25,6 +25,7 @@
 #include "ui/commands/doc_edit.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
+#include "ui/overlay/overlay_text_fit.hpp"
 #include "ui/overlay/visibility_refit.hpp"
 #include "undo_manager.hpp"
 
@@ -638,7 +639,7 @@ constexpr std::string_view DOT = " \xC2\xB7 ";   // U+00B7 middle dot
 // Longer than this, a name that transforms made is shortened.
 constexpr size_t MAX_MADE_NAME = 40;
 
-size_t characters(const std::string& s)
+size_t characters(std::string_view s)
 {
     return static_cast<size_t>(
         std::count_if(s.begin(), s.end(), [](char c) { return (c & 0xC0) != 0x80; }));
@@ -700,6 +701,15 @@ std::string transformed_series_name(const std::string& name,
     if (end == std::string::npos || characters(out) <= MAX_MADE_NAME)
         return out;
     return base.substr(0, end) + std::string(DOT) + "\xE2\x80\xA6" + std::string(DOT) + suffix;
+}
+
+std::string short_formula_name(const std::string& formula, size_t most)
+{
+    return ui::overlay_fit::ellipsize(
+        formula,
+        static_cast<float>(most),
+        [](std::string_view s) { return static_cast<float>(characters(s)); },
+        "\xE2\x80\xA6");
 }
 
 namespace
@@ -812,8 +822,16 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         rec.old_x  = ax->x_limits();
         rec.old_y  = ax->y_limits();
         rec.fitted = ui::capture_auto_fit_state(*ax);
+        if (ax->series().empty())
+            rec.fitted = {true, true};
         state->axes.push_back(rec);
         return state->axes.back();
+    };
+    const auto result_axes = [&](const SeriesTransformTarget& t)
+    {
+        const bool elsewhere =
+            mode == SeriesTransformMode::Copy && spec.put_in && &plot_of(*t.axes) != spec.put_in;
+        return elsewhere ? spec.put_in : t.axes;
     };
 
     // Compute every output before changing anything, so that targets which
@@ -842,8 +860,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         const auto idx = index_of(*t.axes, t.series);
         if (!idx)
             continue;
-        AxesRecord& on = axes_record(t.axes);
-        if (add_y_in_range(*t.series, on.old_x, on.sources))
+        AxesRecord& on = axes_record(result_axes(t));
+        if (on.axes == t.axes && add_y_in_range(*t.series, on.old_x, on.sources))
             on.had_source = true;
 
         const auto   xs    = x_of(*t.series);
@@ -1079,7 +1097,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             else
             {
                 CopyRecord c;
-                c.axes   = p.target.axes;
+                c.axes   = result_axes(p.target);
                 c.source = named ? nullptr : &src;   // null: added last
                 c.snap   = result_of(src);
                 set_samples(c.snap, std::move(p.x), std::move(p.y));

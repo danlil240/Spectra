@@ -1,25 +1,24 @@
 <!doctype html>
-<!-- The picture that chats and social sites show with a link to the web site.
-     Draw it again after a change, with Chrome or Edge:
-       chrome --headless --hide-scrollbars --window-size=1200,630 \
-         --screenshot=docs/images/site/card.png docs/scripts/site_card.html -->
+<!-- The picture that chats and social sites show with a link to Spectra.
+     render_site_card.py draws the figure and makes a PNG of this page. -->
 <html lang="en">
   <meta charset="UTF-8" />
   <title>Spectra card</title>
   <link rel="stylesheet" href="../styles.css" />
   <style>
-    body { width: 1200px; height: 630px; overflow: hidden; display: flex; flex-direction: column;
-           justify-content: space-between; padding: 62px 72px 54px; }
-    .name { display: flex; align-items: center; gap: 22px; font: 400 92px/1 var(--serif); letter-spacing: -0.02em; }
-    .name img { width: 72px; height: 72px; }
-    .what { margin-top: 20px; font-size: 35px; line-height: 1.3; color: var(--muted); }
-    .plot { width: 1056px; height: 282px; }
+    body { width: 100vw; height: 100vh; overflow: hidden; position: relative;
+           background: var(--page) radial-gradient(760px 520px at 78% 30%, rgb(122 130 112 / 34%), transparent 72%); }
+    .plot { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .text { position: absolute; left: 64px; top: 52px; font-size: 37px; line-height: 1.28; }
+    .name { font: 400 112px/1 var(--serif); letter-spacing: -0.02em; margin-bottom: 20px; }
+    .for { color: var(--muted); }
   </style>
   <body>
-    <div>
-      <div class="name"><img src="../images/site/icon.png" alt="" />Spectra</div>
-      <div class="what">GPU-accelerated plotting for C++, Python and Rust</div>
+    <img class="plot" src="site_card_figure.png" alt="" />
+    <div class="text">
+      <div class="name">Spectra</div>
+      <div>Plots drawn on the GPU</div>
+      <div class="for">for C++, Python and Rust</div>
     </div>
-    <img class="plot" src="../images/site/hero.png" alt="" />
   </body>
 </html>

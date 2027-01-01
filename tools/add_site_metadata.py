@@ -19,8 +19,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 PUBLIC = "https://danlil240.github.io/Spectra/"
-CARD = "images/site/card.png"  # drawn from docs/scripts/site_card.html
-CARD_ALT = "A plot drawn by Spectra, and its name: GPU-accelerated plotting for C++, Python and Rust"
+CARD = "images/site/card.png"  # drawn by docs/scripts/render_site_card.py
+CARD_ALT = "Spectra, plots drawn on the GPU for C++, Python and Rust: a signal that rises into a 3D surface"
 
 
 class Head(HTMLParser):

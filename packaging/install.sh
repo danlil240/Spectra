@@ -254,8 +254,12 @@ install_user() {
         || die "Spectra $version does not start on this system (see above). Nothing was changed"
     echo "$version" > "$WORK/new/$MARKER"
 
-    [ ! -e "$APP" ] || mv "$APP" "$WORK/old"
-    # Until DONE, clean_up puts the old version back.
+    # From here until DONE, clean_up undoes it all.
+    if [ -e "$APP" ]; then
+        mv "$APP" "$WORK/old"
+    else
+        FIRST=1
+    fi
     mv "$WORK/new" "$APP" || die "cannot write $APP"
     for program in $PROGRAMS; do
         ln -sf "$APP/$bin/$program" "$PREFIX/bin/$program" || die "cannot write $PREFIX/bin/$program"
@@ -290,9 +294,7 @@ install_desktop_entry() {
 uninstall_user() {
     lock
     say "Removing Spectra from $PREFIX."
-    for program in $PROGRAMS; do
-        ! is_our_link "$PREFIX/bin/$program" || rm -f "$PREFIX/bin/$program"
-    done
+    remove_links
     ! is_our_desktop_entry || rm -f "$DESKTOP_ENTRY"
     # One rename, so that half a folder never stays; clean_up deletes it.
     WORK="$(mktemp -d "${APP%/*}/.spectra-install.XXXXXX")"
@@ -334,9 +336,19 @@ uninstall() {
     say "Spectra is removed. Your settings are still in ~/.config/spectra."
 }
 
+remove_links() {
+    for program in $PROGRAMS; do
+        ! is_our_link "$PREFIX/bin/$program" || rm -f "$PREFIX/bin/$program"
+    done
+}
+
 # At every end of the script, also an interrupted one.
 clean_up() {
     trap '' INT TERM HUP PIPE
+    if [ -n "$FIRST" ] && [ -z "$DONE" ]; then
+        remove_links
+        [ ! -e "$APP" ] || mv "$APP" "$WORK/failed"
+    fi
     if [ -n "$WORK" ] && [ -z "$DONE" ] && [ -e "$WORK/old" ]; then
         if ! { { [ ! -e "$APP" ] || mv "$APP" "$WORK/failed"; } && mv "$WORK/old" "$APP"; }; then
             warn "the version of Spectra that was installed is now in $WORK/old"
@@ -385,6 +397,7 @@ main() {
 
     WORK=
     LOCK=
+    FIRST=
     DONE=
     trap clean_up EXIT
     trap 'exit 129' HUP

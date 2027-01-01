@@ -49,7 +49,8 @@ stub apt-get <<< 'exit 1'
 stub sysctl <<< 'echo "$TEST_ARM64"'
 stub sw_vers <<< 'echo 14.7'
 stub update-desktop-database <<< 'exit 0'
-stub ln <<< '[ -z "${TEST_NO_LINKS:-}" ] || exit 1; exec /bin/ln "$@"'
+# TEST_NO_LINK names the program whose link fails.
+stub ln <<< 'case "$*" in *"/${TEST_NO_LINK:-none}") exit 1 ;; esac; exec /bin/ln "$@"'
 # Right after the script moved the old version away: TEST_INTERRUPT ends it, and
 # TEST_OVERLAP is another copy of it that installs version 1.0.0 meanwhile.  The
 # same signal comes a second time when it puts the old version back.
@@ -140,6 +141,10 @@ want "Mint" 0 "from its APT repository (noble)"
 empty_home "APT"
 
 # One user.
+run TEST_NO_LINK=spectra-window -- --user
+want "first install, links fail" 1 "cannot write $L/bin/spectra-window"
+empty_home "first install, links fail"
+nothing_left "first install, links fail"
 run -- --user
 want "--user on Ubuntu" 0 "Installed spectra 1.0.0"
 want "--user: PATH" 0 "export PATH="
@@ -183,7 +188,7 @@ for signal in INT TERM HUP PIPE; do
     version_is "update ended by $signal" 1.0.0
     nothing_left "update ended by $signal"
 done
-run TEST_NO_LINKS=1 --
+run TEST_NO_LINK=spectra-window --
 [ "$RC" -eq 1 ] || fail "links fail: exit $RC (want 1), output: $OUT"
 version_is "links fail" 1.0.0
 nothing_left "links fail"

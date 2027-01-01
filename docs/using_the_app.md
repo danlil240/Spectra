@@ -375,10 +375,11 @@ not undo steps. Only complete lines are read. A followed file keeps at most its 
 values, or as many as it had at first when these are more.
 
 Saving the figure or exporting a [layout](layouts.md) keeps which files are followed. A curve that you move, copy, paste or
-duplicate stays with its file. Histograms, bars, 3D plots, fits and the results of custom formulas and of several curves
-do not: they neither grow with it nor change with **Reload**. The message about the file names those in the same figure:
-"Not updated: setpoint - temp". Apply the formula or the fit again for the new data.
-Strips of states do. Excel, NumPy and MATLAB files cannot be followed, only reloaded, as their new rows are not at the end.
+duplicate stays with its file. The results of custom formulas and of **Combine** are computed again when their curves get
+new data, and strips of states grow too. Histograms, bars, 3D plots and fits do neither: make them again for the new
+data. The same goes for a result that you edited or moved, whose curve is gone, or that was saved by an older version of
+Spectra. The message about the file names those in the same figure: "Not updated: fit of temp".
+Excel, NumPy and MATLAB files cannot be followed, only reloaded, as their new rows are not at the end.
 
 To load a *different* file into the same plots, right-click the file in the Data panel and choose
 **Replace File...** ([more about it](layouts.md#the-same-plots-with-new-data)). This works for CSV files, ULog

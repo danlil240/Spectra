@@ -213,7 +213,8 @@ a GPU a software driver will do (`mesa-vulkan-drivers` on Ubuntu).
   every file is written, and 2 for a mistake in the command line.
 - Curves of live topics have no data here, so a layout with them is refused.
 - A workspace or figure that was saved with its data works in place of the layout. Curves in it that no file is
-  given for, such as a fit, keep the data that they were saved with; the command names them on stderr.
+  given for, such as a fit, keep the data that they were saved with; the command names them on stderr. Results of
+  formulas are computed again from the new data.
 
 When a layout is opened in an empty window it also restores the data palette,
 whether the Inspector is open and the navigation rail expanded, and how the

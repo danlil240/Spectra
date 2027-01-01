@@ -70,7 +70,7 @@ jobs:
         run: sh packaging/install-smoke-test.sh user
 
   windows:
-    name: ${{ matrix.os }} (${{ matrix.shell }})
+    name: ${{ matrix.os }} (${{ matrix.shell }}, ${{ matrix.want }})
     # Of the deploys, only those that the Release workflow started.
     if: >-
       github.event_name != 'workflow_run' ||
@@ -80,16 +80,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
-        # Windows PowerShell 5.1, which every Windows has, and PowerShell 7.
-        shell: [powershell, pwsh]
+        # Windows PowerShell 5.1, which every Windows has, and PowerShell 7. The 2022
+        # image has no Vulkan loader, like a PC without a driver for its graphics card.
+        include:
+          - { os: windows-2025, shell: powershell, want: install }
+          - { os: windows-2025, shell: pwsh, want: install }
+          - { os: windows-2022, shell: powershell, want: refuse }
+          - { os: windows-2022, shell: pwsh, want: refuse }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install lavapipe
+        if: matrix.want == 'install'
         uses: ./.github/actions/install-lavapipe-windows
 
       # From cmd: in pwsh, powershell would look for its modules in the wrong place.
       - name: Install, update and remove
         shell: cmd
-        run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File packaging\install-smoke-test.ps1
+        run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File packaging\install-smoke-test.ps1 ${{ matrix.want }}

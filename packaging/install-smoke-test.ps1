@@ -1,7 +1,9 @@
 # Runs install.ps1, from a pipe as users do, against the real release: installs
 # Spectra, starts it, updates it and removes it again. For a throw-away system with a
 # Vulkan driver, in Windows PowerShell 5.1 or in PowerShell 7: it changes the PATH
-# and the Start menu of the user who runs it.
+# and the Start menu of the user who runs it. The argument is what must happen:
+# install, or refuse on a system without Vulkan.
+param([Parameter(Mandatory = $true)][ValidateSet('install', 'refuse')][string]$Want)
 $ErrorActionPreference = 'Stop'
 $script = Get-Content -Raw (Join-Path $PSScriptRoot 'install.ps1')
 $app = "$env:LOCALAPPDATA\Programs\Spectra"
@@ -27,6 +29,16 @@ function Assert-Works {
 "PowerShell $($PSVersionTable.PSVersion)"
 if (Test-Path $app) { Fail "$app is there already" }
 $before = Get-UserPath
+
+if ($Want -eq 'refuse') {
+    $refused = ''
+    try { $script | Invoke-Expression } catch { $refused = "$_" }
+    $refused
+    if ($refused -notmatch 'graphics driver with Vulkan') { Fail 'it did not refuse this system' }
+    if ((Test-Path $app) -or (Test-Path $link) -or (Test-Path $entry) -or (Get-UserPath) -cne $before) { Fail 'it changed something' }
+    'install.ps1 smoke test (refuse): OK'
+    return
+}
 
 $script | Invoke-Expression
 Assert-Works

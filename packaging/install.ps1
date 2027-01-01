@@ -110,8 +110,13 @@ Installs or updates the Spectra app.
     # alone that is not ours.
     function Repair-Folders {
         if (-not (Test-Path -LiteralPath "$work\$workMarker")) { return }
-        if ((Test-Path -LiteralPath "$work\old") -and -not (Test-Path -LiteralPath $app)) {
-            Move-Folder "$work\old" $app
+        if (Test-Path -LiteralPath "$work\old") {
+            if (-not (Test-Path -LiteralPath $app)) {
+                Move-Folder "$work\old" $app
+            } elseif (-not (Test-Path -LiteralPath "$app\$marker")) {
+                Write-Warning "Another program made $app. The Spectra that was there is now in $work\old; move $app away and run this again."
+                return
+            }
         }
         try {
             # The marker last: if something cannot be deleted, the next run knows the folder.
@@ -156,15 +161,21 @@ Installs or updates the Spectra app.
     }
 
     # Changes the user's PATH in the registry, where entries such as %USERPROFILE%\bin
-    # must stay as they are, and in this PowerShell.
+    # must stay as they are, and in this PowerShell. PathAdded in the list of installed
+    # apps says that the entry is ours, and not one that the user had before.
     function Set-UserPath([string]$Dir, [bool]$Wanted) {
         $key = "$registry\Environment"
         $stored = Get-Value $key 'Path'
         $old = "$stored"
         $others = @($old.Split(';') | Where-Object { -not (Test-SamePath $_ $Dir) }) -join ';'
         $new = $old
-        if (-not $Wanted) { $new = $others }
-        elseif ($others -eq $old) { $new = if ($old -match ';$') { "$old$Dir;" } elseif ($old) { "$old;$Dir" } else { $Dir } }
+        if (-not $Wanted) {
+            if (-not (Get-Value $entry 'PathAdded')) { return }
+            $new = $others
+        } elseif ($others -eq $old) {
+            New-ItemProperty -LiteralPath $entry -Name PathAdded -Value 1 -PropertyType DWord -Force | Out-Null
+            $new = if ($old -match ';$') { "$old$Dir;" } elseif ($old) { "$old;$Dir" } else { $Dir }
+        }
         if ($new -cne $old) {
             $kind = if ($null -ne $stored) { (Get-Item -LiteralPath $key).GetValueKind('Path') } else { 'ExpandString' }
             if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
@@ -172,9 +183,9 @@ Installs or updates the Spectra app.
             # .NET tells the other programs, here about a variable that does not exist.
             if ($registry -eq 'HKCU:') { [Environment]::SetEnvironmentVariable('SPECTRA_INSTALL_NOTIFY', $null, 'User') }
         }
-        $session = @($env:Path.Split(';') | Where-Object { -not (Test-SamePath $_ $Dir) })
-        if ($Wanted) { $session += $Dir }
-        $env:Path = $session -join ';'
+        $session = @($env:Path.Split(';') | Where-Object { -not (Test-SamePath $_ $Dir) }) -join ';'
+        if (-not $Wanted) { $env:Path = $session }
+        elseif ($session -eq $env:Path) { $env:Path = "$session;$Dir" }
     }
 
     function Add-AppEntry([string]$NewVersion) {
@@ -408,7 +419,8 @@ Installs or updates the Spectra app.
     } finally {
         try {
             if ($state.Undo) {
-                if (Test-Path -LiteralPath $app) { Move-Folder $app "$work\failed" }
+                # Without our marker it is from another program, made in the meantime.
+                if (Test-Path -LiteralPath "$app\$marker") { Move-Folder $app "$work\failed" }
                 Unregister-App $app
             }
             if ($state.Started) { Repair-Folders }

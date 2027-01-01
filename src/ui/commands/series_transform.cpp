@@ -974,6 +974,29 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                            if (!made)
                                return;   // 3D figure
                            result.subplot = made;
+                           // Over the time of its sources: linked with them before the series
+                           // come, which fit an axes and all that share its x.
+                           std::optional<AxisLimits> view;
+                           const auto                over_same_x = [&from](const Pending& p)
+                           {
+                               const Axes& plot   = plot_of(*p.target.axes);
+                               const auto  shared = from.shared_x_axes();
+                               return &plot == &from
+                                      || std::find(shared.begin(), shared.end(), &plot)
+                                             != shared.end();
+                           };
+                           if (!spec.x_absolute && !made->x_shared()
+                               && std::all_of(pending.begin(), pending.end(), over_same_x))
+                           {
+                               Axes* plot = pending.front().target.axes;
+                               if (plot->is_twin())
+                                   plot = plot->twin_host();
+                               if (!ui::capture_auto_fit_state(*plot).x
+                                   && !plot->is_presented_buffer_following())
+                                   view = plot->explicit_xlim();
+                               made->xscale(plot->xscale());
+                               made->sharex(*plot);
+                           }
                            for (auto& p : pending)
                            {
                                const Series&  src  = *p.target.series;
@@ -1027,6 +1050,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                made->clear_xlim();
                            if (!made->y_shared())
                                made->clear_ylim();
+                           if (view && made->x_shared())
+                               made->xlim(view->min, view->max);
                        });
         return result;
     }

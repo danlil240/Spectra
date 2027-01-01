@@ -436,7 +436,7 @@ others. If a plot has only one curve, you need not select it. The **Transforms**
 | Choice | Result |
 |---|---|
 | **Same Plot** | A new curve beside the source |
-| **New Subplot** | A new curve in a subplot below the source |
+| **New Subplot** | A new curve in a subplot below the source, which zooms and pans in x together with it |
 | **Replace Source** | The data of the source changes. Ctrl+Z gives back exactly the samples there were |
 
 The menu has:

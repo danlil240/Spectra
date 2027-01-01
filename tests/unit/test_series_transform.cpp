@@ -884,6 +884,64 @@ TEST(SeriesTransformSubplot, HoldsAllResultsAndLeavesTheSource)
     EXPECT_EQ(p.top->x_limits().max, 2.0);
 }
 
+// The result is over the time of its source: both zoom together, as with "Move to".
+TEST(SeriesTransformSubplot, IsLinkedInXWithItsSource)
+{
+    TwoPlots p;
+    p.top->xlim(1.0, 2.0);
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        OpsUndo::Figures{[] { return std::vector<FigureId>{1}; },
+                         [&](FigureId id) -> Figure* { return id == 1 ? &p.fig : nullptr; }});
+    const auto result = apply_series_transform({{p.top, p.speed}},
+                                               registry_spec("Negate"),
+                                               SeriesTransformMode::NewSubplot,
+                                               &undo,
+                                               hooks_for(p.fig));
+    ASSERT_NE(result.subplot, nullptr);
+    for (const Axes* axes : {result.subplot, p.top})   // the view stays
+    {
+        EXPECT_DOUBLE_EQ(axes->x_limits().min, 1.0);
+        EXPECT_DOUBLE_EQ(axes->x_limits().max, 2.0);
+    }
+    p.top->xlim(0.5, 1.5);
+    EXPECT_DOUBLE_EQ(result.subplot->x_limits().min, 0.5);
+
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FALSE(p.fig.axes()[0]->x_shared());
+    EXPECT_DOUBLE_EQ(p.fig.axes()[0]->x_limits().min, 0.5);
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(p.fig.axes().size(), 3u);
+    p.fig.axes_mut()[0]->xlim(0.25, 0.75);
+    EXPECT_DOUBLE_EQ(p.fig.axes()[2]->x_limits().min, 0.25);
+}
+
+// A spectrum has an x of its own, and two plots that are not linked may show two times.
+TEST(SeriesTransformSubplot, IsNotLinkedWhenTheXIsAnother)
+{
+    TwoPlots p;
+    auto     other_x   = registry_spec("Negate");
+    other_x.x_absolute = true;
+    const auto own     = apply_series_transform({{p.top, p.speed}},
+                                            other_x,
+                                            SeriesTransformMode::NewSubplot,
+                                            nullptr,
+                                            hooks_for(p.fig));
+    ASSERT_NE(own.subplot, nullptr);
+    EXPECT_FALSE(own.subplot->x_shared());
+
+    Series&    below = *p.bottom->series().front();
+    const auto two   = apply_series_transform({{p.top, p.speed}, {p.bottom, &below}},
+                                            registry_spec("Negate"),
+                                            SeriesTransformMode::NewSubplot,
+                                            nullptr,
+                                            hooks_for(p.fig));
+    ASSERT_NE(two.subplot, nullptr);
+    EXPECT_FALSE(two.subplot->x_shared());
+    EXPECT_FALSE(p.top->x_shared());
+}
+
 TEST(SeriesTransformSubplot, IsOneUndoStep)
 {
     TwoPlots    p;

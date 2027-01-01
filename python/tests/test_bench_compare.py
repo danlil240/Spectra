@@ -22,6 +22,8 @@ def test_installed_package_comes_first_unless_a_library_is_named(tmp_path, libra
         env["SPECTRA_EMBED_LIB"] = str(tmp_path / "libspectra_embed.so")
     code = (
         "import importlib.util, runpy, sys;"
+        # An editable install of this checkout (as in CI) would come before the package made here.
+        "sys.meta_path[:] = [f for f in sys.meta_path if not type(f).__module__.startswith('_editable')];"
         "runpy.run_path(sys.argv[1], run_name='bench');"
         "print(importlib.util.find_spec('spectra').origin)"
     )

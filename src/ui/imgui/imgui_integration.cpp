@@ -603,6 +603,8 @@ void ImGuiIntegration::draw_cursor_panel()
                                            data_interaction_->compare_mode(),
                                            canvas.x + canvas.w - ui::tokens::SPACE_3,
                                            canvas.y + canvas.h - ui::tokens::SPACE_3);
+    if (const auto typed = cursor_panel_.take_typed())
+        data_interaction_->set_cursor(*current_figure_, typed->id, typed->x);
     switch (action)
     {
         case ui::CursorPanel::Action::None:

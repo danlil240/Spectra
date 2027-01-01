@@ -297,6 +297,9 @@ class DataInteraction
     bool step_cursor(const Figure& figure, int steps, bool to_extremum = false);
     // Put cursor A at @p x of @p axes; with @p series, on that curve.  Keys move it then.
     void put_cursor_a(const Figure& figure, const Axes& axes, double x, const Series* series);
+    // Put a cursor that @p figure shows at exactly @p x; the keys move it then.  False when
+    // it has none, or @p x is not on its axis.
+    bool set_cursor(const Figure& figure, CursorId id, double x);
     // Which one keys move is shown while the Cursors tool is on.
     void set_cursors_editing(bool on) { cursors_editing_ = on; }
     // True once after a new cursor was put down.

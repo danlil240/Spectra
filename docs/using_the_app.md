@@ -350,7 +350,8 @@ as `-v7` in MATLAB, or with `numpy.savez` in Python.
 
 Spectra finds out how a CSV file is written: the separator, the decimal sign, dates, and where the names of the
 columns are. They are in the row above the numbers, or in a comment above them, as `numpy.savetxt(header="time,a,b")`
-writes it: `# time,a,b`. The text can be UTF-8, UTF-16 with a byte order mark (**Unicode Text** in Excel, `>` in
+writes it: `# time,a,b`. A row of units directly under the names, such as `s,V` or `(s),(V)`, is not data: the axis
+labels show the units. The text can be UTF-8, UTF-16 with a byte order mark (**Unicode Text** in Excel, `>` in
 Windows PowerShell) or Windows-1252. If something was read wrong, choose it under **Import options...** in the column
 picker.
 

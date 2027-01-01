@@ -1,16 +1,10 @@
 #include "series_combine.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <limits>
-#include <memory>
-#include <span>
 #include <spectra/axes.hpp>
 #include <spectra/series.hpp>
 #include <utility>
 
-#include "core/stored_samples.hpp"
-#include "math/expression_points.hpp"
+#include "ui/commands/computed_series.hpp"
 
 namespace spectra
 {
@@ -88,49 +82,6 @@ std::string result_name(const std::vector<std::string>& names, SeriesCombineOp o
             return call("magnitude");
     }
     return {};
-}
-
-double combine(std::span<const double> v, SeriesCombineOp op)
-{
-    // Not std::min / max / fmin over NaN: a missing value makes a gap.
-    if (std::any_of(v.begin(), v.end(), [](double x) { return std::isnan(x); }))
-        return std::numeric_limits<double>::quiet_NaN();
-    double sum     = 0.0;
-    double product = 1.0;
-    double squares = 0.0;
-    for (double x : v)
-    {
-        sum += x;
-        product *= x;
-        squares += x * x;
-    }
-    switch (op)
-    {
-        case SeriesCombineOp::Difference:
-            return v[0] - v[1];
-        case SeriesCombineOp::ReverseDifference:
-            return v[1] - v[0];
-        case SeriesCombineOp::Ratio:
-            return v[1] == 0.0 ? std::numeric_limits<double>::quiet_NaN() : v[0] / v[1];
-        case SeriesCombineOp::Sum:
-            return sum;
-        case SeriesCombineOp::Mean:
-            return sum / static_cast<double>(v.size());
-        case SeriesCombineOp::Min:
-            return *std::min_element(v.begin(), v.end());
-        case SeriesCombineOp::Max:
-            return *std::max_element(v.begin(), v.end());
-        case SeriesCombineOp::Product:
-            return product;
-        case SeriesCombineOp::Magnitude:
-            return std::sqrt(squares);
-    }
-    return std::numeric_limits<double>::quiet_NaN();
-}
-
-ExpressionSeriesData data_of(const Series& s)
-{
-    return {detail::stored_x(s), detail::stored_y(s), s.x_offset()};
 }
 
 }   // namespace
@@ -215,38 +166,7 @@ bool make_combine_spec(const std::vector<SeriesTransformTarget>& targets,
                               const data::SampleView&,
                               std::vector<double>& x_out,
                               std::vector<double>& y_out)
-    {
-        std::vector<ExpressionSeriesData> sampled;
-        sampled.reserve(sources.size());
-        for (const Series* s : sources)
-            sampled.push_back(data_of(*s));
-        // Curves with no time to merge: on the first one's samples.
-        const auto   merged = merged_times(sampled, x_origin);
-        data::Column column;
-        if (merged)
-            column.append(std::span<const double>(*merged));
-        const data::SampleView times = merged ? data::SampleView(column) : x_in;
-        x_out.resize(times.size());
-        for (size_t i = 0; i < x_out.size(); ++i)
-            x_out[i] = times[i];
-
-        std::vector<std::vector<double>> columns;
-        columns.reserve(sources.size());
-        for (size_t k = 0; k < sources.size(); ++k)
-        {
-            columns.push_back(values_at_times(sampled[k], times, x_origin));
-            for (double& v : columns.back())
-                v += sources[k]->y_offset();
-        }
-        y_out.resize(x_out.size());
-        std::vector<double> row(columns.size());
-        for (size_t i = 0; i < x_out.size(); ++i)
-        {
-            for (size_t k = 0; k < columns.size(); ++k)
-                row[k] = columns[k][i];
-            y_out[i] = combine(row, op);
-        }
-    };
+    { run_combine(op, formula_series(sources)->refs, x_origin, x_in, x_out, y_out); };
     return true;
 }
 

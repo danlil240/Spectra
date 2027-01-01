@@ -494,6 +494,7 @@ foreach(_ui_src
     src/ui/commands/filter_transform.cpp
     src/ui/commands/series_fit.cpp
     src/ui/commands/series_clipboard.cpp
+    src/ui/commands/computed_series.cpp
     src/ui/commands/series_ops.cpp
     src/ui/commands/time_shift.cpp
     src/ui/commands/y_axis_ops.cpp

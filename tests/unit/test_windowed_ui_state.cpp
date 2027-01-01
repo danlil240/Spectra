@@ -186,9 +186,9 @@ void run_input(App& app, const char* method, const std::string& params)
             h = &e;
     ASSERT_NE(h, nullptr) << method;
     AutomationRequest req;
-    req.id          = 1;
-    req.method      = method;
-    req.params_json = params;
+    req.id     = 1;
+    req.method = method;
+    req.params = read_json(params);
     h->handler(req, &app, app.ui_context());
     EXPECT_NE(req.response_json.find("\"ok\":true"), std::string::npos) << req.response_json;
 }

@@ -110,83 +110,6 @@ static RosSession make_session()
 }
 
 // ===========================================================================
-// Suite 2: json_get_* helpers
-// ===========================================================================
-
-TEST(JsonGetString, BasicKey)
-{
-    std::string json = R"({"key": "value"})";
-    EXPECT_EQ(RosSessionManager::json_get_string(json, "key"), "value");
-}
-
-TEST(JsonGetString, MissingKey)
-{
-    std::string json = R"({"other": "val"})";
-    EXPECT_EQ(RosSessionManager::json_get_string(json, "key"), "");
-}
-
-TEST(JsonGetString, EscapedValue)
-{
-    std::string json = "{\"key\": \"say \\\"hi\\\"\"}";
-    EXPECT_EQ(RosSessionManager::json_get_string(json, "key"), "say \"hi\"");
-}
-
-TEST(JsonGetInt, BasicInt)
-{
-    std::string json = R"({"n": 42})";
-    EXPECT_EQ(RosSessionManager::json_get_int(json, "n", 0), 42);
-}
-
-TEST(JsonGetInt, NegativeInt)
-{
-    std::string json = R"({"n": -7})";
-    EXPECT_EQ(RosSessionManager::json_get_int(json, "n", 0), -7);
-}
-
-TEST(JsonGetInt, Missing)
-{
-    std::string json = R"({"x": 1})";
-    EXPECT_EQ(RosSessionManager::json_get_int(json, "n", 99), 99);
-}
-
-TEST(JsonGetDouble, BasicDouble)
-{
-    std::string json = R"({"v": 3.14})";
-    EXPECT_DOUBLE_EQ(RosSessionManager::json_get_double(json, "v", 0.0), 3.14);
-}
-
-TEST(JsonGetDouble, Integer)
-{
-    std::string json = R"({"v": 30})";
-    EXPECT_DOUBLE_EQ(RosSessionManager::json_get_double(json, "v", 0.0), 30.0);
-}
-
-TEST(JsonGetDouble, Missing)
-{
-    std::string json = R"({"x": 1.0})";
-    EXPECT_DOUBLE_EQ(RosSessionManager::json_get_double(json, "v", 7.5), 7.5);
-}
-
-TEST(JsonGetBool, True)
-{
-    std::string json = R"({"flag": true})";
-    EXPECT_TRUE(RosSessionManager::json_get_bool(json, "flag", false));
-}
-
-TEST(JsonGetBool, False)
-{
-    std::string json = R"({"flag": false})";
-    EXPECT_FALSE(RosSessionManager::json_get_bool(json, "flag", true));
-}
-
-TEST(JsonGetBool, Missing)
-{
-    std::string json = R"({"x": 1})";
-    EXPECT_TRUE(RosSessionManager::json_get_bool(json, "flag", true));
-    EXPECT_FALSE(RosSessionManager::json_get_bool(json, "flag", false));
-}
-
-// ===========================================================================
 // Suite 4: serialize / deserialize round-trip
 // ===========================================================================
 
@@ -740,6 +663,45 @@ TEST(Deserialize, LegacyVersion1SessionRemainsSupported)
     EXPECT_TRUE(out.panels.visible("ros.inspector"));
     EXPECT_FALSE(out.panels.nav_rail);
     EXPECT_EQ(out.imgui_ini_data, "[window][legacy]");
+}
+
+// A version 1 file that somebody edited: the keys and brackets in texts are text, and
+// what can be read is read.
+TEST(Deserialize, DamagedVersion1SessionIsReadAsFarAsPossible)
+{
+    const std::string json = R"({
+  "version": 1,
+  "description": "see \"layout\": [1}",
+  "layout": "say \"hi\"",
+  "subplot_rows": -7,
+  "time_window_s": 30,
+  "subplot_cols": "many",
+  "pruning_enabled": false,
+  "expressions": [
+    {"expression":"a+b","label":"sum ]}","bindings":[{"variable":"a","topic":"/t","field_path":"x"},{"topic":"/u"}]},
+  ],
+  "expression_presets": [{"name":"p","expression":"a","variables":["a","b"]}],
+  "topic_monitor": {"show_hz": false, "show_bw": 1},
+  "subscriptions": [{"topic":"/imu","field_path":"x"}, {"topic":"/cut"
+)";
+
+    RosSession  out;
+    std::string err;
+    ASSERT_TRUE(RosSessionManager::deserialize(json, out, err)) << err;
+    EXPECT_EQ(out.layout, "say \"hi\"");
+    EXPECT_EQ(out.subplot_rows, -7);
+    EXPECT_EQ(out.subplot_cols, 1);
+    EXPECT_DOUBLE_EQ(out.time_window_s, 30.0);
+    EXPECT_FALSE(out.pruning_enabled);
+    ASSERT_EQ(out.expressions.size(), 1u);
+    EXPECT_EQ(out.expressions[0].label, "sum ]}");
+    ASSERT_EQ(out.expressions[0].bindings.size(), 1u);
+    ASSERT_EQ(out.expression_presets.size(), 1u);
+    EXPECT_EQ(out.expression_presets[0].variables, (std::vector<std::string>{"a", "b"}));
+    EXPECT_FALSE(out.topic_monitor.show_hz);
+    EXPECT_TRUE(out.topic_monitor.show_bw);
+    ASSERT_GE(out.subscriptions.size(), 1u);
+    EXPECT_EQ(out.subscriptions[0].topic, "/imu");
 }
 
 TEST(Deserialize, MissingAxisFieldsDefaultToTimeSeries)

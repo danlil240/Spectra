@@ -36,11 +36,11 @@ std::vector<AutomationHandlerEntry> make_window_handlers()
          {.name = "height", .kind = ParamKind::Int, .required = false, .min = 1, .max = 16384}},
         [](AutomationRequest& req, App* /*app*/, WindowUIContext* ui_ctx)
         {
-            uint32_t w = static_cast<uint32_t>(json_get_int(req.params_json, "width", 1280));
-            uint32_t h = static_cast<uint32_t>(json_get_int(req.params_json, "height", 720));
-            ui_ctx->needs_resize          = true;
-            ui_ctx->new_width             = w;
-            ui_ctx->new_height            = h;
+            uint32_t w           = static_cast<uint32_t>(json_get_int(req.params, "width", 1280));
+            uint32_t h           = static_cast<uint32_t>(json_get_int(req.params, "height", 720));
+            ui_ctx->needs_resize = true;
+            ui_ctx->new_width    = w;
+            ui_ctx->new_height   = h;
             ui_ctx->resize_requested_time = std::chrono::steady_clock::now();
 #ifdef SPECTRA_USE_GLFW
             if (ui_ctx->glfw_window)

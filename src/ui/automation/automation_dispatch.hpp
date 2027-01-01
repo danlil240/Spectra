@@ -11,16 +11,15 @@ namespace spectra
 {
 
 class App;
+class JsonValue;
 struct WindowUIContext;
-
-bool json_has_key(const std::string& json, const std::string& key);
 
 bool check_automation_context(AutomationContextFlag flags,
                               App*                  app,
                               WindowUIContext*      ui_ctx,
                               std::string&          error);
 
-bool validate_automation_params(const std::string&            params_json,
+bool validate_automation_params(const JsonValue&              given,
                                 const std::vector<ParamSpec>& params,
                                 std::string&                  error);
 

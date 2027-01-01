@@ -657,16 +657,16 @@ std::vector<AutomationHandlerEntry> make_fuzz_handlers()
          {.name = "action", .kind = ParamKind::String, .required = false}},
         [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
         {
-            if (json_has_key(req.params_json, "seed"))
+            if (req.params.find("seed"))
             {
-                g_fuzz_base_seed  = static_cast<uint64_t>(json_get_int(req.params_json, "seed", 0));
+                g_fuzz_base_seed  = static_cast<uint64_t>(json_get_int(req.params, "seed", 0));
                 g_fuzz_rng        = std::mt19937(static_cast<uint32_t>(g_fuzz_base_seed));
                 g_fuzz_seed_set   = true;
                 g_fuzz_step_index = 0;
             }
 
             FuzzAction        action = pick_weighted_action(g_fuzz_rng);
-            const std::string forced = json_get_string(req.params_json, "action");
+            const std::string forced = json_get_string(req.params, "action");
             if (!forced.empty())
             {
                 FuzzAction parsed{};
@@ -699,9 +699,9 @@ std::vector<AutomationHandlerEntry> make_fuzz_handlers()
         [](AutomationRequest& req, App* /*app*/, WindowUIContext* /*ui_ctx*/)
         {
             g_fuzz_step_index = 0;
-            if (json_has_key(req.params_json, "seed"))
+            if (req.params.find("seed"))
             {
-                g_fuzz_base_seed = static_cast<uint64_t>(json_get_int(req.params_json, "seed", 0));
+                g_fuzz_base_seed = static_cast<uint64_t>(json_get_int(req.params, "seed", 0));
                 g_fuzz_rng       = std::mt19937(static_cast<uint32_t>(g_fuzz_base_seed));
                 g_fuzz_seed_set  = true;
             }

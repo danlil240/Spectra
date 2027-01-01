@@ -274,8 +274,8 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
          {.name = "height", .kind = ParamKind::Int, .required = false, .min = 1, .max = 16384}},
         [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
         {
-            uint32_t w       = static_cast<uint32_t>(json_get_int(req.params_json, "width", 1280));
-            uint32_t h       = static_cast<uint32_t>(json_get_int(req.params_json, "height", 720));
+            uint32_t w       = static_cast<uint32_t>(json_get_int(req.params, "width", 1280));
+            uint32_t h       = static_cast<uint32_t>(json_get_int(req.params, "height", 720));
             Figure&  new_fig = app->figure({w, h});
             FigureId new_id  = app->figure_registry().find_id(&new_fig);
 #ifdef SPECTRA_USE_IMGUI
@@ -309,8 +309,8 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
          {.name = "label", .kind = ParamKind::String, .required = false}},
         [](AutomationRequest& req, App* app, WindowUIContext* /*ui_ctx*/)
         {
-            uint64_t    fig_id = json_get_uint64(req.params_json, "figure_id", 0);
-            std::string type   = json_get_string(req.params_json, "type");
+            uint64_t    fig_id = json_get_uint64(req.params, "figure_id", 0);
+            std::string type   = json_get_string(req.params, "type");
             if (type.empty())
                 type = "line";
 
@@ -324,18 +324,14 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
             std::vector<float> x;
             std::vector<float> y;
             std::string        error;
-            if (!json_get_float_array(req.params_json, "x", x, error)
-                || !json_get_float_array(req.params_json, "y", y, error))
+            if (!json_get_float_array(req.params, "x", x, error)
+                || !json_get_float_array(req.params, "y", y, error))
             {
                 req.response_json = json_error(req.id, error);
                 return;
             }
 
-            const auto given = [&](const char* key)
-            {
-                const size_t pos = json_value_pos(req.params_json, key);
-                return pos != std::string::npos && req.params_json[pos] == '[';
-            };
+            const auto given = [&](const char* key) { return req.params.find(key).is_array(); };
             if (given("x") || given("y"))
             {
                 // Sample data in place of the caller's would be taken for his.
@@ -364,7 +360,7 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
             }
             else
             {
-                const auto n = static_cast<size_t>(json_get_int(req.params_json, "n_points", 100));
+                const auto n = static_cast<size_t>(json_get_int(req.params, "n_points", 100));
                 x.resize(n);
                 y.resize(n);
                 for (size_t i = 0; i < n; ++i)
@@ -377,14 +373,14 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
             Axes* first = first_plot(*fig);
             Axes& ax    = first ? *first : fig->subplot(1, 1, 1);
 
-            std::string label   = json_get_string(req.params_json, "label");
+            std::string label   = json_get_string(req.params, "label");
             Series*     new_ser = nullptr;
             if (type == "scatter")
                 new_ser = &ax.scatter(x, y);
             else if (type == "bar")
                 new_ser = &ax.bar(x, y);
             else if (type == "histogram")
-                new_ser = &ax.histogram(y, json_get_int(req.params_json, "bins", 30));
+                new_ser = &ax.histogram(y, json_get_int(req.params, "bins", 30));
             else
                 new_ser = &ax.line(x, y);
             if (new_ser && !label.empty())
@@ -402,7 +398,7 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
                            [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
                            {
 #ifdef SPECTRA_USE_IMGUI
-                               uint64_t fig_id = json_get_uint64(req.params_json, "figure_id", 0);
+                               uint64_t fig_id = json_get_uint64(req.params, "figure_id", 0);
                                if (!app->figure_registry().get(static_cast<FigureId>(fig_id)))
                                {
                                    req.response_json = json_error(req.id, "Figure not found");
@@ -424,7 +420,7 @@ std::vector<AutomationHandlerEntry> make_figure_handlers()
         {{.name = "figure_id", .kind = ParamKind::Int, .required = true}},
         [](AutomationRequest& req, App* app, WindowUIContext* /*ui_ctx*/)
         {
-            uint64_t fig_id = json_get_uint64(req.params_json, "figure_id", 0);
+            uint64_t fig_id = json_get_uint64(req.params, "figure_id", 0);
             Figure*  fig    = app->figure_registry().get(static_cast<FigureId>(fig_id));
             if (!fig)
             {

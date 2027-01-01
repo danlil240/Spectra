@@ -16,6 +16,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/json_read.hpp"
+
 namespace spectra
 {
 
@@ -29,7 +31,7 @@ struct AutomationRequest
 {
     uint64_t    id = 0;
     std::string method;           // e.g. "execute_command", "mouse_move"
-    std::string params_json;      // raw JSON object string for parameters
+    JsonValue   params;           // the object with its parameters
     int         client_fd = -1;   // fd to send response to
     bool        responded = false;
     std::string response_json;   // filled by main thread after execution
@@ -68,8 +70,8 @@ class AutomationServer
     void image_saved(const std::string& path, const std::string& error);
 
     std::string invoke(const std::string&        method,
-                       const std::string&        params_json = "{}",
-                       std::chrono::milliseconds timeout     = std::chrono::seconds(30));
+                       JsonValue                 params  = {},
+                       std::chrono::milliseconds timeout = std::chrono::seconds(30));
 
     // Returns the socket path being listened on.
     const std::string& socket_path() const { return socket_path_; }

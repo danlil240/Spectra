@@ -59,9 +59,9 @@ std::string call(const std::vector<AutomationHandlerEntry>& handlers,
     if (!entry)
         return "no such method";
     AutomationRequest req;
-    req.id          = 1;
-    req.method      = method;
-    req.params_json = params;
+    req.id     = 1;
+    req.method = method;
+    req.params = read_json(params);
     wrap_automation_handler (*entry)(req, &app, ui);
     return req.response_json;
 }
@@ -317,7 +317,9 @@ TEST(AutomationServer, AFailingCallIsAnswered)
     ASSERT_TRUE(server.start(path));
     auto answer = std::async(
         std::launch::async,
-        [&] { return server.invoke("execute_command", R"({"command_id":"test.fails"})"); });
+        [&] {
+            return server.invoke("execute_command", read_request(R"({"command_id":"test.fails"})"));
+        });
     while (answer.wait_for(std::chrono::milliseconds(2)) != std::future_status::ready)
         server.poll(app, ui);
     const std::string text = answer.get();
@@ -340,11 +342,11 @@ TEST(AutomationAddSeries, EscapedLabelIsDecodedOnSeries)
     ASSERT_NE(add, nullptr);
 
     AutomationRequest req;
-    req.id          = 7;
-    req.method      = "add_series";
-    req.params_json = "{\"figure_id\":" + std::to_string(fig_id)
-                      + R"(,"type":"line","x":[0,1,2],"y":[0,1,4],)"
-                      + R"("label":"Signal A \u2014 \"\u0394t\" \ud83d\ude00\nline2"})";
+    req.id     = 7;
+    req.method = "add_series";
+    req.params = read_json("{\"figure_id\":" + std::to_string(fig_id)
+                           + R"(,"type":"line","x":[0,1,2],"y":[0,1,4],)"
+                           + R"("label":"Signal A \u2014 \"\u0394t\" \ud83d\ude00\nline2"})");
     add->handler(req, &app, nullptr);
 
     EXPECT_NE(req.response_json.find("\"ok\":true"), std::string::npos) << req.response_json;
@@ -370,10 +372,11 @@ TEST(AutomationAddSeries, AMixedFigureGetsItInItsFirst2DPlot)
         Axes&   in2d = fig.subplot(1, 2, 3 - cell_3d);
 
         AutomationRequest req;
-        req.id          = 1;
-        req.method      = "add_series";
-        req.params_json = "{\"figure_id\":" + std::to_string(app.figure_registry().find_id(&fig))
-                          + R"(,"type":"line","x":[0,1,2],"y":[0,1,4]})";
+        req.id     = 1;
+        req.method = "add_series";
+        req.params =
+            read_json("{\"figure_id\":" + std::to_string(app.figure_registry().find_id(&fig))
+                      + R"(,"type":"line","x":[0,1,2],"y":[0,1,4]})");
         add->handler(req, &app, nullptr);
         EXPECT_NE(req.response_json.find("\"ok\":true"), std::string::npos) << req.response_json;
         EXPECT_EQ(in2d.series().size(), 1u);
@@ -396,9 +399,9 @@ TEST(AutomationFuzz, UpdateDataOfAMixedFigure)
             .line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 4.0f});
 
         AutomationRequest req;
-        req.id          = 1;
-        req.method      = "fuzz_step";
-        req.params_json = R"({"seed":1,"action":"UpdateData"})";
+        req.id     = 1;
+        req.method = "fuzz_step";
+        req.params = read_json(R"({"seed":1,"action":"UpdateData"})");
         fuzz->handler(req, &app, nullptr);
         EXPECT_NE(req.response_json.find("\"points\":3"), std::string::npos) << req.response_json;
     }
@@ -441,9 +444,9 @@ TEST(AutomationInput, InjectedInputWakesTheIdleRenderer)
         const auto* h = find_handler(handlers, c.method);
         ASSERT_NE(h, nullptr) << c.method;
         AutomationRequest req;
-        req.id          = 1;
-        req.method      = c.method;
-        req.params_json = c.params;
+        req.id     = 1;
+        req.method = c.method;
+        req.params = read_json(c.params);
         h->handler(req, &app, ui);
         EXPECT_NE(req.response_json.find("\"ok\":true"), std::string::npos)
             << c.method << ": " << req.response_json;

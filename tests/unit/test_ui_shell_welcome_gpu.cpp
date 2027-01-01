@@ -33,6 +33,7 @@
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/undo_manager.hpp"
+    #include "ui/data/csv_plot.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/docking/dock_system.hpp"
@@ -2043,6 +2044,106 @@ TEST(UiShellWelcomeGpu, ASpectrumOfSeveralSelectedCurvesSaysWhichOneItIsOf)
         ui_ctx.reset();
     }
 
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// Two plots of heater.csv are two tabs of their own name, which follow the file that takes
+// its place.
+TEST(UiShellWelcomeGpu, TabsOfOneFileHaveANumber)
+{
+    namespace fs = std::filesystem;
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    const fs::path dir = fs::temp_directory_path() / "spectra_test_numbered_tabs";
+    fs::create_directories(dir);
+    const std::string heater = (dir / "heater.csv").string();
+    const std::string run2   = (dir / "run2.csv").string();
+    std::ofstream(heater) << "t,v,w\n0,1,5\n1,2,6\n2,4,7\n";
+    std::ofstream(run2) << "t,v,w\n0,3,5\n1,2,4\n2,1,3\n";
+
+    {
+        FigureRegistry registry;
+        const FigureId id = registry.register_figure(
+            std::make_unique<Figure>(FigureConfig{.width = 800, .height = 600}));
+        registry.get(id)->subplot(1, 1, 1);
+
+        Renderer       renderer(backend, tm);
+        SessionRuntime session(backend, renderer, registry);
+        Figure*        active_figure    = registry.get(id);
+        FigureId       active_figure_id = id;
+
+        WindowUIContextBuildOptions options;
+        options.registry                 = &registry;
+        options.theme_mgr                = &tm;
+        options.initial_figure_id        = id;
+        options.active_figure            = &active_figure;
+        options.active_figure_id         = &active_figure_id;
+        options.session                  = &session;
+        options.create_imgui_integration = true;
+        auto ui_ctx                      = build_window_ui_context(options);
+        ASSERT_NE(ui_ctx, nullptr);
+        ASSERT_NE(ui_ctx->imgui_ui, nullptr);
+        auto& ui  = *ui_ctx->imgui_ui;
+        auto& mgr = *ui_ctx->fig_mgr;
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        ImGuiIntegration::HeadlessFrameInput in{};
+        in.display_w     = 800.0f;
+        in.display_h     = 600.0f;
+        const auto frame = [&]()
+        {
+            Figure& shown = *mgr.active_figure();
+            ui.new_frame_headless(in);
+            ui.build_ui(shown);
+            const Rect canvas = ui.get_layout_manager().canvas_rect();
+            for (const auto& axes : shown.axes())
+                axes->set_viewport(canvas);
+            ImGui::EndFrame();
+            ui_ctx->dock_system.update_layout(canvas);   // as the window does
+        };
+
+        CsvPlotRequest request;
+        request.path   = heater;
+        request.data   = std::make_shared<const CsvData>(parse_csv(heater));
+        request.y_cols = {1, 2};
+        request.layout = CsvPlotLayout::NewFigure;
+        for (int i = 0; i < 3; ++i)
+            ui.csv_plot_callback()(request);
+        const auto titles = [&]()
+        {
+            std::vector<std::string> out;
+            for (const FigureId f : mgr.figure_ids())
+                out.push_back(mgr.get_title(f));
+            return out;
+        };
+        using Titles = std::vector<std::string>;
+        ASSERT_EQ(titles(), (Titles{"heater", "heater (2)", "heater (3)"}));
+        mgr.set_title(mgr.figure_ids()[1], "heater cold");   // typed
+
+        ui.replace_csv_file(heater, run2);
+        for (int i = 0; i < 500 && titles()[0] == "heater"; ++i)
+        {
+            frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        const Titles replaced{"run2", "heater cold", "run2 (2)"};
+        EXPECT_EQ(titles(), replaced);
+        ASSERT_TRUE(ui_ctx->undo_mgr.undo());
+        EXPECT_EQ(titles(), (Titles{"heater", "heater cold", "heater (3)"}));
+        ASSERT_TRUE(ui_ctx->undo_mgr.redo());
+        EXPECT_EQ(titles(), replaced);
+
+        ui_ctx.reset();
+    }
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
 }

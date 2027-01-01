@@ -154,41 +154,39 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
     ui.imgui_ui->set_csv_replaced_callback(
         [&fig_mgr, &registry, undo = &ui.undo_mgr](const std::string& from, const std::string& to)
         {
-            const std::string old_title = std::filesystem::path(from).stem().string();
-            const std::string new_title = std::filesystem::path(to).stem().string();
-            // "run1", or "run1 + 4 more": what follows the name of the file stays.
+            if (std::filesystem::path(from).stem() == std::filesystem::path(to).stem())
+                return;
             struct Tab
             {
                 FigureId    id;
-                std::string rest;
+                std::string before;
+                std::string after;
             };
             std::vector<Tab> renamed;
             for (const FigureId id : fig_mgr.figure_ids())
             {
-                Figure*           fig   = registry.get(id);
-                const std::string title = fig_mgr.get_title(id);
-                if (!fig || old_title == new_title || !title.starts_with(old_title)
-                    || count_csv_series(std::span(&fig, 1), to) == 0)
+                Figure*           fig    = registry.get(id);
+                const std::string before = fig_mgr.get_title(id);
+                const std::string after  = title_after_file_change(before, from, to);
+                if (!fig || after.empty() || count_csv_series(std::span(&fig, 1), to) == 0)
                     continue;
-                std::string rest = title.substr(old_title.size());
-                if (rest.empty() || (rest.starts_with(" + ") && rest.ends_with(" more")))
-                    renamed.push_back({id, std::move(rest)});
+                fig_mgr.set_numbered_title(id, after);
+                renamed.push_back({id, before, fig_mgr.get_title(id)});
             }
-            const auto rename =
-                [&fig_mgr, renamed](const std::string& title, const std::string& other)
-            {
-                for (const Tab& tab : renamed)
-                    if (fig_mgr.get_title(tab.id) == title + tab.rest)
-                        fig_mgr.set_title(tab.id, other + tab.rest);
-            };
             if (renamed.empty())
                 return;
-            rename(old_title, new_title);
+            const auto rename =
+                [&fig_mgr, renamed](std::string Tab::*title, std::string Tab::*other)
+            {
+                for (const Tab& tab : renamed)
+                    if (fig_mgr.get_title(tab.id) == tab.*title)
+                        fig_mgr.set_title(tab.id, tab.*other);
+            };
             UndoAction action;
             action.description = "Rename tab";
             action.owner       = &UI_STATE_OWNER;
-            action.undo_fn     = [=] { rename(new_title, old_title); };
-            action.redo_fn     = [=] { rename(old_title, new_title); };
+            action.undo_fn     = [=] { rename(&Tab::after, &Tab::before); };
+            action.redo_fn     = [=] { rename(&Tab::before, &Tab::after); };
             undo->push(std::move(action));
         });
 
@@ -222,7 +220,7 @@ void wire_file_plots(WindowUIContext& ui, FigureRegistry& registry)
             const FigureId id = fig_mgr.create_figure(FigureConfig{});
             if (!registry.get(id))
                 return nullptr;
-            fig_mgr.set_title(id, title);
+            fig_mgr.set_numbered_title(id, title);
             fig_mgr.switch_to(id);
             return registry.get(id);
         });

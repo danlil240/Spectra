@@ -18,6 +18,36 @@
 namespace spectra
 {
 
+std::string numbered_title(const std::string&                             title,
+                           const std::function<bool(const std::string&)>& taken)
+{
+    std::string out = title;
+    for (int n = 2; taken(out); ++n)
+        out = title + " (" + std::to_string(n) + ")";
+    return out;
+}
+
+std::string title_after_file_change(const std::string& title,
+                                    const std::string& from,
+                                    const std::string& to)
+{
+    const std::string stem = std::filesystem::path(from).stem().string();
+    if (stem.empty() || !title.starts_with(stem))
+        return {};
+    std::string rest = title.substr(stem.size());
+    // The number of numbered_title().
+    if (const size_t at = rest.rfind(" ("); at != std::string::npos && rest.ends_with(")"))
+    {
+        const std::string number = rest.substr(at + 2, rest.size() - at - 3);
+        if (!number.empty() && number != "1" && number.front() != '0'
+            && number.find_first_not_of("0123456789") == std::string::npos)
+            rest.resize(at);
+    }
+    if (!rest.empty() && !(rest.starts_with(" + ") && rest.ends_with(" more")))
+        return {};
+    return std::filesystem::path(to).stem().string() + rest;
+}
+
 FigureManager::FigureManager(FigureRegistry& registry) : registry_(registry)
 {
     // Import any existing figures from the registry.
@@ -629,6 +659,19 @@ void FigureManager::set_title(FigureId index, const std::string& title)
     }
 }
 
+void FigureManager::set_numbered_title(FigureId index, const std::string& title)
+{
+    set_title(index,
+              numbered_title(title,
+                             [&](const std::string& t)
+                             {
+                                 return std::ranges::any_of(
+                                     ordered_ids_,
+                                     [&](FigureId id)
+                                     { return id != index && get_title(id) == t; });
+                             }));
+}
+
 bool FigureManager::has_default_title(FigureId index) const
 {
     const std::string          title  = get_title(index);
@@ -641,7 +684,7 @@ void FigureManager::name_after_file(FigureId index, const std::string& path, siz
 {
     const std::string stem = std::filesystem::path(path).stem().string();
     if (has_default_title(index) && !stem.empty())
-        set_title(index, more ? stem + " + " + std::to_string(more) + " more" : stem);
+        set_numbered_title(index, more ? stem + " + " + std::to_string(more) + " more" : stem);
 }
 
 std::string FigureManager::file_name_for(FigureId index) const

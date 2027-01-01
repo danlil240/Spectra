@@ -1153,7 +1153,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             return false;
         const FigureId id = registry.register_figure(std::move(fig));
         fig_mgr.add_figure(id, FigureState(id, registry.get(id)));
-        fig_mgr.set_title(id, std::filesystem::path(path).stem().string());
+        fig_mgr.set_numbered_title(id, std::filesystem::path(path).stem().string());
         if (data_interaction)
             data_interaction->append_overlay_snapshot(snap, *registry.get(id));
         fig_mgr.queue_switch(id);

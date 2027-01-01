@@ -23,6 +23,8 @@ summarise the main changes rather than listing every commit.
   plot with the right button, then drop z on it. Plots over time go on stacking what you drop.
 - **Install or update the app with one line** on Linux and macOS: `curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh`.
   On Ubuntu it sets up the APT repository; elsewhere the app goes into `~/.local`, without `sudo`.
+- **The same on Windows**, in PowerShell: `irm https://danlil240.github.io/Spectra/install.ps1 | iex`. The app goes into the
+  folder, the Start menu and the `PATH` of your user, without administrator rights, and is listed in Settings > Apps.
 - **Ctrl+K** finds the fields of the Inspector and of Settings too: type "line width", "x range" or "ui scale" and press
   **Enter**. The panel opens, scrolls to the field and the field has the keyboard.
 

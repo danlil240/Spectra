@@ -1,9 +1,9 @@
 name: Install script
 
-# packaging/install.sh on clean systems, against the newest release and the APT
-# repository. The unit tests (install_script) cover it without a network; this one
-# also runs when the website was deployed for a release: then the APT repository has
-# the new packages, and a file that got another name would break the script.
+# packaging/install.sh and install.ps1 on clean systems, against the newest release
+# and the APT repository. The unit tests (install_script) cover them without a
+# network; this one also runs when the website was deployed for a release: then the APT repository has
+# the new packages, and a file that got another name would break the scripts.
 
 on:
   pull_request:
@@ -11,6 +11,8 @@ on:
     paths:
       - packaging/install.sh
       - packaging/install-smoke-test.sh
+      - packaging/install.ps1
+      - packaging/install-smoke-test.ps1
       - .github/workflows/install-script.yml
   workflow_run:
     workflows: ["Deploy GitHub Pages"]
@@ -66,3 +68,33 @@ jobs:
 
       - name: Install, update and remove
         run: sh packaging/install-smoke-test.sh user
+
+  windows:
+    name: ${{ matrix.os }} (${{ matrix.shell }}, ${{ matrix.want }})
+    # Of the deploys, only those that the Release workflow started.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows PowerShell 5.1, which every Windows has, and PowerShell 7. The 2022
+        # image has no Vulkan loader, like a PC without a driver for its graphics card.
+        include:
+          - { os: windows-2025, shell: powershell, want: install }
+          - { os: windows-2025, shell: pwsh, want: install }
+          - { os: windows-2022, shell: powershell, want: refuse }
+          - { os: windows-2022, shell: pwsh, want: refuse }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install lavapipe
+        if: matrix.want == 'install'
+        uses: ./.github/actions/install-lavapipe-windows
+
+      # From cmd: in pwsh, powershell would look for its modules in the wrong place.
+      - name: Install, update and remove
+        shell: cmd
+        run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File packaging\install-smoke-test.ps1 ${{ matrix.want }}

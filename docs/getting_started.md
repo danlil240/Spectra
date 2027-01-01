@@ -63,6 +63,18 @@ Ubuntu 22.04, 24.04 and 26.04 get the package from the APT repository (with `sud
 glibc 2.35 or newer, and Macs with Apple Silicon, macOS 15 or newer and Homebrew, get the app in `~/.local`. Run it
 again to update. Options go after `sh -s --`: `--user`, `--prefix DIR`, `--version X`, `--uninstall`.
 
+### One line (Windows)
+
+In PowerShell:
+
+```powershell
+irm https://danlil240.github.io/Spectra/install.ps1 | iex
+```
+
+The app goes into `%LOCALAPPDATA%\Programs\Spectra`, the Start menu and the `PATH` of your user, without administrator
+rights. Run it again to update. To remove it, use **Settings > Apps**. Options go after
+`& ([scriptblock]::Create((irm https://danlil240.github.io/Spectra/install.ps1)))`: `-InstallDir DIR`, `-Version X`, `-Uninstall`.
+
 ### Debian / Ubuntu package
 
 ```bash

@@ -31,7 +31,7 @@ ANCHORS = ROOT / "tools" / "site_anchors.txt"
 GUIDES = json.loads((ROOT / "docs/site/guides.json").read_text(encoding="utf-8"))
 SOURCE = "https://github.com/danlil240/Spectra/blob/main/"
 # Made by the deploy workflow, so they are not in docs/.
-BUILT = {"api", "apt", "demo", "install.sh", "site"}
+BUILT = {"api", "apt", "demo", "install.ps1", "install.sh", "site"}
 
 
 class Page(HTMLParser):

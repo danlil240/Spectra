@@ -276,6 +276,13 @@ target_link_libraries(myapp PRIVATE spectra::spectra)</code></pre>
           <p>Options go after <code>sh -s --</code>: <code>--user</code> (no <code>sudo</code> on Ubuntu either), <code>--prefix DIR</code>, <code>--version X</code>, <code>--uninstall</code>:</p>
           <pre><code>curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh -s -- --uninstall</code></pre>
 
+          <h3>One Line (Windows)</h3>
+          <p>In PowerShell:</p>
+          <pre><code>irm https://danlil240.github.io/Spectra/install.ps1 | iex</code></pre>
+          <p>The app goes into <code>%LOCALAPPDATA%\Programs\Spectra</code>, the Start menu and the <code>PATH</code> of your user, without administrator rights. Run it again to update.</p>
+          <p>To remove it, use <strong>Settings &gt; Apps</strong>, or the option <code>-Uninstall</code>. <code>-InstallDir DIR</code> and <code>-Version X</code> go in the same place:</p>
+          <pre><code>&amp; ([scriptblock]::Create((irm https://danlil240.github.io/Spectra/install.ps1))) -Uninstall</code></pre>
+
           <h3>APT Repository (Ubuntu 22.04 / 24.04 / 26.04)</h3>
           <p>The same by hand — adds the Spectra repo so <code>apt</code> handles updates automatically:</p>
           <pre><code># Import the signing key
@@ -309,7 +316,7 @@ sudo cmake --install build --prefix /usr/local</code></pre>
                 <tr><td>ROS 2 add-on</td><td data-label="How to install"><code>sudo apt install spectra-ros</code></td><td data-label="What the user must install manually first">Ubuntu 24.04 (ROS 2 Jazzy) or, from Spectra 0.9.2 on, Ubuntu 26.04 (ROS 2 Lyrical), with the ROS 2 package source and Spectra's APT repository. <a href="ros2-adapter.html#install">All steps, and other systems</a>.</td></tr>
                 <tr><td>AppImage</td><td data-label="How to install">Run the downloaded <code>.AppImage</code></td><td data-label="What the user must install manually first">Usually nothing beyond a working Vulkan-capable driver/runtime.</td></tr>
                 <tr><td>Python wheel</td><td data-label="How to install"><code>pip install spectra-plot</code></td><td data-label="What the user must install manually first">No compiler, CMake, or Vulkan SDK. A working Vulkan runtime/driver is still required. Installs the Python API, the <code>spectra</code> desktop app command and <code>spectra-backend</code>.</td></tr>
-                <tr><td>Windows installer</td><td data-label="How to install">Run <code>spectra-&lt;version&gt;-win64.exe</code> (or unpack the <code>.zip</code>)</td><td data-label="What the user must install manually first">A Vulkan-capable graphics driver. To compile C++ programs that use Spectra, unpack <code>spectra-dev-&lt;version&gt;-win64.zip</code> and pass its folder as <code>-DCMAKE_PREFIX_PATH</code>. Python has its own wheel: <code>pip install spectra-plot</code>.</td></tr>
+                <tr><td>Windows installer</td><td data-label="How to install">Run <code>spectra-&lt;version&gt;-win64.exe</code> (or unpack the <code>.zip</code>)</td><td data-label="What the user must install manually first">A Vulkan-capable graphics driver and Microsoft's Visual C++ runtime (<code>winget install -e --id Microsoft.VCRedist.2015+.x64</code>). To compile C++ programs that use Spectra, unpack <code>spectra-dev-&lt;version&gt;-win64.zip</code> and pass its folder as <code>-DCMAKE_PREFIX_PATH</code>. Python has its own wheel: <code>pip install spectra-plot</code>.</td></tr>
                 <tr><td>Source build</td><td data-label="How to install">Build from the repository</td><td data-label="What the user must install manually first"><code>libvulkan-dev</code> and <code>glslang-tools</code> on Linux, plus optional <code>libglfw3-dev</code> for system GLFW.</td></tr>
               </tbody>
             </table>

@@ -77,6 +77,7 @@ inline constexpr std::array GESTURE_HINTS = std::to_array<GestureHint>({
     {"Left / Right", "Step the selected data tip or cursor one sample"},
     {"Ctrl + Left / Right", "Jump the data tip or cursor to the next peak or trough"},
     {"Double-click a legend entry", "Show only that series"},
+    {"Ctrl + click a legend entry", "Select that series (Shift: add)"},
     {"Drag a legend entry", "Move the series to another plot"},
 });
 

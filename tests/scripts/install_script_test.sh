@@ -52,6 +52,8 @@ stub apt-get <<< 'exit 1'
 stub sysctl <<< 'echo "$TEST_ARM64"'
 stub sw_vers <<< 'echo 14.7'
 stub update-desktop-database <<< 'exit 0'
+real_mktemp="$(command -v mktemp)"
+stub mktemp <<< "[ -z \"\${TEST_NO_MKTEMP:-}\" ] || exit 1; exec '$real_mktemp' \"\$@\""
 # TEST_NO_LINK names the program whose link fails.
 stub ln <<< 'case "$*" in *"/${TEST_NO_LINK:-none}") exit 1 ;; esac; exec /bin/ln "$@"'
 # Right after the script moved the old version away: TEST_INTERRUPT ends it, and
@@ -64,6 +66,7 @@ case "$2" in
         [ -z "${TEST_INTERRUPT:-}" ] || kill -"$TEST_INTERRUPT" "$PPID"
         [ -z "${TEST_OVERLAP:-}" ] || TEST_OVERLAP='' sh "$TEST_OVERLAP" $TEST_OVERLAP_OPTIONS > "$TEST_LOG.2" 2>&1
         ;;
+    */removed) [ -z "${TEST_INTERRUPT:-}" ] || kill -"$TEST_INTERRUPT" "$PPID" ;;
     */opt/spectra)
         case "$1" in */old) [ -z "${TEST_INTERRUPT:-}" ] || kill -"$TEST_INTERRUPT" "$PPID" ;; esac
         ;;
@@ -206,6 +209,15 @@ for options in "--version 1.0.0" "--uninstall" ""; do
     nothing_left "update and '$options'"
 done
 
+before="$(find "$WORK/home" | sort)"
+run TEST_NO_MKTEMP=1 -- --uninstall
+[ "$RC" -eq 1 ] || fail "--uninstall fails: exit $RC (want 1), output: $OUT"
+[ "$(find "$WORK/home" | sort)" = "$before" ] || fail "--uninstall fails: it removed something"
+run TEST_INTERRUPT=TERM -- --uninstall
+[ "$RC" -eq 143 ] || fail "--uninstall interrupted: exit $RC (want 143), output: $OUT"
+empty_home "--uninstall interrupted"
+nothing_left "--uninstall interrupted"
+run -- --user
 run -- --uninstall
 want "--uninstall" 0 "Spectra is removed"
 empty_home "--uninstall"

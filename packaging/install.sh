@@ -270,7 +270,7 @@ install_user() {
     if [ -e "$APP" ]; then
         mv "$APP" "$WORK/old"
     else
-        FIRST=1
+        UNDO=1
     fi
     mv "$WORK/new" "$APP" || die "cannot write $APP"
     for program in $PROGRAMS; do
@@ -306,11 +306,12 @@ install_desktop_entry() {
 uninstall_user() {
     lock
     say "Removing Spectra from $PREFIX."
+    WORK="$(mktemp -d "${APP%/*}/.spectra-install.XXXXXX")" || die "cannot write ${APP%/*}"
+    # One rename, so that half a folder never stays; clean_up deletes it, and does
+    # the rest when this is interrupted.
+    UNDO=1
+    mv "$APP" "$WORK/removed" || die "cannot remove $APP"
     remove_links
-    ! is_our_desktop_entry || rm -f "$DESKTOP_ENTRY"
-    # One rename, so that half a folder never stays; clean_up deletes it.
-    WORK="$(mktemp -d "${APP%/*}/.spectra-install.XXXXXX")"
-    mv "$APP" "$WORK/removed"
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -348,18 +349,21 @@ uninstall() {
     say "Spectra is removed. Your settings are still in ~/.config/spectra."
 }
 
+# The links to the app and its menu entry.
 remove_links() {
     for program in $PROGRAMS; do
         ! is_our_link "$PREFIX/bin/$program" || rm -f "$PREFIX/bin/$program"
     done
+    ! is_our_desktop_entry || rm -f "$DESKTOP_ENTRY"
 }
 
 # At every end of the script, also an interrupted one.
 clean_up() {
     trap '' INT TERM HUP PIPE
-    if [ -n "$FIRST" ] && [ -z "$DONE" ]; then
-        remove_links
-        [ ! -e "$APP" ] || mv "$APP" "$WORK/failed"
+    set +e
+    # A first installation that did not get to its end, or the end of an uninstall.
+    if [ -n "$UNDO" ] && [ -z "$DONE" ]; then
+        if [ ! -e "$APP" ] || mv "$APP" "$WORK/failed"; then remove_links; fi
     fi
     if [ -n "$WORK" ] && [ -z "$DONE" ] && [ -e "$WORK/old" ]; then
         if ! { { [ ! -e "$APP" ] || mv "$APP" "$WORK/failed"; } && mv "$WORK/old" "$APP"; }; then
@@ -407,7 +411,7 @@ main() {
 
     WORK=
     LOCK=
-    FIRST=
+    UNDO=
     DONE=
     trap clean_up EXIT
     trap 'exit 129' HUP

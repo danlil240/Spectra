@@ -21,6 +21,8 @@ summarise the main changes rather than listing every commit.
   With more curves, select the ones to use.
 - A field of a log dropped on a plot of one field over another is the z, and the plot turns to 3D: drag x and y onto a
   plot with the right button, then drop z on it. Plots over time go on stacking what you drop.
+- **Install or update the app with one line** on Linux and macOS: `curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh`.
+  On Ubuntu it sets up the APT repository; elsewhere the app goes into `~/.local`, without `sudo`.
 
 ## [0.10.0] - 2026-12-30
 

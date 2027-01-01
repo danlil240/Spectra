@@ -53,6 +53,16 @@ cmake --build build -j$(nproc)
 
 ## Deployment Options
 
+### One line (Linux and macOS)
+
+```bash
+curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh
+```
+
+Ubuntu 22.04, 24.04 and 26.04 get the package from the APT repository (with `sudo`). Other x86_64 Linux systems with
+glibc 2.35 or newer, and Macs with Apple Silicon, macOS 15 or newer and Homebrew, get the app in `~/.local`. Run it
+again to update. Options go after `sh -s --`: `--user`, `--prefix DIR`, `--version X`, `--uninstall`.
+
 ### Debian / Ubuntu package
 
 ```bash

@@ -108,6 +108,8 @@ jobs:
           }
           for f in docs/*.html; do copy "${f#docs/}"; done
           copy styles.css
+          # curl -fsSL <site>/install.sh | sh
+          cp packaging/install.sh _site/install.sh
           for f in docs/images/diagrams/*.png docs/images/figma/*.png docs/images/screenshots/* \
                    docs/images/hero/wave.gif; do
             [ -f "$f" ] && copy "${f#docs/}"

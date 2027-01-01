@@ -246,10 +246,41 @@ try {
     Check-Works $here 'the first one works'
     Check ($global:SpectraTestSecond -match 'another installation is running') "the second one stops: $global:SpectraTestSecond"
     Check-Installed 1.1.0
+    # While the app is moved away, and for another folder: what Windows knows is the same.
+    $other = $here.Replace('\apps\Spectra', '\apps\Other')
+    $whole = $text
+    $text = $text.Replace('        Move-Folder $new $app', '        & $global:SpectraTestHook; Move-Folder $new $app')
+    Check ($text -ne $whole) 'the place for it is there'
+    $global:SpectraTestHook = { if (-not (Test-Path -LiteralPath $app)) { $global:SpectraTestHook = { }; $global:SpectraTestSecond = Invoke-Script $other } }
+    Check-Works $here 'the first one works'
+    $text = $whole
+    Check ($global:SpectraTestSecond -match 'another installation is running') "the second one stops: $global:SpectraTestSecond"
+    Check-Installed 1.1.0
+
+    Reset 'into another folder, when the first one was deleted'
+    Check-Works $here 'installs'
+    [IO.Directory]::Delete($app, $true)
+    $app = "$root\apps\Other"
+    Check-Works $other 'installs elsewhere'
+    Check-Installed 1.1.0
+    Check ((Get-Stored "$key\Environment" 'Path') -notlike '*\apps\Spectra\bin*') 'the old folder is not in PATH any more'
+    Check-Works '-Uninstall' 'removes it'
+    Check-Gone
+    $app = "$root\apps\Spectra"
+
+    Reset 'the Start menu entry is interrupted'
+    $text = $text.Replace('        $shortcut.Save()', "        throw 'interrupted'")
+    Check ($text -ne $whole) 'the place for it is there'
+    Check-Works $here 'installs'
+    Check (-not (Test-Path -LiteralPath "$menu\Spectra.lnk")) 'no half entry'
+    $text = $whole
+    Check-Works $here 'updates'
+    Check-Installed 1.1.0
 
     Reset 'killed between the two renames'
     Check-Works "$here -Version 1.0.0" 'installs 1.0.0'
     New-Item -ItemType Directory $work | Out-Null
+    [IO.File]::WriteAllText("$work\.spectra-install", '')
     [IO.Directory]::Move($app, "$work\old")
     Check ((Invoke-Script "$here -Version 9.9.9") -match 'Cannot download') 'the next run fails'
     Check-Installed 1.0.0
@@ -257,6 +288,7 @@ try {
     Reset 'killed while it was removed'
     Check-Works $here 'installs'
     New-Item -ItemType Directory $work | Out-Null
+    [IO.File]::WriteAllText("$work\.spectra-install", '')
     [IO.Directory]::Move($app, "$work\removed")
     Check-Works '-Uninstall' 'the next run removes the rest'
     Check-Gone
@@ -286,6 +318,16 @@ try {
     Check (-not (Test-Path -LiteralPath $app)) 'the app is gone'
     Check ((Get-Stored $appKey '') -eq "$root\nsis") 'the key of the .exe installer stays after that'
     Check ([Convert]::ToBase64String([IO.File]::ReadAllBytes("$menu\Spectra.lnk")) -eq $before) 'the Start menu entry stays'
+
+    Reset 'a folder of the user with the name of our work folder'
+    New-Item -ItemType Directory $work | Out-Null
+    [IO.File]::WriteAllText("$work\mine.txt", 'mine')
+    Check ((Invoke-Script $here) -match 'not from this script') 'refused'
+    Check ((Invoke-Script "$here -Uninstall") -match 'Found no Spectra|not from this script') 'nothing to remove'
+    Check ((Test-Path -LiteralPath "$work\mine.txt") -and -not (Test-Path -LiteralPath $app)) 'the file stays, and nothing is installed'
+    [IO.File]::Delete("$work\mine.txt")
+    Check-Works $here 'an empty one is fine'
+    Check-Installed 1.1.0
 
     Reset 'no PATH, and a Start menu that cannot be written'
     Remove-Item -LiteralPath "$key\Environment" -Recurse

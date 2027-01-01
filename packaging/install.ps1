@@ -32,6 +32,7 @@ Installs or updates the Spectra app.
 
     $releases = 'https://github.com/danlil240/Spectra/releases'
     $marker = '.installed-by-install-ps1'
+    $workMarker = '.spectra-install'
     $programs = 'spectra', 'spectra-backend', 'spectra-window'
     $thisScript = $MyInvocation.MyCommand.ScriptBlock.ToString()
 
@@ -99,17 +100,27 @@ Installs or updates the Spectra app.
         throw $message
     }
 
-    # Puts right what an interrupted run left, also one that was killed.
+    # The folder for the download, next to the app, so that moving it there is one rename.
+    function New-WorkFolder {
+        New-Item -ItemType Directory -Force -Path $work | Out-Null
+        [IO.File]::WriteAllText("$work\$workMarker", '')
+    }
+
+    # Puts right what an interrupted run left, also one that was killed. Leaves a folder
+    # alone that is not ours.
     function Repair-Folders {
+        if (-not (Test-Path -LiteralPath "$work\$workMarker")) { return }
         if ((Test-Path -LiteralPath "$work\old") -and -not (Test-Path -LiteralPath $app)) {
             Move-Folder "$work\old" $app
         }
-        if (Test-Path -LiteralPath $work) {
-            try {
-                [IO.Directory]::Delete($work, $true)
-            } catch {
-                Write-Warning "Cannot delete all of $work. The next run of this script tries again."
+        try {
+            # The marker last: if something cannot be deleted, the next run knows the folder.
+            foreach ($item in @(Get-ChildItem -LiteralPath $work -Force | Where-Object { $_.Name -ne $workMarker })) {
+                if ($item -is [IO.DirectoryInfo]) { [IO.Directory]::Delete($item.FullName, $true) } else { [IO.File]::Delete($item.FullName) }
             }
+            [IO.Directory]::Delete($work, $true)
+        } catch {
+            Write-Warning "Cannot delete all of $work. The next run of this script tries again."
         }
     }
 
@@ -128,19 +139,20 @@ Installs or updates the Spectra app.
             Write-Warning "$link is not from this script, so it stays as it is."
             return
         }
-        New-Item -ItemType Directory -Force -Path $menu | Out-Null
         # An empty shortcut (its header), which Shell.Application then fills in. The
         # usual WScript.Shell fails for a path that the system's code page does not
         # have, such as a user name in another script.
         $header = New-Object byte[] 76
         $header[0] = 76
         ([Guid]'00021401-0000-0000-C000-000000000046').ToByteArray().CopyTo($header, 4)
-        [IO.File]::WriteAllBytes($link, $header)
-        $shortcut = (New-Object -ComObject Shell.Application).NameSpace($menu).ParseName('Spectra.lnk').GetLink
+        [IO.File]::WriteAllBytes("$work\Spectra.lnk", $header)
+        $shortcut = (New-Object -ComObject Shell.Application).NameSpace($work).ParseName('Spectra.lnk').GetLink
         $shortcut.Path = "$app\bin\spectra.exe"
         # Not the folder of the app: an update would delete what the user saves there.
         $shortcut.WorkingDirectory = '%USERPROFILE%'
         $shortcut.Save()
+        New-Item -ItemType Directory -Force -Path $menu | Out-Null
+        Copy-Item -LiteralPath "$work\Spectra.lnk" -Destination $link -Force
     }
 
     # Changes the user's PATH in the registry, where entries such as %USERPROFILE%\bin
@@ -263,7 +275,7 @@ Installs or updates the Spectra app.
     }
 
     function Install-App {
-        New-Item -ItemType Directory -Force -Path $work | Out-Null
+        New-WorkFolder
         $url = if ($Version) { "$releases/download/v$Version" } else { "$releases/latest/download" }
         Get-File "$url/SHA256SUMS" "$work\SHA256SUMS"
         # "<sha256>  <file>", and the file's name has the version.
@@ -304,6 +316,8 @@ Installs or updates the Spectra app.
         }
         $state.Undo = -not (Test-Path -LiteralPath "$work\old")
         Move-Folder $new $app
+        # Of an installation whose folder is gone.
+        if ($moves) { Unregister-App $recorded }
         Register-App $newVersion
         $state.Undo = $false
 
@@ -338,33 +352,42 @@ Installs or updates the Spectra app.
     $Version = $Version -replace '^v'
     if ($Version -notmatch '^[0-9A-Za-z.]*$') { throw "$Version is not a version." }
 
-    # There is one installation for each user, and it stays where it is.
-    $recorded = Get-Value $entry 'InstallLocation'
-    $app = if ($InstallDir) { $InstallDir }
-    elseif ($recorded) { $recorded }
-    else { "$([Environment]::GetFolderPath('LocalApplicationData'))\Programs\Spectra" }
-    $app = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($app)).TrimEnd('\')
-    $parent = Split-Path $app
-    if (-not $parent -or $app -match '[;%]') { throw "Spectra cannot be installed into $app." }
-    $work = "$parent\.spectra-install-$(Split-Path $app -Leaf)"
-    $moves = $recorded -and -not (Test-SamePath $recorded $app)
-
-    $nothing = 'Found no Spectra that this script installed.'
-    if ($Uninstall -and -not (@($app, $work, $entry) | Where-Object { Test-Path -LiteralPath $_ })) { throw $nothing }
-    if ($moves -and -not $Uninstall -and (Test-Path -LiteralPath "$recorded\$marker")) {
-        throw "Spectra is installed in $recorded. To update it there, leave out -InstallDir; to move it, first remove it with -Uninstall."
-    }
-
-    # One run at a time. Windows ends the lock also when this PowerShell is killed.
+    # One run at a time for each user, whatever the folder: PATH, the Start menu and the
+    # installed apps are the same. Windows ends the lock also when this PowerShell is
+    # killed.
+    $first = $false
     try {
-        New-Item -ItemType Directory -Force -Path $parent | Out-Null
-        $lock = New-Object IO.FileStream "$work.lock", ([IO.FileMode]::OpenOrCreate), ([IO.FileAccess]::ReadWrite), ([IO.FileShare]::None), 1, ([IO.FileOptions]::DeleteOnClose)
-    } catch {
-        throw "Cannot write into $parent, or another installation is running there. ($($_.Exception.Message))"
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $lock = [Threading.Mutex]::new($false, "Global\spectra-install-$user-$($registry -replace '\W')", [ref]$first)
+    } catch [UnauthorizedAccessException] {
+        $lock = $null   # Of a run as administrator.
+    }
+    if (-not $first) {
+        if ($lock) { $lock.Dispose() }
+        throw 'Another installation is running. Wait for its end, then run this again.'
     }
     # Undo: when this ends early, the app must go. In a table, which functions can change.
-    $state = @{ Undo = $false }
+    $state = @{ Undo = $false; Started = $false }
     try {
+        # There is one installation for each user, and it stays where it is.
+        $recorded = Get-Value $entry 'InstallLocation'
+        $app = if ($InstallDir) { $InstallDir } elseif ($recorded) { $recorded } else { "$([Environment]::GetFolderPath('LocalApplicationData'))\Programs\Spectra" }
+        $app = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($app)).TrimEnd('\')
+        $parent = Split-Path $app
+        if (-not $parent -or $app -match '[;%]') { throw "Spectra cannot be installed into $app." }
+        $work = "$parent\.spectra-install-$(Split-Path $app -Leaf)"
+        $moves = $recorded -and -not (Test-SamePath $recorded $app)
+
+        $nothing = 'Found no Spectra that this script installed.'
+        if ($Uninstall -and -not (@($app, $work, $entry) | Where-Object { Test-Path -LiteralPath $_ })) { throw $nothing }
+        if ($moves -and -not $Uninstall -and (Test-Path -LiteralPath "$recorded\$marker")) {
+            throw "Spectra is installed in $recorded. To update it there, leave out -InstallDir; to move it, first remove it with -Uninstall."
+        }
+
+        if ((Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath "$work\$workMarker") -and (Get-ChildItem -LiteralPath $work -Force | Select-Object -First 1)) {
+            throw "$work is there already, and not from this script. Move it away, or choose another folder with -InstallDir."
+        }
+        $state.Started = $true
         Assert-NotRunning
         Repair-Folders
         if (-not (Test-Path -LiteralPath "$app\$marker") -and (Test-Path -LiteralPath $app)) {
@@ -375,13 +398,12 @@ Installs or updates the Spectra app.
         }
         if ($Uninstall) {
             Write-Host "Removing Spectra from $app."
-            New-Item -ItemType Directory -Force -Path $work | Out-Null
+            New-WorkFolder
             # One rename, so that half a folder never stays. The rest is done below.
             if (Test-Path -LiteralPath $app) { Move-Folder $app "$work\removed" }
             $state.Undo = $true
         } else {
             Install-App
-            if ($moves) { Unregister-App $recorded }
         }
     } finally {
         try {
@@ -389,7 +411,7 @@ Installs or updates the Spectra app.
                 if (Test-Path -LiteralPath $app) { Move-Folder $app "$work\failed" }
                 Unregister-App $app
             }
-            Repair-Folders
+            if ($state.Started) { Repair-Folders }
         } finally {
             $lock.Dispose()
         }

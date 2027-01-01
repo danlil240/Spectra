@@ -17,6 +17,7 @@
     #include "io/write_file.hpp"
 
     #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/imgui/dialog.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/overlay_scale.hpp"
@@ -300,28 +301,17 @@ void CsvExportDialog::draw(Figure* figure)
     }
 
     const auto& c = ui::theme();
-    if (first_frame_)
-    {
-        const ImVec2 display = ImGui::GetIO().DisplaySize;
-        ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f),
-                                ImGuiCond_Always,
-                                ImVec2(0.5f, 0.5f));
+    if (std::exchange(first_frame_, false))
         ImGui::SetNextWindowFocus();
-        first_frame_ = false;
-    }
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(c.bg_elevated));
-    ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_default));
-    const float ui_s = ui::overlay_scale();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * ui_s, 14.0f * ui_s));
-    bool keep_open = true;
-    bool do_copy   = false;
-    bool do_export = false;
-    if (ImGui::Begin("Export CSV Data###spectra_csv_export",
-                     &keep_open,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize
-                         | ImGuiWindowFlags_NoSavedSettings))
+    const float ui_s      = ui::overlay_scale();
+    bool        closed    = false;
+    bool        do_copy   = false;
+    bool        do_export = false;
+    if (ui::begin_dialog(
+            "Export CSV Data###spectra_csv_export",
+            closed,
+            {.flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings}))
     {
-        ui::use_keyboard_in_dialog();
         const size_t n_selected = host_.selected_series ? host_.selected_series().size() : 0;
         if (n_selected == 0)
             selected_only_ = false;
@@ -352,7 +342,7 @@ void CsvExportDialog::draw(Figure* figure)
 
         const float button_w = 96.0f * ui_s;
         if (ImGui::Button("Cancel", ImVec2(button_w, 0.0f)))
-            keep_open = false;
+            closed = true;
         ImGui::SameLine(0.0f, 8.0f * ui_s);
         if (ImGui::Button("Copy", ImVec2(button_w, 0.0f)))
             do_copy = true;
@@ -364,12 +354,8 @@ void CsvExportDialog::draw(Figure* figure)
             || (ImGui::IsWindowFocused() && ui::default_button_key_pressed()))
             do_export = true;
         ImGui::PopStyleColor(3);
-        if (ui::dialog_escape_pressed())
-            keep_open = false;
+        ui::end_dialog();
     }
-    ImGui::End();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
 
     if (do_copy)
     {
@@ -377,7 +363,7 @@ void CsvExportDialog::draw(Figure* figure)
                        options(),
                        toasts_,
                        [](const char* text) { ImGui::SetClipboardText(text); }))
-            keep_open = false;
+            closed = true;
     }
     if (do_export)
     {
@@ -397,7 +383,7 @@ void CsvExportDialog::draw(Figure* figure)
                                 pending_path_ = path;
                             });
     }
-    if (!keep_open)
+    if (closed)
         close();
 }
 

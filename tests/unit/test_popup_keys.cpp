@@ -9,7 +9,9 @@
     #include <functional>
     #include <imgui.h>
     #include <string>
+    #include <utility>
 
+    #include "ui/imgui/dialog.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/preview_plot.hpp"
@@ -288,6 +290,100 @@ TEST_F(PopupKeysTest, EscClosesTheListOfADialogFirst)
     EXPECT_EQ(escapes, 0);
     press(ImGuiKey_Escape, content);
     EXPECT_EQ(escapes, 1);
+}
+
+// All dialogs have the same title bar, and its close button and Esc end them.
+TEST_F(PopupKeysTest, TheSharedFrameOfDialogs)
+{
+    using namespace spectra::ui;
+    for (const bool modal : {false, true})
+    {
+        SCOPED_TRACE(modal ? "modal" : "window");
+        const char* title =
+            modal ? "Keep it?###asked" : "A name that is longer than the text###free";
+        bool       open    = false;
+        bool       asks    = false;   // a question over the dialog
+        bool       escape  = true;
+        int        drawn   = 0;
+        int        ended   = 0;
+        int        cleared = 0;
+        const auto content = [&]()
+        {
+            if (!open)
+                return;
+            if (modal && !ImGui::IsPopupOpen(title))
+                ImGui::OpenPopup(title);
+            bool                closed = false;
+            const DialogOptions options{.escape_closes = escape};
+            if (modal ? begin_modal_dialog(title, closed, options)
+                      : begin_dialog(title, closed, options))
+            {
+                ++drawn;
+                EXPECT_FALSE(closed);
+                ImGui::TextUnformatted("text");
+                if (std::exchange(asks, false))
+                    ImGui::OpenPopup("Sure?");
+                if (bool no = false; begin_modal_dialog("Sure?", no))
+                    end_modal_dialog();
+                else if (no)
+                    ++cleared;
+                modal ? end_modal_dialog() : end_dialog();
+            }
+            if (closed)
+            {
+                ++ended;
+                open = false;
+            }
+        };
+        const auto show = [&]()
+        {
+            open = true;
+            for (int i = 0; i < 3; ++i)
+                frame(content);
+        };
+
+        show();
+        const ImGuiWindow* window = ImGui::FindWindowByName(title);
+        ASSERT_NE(window, nullptr);
+        EXPECT_TRUE(dialog_has_keys());
+        EXPECT_NEAR(window->Pos.x + window->Size.x * 0.5f, 400.0f, 1.0f);
+        EXPECT_NEAR(window->Pos.y + window->Size.y * 0.5f, 300.0f, 1.0f);
+        EXPECT_EQ(window->WindowBorderSize, 1.0f);
+        EXPECT_FLOAT_EQ(window->TitleBarHeight, ImGui::GetFontSize() + 2.0f * 8.0f);
+        // The whole name fits beside the button.
+        EXPECT_GE(window->Size.x,
+                  ImGui::CalcTextSize(title, nullptr, true).x + window->TitleBarHeight);
+
+        // The question over it gets the Esc.
+        asks = true;
+        frame(content);
+        frame(content);
+        press(ImGuiKey_Escape, content);
+        EXPECT_EQ(cleared, 1);
+        EXPECT_EQ(ended, 0);
+        EXPECT_TRUE(open);
+
+        escape = false;
+        press(ImGuiKey_Escape, content);
+        EXPECT_TRUE(open);
+        escape = true;
+        press(ImGuiKey_Escape, content);
+        EXPECT_EQ(ended, 1);
+        EXPECT_FALSE(open);
+        frame(content);
+        EXPECT_FALSE(window->Active);
+
+        show();
+        const int    before = drawn;
+        const ImVec2 button(window->Pos.x + window->Size.x - 0.5f * window->TitleBarHeight - 4.0f,
+                            window->Pos.y + 0.5f * window->TitleBarHeight);
+        click(button, content);
+        EXPECT_EQ(ended, 2);
+        EXPECT_FALSE(open);
+        EXPECT_GT(drawn, before);
+        EXPECT_FALSE(
+            ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
+    }
 }
 
 // A dialog as high as what is in it is in the middle when it is first seen, and does not

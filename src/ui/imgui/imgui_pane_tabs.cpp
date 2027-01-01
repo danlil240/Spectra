@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
+    #include "ui/imgui/dialog.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/workspace/document_session.hpp"
 
@@ -1328,24 +1329,16 @@ void ImGuiIntegration::draw_pane_tab_headers()
 
         // ── Rename popup ─────────────────────────────────────────────────────
 
+        static constexpr const char* k_rename = "Rename Tab##pane_tab_rename";
         if (pane_tab_renaming_ && pane_tab_rename_fig_ != INVALID_FIGURE_ID)
         {
-            ImGui::OpenPopup("##pane_tab_rename");
+            ImGui::OpenPopup(k_rename);
             pane_tab_renaming_ = false;
         }
 
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                            ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_3));
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 8.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
-        ImGui::PushStyleColor(
-            ImGuiCol_PopupBg,
-            ImVec4(theme.bg_elevated.r, theme.bg_elevated.g, theme.bg_elevated.b, 1.0f));
-
-        if (ImGui::BeginPopup("##pane_tab_rename"))
+        bool closed = false;
+        if (ui::begin_modal_dialog(k_rename, closed))
         {
-            ImGui::TextUnformatted("Rename tab");
-            ImGui::Spacing();
             bool enter = ImGui::InputText(
                 "##pane_rename_input",
                 pane_tab_rename_buf_,
@@ -1353,10 +1346,6 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
             if (ImGui::IsWindowAppearing())
                 ImGui::SetKeyboardFocusHere(-1);
-            ImGui::Spacing();
-
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                                ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_2));
             const ui::widgets::DialogButton hit = ui::widgets::dialog_buttons("OK");
             if (enter || hit == ui::widgets::DialogButton::Main)
             {
@@ -1369,17 +1358,15 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 pane_tab_rename_fig_ = INVALID_FIGURE_ID;
                 ImGui::CloseCurrentPopup();
             }
-            if (hit == ui::widgets::DialogButton::Cancel || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            if (hit == ui::widgets::DialogButton::Cancel)
             {
                 pane_tab_rename_fig_ = INVALID_FIGURE_ID;
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::PopStyleVar();
-            ImGui::EndPopup();
+            ui::end_modal_dialog();
         }
-
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar(3);
+        if (closed)
+            pane_tab_rename_fig_ = INVALID_FIGURE_ID;
 
         ImGui::End();   // ##pane_tab_popup_host
     }   // Phase 5 scope

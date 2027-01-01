@@ -978,6 +978,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/theme/theme.cpp
         src/ui/theme/theme_api.cpp
         src/ui/theme/icons.cpp
+        src/ui/imgui/dialog.cpp
         src/ui/imgui/widgets.cpp
         src/ui/overlay/inspector.cpp
         src/ui/overlay/statistics_panel.cpp

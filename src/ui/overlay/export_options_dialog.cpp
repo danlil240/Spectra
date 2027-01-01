@@ -15,6 +15,7 @@
     #include <utility>
 
     #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/imgui/dialog.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/overlay_scale.hpp"
@@ -394,16 +395,12 @@ void ExportOptionsDialog::draw(Figure* figure)
         ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f),
                                 ImGuiCond_Always,
                                 ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(c.bg_elevated));
-    ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_default));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * ui_s, 14.0f * ui_s));
-    bool keep_open = true;
-    if (ImGui::Begin("Export Figure###spectra_export_options",
-                     &keep_open,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize
-                         | ImGuiWindowFlags_NoSavedSettings))
+    bool closed = false;
+    if (ui::begin_dialog(
+            "Export Figure###spectra_export_options",
+            closed,
+            {.flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings}))
     {
-        ui::use_keyboard_in_dialog();
         const ExportDialogSettings before = settings_;
 
         const ImVec2 size = ImGui::GetWindowSize();
@@ -461,7 +458,7 @@ void ExportOptionsDialog::draw(Figure* figure)
         const float avail    = options_w + gap + preview_w;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - 2.0f * button_w - 8.0f * ui_s);
         if (ImGui::Button("Cancel", ImVec2(button_w, 0.0f)))
-            keep_open = false;
+            closed = true;
         ImGui::SameLine(0.0f, 8.0f * ui_s);
         ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(c.accent));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(c.accent_hover));
@@ -474,16 +471,12 @@ void ExportOptionsDialog::draw(Figure* figure)
                 && ui::default_button_key_pressed());
         ImGui::EndDisabled();
         ImGui::PopStyleColor(3);
-        if (ui::dialog_escape_pressed())
-            keep_open = false;
         if (do_it)
             do_export(*figure);
+        ui::end_dialog();
     }
-    ImGui::End();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
 
-    if (!keep_open)
+    if (closed)
     {
         close();
         return;

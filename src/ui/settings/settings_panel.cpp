@@ -10,6 +10,7 @@
     #include <unordered_map>
 
     #include <imgui.h>
+    #include <imgui_internal.h>
 
     #include "core/config_paths.hpp"
     #include "core/time_zone.hpp"
@@ -21,7 +22,7 @@
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_config.hpp"
     #include "ui/commands/shortcut_manager.hpp"
-    #include "ui/imgui/popup_keys.hpp"
+    #include "ui/imgui/dialog.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/theme.hpp"
@@ -408,35 +409,20 @@ void SettingsPanel::draw()
     ImGui::SetNextWindowSizeConstraints(ImVec2(lim.min_size.x, lim.min_size.y),
                                         ImVec2(lim.max_size.x, lim.max_size.y));
 
-    // Opaque background: the glass panel transparency would let the plot show
-    // through behind the dialog's text.  (Modals draw with ImGuiCol_PopupBg.)
-    const auto& colors = ui::theme();
-    ImGui::PushStyleColor(
-        ImGuiCol_PopupBg,
-        ImVec4(colors.bg_secondary.r, colors.bg_secondary.g, colors.bg_secondary.b, 1.0f));
-
-    const bool open =
-        ImGui::BeginPopupModal(k_popup_id,
-                               &visible_,
-                               ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
-    ImGui::PopStyleColor();
-    if (!open)
+    // Esc closes Settings, unless it belongs to something inside: a shortcut
+    // being captured, or a text field being edited.
+    bool closed = false;
+    if (!begin_modal_dialog(k_popup_id,
+                            closed,
+                            {.escape_closes = !capturing_shortcut_ && !ImGui::IsAnyItemActive()}))
+    {
+        visible_ = visible_ && !closed;
         return;
+    }
     if (!visible_)
     {
         // Hidden programmatically (command, automation) while open.
         cancel_shortcut_capture();
-        ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-        return;
-    }
-
-    use_keyboard_in_dialog();
-    // Esc closes Settings, unless it belongs to something inside: a shortcut
-    // being captured, a text field being edited, or a popup opened from here.
-    if (!capturing_shortcut_ && !ImGui::IsAnyItemActive() && dialog_escape_pressed())
-    {
-        visible_ = false;
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return;
@@ -1354,16 +1340,16 @@ void SettingsPanel::draw_appearance_footer()
     if (ImGui::Button("Reset all settings..."))
         ImGui::OpenPopup(k_confirm_id);
     bool do_reset = false;
-    if (ImGui::BeginPopupModal(k_confirm_id, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (bool closed = false; begin_modal_dialog(k_confirm_id, closed))
     {
         ImGui::TextUnformatted("Theme, palette, UI scale, motion, glass, startup panels and plot\n"
                                "defaults return to their built-in values. Shortcuts are kept.");
         ImGui::Spacing();
         const widgets::DialogButton hit = widgets::dialog_buttons("Reset");
         do_reset                        = hit == widgets::DialogButton::Main;
-        if (hit != widgets::DialogButton::None || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        if (hit != widgets::DialogButton::None)
             ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        end_modal_dialog();
     }
     if (do_reset)
         reset_all_settings();
@@ -1722,16 +1708,16 @@ void SettingsPanel::draw_shortcuts_footer()
     static constexpr const char* k_confirm_id = "Reset all shortcuts?##spectra";
     if (ImGui::Button("Reset all shortcuts..."))
         ImGui::OpenPopup(k_confirm_id);
-    if (ImGui::BeginPopupModal(k_confirm_id, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (bool closed = false; begin_modal_dialog(k_confirm_id, closed))
     {
         ImGui::TextUnformatted("Every command gets its built-in keys again.");
         ImGui::Spacing();
         const widgets::DialogButton hit = widgets::dialog_buttons("Reset");
         if (hit == widgets::DialogButton::Main)
             edit_shortcuts([](ShortcutConfig& c) { c.reset_all(); });
-        if (hit != widgets::DialogButton::None || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        if (hit != widgets::DialogButton::None)
             ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        end_modal_dialog();
     }
 }
 

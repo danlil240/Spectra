@@ -13,6 +13,7 @@
 
     #include "core/stored_samples.hpp"
     #include "ui/commands/filter_transform.hpp"
+    #include "ui/imgui/dialog.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
@@ -454,28 +455,19 @@ void FilterDialog::draw()
 {
     if (!open_)
         return;
-    const auto& c = ui::theme();
     const float s = ui::overlay_scale();
 
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(display.x, display.y * 0.96f));
-    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f),
-                            ImGuiCond_Appearing,
-                            ImVec2(0.5f, 0.5f));
     if (std::exchange(focus_, false))
         ImGui::SetNextWindowFocus();
     // As high as what is in it.
     ImGui::SetNextWindowSize(ImVec2(510.0f * s, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(c.bg_elevated));
-    ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_default));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * s, 14.0f * s));
-    bool keep_open = true;
-    if (ImGui::Begin("Filter###spectra_filter",
-                     &keep_open,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize
-                         | ImGuiWindowFlags_NoSavedSettings))
+    bool closed = false;
+    if (ui::begin_dialog("Filter###spectra_filter",
+                         closed,
+                         {.flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings}))
     {
-        ui::use_keyboard_in_dialog();
         const bool                   enter = ui::dialog_enter_pressed();
         const SeriesTransformTargets targets =
             host_.targets ? host_.targets() : SeriesTransformTargets{};
@@ -528,14 +520,12 @@ void FilterDialog::draw()
         const bool can_apply = ready && preview.problem.empty();
         const auto hit       = ui::widgets::dialog_buttons("Apply", can_apply);
         if (((hit == ui::widgets::DialogButton::Main) || (enter && can_apply)) && apply())
-            keep_open = false;
-        if (hit == ui::widgets::DialogButton::Cancel || ui::dialog_escape_pressed())
-            keep_open = false;
+            closed = true;
+        if (hit == ui::widgets::DialogButton::Cancel)
+            closed = true;
+        ui::end_dialog();
     }
-    ImGui::End();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
-    if (!keep_open)
+    if (closed)
         close();
 }
 

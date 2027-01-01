@@ -13,7 +13,7 @@
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/undo_manager.hpp"
-    #include "ui/imgui/popup_keys.hpp"
+    #include "ui/imgui/dialog.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/plot/plot_annotations.hpp"
@@ -215,24 +215,12 @@ void PlotOverlayDialog::draw()
             break;
     }
 
-    const ImVec2 disp = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f),
-                            ImGuiCond_Appearing,
-                            ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(420.0f * overlay_scale(), 0.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(title,
-                      &open_,
-                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse))
+    bool closed = false;
+    if (!begin_dialog(title, closed))
     {
-        ImGui::End();
-        return;
-    }
-
-    use_keyboard_in_dialog();
-    if (dialog_escape_pressed())
-    {
-        ImGui::End();
-        close();
+        if (closed)
+            close();
         return;
     }
 
@@ -296,7 +284,7 @@ void PlotOverlayDialog::draw()
     const bool can_apply = mode_ != Mode::Function || formula_valid_;
     if (submit && can_apply)
     {
-        ImGui::End();
+        end_dialog();
         apply();
         return;
     }
@@ -306,11 +294,7 @@ void PlotOverlayDialog::draw()
         apply();
     else if (hit == widgets::DialogButton::Cancel)
         close();
-
-    ImGui::End();
-
-    if (!open_)
-        close();
+    end_dialog();
 }
 
 }   // namespace spectra::ui

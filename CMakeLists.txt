@@ -686,6 +686,7 @@ target_include_directories(spectra PRIVATE
 target_include_directories(spectra SYSTEM PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/vma
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party   # nlohmann/json (JSON datagrams)
     ${SPECTRA_FLATBUFFERS_INCLUDE_DIRS}
 )
 

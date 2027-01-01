@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Regenerate the animated README clips (docs/images/hero/{wave,zoom}.gif) from
-# examples/readme_hero.cpp.  Needs a build with examples, the ffmpeg CLI and
-# Python with numpy.
+# Regenerate the animated clips (docs/images/hero/{wave,zoom}.gif and
+# fourier-drone.webp) from examples/readme_hero.cpp.  Needs a build with examples,
+# the ffmpeg CLI and Python with numpy and Pillow.
 #
 #   tools/make_readme_gif.sh [build-dir]
 set -euo pipefail
@@ -21,3 +21,5 @@ make_gif wave &
 wave=$!
 make_gif zoom
 wait "$wave"
+"$BUILD/examples/readme_hero" drone "$TMP/drone"
+python3 tools/encode_webp.py "$TMP/drone/%03d.png" "$OUT/fourier-drone.webp" --window 9 --quality 68

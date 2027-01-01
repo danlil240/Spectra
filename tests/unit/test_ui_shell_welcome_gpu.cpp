@@ -103,6 +103,42 @@ TEST(UiShellWelcomeGpu, CommandPaletteDrawsWithoutAFigure)
     backend.shutdown();
 }
 
+// "Help", the last button of the tool bar, was cut off in windows without an app shell (those
+// of the embed API): the buttons were scaled for one less.
+TEST(UiShellWelcomeGpu, AllButtonsOfTheFallbackToolBarFit)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(1000, 700));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure figure;
+        figure.subplot(1, 1, 1);
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 1000, 700));
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 1000.0f;
+            fi.display_h = 700.0f;
+            ui.new_frame_headless(fi);
+            ui.build_ui(figure);
+            ImGui::EndFrame();
+        }
+        const ImGuiWindow* rail = ImGui::FindWindowByName("##navrail");
+        ASSERT_NE(rail, nullptr);
+        EXPECT_GT(rail->ContentSize.y, 0.0f);
+        EXPECT_LE(rail->ScrollMax.y, 1.0f);
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 namespace
 {
 

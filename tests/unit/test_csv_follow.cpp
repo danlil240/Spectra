@@ -1607,7 +1607,10 @@ TEST(CsvFollow, AnXFormulaGetsTheStatesThatCome)
     const double nan = std::nan("");
     LogFile      file;
     file.write("t,state,v\n0,RAMP,1\n1,RAMP,2\n");
-    DataBinding binding{.scheme = BindingScheme::Csv, .source = file.path(), .field = "v"};
+    DataBinding binding;
+    binding.scheme    = BindingScheme::Csv;
+    binding.source    = file.path();
+    binding.field     = "v";
     binding.x_formula = "state == \"STABLE\" ? t : nan";
     Plots       app;
     LineSeries& line = app.plot(app.axes(), format_data_binding(binding), file.path());

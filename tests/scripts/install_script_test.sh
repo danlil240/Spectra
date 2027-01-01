@@ -49,10 +49,17 @@ stub apt-get <<< 'exit 1'
 stub sysctl <<< 'echo "$TEST_ARM64"'
 stub sw_vers <<< 'echo 14.7'
 stub update-desktop-database <<< 'exit 0'
-# With TEST_INTERRUPT, the script is ended right after it moved the old version away.
+# Right after the script moved the old version away: TEST_INTERRUPT ends it, and
+# TEST_OVERLAP is another copy of it that installs version 1.0.0 meanwhile.
 stub mv <<'STUB'
 /bin/mv "$@" || exit
-case "${TEST_INTERRUPT:-} $2" in "1 "*/old) kill -TERM "$PPID" ;; esac
+case "$2" in
+    */old)
+        [ -z "${TEST_INTERRUPT:-}" ] || kill -TERM "$PPID"
+        [ -z "${TEST_OVERLAP:-}" ] || TEST_OVERLAP='' sh "$TEST_OVERLAP" --version 1.0.0 > "$TEST_LOG.2" 2>&1
+        ;;
+esac
+exit 0
 STUB
 
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
@@ -163,6 +170,12 @@ run TEST_INTERRUPT=1 --
 [ "$RC" -eq 143 ] || fail "interrupted update: exit $RC (want 143), output: $OUT"
 version_is "interrupted update" 1.0.0
 nothing_left "interrupted update"
+
+run TEST_OVERLAP="$SCRIPT" --
+want "two at once" 0 "Installed spectra 1.3.1"
+version_is "two at once" 1.3.1
+grep -q "another installation" "$TEST_LOG.2" || fail "two at once: the second one said: $(cat "$TEST_LOG.2")"
+nothing_left "two at once"
 
 run -- --uninstall
 want "--uninstall" 0 "Spectra is removed"

@@ -126,6 +126,17 @@ uninstall_apt() {
 
 # ─── One user ────────────────────────────────────────────────────────────────
 
+# One run at a time may change $PREFIX; clean_up ends the lock. (macOS has no flock.)
+lock() {
+    mkdir -p "${APP%/*}" || die "cannot write ${APP%/*}"
+    lock="${APP%/*}/.spectra-install.lock"
+    if ! mkdir "$lock" 2> /dev/null; then
+        [ -d "$lock" ] || die "cannot write ${APP%/*}"
+        die "another installation into $PREFIX is running. If that is not so, remove $lock"
+    fi
+    LOCK="$lock"
+}
+
 # Whether $1 is a link into our folder.
 is_our_link() {
     [ -L "$1" ] || return 1
@@ -184,6 +195,7 @@ sha256_of() {
 # install_user VERSION: the newest version when that is empty
 install_user() {
     choose_asset
+    lock
     for program in $PROGRAMS; do
         link="$PREFIX/bin/$program"
         if { [ -e "$link" ] || [ -L "$link" ]; } && ! is_our_link "$link"; then
@@ -195,7 +207,7 @@ install_user() {
     fi
     [ "$(uname -s)" != Darwin ] || install_brew_packages
 
-    mkdir -p "$PREFIX/bin" "${APP%/*}"
+    mkdir -p "$PREFIX/bin"
     # Next to the final place, so that moving it there is one rename.
     WORK="$(mktemp -d "${APP%/*}/.spectra-install.XXXXXX")"
 
@@ -269,6 +281,7 @@ install_desktop_entry() {
 }
 
 uninstall_user() {
+    lock
     say "Removing Spectra from $PREFIX."
     for program in $PROGRAMS; do
         ! is_our_link "$PREFIX/bin/$program" || rm -f "$PREFIX/bin/$program"
@@ -311,12 +324,12 @@ uninstall() {
 
 # At every end of the script, also an interrupted one.
 clean_up() {
-    [ -n "$WORK" ] || return 0
-    if [ -e "$WORK/old" ] && [ ! -e "$APP" ]; then
-        # Without the old version in its place, keep the folder that has it.
-        mv "$WORK/old" "$APP" || return 0
+    # Without the old version in its place, keep the folder that has it.
+    if [ -n "$WORK" ] \
+        && { [ ! -e "$WORK/old" ] || [ -e "$APP" ] || mv "$WORK/old" "$APP"; }; then
+        rm -rf "$WORK"
     fi
-    rm -rf "$WORK"
+    [ -z "$LOCK" ] || rmdir "$LOCK"
 }
 
 main() {
@@ -356,6 +369,7 @@ main() {
     MARKER=.installed-by-install-sh
 
     WORK=
+    LOCK=
     trap clean_up EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM

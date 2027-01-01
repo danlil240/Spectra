@@ -1,13 +1,12 @@
 #include "axis_link.hpp"
 
 #include <algorithm>
-#include <cstdlib>
 #include <spectra/figure.hpp>
 #include <sstream>
 #include <type_traits>
 
 #include "core/axis_scale.hpp"
-#include "core/json_key.hpp"
+#include "core/json_read.hpp"
 
 namespace spectra
 {
@@ -487,91 +486,24 @@ struct SavedGroup
     std::vector<int> members;
 };
 
-// Minimal JSON parser for the array write_groups() wrote under @p key.
-std::vector<SavedGroup> read_groups(const std::string& json, const std::string& key)
+// The groups that write_groups() wrote under @p key.
+std::vector<SavedGroup> read_groups(const JsonValue& json, std::string_view key)
 {
     std::vector<SavedGroup> out;
-
-    size_t start = json_find_key(json, key);
-    if (start != std::string::npos)
-        start = json.find('[', start);
-    if (start == std::string::npos)
-        return out;
-    // The offset after the bracket that closes the one at @p open.
-    const auto after_close = [](const std::string& text, size_t open, char up, char down)
+    for (const JsonValue& saved : json.objects(key))
     {
-        int    depth = 1;
-        size_t end   = open + 1;
-        while (end < text.size() && depth > 0)
-        {
-            if (text[end] == up)
-                depth++;
-            else if (text[end] == down)
-                depth--;
-            end++;
-        }
-        return end;
-    };
-    const size_t groups_end = after_close(json, start, '[', ']') - 1;
-
-    const auto extract_int = [](const std::string& obj, const std::string& name) -> int
-    {
-        auto pos = json_find_key(obj, name);
-        if (pos == std::string::npos)
-            return -1;
-        pos = obj.find(':', pos);
-        return pos == std::string::npos ? -1 : std::atoi(obj.c_str() + pos + 1);
-    };
-    const auto extract_string = [](const std::string& obj, const std::string& name) -> std::string
-    {
-        auto pos = json_find_key(obj, name);
-        if (pos == std::string::npos)
-            return "";
-        pos = obj.find(':', pos);
-        if (pos == std::string::npos)
-            return "";
-        const auto qstart = obj.find('"', pos + 1);
-        if (qstart == std::string::npos)
-            return "";
-        const auto qend = obj.find('"', qstart + 1);
-        return qend == std::string::npos ? "" : obj.substr(qstart + 1, qend - qstart - 1);
-    };
-
-    size_t pos = start + 1;
-    while (pos < groups_end)
-    {
-        const auto obj_start = json.find('{', pos);
-        if (obj_start == std::string::npos || obj_start >= groups_end)
-            break;
-        const size_t      obj_end = after_close(json, obj_start, '{', '}');
-        const std::string obj     = json.substr(obj_start, obj_end - obj_start);
-        pos                       = obj_end;
-
         SavedGroup group;
-        group.id   = extract_int(obj, "id");
-        group.name = extract_string(obj, "name");
-        group.axis = extract_int(obj, "axis");
+        group.id   = saved.find("id").integer<int>().value_or(-1);
+        group.name = saved.text("name");
+        group.axis = saved.find("axis").integer<int>().value_or(-1);
         if (group.id <= 0)
             continue;
-        const auto mem_pos = json_find_key(obj, "members");
-        if (mem_pos != std::string::npos)
-        {
-            const auto arr_start = obj.find('[', mem_pos);
-            const auto arr_end   = obj.find(']', mem_pos);
-            if (arr_start != std::string::npos && arr_end != std::string::npos
-                && arr_start < arr_end)
-            {
-                std::istringstream iss(obj.substr(arr_start + 1, arr_end - arr_start - 1));
-                std::string        token;
-                while (std::getline(iss, token, ','))
-                    group.members.push_back(std::atoi(token.c_str()));
-            }
-        }
+        for (const JsonValue& member : saved.find("members").items())
+            group.members.push_back(member.integer<int>().value_or(-1));
         out.push_back(std::move(group));
     }
     return out;
 }
-
 }   // namespace
 
 std::string AxisLinkManager::serialize(const AxesToIndex&   mapper,
@@ -610,11 +542,12 @@ void AxisLinkManager::deserialize(const std::string&   json,
     if (json.empty() || json == "{}")
         return;
 
+    const JsonValue state = read_json(json);
     // Saved IDs come after those in use.
     const LinkGroupId base    = next_id_ - 1;
     const auto        restore = [&](const char* key, LinkAxis all, auto& groups, const auto& map)
     {
-        for (const SavedGroup& saved : read_groups(json, key))
+        for (const SavedGroup& saved : read_groups(state, key))
         {
             if (saved.axis < 1 || saved.axis > static_cast<int>(all))
                 continue;

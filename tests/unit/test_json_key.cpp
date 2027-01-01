@@ -26,28 +26,28 @@ TEST(JsonKey, StringValueIsNotAKey)
     // A lookup of "y" used to land on the value "y" and then read the next
     // ':' (belonging to "x") — returning 1 instead of 2.
     const std::string json = R"({"axis": "y", "x": 1, "y": 2})";
-    EXPECT_EQ(json_get_int(json, "y", -1), 2);
+    EXPECT_EQ(json_get_int(read_request(json), "y", -1), 2);
 }
 
 TEST(JsonKey, EscapedQuotesInsideValuesAreSkipped)
 {
     const std::string json = R"({"label": "a \"name\": b", "name": "real"})";
-    EXPECT_EQ(json_get_string(json, "name"), "real");
+    EXPECT_EQ(json_get_string(read_request(json), "name"), "real");
 }
 
 TEST(JsonKey, PrefersShallowestKey)
 {
     const std::string json = R"({"child": {"name": "inner"}, "name": "outer"})";
-    EXPECT_EQ(json_get_string(json, "name"), "outer");
+    EXPECT_EQ(json_get_string(read_request(json), "name"), "outer");
     // A uniquely named nested key is still found.
     const std::string nested = R"({"child": {"leaf": 7}})";
-    EXPECT_EQ(json_get_int(nested, "leaf", -1), 7);
+    EXPECT_EQ(json_get_int(read_request(nested), "leaf", -1), 7);
 }
 
 TEST(JsonKey, WhitespaceBeforeColonIsAccepted)
 {
     const std::string json = "{\"x\"  :\n 3}";
-    EXPECT_EQ(json_get_int(json, "x", -1), 3);
+    EXPECT_EQ(json_get_int(read_request(json), "x", -1), 3);
 }
 
 // The texts are not in the macros: MSVC does not read raw strings with \" there.

@@ -30,6 +30,9 @@ packaging/apt/* text eol=lf
 *.sh.in         text eol=lf
 *.desktop       text eol=lf
 
+# Patches of fetched sources: git apply compares the lines
+*.patch         text eol=lf
+
 # Binary data: never convert line endings or diff as text.
 *.png           binary
 *.jpg           binary

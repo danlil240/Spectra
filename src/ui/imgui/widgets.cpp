@@ -19,6 +19,7 @@
 
     #include "core/bidi.hpp"
     #include "core/time_zone.hpp"
+    #include "field_focus.hpp"
     #include "field_layout.hpp"
     #include "popup_keys.hpp"
     #include "ui/overlay/overlay_scale.hpp"
@@ -118,6 +119,10 @@ bool section_header(const char* label, bool* open, ImFont* font, bool as_written
     const ImVec2 cursor = ImGui::GetCursorScreenPos();
     const float  s      = overlay_scale();
     const float  hdr_h  = tokens::INSPECTOR_HEADER_H * s;
+
+    begin_field_section(label);
+    if (open && field_section_requested(label))
+        *open = true;   // opened below, as when it changed externally
 
     // Invisible hit target — avoids ImGui Header colors that render an opaque accent bar.
     ImGui::InvisibleButton("##hdr", ImVec2(avail, hdr_h), ImGuiButtonFlags_EnableNav);
@@ -271,6 +276,7 @@ bool begin_animated_section(const char* id)
         // reserving the full expanded height in the parent layout.
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
         current_section_invisible_measure_ = true;
+        set_field_section_settled(false);
         ImGui::BeginChild(id,
                           ImVec2(0.0f, 1.0f),
                           ImGuiChildFlags_None,
@@ -278,6 +284,7 @@ bool begin_animated_section(const char* id)
         return true;
     }
 
+    set_field_section_settled(!animating);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * eased);
 
     const float basis = anim.content_height > 1.0f ? anim.content_height : anim.clip_height;
@@ -335,6 +342,8 @@ void end_animated_section()
     }
 
     current_animated_section_id_ = nullptr;
+    begin_field_section("");
+    set_field_section_settled(true);
 }
 
 // ─── Separator ──────────────────────────────────────────────────────────────
@@ -460,6 +469,7 @@ bool color_field(const char* label, spectra::Color& color)
     ImU32 col_u32  = ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, color.a));
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
+    offer_field_focus(label);
     // Invisible button for interaction
     if (ImGui::InvisibleButton("##swatch", ImVec2(swatch_sz, row_h), ImGuiButtonFlags_EnableNav))
     {
@@ -679,6 +689,8 @@ bool slider_field(const char* label, float& value, float min, float max, const c
     // Ctrl+click turns the track into a text box: typed values are clamped
     // like the value box's.
     filter_typed_number_input();
+    if (!with_box)
+        offer_field_focus(label);
     bool changed = ImGui::SliderFloat("##slider",
                                       &value,
                                       min,
@@ -751,6 +763,7 @@ bool slider_field(const char* label, float& value, float min, float max, const c
         ImGui::SetCursorPos(ImVec2(row_x_end, row_y));
         ImGui::SetNextItemWidth(box_w);
         float typed = value;
+        offer_field_focus(label);
         push_input_outline();
         const bool typing = ImGui::InputFloat("##value", &typed, 0.0f, 0.0f, fmt);
         pop_input_outline();
@@ -803,6 +816,7 @@ bool drag_field(const char* label, float& value, float speed, float min, float m
     // A typed value (double-click or Ctrl+click) is clamped to [min, max]
     // like a dragged one; ImGui leaves typed values unclamped by default.
     filter_typed_number_input();
+    offer_field_focus(label);
     push_input_outline();
     bool changed =
         ImGui::DragFloat("##drag", &value, speed, min, max, fmt, ImGuiSliderFlags_ClampOnInput);
@@ -896,6 +910,8 @@ bool range_field(const char* label, double& v0, double& v1, bool* active)
             v[i] = edit.value[i];
         const char* fmt = number_format_fitting(v[i], 6, text_w);
         ImGui::SetNextItemWidth(box_w);
+        if (i == 0)
+            offer_field_focus(label);
         // (ImGui also reports the text of a field that vanished while active,
         // when it is drawn again.)
         if (ImGui::InputDouble(i == 0 ? "##min" : "##max", &v[i], 0.0, 0.0, fmt)
@@ -1008,6 +1024,7 @@ bool drag_field2(const char* label, double& v0, double& v1, float speed, const c
 
     filter_typed_number_input();
     double v[2] = {v0, v1};
+    offer_field_focus(label);
     push_input_outline();
     bool changed = ImGui::DragScalarN(
         "##drag2d",
@@ -1070,6 +1087,7 @@ bool checkbox_field(const char* label, bool& value)
     ImGui::PushID(label);
     push_check_style();
 
+    offer_field_focus(label);
     bool changed = ImGui::Checkbox(label, &value);
     if (changed)
         log_ui_action("widget", label, "ok", "checkbox");
@@ -1165,6 +1183,7 @@ bool toggle_field(const char* label, bool& value)
     ImDrawList* draw   = ImGui::GetWindowDrawList();
     float       radius = height * 0.5f;
 
+    offer_field_focus(label);
     // Invisible button for interaction
     bool clicked =
         ImGui::InvisibleButton("##toggle", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
@@ -1221,6 +1240,7 @@ bool combo_field(const char* label, int& current, const char* const* items, int 
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
     ImGui::PushItemWidth(-1);
 
+    offer_field_focus(label);
     push_input_outline();
     bool changed = ImGui::Combo("##combo", &current, items, count);
     pop_input_outline();
@@ -1292,6 +1312,7 @@ bool combo_field_with_samples(const char*          label,
     const ImVec2 box_max  = ImVec2(box_min.x + ImGui::CalcItemWidth() - ImGui::GetFrameHeight(),
                                   box_min.y + ImGui::GetFrameHeight());
     const ImVec2 box_text = ImVec2(box_min.x + st.FramePadding.x, box_min.y + st.FramePadding.y);
+    offer_field_focus(label);
     push_input_outline();
     const bool open = ImGui::BeginCombo("##combo", "");
     pop_input_outline();
@@ -1424,6 +1445,7 @@ bool search_combo_field(const char*                     label,
     ImGui::PushStyleColor(ImGuiCol_FrameBg,
                           ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, 1.0f));
     ImGui::PushItemWidth(-1);
+    offer_field_focus(label);
     const bool changed = draw_search_combo("##combo", value, first, names, true);
     draw_focus_ring_if_needed();
     ImGui::PopItemWidth();
@@ -1460,6 +1482,7 @@ bool text_field(const char* label, std::string& value, const char* hint)
     std::strncpy(buf, value.c_str(), sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = '\0';
 
+    offer_field_focus(label);
     bool changed = hint ? ImGui::InputTextWithHint("##text", hint, buf, sizeof(buf))
                         : ImGui::InputText("##text", buf, sizeof(buf));
     if (changed)
@@ -1526,6 +1549,7 @@ bool button_field(const char* label)
         ImGuiCol_Text,
         ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, c.text_primary.a));
 
+    offer_field_focus(label);
     push_input_outline();
     bool clicked = ImGui::Button(label, ImVec2(-1, 0));
     pop_input_outline();
@@ -2393,6 +2417,7 @@ bool int_drag_field(const char* label, int& value, int speed, int min, int max, 
     auto fspeed = static_cast<float>(speed);
     // Typed values are clamped like dragged ones (see drag_field).
     filter_typed_number_input();
+    offer_field_focus(label);
     push_input_outline();
     bool changed =
         ImGui::DragInt("##idrag", &value, fspeed, min, max, fmt, ImGuiSliderFlags_ClampOnInput);

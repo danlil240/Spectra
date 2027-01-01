@@ -15,6 +15,10 @@ The palette also finds the signals of the open files and live topics: type part 
 see signals only. **Enter** plots the signal in the plot you clicked last, **Shift+Enter** in a new subplot, and with
 **Ctrl** the palette stays open for the next one. A filled dot marks a signal that is already plotted.
 
+And it finds the fields of the Inspector and of Settings ("line width", "x range", "font size", "ui scale"): **Enter**
+opens the panel, scrolls to the field and gives it the keyboard. Fields of a plot are those of the plot you clicked
+last, or of the curve that is selected.
+
 **Without a mouse:** a tap of **Alt**, or **F10**, opens the menus; the arrows walk through them and **Enter** runs
 the chosen row. **F6** gives the keyboard to the next panel and **Shift+F6** to the one before; there **Tab** and the
 arrows go from control to control. **Esc** gives it back to the plot. On macOS only F10 opens the menus.

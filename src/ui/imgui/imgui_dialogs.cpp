@@ -15,6 +15,8 @@
     #include "imgui_integration_internal.hpp"
     #include "core/bidi.hpp"
     #include "core/datetime_ticks.hpp"
+    #include "ui/imgui/dialog.hpp"
+    #include "ui/imgui/field_focus.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -28,6 +30,7 @@
     #include "ui/commands/dimension_ops.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/y_axis_ops.hpp"
+    #include "ui/overlay/inspector_fields.hpp"
     #include "ui/overlay/inspector_undo.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/submenu_placement.hpp"
@@ -42,6 +45,7 @@
     #include "ui/data/axis_link.hpp"
     #include "ui/data/table_file.hpp"
     #include "ui/imgui/popup_keys.hpp"
+    #include "ui/input/axes_selection.hpp"
     #include "ui/input/tool_hints.hpp"
     #include "ui/logs/log_browser_panel.hpp"
     #include "ui/logs/log_plots.hpp"
@@ -451,26 +455,18 @@ void ImGuiIntegration::draw_csv_dialog()
     if (appearing)
         ImGui::SetNextWindowFocus();
 
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(colors.bg_elevated, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_TitleBg, ui::to_imvec4(colors.bg_secondary, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ui::to_imvec4(colors.bg_secondary, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * ui_s);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_4 * ui_s, ui::tokens::SPACE_3 * ui_s));
-
     // The title names the file; "###" keeps the window identity stable.
     const std::string title  = csv_dialog_title() + "###csv_dialog";
-    bool              open   = csv_dialog_open_;
+    bool              closed = false;
     bool              plot   = false;
     bool              reload = false;
     // NoScrollWithMouse: the wheel scrolls the column list, or nothing; it
     // never falls through to the plot behind the dialog.
-    if (ImGui::Begin(title.c_str(),
-                     &open,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar
-                         | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings))
+    if (ui::begin_dialog(title.c_str(),
+                         closed,
+                         {.flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+                                   | ImGuiWindowFlags_NoSavedSettings}))
     {
-        ui::use_keyboard_in_dialog();
         const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         const bool popup_open =
             ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
@@ -485,9 +481,8 @@ void ImGuiIntegration::draw_csv_dialog()
                                csv_error_.empty() ? "Could not read the file" : csv_error_.c_str());
             ImGui::PopTextWrapPos();
             ImGui::Spacing();
-            if (ImGui::Button("Close", ImVec2(120.0f * ui_s, 32.0f * ui_s))
-                || (focused && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
-                open = false;
+            if (ImGui::Button("Close", ImVec2(120.0f * ui_s, 32.0f * ui_s)))
+                closed = true;
         }
         else
         {
@@ -1007,7 +1002,7 @@ void ImGuiIntegration::draw_csv_dialog()
             ImGui::SameLine();
             ImGui::SetCursorPosY(row_y);
             if (ImGui::Button("Cancel", ImVec2(cancel_w, button_h)))
-                open = false;
+                closed = true;
             ImGui::SameLine();
             ImGui::SetCursorPosY(row_y);
             // A disabled Plot button looks disabled: neutral fill, dim text.
@@ -1033,27 +1028,21 @@ void ImGuiIntegration::draw_csv_dialog()
             if (!can_plot && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("%s", reason.c_str());
 
-            // Enter plots, Esc cancels (unless a combo popup has the keys).
-            if (focused && !popup_open && !ui::list_had_keys())
-            {
-                // Enter in the formula ends the formula.
-                if (can_plot && !formula_has_keys && ui::default_button_key_pressed())
-                    plot = true;
-                if (ui::dialog_escape_pressed())
-                    open = false;
-            }
+            // Enter plots (unless a combo popup has the keys).  In the formula it ends
+            // the formula.
+            if (focused && !popup_open && !ui::list_had_keys() && can_plot && !formula_has_keys
+                && ui::default_button_key_pressed())
+                plot = true;
         }
+        ui::end_dialog();
     }
-    ImGui::End();
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor(3);
 
     const std::optional<CsvOptions> read_again = std::exchange(csv_read_again_, std::nullopt);
     if (reload)
         reload_csv_curves();
     else if (plot)
         plot_csv_selection();
-    else if (!open)
+    else if (closed)
         leave_csv_picker();
     else if (read_again)
     {
@@ -1483,25 +1472,12 @@ void ImGuiIntegration::draw_transform_params_dialog()
     if (!xform_param_open_ || !current_figure_)
         return;
 
-    const ImVec2 disp = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f),
-                            ImGuiCond_Appearing,
-                            ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(380.0f * ui::overlay_scale(), 0.0f), ImGuiCond_FirstUseEver);
-    const std::string title = xform_param_name_ + " Parameters##xform_params";
-    if (!ImGui::Begin(title.c_str(),
-                      &xform_param_open_,
-                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse))
+    const std::string title  = xform_param_name_ + " Parameters##xform_params";
+    bool              closed = false;
+    if (!ui::begin_dialog(title.c_str(), closed))
     {
-        ImGui::End();
-        return;
-    }
-
-    ui::use_keyboard_in_dialog();
-    if (ui::dialog_escape_pressed())
-    {
-        xform_param_open_ = false;
-        ImGui::End();
+        xform_param_open_ = !closed;
         return;
     }
 
@@ -1640,7 +1616,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
         xform_param_open_ = false;
     }
 
-    ImGui::End();
+    ui::end_dialog();
 }
 
 void ImGuiIntegration::open_spectrum_options()
@@ -1658,22 +1634,10 @@ void ImGuiIntegration::open_spectrum_options()
 // tab and is used by the next Show Spectrum / Spectrogram.
 void ImGuiIntegration::draw_spectrum_options_dialog()
 {
-    const ImVec2 disp = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f),
-                            ImGuiCond_Appearing,
-                            ImVec2(0.5f, 0.5f));
-    if (!ImGui::Begin("Spectrum Options##spectrum_options",
-                      &spectrum_options_open_,
-                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse))
+    bool closed = false;
+    if (!ui::begin_dialog("Spectrum Options##spectrum_options", closed))
     {
-        ImGui::End();
-        return;
-    }
-    ui::use_keyboard_in_dialog();
-    if (ui::dialog_escape_pressed())
-    {
-        spectrum_options_open_ = false;
-        ImGui::End();
+        spectrum_options_open_ = !closed;
         return;
     }
 
@@ -1756,7 +1720,7 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
         spectrum_options_status_ =
             redrawn ? "Redrawn; also used for the next ones." : "Used for the next spectrum.";
     }
-    ImGui::End();
+    ui::end_dialog();
 }
 
 void ImGuiIntegration::draw_shortcut_sheet()
@@ -1766,11 +1730,10 @@ void ImGuiIntegration::draw_shortcut_sheet()
     const ImVec2         size(std::min(640.0f * s, vp->WorkSize.x - 2.0f * ui::tokens::SPACE_4),
                       std::min(620.0f * s, vp->WorkSize.y - 2.0f * ui::tokens::SPACE_4));
     ImGui::SetNextWindowSize(size, ImGuiCond_Appearing);
-    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    bool open = true;
-    if (ImGui::Begin("Keyboard Shortcuts and Mouse Gestures###shortcut_sheet",
-                     &open,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings))
+    bool closed = false;
+    if (ui::begin_dialog("Keyboard Shortcuts and Mouse Gestures###shortcut_sheet",
+                         closed,
+                         {.flags = ImGuiWindowFlags_NoSavedSettings}))
     {
         if (ImGui::IsWindowAppearing())
             ImGui::SetWindowFocus();
@@ -1854,27 +1817,24 @@ void ImGuiIntegration::draw_shortcut_sheet()
         };
         gestures("Mouse", ui::GESTURE_HINTS);
         gestures("Mouse on 3D plots", ui::GESTURE_HINTS_3D);
+        ui::end_dialog();
     }
-    ImGui::End();
-    if (!open)
+    if (closed)
         shortcut_sheet_open_ = false;
 }
 
 void ImGuiIntegration::draw_about_window()
 {
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(420.0f * ui::overlay_scale(), 0.0f), ImGuiCond_Appearing);
-    bool              open  = true;
-    const std::string title = "About " + about_app_name_ + "###about_window";
-    if (ImGui::Begin(title.c_str(),
-                     &open,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings
-                         | ImGuiWindowFlags_AlwaysAutoResize))
+    bool              closed = false;
+    const std::string title  = "About " + about_app_name_ + "###about_window";
+    if (ui::begin_dialog(
+            title.c_str(),
+            closed,
+            {.flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize}))
     {
         if (ImGui::IsWindowAppearing())
             ImGui::SetWindowFocus();
-        ui::use_keyboard_in_dialog();
     #ifdef SPECTRA_VERSION_STRING
         ImGui::Text("%s %s", about_app_name_.c_str(), SPECTRA_VERSION_STRING);
     #else
@@ -1887,11 +1847,11 @@ void ImGuiIntegration::draw_about_window()
             && ImGui::Button("Online Documentation"))
             command_registry_->execute("help.show");
         ImGui::SameLine();
-        if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-            open = false;
+        if (ImGui::Button("Close"))
+            closed = true;
+        ui::end_dialog();
     }
-    ImGui::End();
-    if (!open)
+    if (closed)
         about_open_ = false;
 }
 
@@ -3151,6 +3111,51 @@ void ImGuiIntegration::show_series_in_inspector(Figure& figure, Series* series)
     open_inspector_panel();
 }
 
+std::vector<PaletteField> ImGuiIntegration::inspector_palette_fields(Figure& figure) const
+{
+    return ui::list_inspector_fields(
+        figure,
+        selection_ctx_,
+        input_handler_ ? input_handler_->last_pressed_axes() : nullptr);
+}
+
+void ImGuiIntegration::show_inspector_field(Figure& figure, const PaletteField& field)
+{
+    switch (static_cast<ui::InspectorTab>(field.tab))
+    {
+        case ui::InspectorTab::Figure:
+            active_section_ = Section::Figure;
+            break;
+        case ui::InspectorTab::Axes:
+            for (const ui::AxesSlot& slot : ui::figure_axes_slots(figure))
+                if (slot.index == field.axes_index)
+                {
+                    ui::select_axes_slot(selection_ctx_, figure, slot);
+                    break;
+                }
+            active_section_ = Section::Axes;
+            break;
+        case ui::InspectorTab::Series:
+        {
+            // Of several selected series, the one that is shown stays it.
+            const Series* shown = selection_ctx_.type == ui::SelectionType::Series
+                                      ? selection_ctx_.series.get()
+                                      : nullptr;
+            Figure*       fig   = &figure;
+            if (!shown || selection_ctx_.figure != fig || shown->instance_id() != field.series_id)
+                select_only_series(
+                    figure,
+                    ui::find_live_series([fig]() { return std::vector<Figure*>{fig}; },
+                                         field.series_id,
+                                         nullptr));
+            active_section_ = Section::Series;
+            break;
+        }
+    }
+    open_inspector_panel();
+    ui::request_field_focus({ui::FieldPanel::Inspector, field.section, field.label});
+}
+
 bool ImGuiIntegration::select_only_series(Figure& figure, Series* series)
 {
     if (!series)
@@ -3259,7 +3264,8 @@ void ImGuiIntegration::draw_series_rename_popup(Figure& figure)
         rename_requested_ = false;
         ImGui::OpenPopup(kPopup);
     }
-    if (!ImGui::BeginPopupModal(kPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    bool closed = false;
+    if (!ui::begin_modal_dialog(kPopup, closed))
     {
         rename_series_ = nullptr;
         return;
@@ -3273,7 +3279,7 @@ void ImGuiIntegration::draw_series_rename_popup(Figure& figure)
     {
         rename_series_ = nullptr;
         ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        ui::end_modal_dialog();
         return;
     }
 
@@ -3287,8 +3293,7 @@ void ImGuiIntegration::draw_series_rename_popup(Figure& figure)
     using ui::widgets::DialogButton;
     const DialogButton hit   = ui::widgets::dialog_buttons("OK");
     const bool         apply = hit == DialogButton::Main || entered;
-    const bool cancel = hit == DialogButton::Cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-    if (apply || cancel)
+    if (apply || hit == DialogButton::Cancel)
     {
         // An empty name would leave the series out of the legend: keep the old one.
         if (apply && rename_buf_[0] != '\0')
@@ -3311,7 +3316,7 @@ void ImGuiIntegration::draw_series_rename_popup(Figure& figure)
         rename_series_ = nullptr;
         ImGui::CloseCurrentPopup();
     }
-    ImGui::EndPopup();
+    ui::end_modal_dialog();
 }
 
 }   // namespace spectra

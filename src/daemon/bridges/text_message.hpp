@@ -11,9 +11,8 @@
 // one CSV message per line.
 //
 // Numbers and booleans (as 1 / 0) become fields; strings and null are ignored.
-// The parser is self-contained (the repo has no JSON DOM library outside the
-// optional ROS2 adapter) and bounded: nesting deeper than MAX_JSON_DEPTH is a
-// parse error and at most MAX_FIELDS_PER_MESSAGE fields are kept per message.
+// Nesting deeper than MAX_JSON_DEPTH is a parse error and at most
+// MAX_FIELDS_PER_MESSAGE fields are kept per message.
 
 #pragma once
 
@@ -30,15 +29,8 @@ namespace spectra::daemon
 inline constexpr size_t MAX_JSON_DEPTH         = 32;
 inline constexpr size_t MAX_FIELDS_PER_MESSAGE = 1024;
 
-// Parse one JSON value starting at text[*pos] (leading whitespace allowed) and
-// append its numeric leaves to `out`.  On success *pos is just past the value.
+// Appends the numeric leaves of a text that is exactly one JSON value to `out`.
 // Returns false on a syntax error (fills *error if non-null).
-bool flatten_json_value(std::string_view        text,
-                        size_t*                 pos,
-                        std::vector<FlatField>& out,
-                        std::string*            error = nullptr);
-
-// Convenience: the whole text must be exactly one JSON value.
 bool flatten_json(std::string_view text, std::vector<FlatField>& out, std::string* error = nullptr);
 
 // Parse one CSV line ("a=1,b=2" or "1,2").  Tokens that are not numbers are

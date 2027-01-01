@@ -1,0 +1,42 @@
+Spectra's change to GLFW 3.4: no crash on Wayland when the last mouse goes away.
+
+When the only pointer of the seat is unplugged (or a remote desktop session with a
+virtual one ends) while it is over a window, GLFW destroys its wl_pointer and keeps
+the window as the one under the pointer.  The next change of the cursor then calls
+wl_pointer_set_cursor() with NULL.  GLFW knows of it (issue 2902); GLFW 3.4 has no
+fix.  Drop this patch with the first release that has one.
+
+Applied by cmake/PatchSource.cmake.
+
+diff --git a/src/wl_window.c b/src/wl_window.c
+index 5b491ff..051f28b 100644
+--- a/src/wl_window.c
++++ b/src/wl_window.c
+@@ -1085,6 +1085,10 @@ static void setCursorImage(_GLFWwindow* window,
+     struct wl_surface* surface = _glfw.wl.cursorSurface;
+     int scale = 1;
+ 
++    // Spectra: the seat has lost its last pointer
++    if (!_glfw.wl.pointer)
++        return;
++
+     if (!wlCursor)
+         buffer = cursorWayland->buffer;
+     else
+@@ -1888,6 +1892,16 @@ static void seatHandleCapabilities(void* userData,
+     }
+     else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && _glfw.wl.pointer)
+     {
++        // Spectra: the compositor sends no leave event for a pointer that is gone,
++        // and the timer of an animated cursor would go on using it
++        const struct itimerspec timer = {0};
++        timerfd_settime(_glfw.wl.cursorTimerfd, 0, &timer, NULL);
++        if (_glfw.wl.pointerFocus)
++        {
++            pointerHandleLeave(NULL, _glfw.wl.pointer, _glfw.wl.serial,
++                               _glfw.wl.pointerFocus->wl.surface);
++        }
++
+         wl_pointer_destroy(_glfw.wl.pointer);
+         _glfw.wl.pointer = NULL;
+     }

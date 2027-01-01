@@ -23,7 +23,7 @@ How a component reaches you:
 |-----------|---------|---------|--------------------|----------|
 | Dear ImGui (docking branch) | v1.92.6-docking | MIT | fetched, compiled into `libspectra` | https://github.com/ocornut/imgui |
 | ↳ ProggyClean / ProggyForever fonts (inside ImGui) | as shipped with ImGui | MIT | compiled into `libspectra` (ImGui default font) | https://github.com/ocornut/proggyforever |
-| GLFW | 3.4 | zlib | fetched (default when no system GLFW >= 3.3 is found); installed as `lib/spectra/libglfw3.a` (`spectra::glfw`) | https://github.com/glfw/glfw |
+| GLFW | 3.4 | zlib | fetched (default when no system GLFW >= 3.3 is found); installed as `lib/spectra/libglfw3.a` (`spectra::glfw`). Altered on Linux: `third_party/patches/glfw-3.4-wayland-pointer-lost.patch` | https://github.com/glfw/glfw |
 | FlatBuffers | v25.2.10 | Apache-2.0 | fetched; runtime headers compiled into `libspectra`; generated C++ (build tree) and Python (`python/spectra/_fb_generated/`) code | https://github.com/google/flatbuffers |
 | SDL | 3.2.0 | zlib | fetched, optional (`SPECTRA_USE_SDL3=ON` only) | https://github.com/libsdl-org/SDL |
 | Vulkan Memory Allocator | 3.4.0 | MIT | vendored (`third_party/vma/`) | https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator |

@@ -23,7 +23,7 @@ std::vector<AutomationHandlerEntry> make_utility_handlers()
         AutomationContextFlag::None,
         {{.name = "count", .kind = ParamKind::Int, .required = false}},
         [](AutomationRequest& req, App* /*app*/, WindowUIContext* /*ui_ctx*/)
-        { req.wait_frames = std::clamp(json_get_int(req.params_json, "count", 1), 1, 600); }));
+        { req.wait_frames = std::clamp(json_get_int(req.params, "count", 1), 1, 600); }));
 
     entries.push_back(automation_handler(
         "wait_frames",
@@ -31,7 +31,7 @@ std::vector<AutomationHandlerEntry> make_utility_handlers()
         AutomationContextFlag::None,
         {{.name = "count", .kind = ParamKind::Int, .required = false}},
         [](AutomationRequest& req, App* /*app*/, WindowUIContext* /*ui_ctx*/)
-        { req.wait_frames = std::clamp(json_get_int(req.params_json, "count", 1), 1, 600); }));
+        { req.wait_frames = std::clamp(json_get_int(req.params, "count", 1), 1, 600); }));
 
     entries.push_back(
         automation_handler("ping",

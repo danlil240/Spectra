@@ -168,13 +168,21 @@ void Renderer::prepare_mesh_sorted_indices(SeriesGpuData& gpu,
                             && vec3_dot(view.forward, gpu.sort_forward) > 0.985;   // 10 degrees
         if (!moving || !usable || count / 3 <= kMeshTrianglesSortedEveryFrame)
         {
-            // Only now: far from zero this makes all vertices again.
-            const Series3DGeometry g = gpu.module3d->geometry(series, gpu.origin3d);
-            if (g.triangles.size() != count)
+            // A surface makes its triangles anew each time: those of a translucent
+            // one are kept, for the next order.
+            Series3DGeometry          g;
+            std::span<const uint32_t> triangles = gpu.sort_triangles;
+            if (triangles.size() != count || gpu.sorter_geometry != gpu.geometry_serial)
+            {
+                g                  = gpu.module3d->geometry(series, gpu.origin3d);
+                triangles          = g.triangles;
+                gpu.sort_triangles = std::move(g.own_triangles);
+            }
+            if (triangles.size() != count)
                 return;   // not uploaded yet: draw unsorted this frame
             gpu.sorted_indices.resize(count);
-            set_sorter_geometry(gpu, g.triangles, g.vertices);
-            gpu.sorter.sort(g.triangles, 0, count / 3, view, gpu.sorted_indices);
+            set_sorter_geometry(gpu, triangles, g.vertices);
+            gpu.sorter.sort(triangles, 0, count / 3, view, gpu.sorted_indices);
             gpu.sort_key     = std::move(key);
             gpu.sort_forward = view.forward;
             ++gpu.sorted_version;

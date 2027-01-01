@@ -180,184 +180,9 @@ constexpr std::array<ToolSpec, 28> kTools = {{
 }};
 // clang-format on
 
-size_t skip_ws(const std::string& text, size_t pos)
+std::string text_of(const JsonValue& value)
 {
-    while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos])) != 0)
-        ++pos;
-    return pos;
-}
-
-size_t parse_json_value_end(const std::string& text, size_t pos)
-{
-    pos = skip_ws(text, pos);
-    if (pos >= text.size())
-        return pos;
-
-    if (text[pos] == '"')
-    {
-        ++pos;
-        while (pos < text.size())
-        {
-            if (text[pos] == '\\')
-            {
-                pos += 2;
-                continue;
-            }
-            if (text[pos] == '"')
-                return pos + 1;
-            ++pos;
-        }
-        return text.size();
-    }
-
-    if (text[pos] == '{' || text[pos] == '[')
-    {
-        const char open  = text[pos];
-        const char close = open == '{' ? '}' : ']';
-        int        depth = 0;
-        for (size_t i = pos; i < text.size(); ++i)
-        {
-            if (text[i] == '"')
-            {
-                ++i;
-                while (i < text.size())
-                {
-                    if (text[i] == '\\')
-                    {
-                        i += 2;
-                        continue;
-                    }
-                    if (text[i] == '"')
-                        break;
-                    ++i;
-                }
-                continue;
-            }
-            if (text[i] == open)
-                ++depth;
-            else if (text[i] == close)
-            {
-                --depth;
-                if (depth == 0)
-                    return i + 1;
-            }
-        }
-        return text.size();
-    }
-
-    size_t end = pos;
-    while (end < text.size())
-    {
-        const char c = text[end];
-        if (c == ',' || c == '}' || c == ']' || std::isspace(static_cast<unsigned char>(c)) != 0)
-            break;
-        ++end;
-    }
-    return end;
-}
-
-std::string json_unquote(const std::string& raw);
-
-// Depth-1 JSON object member extractor: scans only top-level keys of the JSON
-// object `json` (respecting string escapes and nested `{}`/`[]`) so keys inside
-// nested objects such as `"arguments":{"name":"..."}` never shadow top-level
-// keys like `"name"` regardless of key ordering.
-std::string json_extract_raw(const std::string& json, const std::string& key)
-{
-    size_t pos = skip_ws(json, 0);
-    if (pos >= json.size() || json[pos] != '{')
-        return "";
-    ++pos;   // consume '{'
-
-    while (pos < json.size())
-    {
-        pos = skip_ws(json, pos);
-        if (pos >= json.size() || json[pos] == '}')
-            return "";
-        if (json[pos] == ',')
-        {
-            ++pos;
-            continue;
-        }
-        if (json[pos] != '"')
-            return "";
-
-        const size_t key_end = parse_json_value_end(json, pos);
-        if (key_end <= pos + 1 || key_end > json.size())
-            return "";
-        const std::string member_key = json_unquote(json.substr(pos, key_end - pos));
-
-        pos = skip_ws(json, key_end);
-        if (pos >= json.size() || json[pos] != ':')
-            return "";
-        pos = skip_ws(json, pos + 1);
-
-        const size_t val_end = parse_json_value_end(json, pos);
-        if (val_end < pos)
-            return "";
-
-        if (member_key == key)
-            return json.substr(pos, val_end - pos);
-
-        pos = val_end;
-    }
-    return "";
-}
-
-std::string json_unquote(const std::string& raw)
-{
-    if (raw.size() < 2 || raw.front() != '"' || raw.back() != '"')
-        return raw;
-
-    std::string out;
-    out.reserve(raw.size() - 2);
-    for (size_t i = 1; i + 1 < raw.size(); ++i)
-    {
-        char c = raw[i];
-        if (c == '\\' && i + 1 < raw.size() - 1)
-        {
-            const char esc = raw[++i];
-            switch (esc)
-            {
-                case 'n':
-                    out += '\n';
-                    break;
-                case 'r':
-                    out += '\r';
-                    break;
-                case 't':
-                    out += '\t';
-                    break;
-                case '"':
-                    out += '"';
-                    break;
-                case '\\':
-                    out += '\\';
-                    break;
-                default:
-                    out += esc;
-                    break;
-            }
-        }
-        else
-        {
-            out += c;
-        }
-    }
-    return out;
-}
-
-std::string json_extract_string(const std::string& json, const std::string& key)
-{
-    return json_unquote(json_extract_raw(json, key));
-}
-
-std::string json_extract_object(const std::string& json, const std::string& key)
-{
-    std::string raw = json_extract_raw(json, key);
-    if (!raw.empty() && raw.front() == '{')
-        return raw;
-    return "{}";
+    return value.string().value_or(std::string{});
 }
 
 std::string jsonrpc_result(const std::string& id_raw, const std::string& result_json)
@@ -537,44 +362,6 @@ const ToolSpec* find_tool(const std::string& name)
         if (name == tool.name)
             return &tool;
     return nullptr;
-}
-
-std::string remap_arguments_for_tool(const std::string& tool_name,
-                                     const std::string& arguments_json)
-{
-    if (tool_name != "add_series")
-        return arguments_json.empty() ? "{}" : arguments_json;
-
-    const std::string figure_id   = json_extract_raw(arguments_json, "figure_id");
-    const std::string series_type = json_extract_raw(arguments_json, "type");
-    const std::string n_points    = json_extract_raw(arguments_json, "n_points");
-    const std::string label       = json_extract_raw(arguments_json, "label");
-    const std::string x_arr       = json_extract_raw(arguments_json, "x");
-    const std::string y_arr       = json_extract_raw(arguments_json, "y");
-    const std::string bins        = json_extract_raw(arguments_json, "bins");
-
-    std::ostringstream oss;
-    oss << '{';
-    bool first  = true;
-    auto append = [&](const char* key, const std::string& value)
-    {
-        if (value.empty())
-            return;
-        if (!first)
-            oss << ',';
-        first = false;
-        oss << '"' << key << "\":" << value;
-    };
-
-    append("figure_id", figure_id);
-    append("type", series_type.empty() ? "\"line\"" : series_type);
-    append("n_points", n_points.empty() ? "100" : n_points);
-    append("label", label.empty() ? "\"\"" : label);
-    append("x", x_arr);
-    append("y", y_arr);
-    append("bins", bins);
-    oss << '}';
-    return oss.str();
 }
 
 std::string build_tools_list_result()
@@ -1125,16 +912,18 @@ std::string McpServer::handle_http_request(const std::string& headers, const std
                 jsonrpc_error("null", -32600, "Content-Type must be application/json"));
     }
 
-    const std::string rpc_method = json_extract_string(body, "method");
-    const std::string id_raw     = json_extract_raw(body, "id");
+    const JsonValue   request    = read_request(body);
+    const JsonValue   params     = request.member("params");
+    const std::string rpc_method = text_of(request.member("method"));
+    const JsonValue   id         = request.member("id");
+    const std::string id_raw     = id ? id.dump() : std::string{};
 
     if (rpc_method.empty())
         return make_http_response(400, jsonrpc_error(id_raw, -32600, "Missing method"));
 
     if (rpc_method == "initialize")
     {
-        const std::string params_json      = json_extract_object(body, "params");
-        const std::string protocol_version = json_extract_string(params_json, "protocolVersion");
+        const std::string protocol_version = text_of(params.member("protocolVersion"));
         return make_http_response(
             200,
             jsonrpc_result(id_raw, build_initialize_result(protocol_version)));
@@ -1152,10 +941,8 @@ std::string McpServer::handle_http_request(const std::string& headers, const std
 
     if (rpc_method == "tools/call")
     {
-        const std::string params_json    = json_extract_object(body, "params");
-        const std::string tool_name      = json_extract_string(params_json, "name");
-        const ToolSpec*   tool           = find_tool(tool_name);
-        const std::string arguments_json = json_extract_raw(params_json, "arguments");
+        const std::string tool_name = text_of(params.member("name"));
+        const ToolSpec*   tool      = find_tool(tool_name);
 
         if (!tool)
             return make_http_response(
@@ -1169,22 +956,17 @@ std::string McpServer::handle_http_request(const std::string& headers, const std
                     id_raw,
                     build_call_error_result("Spectra automation server is not running")));
 
-        const std::string normalized_arguments =
-            remap_arguments_for_tool(tool_name, arguments_json);
-        const std::string automation_response =
-            automation_->invoke(tool->automation_method, normalized_arguments);
-        const std::string ok_raw = json_extract_raw(automation_response, "ok");
-
-        if (ok_raw == "true")
+        const JsonValue response =
+            read_request(automation_->invoke(tool->automation_method, params.member("arguments")));
+        if (response.member("ok").boolean().value_or(false))
         {
-            const std::string result_json = json_extract_raw(automation_response, "result");
+            const JsonValue result = response.member("result");
             return make_http_response(
                 200,
-                jsonrpc_result(id_raw,
-                               build_call_result(result_json.empty() ? "{}" : result_json)));
+                jsonrpc_result(id_raw, build_call_result(result ? result.dump() : "{}")));
         }
 
-        const std::string error_text = json_extract_string(automation_response, "error");
+        const std::string error_text = text_of(response.member("error"));
         return make_http_response(
             200,
             jsonrpc_result(id_raw,

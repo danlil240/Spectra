@@ -1689,7 +1689,7 @@ void ImGuiIntegration::open_transform_dialog()
 {
     if (custom_transform_dialog_.is_open())
         return;
-    custom_transform_dialog_.set_fonts(font_body_, font_heading_, font_title_);
+    custom_transform_dialog_.set_fonts(font_body_, font_heading_);
     custom_transform_dialog_.set_undo_manager(undo_manager_);
     custom_transform_dialog_.set_output_binding([this]() { return transform_output_; },
                                                 [this](SeriesTransformMode m)

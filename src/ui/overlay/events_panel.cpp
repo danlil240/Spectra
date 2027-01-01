@@ -19,6 +19,7 @@
     #include "core/bidi.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data/series_statistics.hpp"
+    #include "ui/imgui/dialog.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/axis_mapping.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
@@ -904,10 +905,8 @@ void EventsPanel::draw_dialog(Figure*                figure,
             set_text(asked_.name, events::unused_name(*figure));
         ImGui::OpenPopup(title);
     }
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
-                            ImGuiCond_Appearing,
-                            ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    bool closed = false;
+    if (!begin_modal_dialog(title, closed))
         return;
 
     // What it is about may be gone by now.
@@ -917,7 +916,7 @@ void EventsPanel::draw_dialog(Figure*                figure,
     if (!figure || figure->instance_id() != asked_.figure || (adds ? !axes : !event))
     {
         ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        end_modal_dialog();
         return;
     }
     const Axes&  on    = adds ? *axes : *event->places.front().axes;
@@ -1001,7 +1000,6 @@ void EventsPanel::draw_dialog(Figure*                figure,
     const bool         named = !blank(asked_.name.data());
     const DialogButton hit   = widgets::dialog_buttons(adds ? "Keep" : "OK", named);
     const bool         apply = named && (hit == DialogButton::Main || entered || entered_note);
-    const bool cancel = hit == DialogButton::Cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
     if (apply && adds)
     {
         MarkedRange range;
@@ -1028,9 +1026,9 @@ void EventsPanel::draw_dialog(Figure*                figure,
                                  take_text(r.note, asked_.note);
                                  r.color = asked_.color;
                              });
-    if (apply || cancel)
+    if (apply || hit == DialogButton::Cancel)
         ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
+    end_modal_dialog();
 }
 
 std::optional<EventsPanel::Action> EventsPanel::draw(Figure*                figure,

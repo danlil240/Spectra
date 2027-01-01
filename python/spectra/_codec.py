@@ -388,15 +388,6 @@ def decode_anim_tick(data: bytes) -> dict:
     return result
 
 
-def decode_blob_release(data: bytes) -> str:
-    """Decode BLOB_RELEASE — returns the shm blob name to unlink."""
-    dec = PayloadDecoder(data)
-    while dec.next():
-        if dec.tag == P.TAG_BLOB_SHM:
-            return dec.as_string()
-    return ""
-
-
 # ─── Convenience: decode response payloads ────────────────────────────────────
 
 def decode_resp_err(data: bytes) -> Tuple[int, int, str]:

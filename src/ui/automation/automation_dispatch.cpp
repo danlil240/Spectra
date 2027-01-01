@@ -1,7 +1,6 @@
 // automation_dispatch.cpp — Context checks, param validation, handler wrapping.
 
 #include "automation_dispatch.hpp"
-#include "core/json_key.hpp"
 
 #include "automation_json.hpp"
 #include "automation_server.hpp"
@@ -17,11 +16,6 @@
 
 namespace spectra
 {
-
-bool json_has_key(const std::string& json, const std::string& key)
-{
-    return json_find_key(json, key) != std::string::npos;
-}
 
 bool check_automation_context(AutomationContextFlag flags,
                               App*                  app,
@@ -147,7 +141,7 @@ bool check_choice(const ParamSpec& spec, const std::string& text, std::string& e
 
 }   // namespace
 
-bool validate_automation_params(const std::string&            params_json,
+bool validate_automation_params(const JsonValue&              given,
                                 const std::vector<ParamSpec>& params,
                                 std::string&                  error)
 {
@@ -157,8 +151,8 @@ bool validate_automation_params(const std::string&            params_json,
             continue;
 
         // null is the same as no value.
-        const size_t pos = json_value_pos(params_json, spec.name);
-        if (pos == std::string::npos || params_json.compare(pos, 4, "null") == 0)
+        const JsonValue value = given.find(spec.name);
+        if (!value || value.is_null())
         {
             if (!spec.required)
                 continue;
@@ -166,19 +160,18 @@ bool validate_automation_params(const std::string&            params_json,
             return false;
         }
 
-        const char first = params_json[pos];
         if (spec.kind == ParamKind::NumberList)
         {
-            if (first == '[')
+            if (value.is_array())
                 continue;
             error = std::string(spec.name) + " must be a list of numbers";
             return false;
         }
 
-        const std::string text = json_get_string(params_json, spec.name);
+        const std::string text = json_get_string(given, spec.name);
         if (spec.kind == ParamKind::String)
         {
-            if (first == '[' || first == '{')
+            if (value.is_array() || value.is_object())
             {
                 error = std::string(spec.name) + " must be text";
                 return false;
@@ -209,7 +202,7 @@ AutomationHandlerFn wrap_automation_handler(AutomationHandlerEntry entry)
             req.response_json = json_error(req.id, err);
             return;
         }
-        if (!validate_automation_params(req.params_json, entry.params, err))
+        if (!validate_automation_params(req.params, entry.params, err))
         {
             req.response_json = json_error(req.id, err);
             return;

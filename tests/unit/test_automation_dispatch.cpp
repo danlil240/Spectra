@@ -18,27 +18,16 @@
 
 using namespace spectra;
 
-TEST(AutomationDispatch, JsonHasKeyFindsPresentKey)
-{
-    EXPECT_TRUE(json_has_key(R"({"command_id":"view.reset"})", "command_id"));
-    EXPECT_TRUE(json_has_key(R"({"x":1.5,"y":2.0})", "x"));
-}
-
-TEST(AutomationDispatch, JsonHasKeyMissingKey)
-{
-    EXPECT_FALSE(json_has_key(R"({"x":1.5})", "y"));
-    EXPECT_FALSE(json_has_key("{}", "command_id"));
-}
-
 TEST(AutomationDispatch, ValidateRequiredStringParam)
 {
     std::string                  error;
     const std::vector<ParamSpec> specs{
         {.name = "command_id", .kind = ParamKind::String, .required = true},
     };
-    EXPECT_TRUE(validate_automation_params(R"({"command_id":"view.reset"})", specs, error));
-    EXPECT_FALSE(validate_automation_params(R"({"command_id":""})", specs, error));
-    EXPECT_FALSE(validate_automation_params("{}", specs, error));
+    EXPECT_TRUE(
+        validate_automation_params(read_json(R"({"command_id":"view.reset"})"), specs, error));
+    EXPECT_FALSE(validate_automation_params(read_json(R"({"command_id":""})"), specs, error));
+    EXPECT_FALSE(validate_automation_params(read_json("{}"), specs, error));
     EXPECT_EQ(error, "Missing parameter: command_id");
 }
 
@@ -48,7 +37,7 @@ TEST(AutomationDispatch, ValidateOptionalParamSkipped)
     const std::vector<ParamSpec> specs{
         {.name = "path", .kind = ParamKind::String, .required = false},
     };
-    EXPECT_TRUE(validate_automation_params("{}", specs, error));
+    EXPECT_TRUE(validate_automation_params(read_json("{}"), specs, error));
 }
 
 TEST(AutomationDispatch, ValidateRequiredNumericParam)
@@ -57,8 +46,8 @@ TEST(AutomationDispatch, ValidateRequiredNumericParam)
     const std::vector<ParamSpec> specs{
         {.name = "figure_id", .kind = ParamKind::Int, .required = true},
     };
-    EXPECT_TRUE(validate_automation_params(R"({"figure_id":3})", specs, error));
-    EXPECT_FALSE(validate_automation_params("{}", specs, error));
+    EXPECT_TRUE(validate_automation_params(read_json(R"({"figure_id":3})"), specs, error));
+    EXPECT_FALSE(validate_automation_params(read_json("{}"), specs, error));
 }
 
 TEST(AutomationDispatch, OptionalParamsAreCheckedWhenGiven)
@@ -75,7 +64,7 @@ TEST(AutomationDispatch, OptionalParamsAreCheckedWhenGiven)
     const auto check = [&](const char* json)
     {
         std::string error;
-        return validate_automation_params(json, specs, error) ? "taken" : error;
+        return validate_automation_params(read_json(json), specs, error) ? "taken" : error;
     };
     EXPECT_EQ(check(R"({"count":1})"), "taken");
     EXPECT_EQ(check(R"({"count":10000000,"x":-1.5e2})"), "taken");
@@ -159,8 +148,8 @@ TEST(AutomationDispatch, WrapHandlerRejectsMissingParams)
 
     auto              fn = wrap_automation_handler(std::move(entry));
     AutomationRequest req;
-    req.id          = 42;
-    req.params_json = "{}";
+    req.id     = 42;
+    req.params = read_json("{}");
     fn(req, nullptr, nullptr);
     EXPECT_NE(req.response_json.find("\"ok\":false"), std::string::npos);
     EXPECT_NE(req.response_json.find("Missing parameter: command_id"), std::string::npos);

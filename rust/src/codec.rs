@@ -2,7 +2,7 @@
 //!
 //! Requests are encoded as FlatBuffers (first payload byte `0x01`), like the
 //! Python client. The few messages that only exist in the legacy TLV codec
-//! (animation control, chunked data, `BLOB_RELEASE`) use TLV.
+//! (animation control, chunked data) use TLV.
 //! Decoders accept both encodings.
 
 use flatbuffers::{FlatBufferBuilder, Follow, Verifiable, VerifierOptions};

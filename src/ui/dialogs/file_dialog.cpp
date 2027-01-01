@@ -38,6 +38,7 @@
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include "ui/imgui/dialog.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
@@ -961,20 +962,24 @@ int prompt_input_callback(ImGuiInputTextCallbackData* data)
 
 void FileDialogService::draw()
 {
-    static constexpr const char* k_wait_id   = "Waiting for file dialog##spectra_file_dialog";
-    static constexpr const char* k_prompt_id = "File path##spectra_file_prompt";
+    static constexpr const char* k_wait_id   = "###spectra_file_dialog";
+    static constexpr const char* k_prompt_id = "###spectra_file_prompt";
+    // Closes the popup of a state that is over: a stale one would keep blocking input.
+    const auto drop = [](const char* id)
+    {
+        bool closed = false;
+        if (ui::begin_modal_dialog(id, closed))
+        {
+            ImGui::CloseCurrentPopup();
+            ui::end_modal_dialog();
+        }
+    };
     poll();
     if (state_ == State::Idle)
     {
         // Finished from poll() (native dialog closed): drop the veil.
-        for (const char* id : {k_wait_id, k_prompt_id})
-        {
-            if (ImGui::IsPopupOpen(id) && ImGui::BeginPopupModal(id, nullptr, 0))
-            {
-                ImGui::CloseCurrentPopup();
-                ImGui::EndPopup();
-            }
-        }
+        drop(k_wait_id);
+        drop(k_prompt_id);
         return;
     }
     // One window shows the dialog UI: the one that asked.
@@ -986,50 +991,38 @@ void FileDialogService::draw()
     const auto& c  = ui::theme();
     ImGuiIO&    io = ImGui::GetIO();
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(ui::tokens::SPACE_6, ui::tokens::SPACE_5));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_LG);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                         ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_2));
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ui::to_imvec4(c.bg_elevated, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_subtle, 0.3f));
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_primary, 1.0f));
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse
-                                   | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar
-                                   | ImGuiWindowFlags_NoMove;
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
-                            ImGuiCond_Always,
-                            ImVec2(0.5f, 0.5f));
 
-    bool        do_cancel = false;
+    bool        closed    = false;   // Cancel, Esc or the close button
     bool        do_submit = false;
     std::string accepted;
     const State state    = state_;
     const char* popup_id = state == State::Native ? k_wait_id : k_prompt_id;
     // The other popup may still be open from the previous state (the native
-    // dialog failed and the prompt took over): close it, a stale modal would
-    // keep blocking input.
-    const char* stale_id = state == State::Native ? k_prompt_id : k_wait_id;
-    if (ImGui::IsPopupOpen(stale_id) && ImGui::BeginPopupModal(stale_id, nullptr, flags))
-    {
-        ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
+    // dialog failed and the prompt took over).
+    drop(state == State::Native ? k_prompt_id : k_wait_id);
     if (!ImGui::IsPopupOpen(popup_id))
         ImGui::OpenPopup(popup_id);
 
-    if (ImGui::BeginPopupModal(popup_id, nullptr, flags))
+    const std::string title =
+        (state == State::Native ? "Waiting for file dialog\xe2\x80\xa6" : request_.title)
+        + popup_id;
+    if (ui::begin_modal_dialog(
+            title.c_str(),
+            closed,
+            {.flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize}))
     {
         if (state == State::Native)
         {
-            ImGui::TextUnformatted("Waiting for file dialog\xe2\x80\xa6");
             ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, 1.0f));
             ImGui::Text("\"%s\" is open in another window.", request_.title.c_str());
             ImGui::PopStyleColor();
             ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_2));
             if (ImGui::Button("Cancel", ImVec2(96.0f * ui::overlay_scale(), 0.0f)))
-                do_cancel = true;
+                closed = true;
         }
         else
         {
@@ -1045,7 +1038,6 @@ void FileDialogService::draw()
             const float width =
                 std::clamp(io.DisplaySize.x - 120.0f, 260.0f, 560.0f * ui::overlay_scale());
 
-            ImGui::TextUnformatted(request_.title.c_str());
             ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, 1.0f));
             if (!request_.patterns.empty())
                 ImGui::Text("%s (%s)",
@@ -1114,7 +1106,7 @@ void FileDialogService::draw()
             const float right = width - 2.0f * bw - ImGui::GetStyle().ItemSpacing.x;
             ImGui::SetCursorPosX(ImGui::GetStyle().WindowPadding.x + std::max(0.0f, right));
             if (ImGui::Button("Cancel", ImVec2(bw, 0.0f)))
-                do_cancel = true;
+                closed = true;
             ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(c.accent, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(c.accent_hover, 1.0f));
@@ -1123,24 +1115,22 @@ void FileDialogService::draw()
                 do_submit = true;
             ImGui::PopStyleColor(3);
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-            do_cancel = true;
-        if (do_submit && !do_cancel)
+        if (do_submit && !closed)
         {
             // Stays open with a message when the path is not usable yet.
             do_submit = evaluate_prompt(accepted);
             if (!do_submit)
                 prompt_focus_ = true;
         }
-        if (do_cancel || do_submit)
+        if (closed || do_submit)
             ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        ui::end_modal_dialog();
     }
-    ImGui::PopStyleColor(3);
-    ImGui::PopStyleVar(4);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
 
     // After EndPopup: the callback may open another dialog or close the window.
-    if (do_cancel)
+    if (closed)
         cancel();
     else if (do_submit)
         finish(accepted);

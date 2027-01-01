@@ -8,7 +8,6 @@
 // clips and sorts them on the CPU.  2D types: draw/series_module.hpp.
 
 #include <cstdint>
-#include <memory>
 #include <span>
 #include <spectra/color.hpp>
 #include <spectra/colormap.hpp>
@@ -115,7 +114,8 @@ struct Series3DPrimitive
 };
 
 // The arrays the primitives index, with positions relative to the origin that was
-// asked for.  Spans borrow from the series or from `own`.
+// asked for.  Spans borrow from the series or from the own_ arrays, which are only
+// needed for an upload, a sort or an export.
 struct Series3DGeometry
 {
     Series3DGeometry()                                   = default;
@@ -135,7 +135,9 @@ struct Series3DGeometry
     std::span<const uint32_t> triangles;
     std::span<const uint32_t> edges;
 
-    std::vector<float> own[3];
+    std::vector<float>    own[3];
+    std::vector<uint32_t> own_triangles;
+    std::vector<uint32_t> own_edges;
 };
 
 struct Series3DModule
@@ -155,9 +157,6 @@ struct Series3DModule
     std::vector<float> (*floor_lines)(const Series&, const vec3& origin) = nullptr;
     // Makes what geometry() lends from the series' data.
     void (*prepare)(Series&) = nullptr;
-    // A prepared copy when the series itself is not (an export can run before
-    // the first render), else null.
-    std::unique_ptr<Series> (*prepared_copy)(const Series&) = nullptr;
     // Accent highlight drawn over the selected series; view.color is the accent.
     void (*halo)(const SeriesView&, std::vector<Series3DPrimitive>&) = nullptr;
 };

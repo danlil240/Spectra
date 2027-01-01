@@ -100,7 +100,7 @@ class CustomTransformDialog
     bool layout_changed() const;
 
     // Set fonts (called once after font loading)
-    void set_fonts(ImFont* body, ImFont* heading, ImFont* title);
+    void set_fonts(ImFont* body, ImFont* heading);
 
     // Apply records one undoable step here (may be null).
     void set_undo_manager(UndoManager* undo) { undo_manager_ = undo; }
@@ -254,7 +254,6 @@ class CustomTransformDialog
     // Fonts
     ImFont* font_body_    = nullptr;
     ImFont* font_heading_ = nullptr;
-    ImFont* font_title_   = nullptr;
 };
 
 }   // namespace spectra::ui

@@ -18,9 +18,27 @@ using namespace spectra;
 namespace
 {
 
+std::string get_string(const std::string& json, const char* key)
+{
+    return json_get_string(read_request(json), key);
+}
+
 std::string get_label(const std::string& json)
 {
-    return json_get_string(json, "label");
+    return get_string(json, "label");
+}
+
+int get_int(const std::string& json, const char* key, int fallback = 0)
+{
+    return json_get_int(read_request(json), key, fallback);
+}
+
+bool get_floats(const std::string&  json,
+                const char*         key,
+                std::vector<float>& out,
+                std::string&        error)
+{
+    return json_get_float_array(read_request(json), key, out, error);
 }
 
 }   // namespace
@@ -68,7 +86,7 @@ TEST(AutomationJsonGetString, EscapedQuoteDoesNotTerminate)
 {
     const std::string json = R"({"label":"x\"y","type":"scatter"})";
     EXPECT_EQ(get_label(json), "x\"y");
-    EXPECT_EQ(json_get_string(json, "type"), "scatter");
+    EXPECT_EQ(get_string(json, "type"), "scatter");
 }
 
 TEST(AutomationJsonGetString, DecodesSurrogatePairToAstralUtf8)
@@ -134,46 +152,46 @@ TEST(AutomationJsonGetString, MalformedEscapesKeptLiterally)
 
 TEST(AutomationJsonGetInt, ANumberThatDoesNotFitIsTheNearestInt)
 {
-    EXPECT_EQ(json_get_int(R"({"n":1e300})", "n"), std::numeric_limits<int>::max());
-    EXPECT_EQ(json_get_int(R"({"n":-4000000000})", "n"), std::numeric_limits<int>::min());
-    EXPECT_EQ(json_get_int(R"({"n":"nan"})", "n", 7), 7);
-    EXPECT_EQ(json_get_int(R"({"n":-3})", "n"), -3);
+    EXPECT_EQ(get_int(R"({"n":1e300})", "n"), std::numeric_limits<int>::max());
+    EXPECT_EQ(get_int(R"({"n":-4000000000})", "n"), std::numeric_limits<int>::min());
+    EXPECT_EQ(get_int(R"({"n":"nan"})", "n", 7), 7);
+    EXPECT_EQ(get_int(R"({"n":-3})", "n"), -3);
 }
 
 TEST(AutomationJsonGetFloatArray, AnEntryThatIsNoNumberIsNamed)
 {
     std::vector<float> out;
     std::string        error;
-    EXPECT_TRUE(json_get_float_array(R"({"x":[1, -2.5e1 ,3 ]})", "x", out, error));
+    EXPECT_TRUE(get_floats(R"({"x":[1, -2.5e1 ,3 ]})", "x", out, error));
     EXPECT_EQ(out, (std::vector<float>{1.0f, -25.0f, 3.0f}));
-    EXPECT_TRUE(json_get_float_array(R"({"x":[]})", "x", out, error));
+    EXPECT_TRUE(get_floats(R"({"x":[]})", "x", out, error));
     EXPECT_TRUE(out.empty());
-    EXPECT_TRUE(json_get_float_array(R"({"y":[1]})", "x", out, error));
+    EXPECT_TRUE(get_floats(R"({"y":[1]})", "x", out, error));
     EXPECT_TRUE(out.empty());
     // Python's json writes a gap like this.
-    EXPECT_TRUE(json_get_float_array(R"({"x":[1,NaN,-Infinity]})", "x", out, error)) << error;
+    EXPECT_TRUE(get_floats(R"({"x":[1,NaN,-Infinity]})", "x", out, error)) << error;
     ASSERT_EQ(out.size(), 3u);
     EXPECT_TRUE(std::isnan(out[1]));
     EXPECT_TRUE(std::isinf(out[2]));
 
-    EXPECT_FALSE(json_get_float_array(R"({"x":[1,"a",3]})", "x", out, error));
+    EXPECT_FALSE(get_floats(R"({"x":[1,"a",3]})", "x", out, error));
     EXPECT_EQ(error, "x[1] is not a number: \"a\"");
-    EXPECT_FALSE(json_get_float_array(R"({"x":[1,2,null]})", "x", out, error));
+    EXPECT_FALSE(get_floats(R"({"x":[1,2,null]})", "x", out, error));
     EXPECT_EQ(error, "x[2] is not a number: null");
-    EXPECT_FALSE(json_get_float_array(R"({"x":[1e39]})", "x", out, error));
-    EXPECT_EQ(error, "x[0] is not a number: 1e39");
-    EXPECT_FALSE(json_get_float_array(R"({"x":[[1,2],[3,4]]})", "x", out, error));
+    EXPECT_FALSE(get_floats(R"({"x":[1e39]})", "x", out, error));
+    EXPECT_EQ(error, "x[0] is not a number: 1e+39");
+    EXPECT_FALSE(get_floats(R"({"x":[[1,2],[3,4]]})", "x", out, error));
 }
 
 TEST(AutomationJsonGetString, NonStringValuesReturnedRaw)
 {
     const std::string json = R"({"figure_id":3,"x":-1.5e2,"flag":true})";
-    EXPECT_EQ(json_get_string(json, "figure_id"), "3");
-    EXPECT_EQ(json_get_uint64(json, "figure_id"), 3u);
-    EXPECT_DOUBLE_EQ(json_get_number(json, "x"), -150.0);
-    EXPECT_EQ(json_get_string(json, "flag"), "true");
-    EXPECT_EQ(json_get_string(R"({"label":null})", "label"), "");
-    EXPECT_EQ(json_get_string(R"({"label":"null"})", "label"), "null");
+    EXPECT_EQ(get_string(json, "figure_id"), "3");
+    EXPECT_EQ(json_get_uint64(read_request(json), "figure_id"), 3u);
+    EXPECT_DOUBLE_EQ(json_get_number(read_request(json), "x"), -150.0);
+    EXPECT_EQ(get_string(json, "flag"), "true");
+    EXPECT_EQ(get_string(R"({"label":null})", "label"), "");
+    EXPECT_EQ(get_string(R"({"label":"null"})", "label"), "null");
 }
 
 TEST(AutomationJsonEscape, EscapesControlCharacters)
@@ -203,7 +221,7 @@ TEST(AutomationJsonEscape, RoundTripsThroughGetString)
     {
         const std::string json = "{\"label\":\"" + json_escape(original) + "\",\"type\":\"line\"}";
         EXPECT_EQ(get_label(json), original) << json;
-        EXPECT_EQ(json_get_string(json, "type"), "line") << json;
+        EXPECT_EQ(get_string(json, "type"), "line") << json;
     }
 }
 
@@ -211,11 +229,23 @@ TEST(AutomationJsonGetObject, BracesInsideStringsDoNotEndObject)
 {
     const std::string json =
         R"({"method":"add_series","params":{"figure_id":1,"label":"a}b \"}\" {c"},"tail":1})";
-    const std::string params = json_get_object(json, "params");
+    const JsonValue   params = read_request(json).find("params");
     const std::string in29   = R"({"figure_id":1,"label":"a}b \"}\" {c"})";
-    EXPECT_EQ(params, in29);
-    EXPECT_EQ(get_label(params), "a}b \"}\" {c");
+    EXPECT_EQ(params.dump(), in29);
+    EXPECT_EQ(json_get_string(params, "label"), "a}b \"}\" {c");
     EXPECT_EQ(json_get_uint64(params, "figure_id"), 1u);
+}
+
+// A wrong bracket in a list made the reader wait for its end forever.
+TEST(AutomationJsonGetFloatArray, AWrongBracketEndsTheList)
+{
+    for (const char* json : {R"({"x":[0,1}.5,2],"y":[3]})", R"({"x":[0,1},2]})"})
+    {
+        std::vector<float> x;
+        std::string        error;
+        EXPECT_TRUE(get_floats(json, "x", x, error)) << json << error;
+        EXPECT_EQ(x, (std::vector<float>{0.0f, 1.0f})) << json;
+    }
 }
 
 // QA S1-24: a series label holding a raw Latin-1 byte made get_figure_info

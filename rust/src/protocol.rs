@@ -89,6 +89,7 @@ pub const RESP_DOCUMENT: u16 = 0x0545;
 pub const EVT_WINDOW_CLOSED: u16 = 0x0550;
 pub const EVT_FIGURE_DESTROYED: u16 = 0x0552;
 pub const ANIM_TICK: u16 = 0x0560;
+/// Reserved: never sent. Do not reuse the number.
 pub const BLOB_RELEASE: u16 = 0x0570;
 
 pub const REQ_DECLARE_TOPIC: u16 = 0x0600;
@@ -114,6 +115,7 @@ pub const TAG_F2: u8 = 0x84;
 pub const TAG_F3: u8 = 0x85;
 pub const TAG_DTYPE: u8 = 0xA3;
 pub const TAG_BLOB_INLINE: u8 = 0xB0;
+/// Reserved, as [`BLOB_RELEASE`].
 pub const TAG_BLOB_SHM: u8 = 0xB2;
 pub const TAG_TOTAL_COUNT: u8 = 0xB5;
 

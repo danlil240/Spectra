@@ -4,7 +4,7 @@
   "type": "module",
   "description": "The tabs of the code samples on the web site (OpenUI components)",
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node bundle.mjs"
   },
   "dependencies": {
     "@openuidev/react-components": "0.0.9",

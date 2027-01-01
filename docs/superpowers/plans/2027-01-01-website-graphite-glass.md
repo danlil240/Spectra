@@ -70,7 +70,7 @@ each line of `anchors.txt` still exists.
 
 ## Task 5: tabs and deploy
 
-**Files:** create `docs/site/{package.json,package-lock.json,tabs.jsx,build.mjs}`; modify
+**Files:** create `docs/site/{package.json,package-lock.json,tabs.jsx,bundle.mjs}`; modify
 `.github/workflows/deploy-pages.yml`, `.gitignore`.
 
 **Consumes:** markup `<div class="samples"><section data-tab="Python"><h3>Python</h3><pre>…`.

@@ -247,9 +247,9 @@ Right-click a line or a scatter > **Limits...**, or pick **Tools > Limits and Al
 levels: low alarm, low warning, high warning, high alarm. An empty field is no limit. A value on a limit is
 still within it.
 
-- **In the plot** the parts of the curve beyond a limit have the warning or the alarm colour, also in exported
-  images.
-- **In the legend** the name has that colour while the last sample is beyond a limit. A dot on the line sample
+- **In the plot** the parts of the curve beyond a limit have the warning or the alarm colour, in a lighter or darker
+  shade when the curve has nearly that colour, also in exported images.
+- **In the legend** the name has the warning or the alarm colour while the last sample is beyond a limit. A dot on the line sample
   stays when the signal was beyond one earlier. The **Topics** panel colours the topic in the same way.
 - **The Limits window** lists every violation in the figure, the newest first: the signal, the level, when it
   started, how long it lasted and the peak. Click one to zoom to it. Right-click one to keep it as an
@@ -264,7 +264,8 @@ again when the data or the limits change, and it is not saved. The limits are sa
 
 Press **Ctrl+F** and type a condition over the curves of the figure, such as `current_a > 8` or
 `speed > 1400 && current_a < 2`. The **Events** window lists every time it is true, with the start, the end, the
-duration and the highest value (the lowest, for a condition such as `speed < 300`). Names, numbers and functions
+duration and the highest value of what the condition compares, such as `abs(a - b)` in `abs(a - b) > 1` (the
+lowest, for a condition such as `speed < 300`). Names, numbers and functions
 are those of [Custom Formula](#custom-formula); **Insert curve** lists the names. Combine conditions with `&&`
 (and) and `||` (or).
 

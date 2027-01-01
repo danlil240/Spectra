@@ -14,6 +14,7 @@
     #include "ui/data_sidebar/builtin_providers.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/workspace/binding_resolver.hpp"
 #endif
 
 namespace spectra
@@ -304,10 +305,15 @@ void CsvFollowHost::tell(const CsvFollowEvent& event)
                 if (event.kept > 0)
                     detail += (detail.empty() ? "" : "\n") + curves_text(event.kept)
                               + " stayed: " + event.text;
+                detail += not_updated_text(event.not_updated);
                 const auto id = ui->toasts.info_replacing(key, name + " was written again", detail);
                 ui->toasts.set_lifetime(id, NEW_ROWS_SECONDS);
                 break;
             }
+            case Kind::Left:
+                ui->toasts.info("Not every curve follows " + (input ? "the input" : name),
+                                not_updated_text(event.not_updated).substr(1));
+                break;
             case Kind::Trouble:
                 if (input && open_input_)
                 {

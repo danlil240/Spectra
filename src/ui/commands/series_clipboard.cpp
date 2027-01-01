@@ -8,6 +8,7 @@
 #include <spectra/series_stats.hpp>
 
 #include "../workspace/series_color_source.hpp"
+#include "core/data_binding.hpp"
 #include "core/stored_samples.hpp"
 
 namespace spectra
@@ -93,6 +94,10 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
     snap.x_offset         = series.x_offset();
     snap.time_shift       = series.time_shift();
     snap.y_offset         = series.y_offset();
+    // Of a topic only the curve that it was plotted as gets its samples.
+    if (const auto from = parse_data_binding(series.data_binding());
+        from && from->scheme != BindingScheme::Topic)
+        snap.file_binding = series.data_binding();
 
     // 2D types
     if (const auto* line = dynamic_cast<const LineSeries*>(&series))
@@ -181,6 +186,11 @@ static void apply_style(Series& s, const SeriesSnapshot& snap)
     s.value_limits(snap.limits);
     s.time_shift(snap.time_shift).x_offset(snap.x_offset);
     s.y_offset(snap.y_offset);
+    // A 3D curve names its columns in another way.
+    const bool is_3d =
+        dynamic_cast<const LineSeries3D*>(&s) || dynamic_cast<const ScatterSeries3D*>(&s);
+    if (is_3d == snap.is_3d())
+        s.set_data_binding(snap.file_binding);
 }
 
 Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& snap)

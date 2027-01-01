@@ -1136,7 +1136,7 @@ void ImGuiIntegration::csv_reloaded(const std::string& path, const CsvReload& do
             toasts_->success("Reloaded " + name,
                              std::to_string(done.series)
                                  + (done.series == 1 ? " curve has" : " curves have")
-                                 + " the new data");
+                                 + " the new data" + not_updated_text(done.not_updated));
         if (!done.failed.empty())
             toasts_->warning("Not every curve of " + name + " could be reloaded", done.failed);
     }
@@ -1235,7 +1235,8 @@ void ImGuiIntegration::finish_csv_replacement(std::shared_ptr<const CsvData> dat
                   + " the new data"
                   + (done.shift.empty()
                          ? std::string()
-                         : ", without the time shift of " + from_name + " (" + done.shift + ")"));
+                         : ", without the time shift of " + from_name + " (" + done.shift + ")")
+                  + not_updated_text(done.not_updated));
     if (done.kept > 0)
         toasts_->warning(std::to_string(done.kept)
                              + (done.kept == 1 ? " curve still shows " : " curves still show ")
@@ -1346,7 +1347,8 @@ void ImGuiIntegration::finish_log_replacement(const std::string& from,
                   + " the new data"
                   + (curves.shift.empty()
                          ? std::string()
-                         : ", without the time shift of " + from_name + " (" + curves.shift + ")"));
+                         : ", without the time shift of " + from_name + " (" + curves.shift + ")")
+                  + not_updated_text(curves.not_updated));
     if (curves.kept > 0)
         toasts_->warning(std::to_string(curves.kept)
                              + (curves.kept == 1 ? " curve still shows " : " curves still show ")

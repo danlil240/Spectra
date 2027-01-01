@@ -405,6 +405,7 @@ std::optional<SeriesSnapshot> snapshot_as(const Series& s, PlotKind kind)
         const auto line = line_of_states(*states);
         if (!line)
             return std::nullopt;
+        line->set_data_binding(s.data_binding());
         SeriesSnapshot as_line   = SeriesClipboard::snapshot(*line);
         as_line.auto_color_index = s.auto_color_index();
         as_line.color            = s.color();
@@ -417,6 +418,8 @@ std::optional<SeriesSnapshot> snapshot_as(const Series& s, PlotKind kind)
     snap.fill           = defaults.fill;
     snap.gradient       = false;
     snap.bar_categories = {};
+    if (kind == PlotKind::Bar || kind == PlotKind::Histogram)
+        snap.file_binding.clear();   // they are not read from a file again
     std::span<const float> x;
     std::span<const float> y;
     samples_of(s, x, y);

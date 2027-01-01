@@ -268,11 +268,21 @@ struct CsvReload
     std::vector<std::shared_ptr<const CsvData>> other_tables{};
     // logs: the fields that the new one does not have ("battery_status.current_a").
     std::vector<std::string> missing{};
+    // Curves beside them that no file is behind, by name: a formula's or a fit's.
+    std::vector<std::string> not_updated{};
     std::string              shift{};   // the time shift ("+1.70 s") that another file does not get
 };
 
 // "a, b, c and 4 more"
 std::string first_names(const std::vector<std::string>& names);
+// What a message about a file that was read again ends with: "\nNot updated: a, b", "" for none.
+std::string not_updated_text(const std::vector<std::string>& names);
+// The curves that have no data binding, such as the result of a formula or a fit: they keep
+// their samples when a file is read again.  Not reference lines, shapes and what the legend
+// leaves out.
+std::vector<const Series*> curves_of_no_file(std::span<Figure* const> figures);
+// Its label, or "(no name)".
+std::string curve_name(const Series& series);
 
 // Gives those series the samples of @p data, the file read again, as one undo
 // step.  They keep their style, and an axes the user zoomed keeps its view while

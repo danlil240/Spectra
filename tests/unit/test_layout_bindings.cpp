@@ -2131,6 +2131,34 @@ TEST(ReloadCsv, MillisecondsStaySecondsOnADateAxis)
     fs::remove_all(root);
 }
 
+// A formula of several curves has no file to be read from: the message names it.
+TEST(ReloadCsv, CurvesOfNoFileAreNamed)
+{
+    const fs::path root = temp_path("reload_left");
+    test::EnvGuard config_env("SPECTRA_CONFIG_DIR");
+    config_env.set(root.string());
+    const fs::path file = root / "live.csv";
+    write_text(file, "t,u\n0,1\n1,2\n");
+    OpenedLayout plotted;
+    plotted.plot(file);
+    Axes&         ax        = *plotted.figure->axes()[0];
+    Figure* const figures[] = {plotted.figure};
+    const auto    data      = std::make_shared<const CsvData>(parse_csv(file.string()));
+    EXPECT_TRUE(reload_csv(nullptr, figures, file.string(), data).not_updated.empty());
+
+    ax.hline(1.5f);
+    ax.line().label("imu").set_data_binding("topic://imu/ax");
+    ax.line().label("other").set_data_binding("csv://other.csv?x=t#u");
+    ax.line().label("setpoint - u");
+    ax.line().label("");
+    const CsvReload done = reload_csv(nullptr, figures, file.string(), data);
+    EXPECT_EQ(done.series, 1u);
+    EXPECT_EQ(done.not_updated, (std::vector<std::string>{"setpoint - u", "(no name)"}));
+    EXPECT_EQ(not_updated_text(done.not_updated), "\nNot updated: setpoint - u, (no name)");
+    EXPECT_EQ(not_updated_text({}), "");
+    fs::remove_all(root);
+}
+
 // Seconds in one column, nanoseconds in another.
 TEST(LayoutSession, AnXFormulaIsSavedAndComputedAgain)
 {

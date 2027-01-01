@@ -7,6 +7,8 @@
 #include <functional>
 #include <limits>
 #include <spectra/series.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_shapes3d.hpp>
 #include <spectra/series_states.hpp>
 #include <system_error>
 
@@ -760,6 +762,32 @@ std::string first_names(const std::vector<std::string>& names)
     return out;
 }
 
+std::string not_updated_text(const std::vector<std::string>& names)
+{
+    return names.empty() ? std::string() : "\nNot updated: " + first_names(names);
+}
+
+std::vector<const Series*> curves_of_no_file(std::span<Figure* const> figures)
+{
+    std::vector<const Series*> out;
+    for (const Figure* figure : figures)
+        figure->for_each_axes(
+            [&](const AxesBase* axes)
+            {
+                for (const auto& s : axes->series())
+                    if (s && s->data_binding().empty() && !s->is_reference_line()
+                        && s->show_in_legend() && !dynamic_cast<const ShapeSeries*>(s.get())
+                        && !dynamic_cast<const ShapeSeries3D*>(s.get()))
+                        out.push_back(s.get());
+            });
+    return out;
+}
+
+std::string curve_name(const Series& series)
+{
+    return series.label().empty() ? "(no name)" : series.label();
+}
+
 CsvReload replace_log_curves(UndoManager*             undo,
                              std::span<Figure* const> figures,
                              const std::string&       from,
@@ -860,6 +888,9 @@ CsvReload replace_data(UndoManager*                             undo,
                     show_data(*ax, false);
             }
         });
+    if (result.series > 0)
+        for (const Series* s : curves_of_no_file(changed))
+            result.not_updated.push_back(curve_name(*s));
     return result;
 }
 

@@ -6,6 +6,7 @@
 #include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
 
 #include <cmath>
@@ -1039,4 +1040,22 @@ TEST(PlotKindDataPanel, PlotAsConvertsTheNewLine)
     // A plain Plot is still a line.
     model.plot_row(row);
     EXPECT_NE(dynamic_cast<LineSeries*>(f.ax().series()[1].get()), nullptr);
+}
+
+// Points and lines are read from the file again, bars and histograms are not.
+TEST(PlotKind, OnlyLinesAndPointsStayWithTheirFile)
+{
+    const std::string  uri = "csv://run.csv?x=t#v";
+    std::vector<float> x   = {0.0f, 1.0f, 2.0f};
+    Figure             fig;
+    auto&              line = fig.subplot(1, 1, 1).line(x, x);
+    line.set_data_binding(uri);
+    EXPECT_EQ(snapshot_as(line, PlotKind::Scatter)->file_binding, uri);
+    EXPECT_EQ(snapshot_as(line, PlotKind::Bar)->file_binding, "");
+    EXPECT_EQ(snapshot_as(line, PlotKind::Histogram)->file_binding, "");
+
+    StateSeries               states;
+    const std::vector<double> t{0.0, 1.0};
+    states.set_data(t, std::vector<std::string>{"0", "1"}).set_data_binding(uri);
+    EXPECT_EQ(snapshot_as(states, PlotKind::Line)->file_binding, uri);
 }

@@ -175,6 +175,39 @@ TEST(SeriesClipboard, PastedBarsKeepTheirRoundCorners)
     EXPECT_EQ(pasted->corner_radius(), 6.0f);
 }
 
+TEST(SeriesClipboard, APastedCurveStaysWithItsFile)
+{
+    const std::string  uri = "csv://run.csv?x=t#v";
+    std::vector<float> x   = {0.0f, 1.0f};
+    Figure             fig;
+    Axes&              ax    = fig.subplot(1, 1, 1);
+    const auto         paste = [&](Series& s, AxesBase& to)
+    {
+        s.set_data_binding(uri);
+        return SeriesClipboard::paste_to(to, SeriesClipboard::snapshot(s))->data_binding();
+    };
+    EXPECT_EQ(paste(ax.line(x, x), ax), uri);
+    EXPECT_EQ(paste(ax.scatter(x, x), ax), uri);
+    EXPECT_EQ(paste(ax.states(), ax), uri);
+
+    // A 3D curve names its columns in another way.
+    Figure  space;
+    Axes3D& ax3 = space.subplot3d(1, 1, 1);
+    EXPECT_EQ(paste(ax3.line3d(x, x, x), ax3), uri);
+    EXPECT_EQ(paste(ax3.line3d(x, x, x), ax), "");
+    EXPECT_EQ(paste(ax.line(x, x), ax3), "");
+}
+
+// Only the curve that a topic was plotted as is fed by it.
+TEST(SeriesClipboard, APastedCurveIsNotOfTheTopic)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    auto&  s  = ax.line();
+    s.set_data_binding("topic://imu/ax");
+    EXPECT_EQ(SeriesClipboard::paste_to(ax, SeriesClipboard::snapshot(s))->data_binding(), "");
+}
+
 TEST(SeriesClipboard, CutSetsFlag)
 {
     SeriesClipboard clipboard;

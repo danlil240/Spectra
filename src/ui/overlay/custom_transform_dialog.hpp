@@ -4,6 +4,7 @@
     #include <cstddef>
     #include <cstdint>
     #include <functional>
+    #include <optional>
     #include <spectra/fwd.hpp>
     #include <string>
     #include <vector>
@@ -43,7 +44,10 @@ bool register_formula_preset(const std::string& name,
 // Radio buttons for where a transform's result goes: same plot, new subplot,
 // replace source.  `can_replace` false (one result from several series)
 // disables the last one.  True when `mode` was changed.
-bool draw_transform_output_choice(SeriesTransformMode& mode, bool can_replace = true);
+// `same_plot` is the text of the first one.
+bool draw_transform_output_choice(SeriesTransformMode& mode,
+                                  bool                 can_replace = true,
+                                  const char*          same_plot   = "Same plot");
 
 // A combo box for the unit that x is read in by what works with time (the FFT,
 // lowpass, deriv, integ).  "Auto" says which one x_time_unit() finds on `axes`.
@@ -158,6 +162,13 @@ class CustomTransformDialog
     void insert_at_cursor(const std::string& text);
     void set_cursor(size_t begin, size_t end);
 
+    // "Same plot" as another 2D plot of the figure, an index into Figure::axes(), until
+    // the dialog opens again.
+    void put_result_in_plot(size_t index) { result_plot_ = index; }
+    // That plot, or null: the result goes to the plot of its source.  Also null when its x
+    // axis counts time in another way than that of the source.
+    Axes* result_plot() const;
+
     // The result on the first of current_targets(); empty when there is none.
     FormulaPreview preview() const;
 
@@ -180,6 +191,7 @@ class CustomTransformDialog
     // Returns where the message under the field begins.
     float draw_formula();
     void  draw_targets();
+    void  draw_plot_choice(bool enabled);
     // The message, the plot and its line have one height together, so that a formula does
     // not move what is below: the plot gives way to a long message.
     void draw_preview(float message_top);
@@ -197,7 +209,12 @@ class CustomTransformDialog
     // Series k with its axes, or nulls when it is gone or has no x-y data.
     SeriesTransformTarget target(size_t k) const;
     SeriesTransformMode   output() const;
-    SpectrumTimeUnit      time_unit() const { return get_time_unit_ ? get_time_unit_() : unit_; }
+    // The plot of the series under current_targets(), an index into Figure::axes(); none
+    // when they are in several.
+    std::optional<size_t> source_plot() const;
+    // True when a result can go to plot `index`, see result_plot().
+    bool             can_put_result_in(size_t index) const;
+    SpectrumTimeUnit time_unit() const { return get_time_unit_ ? get_time_unit_() : unit_; }
 
     bool    open_         = false;
     bool    reset_scroll_ = false;   // start the body at the top on (re)open
@@ -225,6 +242,8 @@ class CustomTransformDialog
     bool   restore_cursor_ = false;   // focus the field and put the cursor back
 
     bool apply_to_x_ = false;   // the formula computes x (default: y)
+
+    std::optional<size_t> result_plot_;   // see put_result_in_plot()
 
     struct SeriesInfo
     {

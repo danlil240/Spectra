@@ -822,8 +822,16 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         rec.old_x  = ax->x_limits();
         rec.old_y  = ax->y_limits();
         rec.fitted = ui::capture_auto_fit_state(*ax);
+        if (ax->series().empty())
+            rec.fitted = {true, true};
         state->axes.push_back(rec);
         return state->axes.back();
+    };
+    const auto result_axes = [&](const SeriesTransformTarget& t)
+    {
+        const bool elsewhere =
+            mode == SeriesTransformMode::Copy && spec.put_in && &plot_of(*t.axes) != spec.put_in;
+        return elsewhere ? spec.put_in : t.axes;
     };
 
     // Compute every output before changing anything, so that targets which
@@ -852,8 +860,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         const auto idx = index_of(*t.axes, t.series);
         if (!idx)
             continue;
-        AxesRecord& on = axes_record(t.axes);
-        if (add_y_in_range(*t.series, on.old_x, on.sources))
+        AxesRecord& on = axes_record(result_axes(t));
+        if (on.axes == t.axes && add_y_in_range(*t.series, on.old_x, on.sources))
             on.had_source = true;
 
         const auto   xs    = x_of(*t.series);
@@ -1089,7 +1097,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             else
             {
                 CopyRecord c;
-                c.axes   = p.target.axes;
+                c.axes   = result_axes(p.target);
                 c.source = named ? nullptr : &src;   // null: added last
                 c.snap   = result_of(src);
                 set_samples(c.snap, std::move(p.x), std::move(p.y));

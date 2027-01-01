@@ -128,6 +128,10 @@ struct SeriesTransformSpec
     // `changes_units` is set).
     std::string x_label;
     std::string y_label;
+    // SeriesTransformMode::Copy: another plot of the sources' figure for the
+    // results, on its left Y axis.  Null: each goes beside its source, as do those
+    // of the sources that are in this plot.  Its x must count the time as theirs do.
+    Axes* put_in = nullptr;
 };
 
 // Spec for a TransformRegistry entry (built-in or registered by name).
@@ -223,10 +227,10 @@ std::string transform_gaps_message(const SeriesTransformResult& result, const st
 // not known (SeriesTransformHooks::figure_of) or has 3D axes, whose layout
 // takes no subplot; the source plots keep their view.
 //
-// Autoscale rule: a view that showed all data shows all data again.  A view the
-// user chose keeps its x range, and its y range too unless the result is above
-// or below it, or fills less than a quarter of its height and less than the
-// source did.  Then y is fitted to what the x range shows.
+// Autoscale rule, for the plots that get results: a view that showed all data shows all data again.
+// A view the user chose keeps its x range, and its y range too unless the result is above or below
+// it, or fills less than a quarter of its height and less than the source did.  Then y is fitted to
+// what the x range shows.
 SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTarget>& targets,
                                              const SeriesTransformSpec&                spec,
                                              SeriesTransformMode                       mode,

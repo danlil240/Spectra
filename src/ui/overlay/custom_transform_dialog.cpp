@@ -22,6 +22,7 @@
     #include "math/expression_points.hpp"
     #include "ui/commands/computed_series.hpp"
     #include "ui/overlay/formula_series.hpp"
+    #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/imgui/dialog.hpp"
@@ -197,6 +198,7 @@ void CustomTransformDialog::open(Figure* figure)
     cursor_end_      = 0;
     restore_cursor_  = true;
     apply_to_x_      = false;
+    result_plot_.reset();
     series_info_.clear();
     refresh_series_info();
     // The visible series of the first plot, until preselect() says otherwise.
@@ -298,6 +300,48 @@ SeriesTransformTarget CustomTransformDialog::target(size_t k) const
                 return {side, sp.get()};
     }
     return {};
+}
+
+std::optional<size_t> CustomTransformDialog::source_plot() const
+{
+    std::optional<size_t> plot;
+    for (const SeriesTransformTarget& t : current_targets())
+    {
+        const auto&  axes = figure_->axes();
+        const size_t at   = static_cast<size_t>(
+            std::find_if(axes.begin(),
+                         axes.end(),
+                         [&](const auto& ax)
+                         { return ax && (ax.get() == t.axes || ax->twin() == t.axes); })
+            - axes.begin());
+        if (plot && *plot != at)
+            return std::nullopt;
+        plot = at;
+    }
+    return plot;
+}
+
+bool CustomTransformDialog::can_put_result_in(size_t index) const
+{
+    if (!figure_ || index >= figure_->axes().size() || !figure_->axes()[index])
+        return false;
+    const Axes& to      = *figure_->axes()[index];
+    const auto  targets = current_targets();
+    return std::all_of(targets.begin(),
+                       targets.end(),
+                       [&](const SeriesTransformTarget& t)
+                       {
+                           const Axes& from = t.axes->is_twin() ? *t.axes->twin_host() : *t.axes;
+                           return from.xaxis_datetime() == to.xaxis_datetime()
+                                  && from.xaxis_time_origin() == to.xaxis_time_origin();
+                       });
+}
+
+Axes* CustomTransformDialog::result_plot() const
+{
+    return result_plot_ && can_put_result_in(*result_plot_)
+               ? figure_->axes_mut()[*result_plot_].get()
+               : nullptr;
 }
 
 SeriesTransformMode CustomTransformDialog::output() const
@@ -660,12 +704,14 @@ void CustomTransformDialog::set_cursor(size_t begin, size_t end)
     cursor_end_      = std::clamp(end, cursor_begin_, len);
 }
 
-bool draw_transform_output_choice(SeriesTransformMode& mode, bool can_replace)
+bool draw_transform_output_choice(SeriesTransformMode& mode,
+                                  bool                 can_replace,
+                                  const char*          same_plot)
 {
     const SeriesTransformMode before = mode;
     const bool                same   = mode == SeriesTransformMode::Copy
                       || (mode == SeriesTransformMode::Overwrite && !can_replace);
-    if (widgets::radio_field("Same plot", same))
+    if (widgets::radio_field(same_plot, same))
         mode = SeriesTransformMode::Copy;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Adds the result to the plot; the source stays");
@@ -786,14 +832,61 @@ void CustomTransformDialog::draw_targets()
     }
 
     section_label("PUT THE RESULT IN");
-    SeriesTransformMode mode = output();
-    if (draw_transform_output_choice(mode, !one_result_))
+    SeriesTransformMode mode    = output();
+    const bool          another = result_plot() && result_plot_ != source_plot();
+    if (draw_transform_output_choice(mode, !one_result_, another ? "Other plot" : "Same plot"))
     {
         if (set_output_)
             set_output_(mode);
         else
             local_output_ = mode;
     }
+    const auto& axes = figure_->axes();
+    if (std::count_if(axes.begin(), axes.end(), [](const auto& ax) { return ax != nullptr; }) > 1)
+        draw_plot_choice(mode == SeriesTransformMode::Copy
+                         || (mode == SeriesTransformMode::Overwrite && one_result_));
+}
+
+void CustomTransformDialog::draw_plot_choice(bool enabled)
+{
+    // Of series in several plots, each has its own.
+    constexpr const char* OWN   = "Source's plot";
+    const auto            shown = result_plot() ? result_plot_ : source_plot();
+    const auto            name  = [](size_t index) { return "Plot " + std::to_string(index + 1); };
+
+    ImGui::SameLine(0.0f, tokens::SPACE_4);
+    // As high as the buttons beside it.
+    ImGui::PushStyleVar(
+        ImGuiStyleVar_FramePadding,
+        ImVec2(ImGui::GetStyle().FramePadding.x, tokens::SPACE_1 * overlay_scale()));
+    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x,
+                                     ImGui::CalcTextSize(OWN).x
+                                         + 2.0f * ImGui::GetStyle().FramePadding.x
+                                         + ImGui::GetFrameHeight()));
+    ImGui::BeginDisabled(!enabled);
+    if (ImGui::BeginCombo("##xform_plot", shown ? name(*shown).c_str() : OWN))
+    {
+        if (!source_plot() && ImGui::Selectable(OWN, !shown))
+            result_plot_.reset();
+        for (size_t i = 0; i < figure_->axes().size(); ++i)
+        {
+            if (!figure_->axes()[i])
+                continue;
+            ImGui::BeginDisabled(!can_put_result_in(i));
+            if (ImGui::Selectable(name(i).c_str(), shown == i))
+                result_plot_ = i;
+            ImGui::EndDisabled();
+            if (!can_put_result_in(i) && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Its x axis counts the time in another way");
+        }
+        ImGui::EndCombo();
+    }
+    else if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("The plot that the result is added to");
+    }
+    ImGui::EndDisabled();
+    ImGui::PopStyleVar();
 }
 
 void CustomTransformDialog::draw_name()
@@ -1332,6 +1425,7 @@ bool CustomTransformDialog::apply()
     spec.changes_units = output() == SeriesTransformMode::NewSubplot;
     if (one_result_)
         spec.series_name = name.empty() ? short_formula_name(formula) : name;
+    spec.put_in = result_plot();
 
     apply_gaps_.clear();
     const auto result =

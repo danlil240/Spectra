@@ -74,6 +74,19 @@ struct TwoPlots
     }
 };
 
+SeriesTransformHooks hooks_for(Figure& fig)
+{
+    SeriesTransformHooks hooks;
+    hooks.figure_of = [&fig](Axes*) -> Figure* { return &fig; };
+    return hooks;
+}
+
+std::vector<float> y_of(const Series& s)
+{
+    const auto* l = dynamic_cast<const LineSeries*>(&s);
+    return l ? to_vec(l->y_data()) : std::vector<float>{};
+}
+
 SeriesTransformSpec registry_spec(const std::string& name)
 {
     SeriesTransformSpec spec;
@@ -355,6 +368,63 @@ TEST(SeriesTransformApply, ALongFormulaIsAShortName)
         degrees += "\xC2\xB0";
     EXPECT_EQ(short_formula_name(degrees), degrees);
     EXPECT_EQ(short_formula_name(degrees + "C"), degrees.substr(0, 62) + dots);
+}
+
+TEST(SeriesTransformApply, ACopyCanGoIntoAnotherPlot)
+{
+    TwoPlots    p;
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        OpsUndo::Figures{[] { return std::vector<FigureId>{1}; },
+                         [&](FigureId id) -> Figure* { return id == 1 ? &p.fig : nullptr; }});
+    p.top->xlim(10.0, 20.0);   // the source is not in this view
+    p.top->ylim(0.0, 1.0);
+    SeriesTransformSpec spec = registry_spec("Negate");
+    spec.put_in              = p.bottom;
+    const auto result        = apply_series_transform({{p.top, p.accel}, {p.bottom, p.temp}},
+                                               spec,
+                                               SeriesTransformMode::Copy,
+                                               &undo,
+                                               hooks_for(p.fig));
+    EXPECT_EQ(result.applied, 2u);
+    EXPECT_EQ(p.top->series().size(), 2u);
+    ASSERT_EQ(p.bottom->series().size(), 3u);
+    EXPECT_EQ(p.bottom->series()[1]->label(), "temp" + kDot + "neg") << "beside its source";
+    EXPECT_EQ(p.bottom->series()[2]->label(), "accel" + kDot + "neg");
+    EXPECT_EQ(y_of(*p.bottom->series()[2]), (std::vector<float>{0, -1, -4, -9}));
+    EXPECT_NE(p.bottom->series()[2]->auto_color_index(), p.temp->auto_color_index());
+
+    // The plot that gets it shows it; the source's keeps its view.
+    EXPECT_LE(p.bottom->y_limits().min, -9.0);
+    EXPECT_EQ(p.top->x_limits().min, 10.0);
+    EXPECT_EQ(p.top->y_limits().max, 1.0);
+    EXPECT_EQ(result.rescaled, std::vector<Axes*>{p.bottom});
+
+    ASSERT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(p.bottom->series().size(), 1u);
+    EXPECT_GT(p.bottom->y_limits().min, 0.0);
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(p.bottom->series().size(), 3u);
+    EXPECT_LE(p.bottom->y_limits().min, -9.0);
+}
+
+TEST(SeriesTransformApply, AnEmptyPlotShowsTheCopyItGets)
+{
+    Figure fig;
+    Axes&  from = fig.subplot(2, 1, 1);
+    Axes&  to   = fig.subplot(2, 1, 2);
+    auto&  s    = add_line(from, "a", {100, 200}, {1000, 3000});
+
+    SeriesTransformSpec spec = registry_spec("Negate");
+    spec.put_in              = &to;
+    apply_series_transform({{&from, &s}}, spec, SeriesTransformMode::Copy, nullptr);
+    ASSERT_EQ(to.series().size(), 1u);
+    EXPECT_LE(to.x_limits().min, 100.0);
+    EXPECT_GE(to.x_limits().max, 200.0);
+    EXPECT_LE(to.y_limits().min, -3000.0);
+    EXPECT_LT(to.y_limits().max, 0.0);
 }
 
 TEST(SeriesTransformApply, YLabelSuffixOnlyWhenWholeAxesOverwritten)
@@ -782,24 +852,6 @@ TEST(SeriesTransformApply, NothingToDoPushesNoUndo)
 }
 
 // ─── New subplot ────────────────────────────────────────────────────────────
-
-namespace
-{
-
-SeriesTransformHooks hooks_for(Figure& fig)
-{
-    SeriesTransformHooks hooks;
-    hooks.figure_of = [&fig](Axes*) -> Figure* { return &fig; };
-    return hooks;
-}
-
-std::vector<float> y_of(const Series& s)
-{
-    const auto* l = dynamic_cast<const LineSeries*>(&s);
-    return l ? to_vec(l->y_data()) : std::vector<float>{};
-}
-
-}   // namespace
 
 TEST(SeriesTransformSubplot, HoldsAllResultsAndLeavesTheSource)
 {
@@ -1614,6 +1666,58 @@ TEST(SeriesTransformDialog, ATypedNameIsNotShortened)
     dlg.set_formula("y * 2");
     ASSERT_TRUE(dlg.apply());
     EXPECT_EQ(p.bottom->series().back()->label(), "temp" + kDot + typed);
+}
+
+// "Same plot" can be another one of the figure, until the dialog opens again.
+TEST(SeriesTransformDialog, TheResultCanGoIntoAnotherPlot)
+{
+    TwoPlots                  p;
+    UndoManager               undo;
+    ui::CustomTransformDialog dlg;
+    SeriesTransformMode       output = SeriesTransformMode::Copy;
+    dlg.set_undo_manager(&undo);
+    dlg.set_series_transform_hooks(hooks_for(p.fig));
+    dlg.set_output_binding([&]() { return output; }, [&](SeriesTransformMode m) { output = m; });
+    dlg.open(&p.fig);
+    dlg.set_formula("speed - accel");
+    EXPECT_EQ(dlg.result_plot(), nullptr) << "the plot of the source";
+
+    dlg.put_result_in_plot(1);
+    EXPECT_EQ(dlg.result_plot(), p.bottom);
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(p.top->series().size(), 2u);
+    ASSERT_EQ(p.bottom->series().size(), 2u);
+    const Series& made = *p.bottom->series()[1];
+    EXPECT_EQ(made.label(), "speed - accel");
+    EXPECT_EQ(y_of(made), (std::vector<float>{0, 1, 0, -3}));
+    const auto from = parse_computed_from(made.computed_from());
+    ASSERT_TRUE(from) << made.computed_from();
+    EXPECT_EQ(from->target, p.speed->node_id());
+    Figure* figures[] = {&p.fig};
+    EXPECT_EQ(computed_curves(figures).size(), 1u);
+    EXPECT_LE(p.bottom->y_limits().min, -3.0);
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(p.bottom->series().size(), 1u);
+
+    // A new subplot is a new subplot.
+    output = SeriesTransformMode::NewSubplot;
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(p.fig.axes().size(), 3u);
+    EXPECT_EQ(p.bottom->series().size(), 1u);
+
+    output = SeriesTransformMode::Copy;
+    dlg.open(&p.fig);
+    dlg.set_formula("speed - accel");
+    EXPECT_EQ(dlg.result_plot(), nullptr) << "opened again";
+
+    // Not where x counts the time in another way.
+    dlg.put_result_in_plot(1);
+    p.bottom->xaxis_datetime(true);
+    EXPECT_EQ(dlg.result_plot(), nullptr);
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(p.top->series().size(), 3u);
+    EXPECT_EQ(p.bottom->series().size(), 1u);
 }
 
 TEST(SeriesTransformDialog, AnotherTransformOfAResultIsNotTheFormula)

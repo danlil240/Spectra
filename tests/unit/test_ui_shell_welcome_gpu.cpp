@@ -754,7 +754,7 @@ class ColumnPickerGpu : public testing::Test
 // The list was three rows high in a window with lots of room: what was below was missed.
 TEST_F(ColumnPickerGpu, ShowsUpToTenColumnsWhereThereIsRoom)
 {
-    const test::TableFile ten("ten.csv", table(10));
+    const test::TableFile ten("ten.csv", table(11));   // x and ten others
     ASSERT_NO_FATAL_FAILURE(open(ten.path()));
     EXPECT_EQ(window("##csv_y_cols")->ScrollMax.y, 0.0f) << "columns below the fold";
     EXPECT_EQ(window("##csv_body")->ScrollMax.y, 0.0f);

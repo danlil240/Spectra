@@ -14,7 +14,11 @@ frames.  Results go to stdout as a Markdown table and to --csv.
 Run it on a machine with a real GPU; numbers from a software Vulkan driver
 (lavapipe/llvmpipe) say nothing about Spectra's GPU path.
 
-Setup (Spectra's in-process renderer is not in the PyPI wheel yet):
+Setup, with the released Spectra:
+    pip install spectra-plot matplotlib pyqtgraph PySide6
+    python tools/bench_compare/bench_compare.py
+
+Setup, with a Spectra built from this checkout:
     cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \\
           -DSPECTRA_BUILD_EMBED_SHARED=ON -DSPECTRA_USE_ROS2=OFF
     cmake --build build --target spectra_embed
@@ -40,7 +44,10 @@ from pathlib import Path
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "python"))
+# SPECTRA_EMBED_LIB names a library built from this checkout, which needs the Python code beside
+# it. Without it an installed spectra-plot comes first: only that one has its library with it.
+use_checkout = bool(os.environ.get("SPECTRA_EMBED_LIB"))
+sys.path.insert(0 if use_checkout else len(sys.path), str(REPO_ROOT / "python"))
 
 
 # ─── Backends ────────────────────────────────────────────────────────────────

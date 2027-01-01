@@ -72,7 +72,8 @@ function New-Release([string]$Version) {
     [IO.File]::WriteAllText("$root\make-$Version\$name\only-in-$Version", '')
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory("$root\make-$Version", "$dir\$name.zip")
-    $sha = (Get-FileHash -LiteralPath "$dir\$name.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+    # Not Get-FileHash: 5.1 does not find it when PowerShell 7 started it, as in CI.
+    $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes("$dir\$name.zip"))).Replace('-', '').ToLowerInvariant()
     $no = '0' * 64
     Set-Content -LiteralPath "$dir\SHA256SUMS" -Encoding ASCII "$no  spectra-$Version-win64.exe", "$no  spectra-dev-$Version-win64.zip",
     "$no  spectra-px4-$Version-win64.zip", "$sha  $name.zip", "$no  spectra-$Version-win64.zip.asc"

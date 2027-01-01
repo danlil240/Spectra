@@ -40,8 +40,8 @@ class LimitsPanel
 
     bool is_open() const { return open_; }
     void set_open(bool open) { open_ = open; }
-    /// Opens the window on @p series.  When null, on the only one of the figure, or to
-    /// choose one.
+    /// Opens the window on @p series.  When null, on the only one of the figure, or the
+    /// only one with limits, or to choose one.
     void open(Series* series);
 
     /// The violation that was clicked, if any.  Limits set here are one undo step in

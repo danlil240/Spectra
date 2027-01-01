@@ -548,7 +548,14 @@ TEST_F(LimitsPanelTest, OfSeveralCurvesOneIsChosenFirst)
     EXPECT_EQ(first_->value_limits(), ValueLimits{});
     EXPECT_EQ(second.value_limits().alarm_high, 3.0);
 
-    // Opened on no curve, what went beyond its limits is listed all the same.
+    // The only one with limits is taken: they are what the window is opened for.
+    limits_.open(nullptr);
+    EXPECT_EQ(texts().find("Choose a curve"), std::string::npos) << texts();
+    set_level("High alarm", "3.5");
+    EXPECT_EQ(second.value_limits().alarm_high, 3.5);
+
+    // Of two with limits one is chosen; what went beyond them is listed all the same.
+    first_->value_limits(ValueLimits{.alarm_high = 1000.0});
     limits_.open(nullptr);
     const std::string text = texts();
     EXPECT_NE(text.find("Choose a curve"), std::string::npos) << text;

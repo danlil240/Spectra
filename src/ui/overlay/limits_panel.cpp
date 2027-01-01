@@ -232,9 +232,18 @@ std::optional<LimitsPanel::GoTo> LimitsPanel::draw(Figure*                figure
     }
 
     // ── Whose limits ────────────────────────────────────────────────────
-    if (entries.size() == 1)
-        series_ = entries.front().series;
-    const auto  found  = std::ranges::find(entries, series_.get(), &Entry::series);
+    auto found = std::ranges::find(entries, series_.get(), &Entry::series);
+    if (found == entries.end())
+    {
+        // The only one there is, or the only one with limits.
+        const auto with_limits = [](const Entry& e) { return e.log != nullptr; };
+        if (entries.size() == 1)
+            found = entries.begin();
+        else if (std::ranges::count_if(entries, with_limits) == 1)
+            found = std::ranges::find_if(entries, with_limits);
+        if (found != entries.end())
+            series_ = found->series;
+    }
     const Entry chosen = found != entries.end() ? *found : Entry{};
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::BeginCombo("##series",

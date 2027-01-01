@@ -685,6 +685,13 @@ class ColumnPickerGpu : public testing::Test
         ASSERT_EQ(ui_->csv_picker().x_source(), CsvXSource::Formula);
     }
 
+    void insert_column(int i)
+    {
+        // The line with the first values is between the formula and the filter.
+        click(right() - 20.0f, x_row(line_h_ + spacing()));
+        choose(i);
+    }
+
     // What must not move under the mouse: the corner, the list with all that is above
     // it, and the row of buttons, the lowest content.
     struct Places
@@ -896,6 +903,31 @@ TEST_F(ColumnPickerGpu, KeepsItsCornerForAnotherSheet)
     EXPECT_EQ(dialog->Pos.y, corner.y);
     EXPECT_GT(dialog->Size.y, height) << "more columns";
     EXPECT_LE(dialog->Pos.y + dialog->Size.y, 864.0f);
+}
+
+// The formula starts with the x column: what is typed replaces it, and a column from the
+// list is added to it.
+TEST_F(ColumnPickerGpu, TypingReplacesTheFormulaItStartsWith)
+{
+    const test::TableFile file("formula.csv", "t,a,b\n1,2,3\n2,3,4\n");
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    ASSERT_NO_FATAL_FAILURE(choose_formula());
+    ASSERT_EQ(ui_->csv_picker().x_formula(), "t");
+    ui_->add_headless_char('a');
+    frames(3);
+    EXPECT_EQ(ui_->csv_picker().x_formula(), "a");
+    ASSERT_NO_FATAL_FAILURE(insert_column(2));
+    EXPECT_EQ(ui_->csv_picker().x_formula(), "a + b");
+    ui_->add_headless_char('2');
+    frames(3);
+    EXPECT_EQ(ui_->csv_picker().x_formula(), "a + b2") << "the cursor is after the column";
+
+    ui_->csv_picker().set_x_col(0);
+    frames(3);
+    ASSERT_NO_FATAL_FAILURE(choose_formula());
+    ASSERT_EQ(ui_->csv_picker().x_formula(), "t");
+    ASSERT_NO_FATAL_FAILURE(insert_column(1));
+    EXPECT_EQ(ui_->csv_picker().x_formula(), "t + a");
 }
 
 // Menus without room go into "More": whatever the width of the window, the last

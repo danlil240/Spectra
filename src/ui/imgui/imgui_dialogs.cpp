@@ -341,8 +341,18 @@ bool ImGuiIntegration::draw_csv_computed_x(const CsvData& data)
                 self->csv_formula_focus_ = false;
                 text->CursorPos =
                     std::min(static_cast<int>(self->csv_formula_end_), text->BufTextLen);
-                text->SelectionStart = text->CursorPos;
+                text->SelectionStart = self->csv_formula_prefilled_ ? 0 : text->CursorPos;
                 text->SelectionEnd   = text->CursorPos;
+            }
+            // Typing replaces what the formula starts with; a column is added to it.
+            self->csv_formula_prefilled_ =
+                self->csv_formula_prefilled_ && text->HasSelection()
+                && std::abs(text->SelectionEnd - text->SelectionStart) == text->BufTextLen;
+            if (self->csv_formula_prefilled_)
+            {
+                self->csv_formula_begin_ = self->csv_formula_end_ =
+                    static_cast<size_t>(text->BufTextLen);
+                return 0;
             }
             const int a = text->HasSelection() ? text->SelectionStart : text->CursorPos;
             const int b = text->HasSelection() ? text->SelectionEnd : text->CursorPos;
@@ -387,6 +397,7 @@ bool ImGuiIntegration::draw_csv_computed_x(const CsvData& data)
                     csv_picker_.finish_x_formula();
                     csv_formula_begin_ = csv_formula_end_ = cursor;
                     csv_formula_focus_                    = true;
+                    csv_formula_prefilled_                = false;
                 }
             }
             ImGui::EndCombo();
@@ -700,6 +711,7 @@ void ImGuiIntegration::draw_csv_dialog()
                         csv_picker_.use_x_formula();
                         csv_formula_begin_ = csv_formula_end_ = csv_picker_.x_formula().size();
                         csv_formula_focus_                    = true;
+                        csv_formula_prefilled_                = true;
                     }
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Compute x from any columns");

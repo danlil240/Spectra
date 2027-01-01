@@ -1788,6 +1788,8 @@ class ImGuiIntegration
     size_t csv_formula_begin_ = 0;
     size_t csv_formula_end_   = 0;
     bool   csv_formula_focus_ = false;
+    // All of it is selected since "Formula..." was chosen.
+    bool csv_formula_prefilled_ = false;
     // Window size the picker was last placed for: a resize centres it again.
     float csv_dialog_display_w_ = 0.0f;
     float csv_dialog_display_h_ = 0.0f;

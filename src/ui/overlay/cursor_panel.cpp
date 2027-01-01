@@ -18,6 +18,7 @@
     #include "core/bidi.hpp"
     #include "ui/overlay/axis_readout.hpp"
     #include "ui/overlay/overlay_scale.hpp"
+    #include "ui/overlay/overlay_text_fit.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
 
@@ -92,7 +93,7 @@ CursorPanel::Action CursorPanel::draw(const Figure*          figure,
     const auto        rows   = static_cast<float>(std::clamp<size_t>(table_.rows().size(), 2, 8));
     const float       height = ImGui::GetFrameHeight() * 3.0f + style.ItemSpacing.y * 2.0f
                          + style.WindowPadding.y * 2.0f + row_h * (rows + 1.5f);
-    ImGui::SetNextWindowSize(ImVec2(660.0f * scale, height), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(720.0f * scale, height), ImGuiCond_FirstUseEver);
     bool       keep_open = true;
     const bool visible   = ImGui::Begin(TITLE, &keep_open, ImGuiWindowFlags_NoFocusOnAppearing);
     if (!keep_open)
@@ -179,7 +180,15 @@ CursorPanel::Action CursorPanel::draw(const Figure*          figure,
                 ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 1.0f)));
             ImGui::Dummy(ImVec2(line * 0.7f, line));
             ImGui::SameLine(0.0f, line * 0.3f);
-            ImGui::TextUnformatted(r.name.c_str());
+            // A long name, such as that of a fit, leaves room for the numbers.
+            const std::string name = ellipsize(
+                r.name,
+                200.0f * overlay_scale(),
+                [](std::string_view text)
+                { return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x; });
+            ImGui::TextUnformatted(name.c_str());
+            if (name != r.name && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                ImGui::SetTooltip("%s", r.name.c_str());
 
             const bool   any  = r.samples > 0;
             const XRange seen = any ? XRange{r.min, r.max} : XRange{};

@@ -892,6 +892,9 @@ TEST(FloatingPanel, AToolWindowOpensAtTheRightClearOfTheLegend)
     const Rect middle{700.0f, 100.0f, 100.0f, 50.0f};
     EXPECT_EQ(at({560, 400}, {middle, legend}), std::pair(128.0f, 86.0f));
     EXPECT_EQ(at({560, 600}, {cursors}), std::pair(296.0f, 86.0f));
+    // The legend of a lower plot of which the window takes only the edge is not in the way.
+    const Rect lower{868.0f, 480.0f, 200.0f, 38.0f};
+    EXPECT_EQ(at({560, 400}, {lower}), std::pair(868.0f, 86.0f));
     // No room beside it: the corner.  Wider than the area: its left edge.
     EXPECT_EQ(at({1200, 400}, {legend}), std::pair(228.0f, 86.0f));
     EXPECT_EQ(at({1500, 400}, {}), std::pair(84.0f, 86.0f));

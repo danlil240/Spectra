@@ -37,8 +37,9 @@ inline ImVec2 keep_on_screen(ImVec2 pos, ImVec2 size, ImVec2 display)
 }
 
 // First place of a tool window of @p size over @p area: the upper right corner, or as far
-// left of it as leaves @p taken (the legends, the Cursors window) in view.  The left of a
-// plot is where a recording begins.  The corner again when there is no room.
+// left of it as leaves @p taken (the legends, the Cursors window) in view, except for an edge
+// of one below.  The left of a plot is where a recording begins.  The corner again when there
+// is no room.
 inline ImVec2 tool_window_pos(const Rect& area, ImVec2 size, std::span<const Rect> taken)
 {
     constexpr float GAP    = 12.0f;
@@ -48,7 +49,8 @@ inline ImVec2 tool_window_pos(const Rect& area, ImVec2 size, std::span<const Rec
     {
         free = true;
         for (const Rect& r : taken)
-            if (r.x < x + size.x && x < r.x + r.w && r.y < area.y + size.y && area.y < r.y + r.h)
+            if (r.x < x + size.x && x < r.x + r.w && r.y + GAP < area.y + size.y
+                && area.y < r.y + r.h)
             {
                 x    = r.x - GAP - size.x;
                 free = false;

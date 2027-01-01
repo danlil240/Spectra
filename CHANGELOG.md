@@ -32,7 +32,7 @@ summarise the main changes rather than listing every commit.
   addresses and links into the pages stay the same.
 - **Cursors** window: type an exact position for A or B. It also lists the standard deviation and the RMS between them,
   and "Copy as TSV" has both before the number of samples. Short times and high frequencies read `5 µs` and `200 kHz`,
-  not `5e-06 s`.
+  not `5e-06 s`. A long name, such as that of a fit, is shortened there and no longer hides the numbers.
 - **Custom Formula** is near the top of the Transforms menu. Its fields keep their place while you type, the preview also
   shows the RMS of the result, and in a figure with several plots the result can go into another of them. A long formula
   gives its curve a short name, so the legend stays small; a name you type is never shortened.
@@ -71,7 +71,8 @@ summarise the main changes rather than listing every commit.
 - **Shift in Time**, opened with nothing selected, takes a curve of the plot in front instead of one in another tab.
 - The list in the **Events** window keeps at least four rows when its options are open.
 - **Move to** or **Copy to > New Subplot Below** keeps the x label, and zooms and pans together with the plot the
-  curve came from.
+  curve came from. So does the new subplot of a transform or a formula, unless its x is another one, such as frequency.
+- **Enter** plots as soon as the CSV column picker is open. The first one only left the filter field.
 - **Show Spectrum** and **Show Spectrogram** say which curve they used when several are selected.
 - **Find Events** shows the highest or lowest value of what the condition compares: for `abs(a - b) > 1` that of
   `abs(a - b)`, not of `a`.

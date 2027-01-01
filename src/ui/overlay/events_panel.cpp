@@ -204,7 +204,7 @@ ImVec2 EventsPanel::first_size()
 {
     const ImVec2 room = ImGui::GetMainViewport()->WorkSize;
     return {std::min(520.0f * overlay_scale(), room.x * 0.7f),
-            std::min(420.0f * overlay_scale(), room.y * 0.75f)};
+            std::min(450.0f * overlay_scale(), room.y * 0.75f)};
 }
 
 void EventsPanel::open(Tab tab)

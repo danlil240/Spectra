@@ -716,6 +716,19 @@ TEST_F(CursorPanelTest, ListsDeviationAndRms)
         }
 }
 
+// Such as that of a fit, with its formula and numbers.
+TEST_F(CursorPanelTest, ALongNameLeavesRoomForTheNumbers)
+{
+    const std::string name =
+        "temp_C fit: y = a + b*(1-exp(-x/tau)), a = 11.06, b = 49.42, tau = 27.24";
+    axes_.series_mut().front()->label(name);
+    draw();
+    const std::string text = texts();
+    EXPECT_NE(text.find("temp_C fit: y"), std::string::npos) << text;
+    EXPECT_EQ(text.find(name), std::string::npos) << text;
+    EXPECT_NE(text.find("..."), std::string::npos) << text;
+}
+
 // Text for a date could not be read back.
 TEST_F(CursorPanelTest, DatesAreNotTyped)
 {

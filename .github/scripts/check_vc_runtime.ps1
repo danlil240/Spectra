@@ -14,7 +14,7 @@ $missing = 0
 # The DLLs of the runtime need each other, so they are looked at too.
 foreach ($file in Get-ChildItem -Path $Folder -Recurse -File | Where-Object { $_.Extension -in ".exe", ".dll" }) {
     $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($file.FullName))
-    $needs = @([regex]::Matches($text, $names).Value | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object -Unique)
+    $needs = @([regex]::Matches($text, $names) | ForEach-Object { $_.Value.ToLowerInvariant() } | Sort-Object -Unique)
     $absent = @($needs | Where-Object { -not (Test-Path (Join-Path $bin $_)) })
     if ($absent) {
         Write-Host "::error::$($file.Name) needs $($absent -join ', '), which the package does not have and a PC may not have"

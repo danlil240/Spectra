@@ -366,7 +366,7 @@ void CustomTransformDialog::draw()
     }
 
     // Everything but the function list in sight, when the window is tall enough.
-    const float height = std::clamp(ImGui::GetIO().DisplaySize.y - 60.0f, 400.0f, 740.0f);
+    const float height = std::clamp(ImGui::GetIO().DisplaySize.y - 60.0f, 400.0f, 800.0f);
     ImGui::SetNextWindowSize(ImVec2(620.0f, height), ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints(ImVec2(500.0f, 400.0f), ImVec2(900.0f, 860.0f));
 
@@ -388,8 +388,8 @@ void CustomTransformDialog::draw()
 
         draw_presets();
         draw_series();
-        draw_formula();
-        draw_preview();
+        const float message_top = draw_formula();
+        draw_preview(message_top);
         draw_targets();
         draw_name();
         draw_reference();
@@ -529,7 +529,7 @@ void CustomTransformDialog::draw_series()
     ImGui::EndChild();
 }
 
-void CustomTransformDialog::draw_formula()
+float CustomTransformDialog::draw_formula()
 {
     const auto& colors = ui::theme();
 
@@ -589,11 +589,12 @@ void CustomTransformDialog::draw_formula()
     ImGui::PopID();
 
     // What the formula does, or what is wrong with it.
+    const float top = ImGui::GetCursorPosY();
     ImGui::PushTextWrapPos(0.0f);
     if (formula_buf_[0] == '\0')
         ImGui::TextColored(opaque(colors.text_tertiary),
                            "Click your series and type, or start from one of these. "
-                           "y is each series you apply the formula to.");
+                           "y is each series chosen below.");
     else if (!formula_valid_)
         ImGui::TextColored(opaque(colors.error), "%s", validation_error_.c_str());
     else if (current_targets().empty())
@@ -611,20 +612,7 @@ void CustomTransformDialog::draw_formula()
             n);
     }
     ImGui::PopTextWrapPos();
-
-    // 5 Hz, or a slope per second, needs to know what x is counted in.
-    const auto targets = current_targets();
-    if (reads_seconds_ && formula_valid_ && !targets.empty())
-    {
-        SpectrumTimeUnit unit = time_unit();
-        if (draw_time_unit_choice(unit, targets.front().axes))
-        {
-            if (set_time_unit_)
-                set_time_unit_(unit);
-            else
-                unit_ = unit;
-        }
-    }
+    return top;
 }
 
 size_t insert_into_formula(std::string& formula, size_t begin, size_t end, const std::string& text)
@@ -698,6 +686,17 @@ bool draw_transform_output_choice(SeriesTransformMode& mode, bool can_replace)
     return mode != before;
 }
 
+namespace
+{
+constexpr const char* TIME_UNIT_LABEL = "x is in";
+
+float time_unit_combo_width()
+{
+    return ImGui::CalcTextSize("Auto: Microseconds (us)").x
+           + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetFrameHeight();
+}
+}   // namespace
+
 bool draw_time_unit_choice(SpectrumTimeUnit& unit, const Axes* axes)
 {
     const std::string automatic =
@@ -706,10 +705,9 @@ bool draw_time_unit_choice(SpectrumTimeUnit& unit, const Axes* axes)
     { return u == SpectrumTimeUnit::Auto ? automatic.c_str() : spectrum_time_unit_name(u); };
     bool changed = false;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("x is in");
+    ImGui::TextUnformatted(TIME_UNIT_LABEL);
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::CalcTextSize("Auto: Microseconds (us)").x
-                            + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetFrameHeight());
+    ImGui::SetNextItemWidth(time_unit_combo_width());
     if (ImGui::BeginCombo("##time_unit", name(unit)))
     {
         for (int k = 0; k <= static_cast<int>(SpectrumTimeUnit::Nanoseconds); ++k)
@@ -731,41 +729,59 @@ bool draw_time_unit_choice(SpectrumTimeUnit& unit, const Axes* axes)
 
 void CustomTransformDialog::draw_targets()
 {
-    // One result has no choice of series: the formula names them.
-    if (!one_result_)
+    section_label("APPLY TO");
+    std::string label;
+    size_t      count = 0;
+    for (const auto& info : series_info_)
     {
-        section_label("APPLY TO");
-        std::string label;
-        size_t      count = 0;
-        for (const auto& info : series_info_)
+        if (!info.chosen)
+            continue;
+        if (++count <= 3)
+            label += (label.empty() ? "" : ", ") + info.label;
+    }
+    if (one_result_)
+        label = "The series that the formula names";
+    else if (count == 0)
+        label = "No series chosen";
+    else if (count > 3)
+        label = std::to_string(count) + " series";
+
+    // 5 Hz, or a slope per second, needs to know what x is counted in.
+    const auto  targets    = current_targets();
+    const bool  asks_unit  = reads_seconds_ && formula_valid_ && !targets.empty();
+    const float spacing    = ImGui::GetStyle().ItemSpacing.x;
+    const float unit_width = ImGui::CalcTextSize(TIME_UNIT_LABEL).x + time_unit_combo_width();
+    ImGui::SetNextItemWidth(asks_unit ? -(unit_width + 2.0f * spacing) : -1.0f);
+    ImGui::BeginDisabled(one_result_);
+    if (ImGui::BeginCombo("##xform_targets", label.c_str(), ImGuiComboFlags_HeightLarge))
+    {
+        const bool several_plots = axes_ids_.size() > 1;
+        for (size_t k = 0; k < series_info_.size(); ++k)
         {
-            if (!info.chosen)
+            auto& info = series_info_[k];
+            if (!info.usable)
                 continue;
-            if (++count <= 3)
-                label += (label.empty() ? "" : ", ") + info.label;
+            if (several_plots && (k == 0 || series_info_[k - 1].axes_index != info.axes_index))
+                ImGui::TextColored(opaque(ui::theme().text_tertiary),
+                                   "Plot %zu",
+                                   info.axes_index + 1);
+            ImGui::PushID(static_cast<int>(k));
+            widgets::checkbox_field(info.label.c_str(), info.chosen);
+            ImGui::PopID();
         }
-        if (count == 0)
-            label = "No series chosen";
-        else if (count > 3)
-            label = std::to_string(count) + " series";
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##xform_targets", label.c_str(), ImGuiComboFlags_HeightLarge))
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    if (asks_unit)
+    {
+        ImGui::SameLine();
+        SpectrumTimeUnit unit = time_unit();
+        if (draw_time_unit_choice(unit, targets.front().axes))
         {
-            const bool several_plots = axes_ids_.size() > 1;
-            for (size_t k = 0; k < series_info_.size(); ++k)
-            {
-                auto& info = series_info_[k];
-                if (!info.usable)
-                    continue;
-                if (several_plots && (k == 0 || series_info_[k - 1].axes_index != info.axes_index))
-                    ImGui::TextColored(opaque(ui::theme().text_tertiary),
-                                       "Plot %zu",
-                                       info.axes_index + 1);
-                ImGui::PushID(static_cast<int>(k));
-                widgets::checkbox_field(info.label.c_str(), info.chosen);
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
+            if (set_time_unit_)
+                set_time_unit_(unit);
+            else
+                unit_ = unit;
         }
     }
 
@@ -963,18 +979,23 @@ std::string formula_preview_text(const FormulaPreview& preview, bool one_result)
     return text;
 }
 
-void CustomTransformDialog::draw_preview()
+void CustomTransformDialog::draw_preview(float message_top)
 {
     const auto& colors = ui::theme();
 
-    const auto targets = current_targets();
-    if (!formula_valid_ || targets.empty())
-        return;
-
-    const FormulaPreview& p = shown_preview(ImGui::GetTime());
+    static const FormulaPreview NONE;
+    const bool                  shows = formula_valid_ && !current_targets().empty();
+    const FormulaPreview&       p     = shows ? shown_preview(ImGui::GetTime()) : NONE;
+    const std::string           note  = shows ? formula_preview_text(p, one_result_) : " ";
 
     section_label("PREVIEW");
-    const ImVec2 size(ImGui::GetContentRegionAvail().x, 90.0f);
+    // 90 pixels with one line of message above and one line of text below.
+    const float  gap    = ImGui::GetStyle().ItemSpacing.y;
+    const float  width  = ImGui::GetContentRegionAvail().x;
+    const float  note_h = ImGui::CalcTextSize(note.c_str(), nullptr, false, width).y;
+    const float  bottom = message_top + 90.0f + 3.5f * ImGui::GetTextLineHeightWithSpacing();
+    const ImVec2 size(width,
+                      std::max(24.0f, bottom - ImGui::GetCursorPosY() - note_h - 2.0f * gap));
     const ImVec2 min = ImGui::GetCursorScreenPos();
     const ImVec2 max(min.x + size.x, min.y + size.y);
     ImGui::Dummy(size);
@@ -983,6 +1004,15 @@ void CustomTransformDialog::draw_preview()
                       max,
                       ImGui::ColorConvertFloat4ToU32(opaque(colors.bg_primary)),
                       tokens::RADIUS_SM);
+    if (!shows)
+    {
+        const char*  hint = "The result is shown here while you type";
+        const ImVec2 text = ImGui::CalcTextSize(hint);
+        dl->AddText(ImVec2(std::floor(min.x + (size.x - text.x) * 0.5f),
+                           std::floor(min.y + (size.y - text.y) * 0.5f)),
+                    ImGui::ColorConvertFloat4ToU32(opaque(colors.text_tertiary)),
+                    hint);
+    }
 
     // One vertical min..max stroke per pixel column, joined by the line
     // through them: every peak of a long series shows.  Samples are placed by
@@ -1056,12 +1086,12 @@ void CustomTransformDialog::draw_preview()
     flush();
     dl->PopClipRect();
 
-    const std::string note = formula_preview_text(p, one_result_);
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextColored(opaque(p.gaps > 0 ? colors.warning : colors.text_secondary),
                        "%s",
                        note.c_str());
     ImGui::PopTextWrapPos();
+    ImGui::SetCursorPosY(std::max(bottom, ImGui::GetCursorPosY()));
 }
 
 void CustomTransformDialog::draw_action_buttons(float avail)

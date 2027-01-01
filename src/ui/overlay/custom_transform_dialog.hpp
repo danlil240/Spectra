@@ -177,9 +177,12 @@ class CustomTransformDialog
    private:
     void draw_presets();
     void draw_series();
-    void draw_formula();
-    void draw_targets();
-    void draw_preview();
+    // Returns where the message under the field begins.
+    float draw_formula();
+    void  draw_targets();
+    // The message, the plot and its line have one height together, so that a formula does
+    // not move what is below: the plot gives way to a long message.
+    void draw_preview(float message_top);
     void draw_reference();
     void draw_name();
     void draw_action_buttons(float avail);

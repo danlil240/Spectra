@@ -391,7 +391,10 @@ Installs or updates the Spectra app.
 
         $nothing = 'Found no Spectra that this script installed.'
         if ($Uninstall -and -not (@($app, $work, $entry) | Where-Object { Test-Path -LiteralPath $_ })) { throw $nothing }
-        if ($moves -and -not $Uninstall -and (Test-Path -LiteralPath "$recorded\$marker")) {
+        if ($moves -and $Uninstall) {
+            throw "Spectra is installed in $recorded, not in $app. To remove it, leave out -InstallDir."
+        }
+        if ($moves -and (Test-Path -LiteralPath "$recorded\$marker")) {
             throw "Spectra is installed in $recorded. To update it there, leave out -InstallDir; to move it, first remove it with -Uninstall."
         }
 

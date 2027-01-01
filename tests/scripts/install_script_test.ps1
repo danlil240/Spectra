@@ -339,6 +339,14 @@ try {
     Check-Works '-Uninstall' 'removes it'
     Check ((Get-Stored "$key\Environment" 'Path') -ceq $mine) 'PATH still has the entry of the user'
 
+    Reset 'removed from another folder than it is in'
+    $mine = "C:\First;$root\apps\Other\bin;C:\Last"
+    Set-ItemProperty -LiteralPath "$key\Environment" -Name Path -Value $mine -Type ExpandString
+    Check-Works $here 'installs'
+    Check ((Invoke-Script "$other -Uninstall") -match 'is installed in') 'refused'
+    Check-Installed 1.1.0
+    Check ((Get-Stored "$key\Environment" 'Path') -ceq "$mine;$app\bin") 'PATH stays as it is'
+
     Reset 'another program makes the folder meanwhile'
     $whole = $text
     $text = $text.Replace('        Move-Folder $new $app', '        & $global:SpectraTestMove; Move-Folder $new $app')

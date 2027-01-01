@@ -61,9 +61,10 @@ struct Found
     std::vector<Interval> hits;            // in the order of the samples
     bool                  more = false;    // only the first MOST ones
 
-    std::uint64_t         x_axes = 0;       // AxesBase::instance_id() of the plot they are on
-    std::uint64_t         y_axes = 0;       // of the plot or right Y axis `measured` is on
-    std::string           measured;         // the curve that Interval::peak is of; empty: none
+    std::uint64_t x_axes = 0;               // AxesBase::instance_id() of the plot they are on
+    std::uint64_t y_axes = 0;               // of the plot or right Y axis of that curve; 0: none
+    std::string   measured;                 // the curve, or the compared expression as it is
+                                            // written, that Interval::peak is of; empty: none
     bool                  lowest = false;   // the peak is its lowest value
     std::optional<double> chosen;           // for Query::ignore, or the value of Gaps, when none
     std::optional<double> join_at;          // a Query::join for hits that noise cut into pieces
@@ -78,7 +79,10 @@ struct Task
     std::vector<std::size_t>                 read;
     std::vector<std::shared_ptr<const void>> keep;   // the samples
     double                                   seconds_per_x = 1.0;
-    Found                                    found;   // what is known before the search
+    // Condition: the expression that Interval::peak is of; empty: the first curve in `read`.
+    std::string         compared;
+    std::optional<bool> lowest;   // the peak of it is its lowest value
+    Found               found;    // what is known before the search
 };
 
 /// Takes what @p query reads from @p figure.  Found::problem says when it cannot.

@@ -120,6 +120,15 @@ struct StateTest
     std::string state;
 };
 
+// a - b > 1, with its two sides as they are written.  A side that is only the name of a
+// variable is that name.
+struct NumberComparison
+{
+    std::string left;
+    std::string right;
+    char        op = '=';   // '>' also for >=, '<' also for <=, '=' for == and !=
+};
+
 // ---------------------------------------------------------------------------
 // ExpressionPreset — a named expression with its variable list
 // ---------------------------------------------------------------------------
@@ -183,6 +192,10 @@ class ExpressionEngine
     void set_state_value(size_t test, double value);
     // Whether variables()[index] is read as a number too, not only compared with names.
     bool read_as_number(size_t index) const { return read_as_number_[index]; }
+
+    // The comparisons of numbers that the expression is, or joins with && and ||, in order:
+    // not one inside another term, nor one with a name in quotes.
+    std::vector<NumberComparison> comparisons() const;
 
     // Set the current value of a variable.
     // key must match one of the names in variables() (exact string).

@@ -148,6 +148,31 @@ TEST_F(EventsPanelTest, StepsGoRoundAndStartInTheView)
     EXPECT_EQ(step(-1)->start, 6.0);
 }
 
+TEST_F(EventsPanelTest, ALongConditionDoesNotBlowUpTheColumn)
+{
+    // The last column of the list, as ImGui has it.
+    const auto last_header = []() -> std::string
+    {
+        auto& tables = ImGui::GetCurrentContext()->Tables;
+        for (int i = 0; i < tables.GetMapSize(); ++i)
+            if (const ImGuiTable* table = tables.TryGetMapData(i);
+                table && table->ColumnsCount == 4)
+                return ImGui::TableGetColumnName(table, 3);
+        return {};
+    };
+    panel_.open(EventsPanel::Tab::Find);
+    frame(4);
+    type("current_a * 2 > 8");
+    EXPECT_EQ(last_header(), "Max current_a * 2");
+    panel_.open(EventsPanel::Tab::Find);
+    frame(4);
+    type("abs(current_a - 1) + abs(current_a - 1) + abs(current_a - 1) > 8");
+    const std::string header = last_header();
+    EXPECT_TRUE(header.starts_with("Max abs(current_a")) << header;
+    EXPECT_TRUE(header.ends_with("...")) << header;
+    EXPECT_LT(ImGui::CalcTextSize(header.c_str()).x, 230.0f);
+}
+
 TEST_F(EventsPanelTest, AStepOpensTheWindowAgain)
 {
     panel_.open(EventsPanel::Tab::Find);

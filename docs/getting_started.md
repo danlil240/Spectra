@@ -19,7 +19,7 @@ For released binaries, the requirements are smaller than for source builds:
 ## Building
 
 For the complete list of build dependencies and CMake options, see
-[`../BUILD_ENVIRONMENT.md`](../BUILD_ENVIRONMENT.md).
+[`BUILD_ENVIRONMENT.md`](../BUILD_ENVIRONMENT.md).
 
 Ubuntu/Debian source-build dependencies:
 
@@ -654,9 +654,9 @@ figure_ids = sp.restore_session(new_session, "my_session.json")
 
 ## Architecture Overview
 
-![Spectra data model hierarchy](images/diagrams/data-model.png)
+![The parts of a figure, with the calls that make them](images/diagrams/data-model.png)
 
-See the [architecture diagrams](diagrams.html) for inproc/multiproc topology, render pipeline, and Python IPC sequence.
+How they are drawn, and how scripts and windows talk to each other, is in the [diagrams](diagrams.html).
 
 - **App**: Top-level container. Owns the Vulkan backend and renderer.
 - **Figure**: A single plot window/image with configurable dimensions.

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Qt Embedding | Spectra Docs</title>
+    <title>GPU plots in a Qt 6 application | Spectra</title>
     <meta
       name="description"
       content="Embed Spectra's Vulkan-accelerated plotting inside a Qt6 application using QtRuntime and QVulkanInstance."
@@ -22,9 +22,9 @@
       <nav class="axis-nav" aria-label="Main">
         <a href="getting-started.html">Getting started</a>
         <a href="features.html">Features</a>
+        <a href="using-the-app.html">Using the app</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
-        <a href="diagrams.html">Diagrams</a>
         <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
         <a href="qt-embed.html" aria-current="page">Qt</a>
@@ -50,16 +50,7 @@
       <section class="section section-tight">
         <div class="container">
           <h2 id="when-to-use-qt-embedding">When to Use Qt Embedding</h2>
-          <article class="diagram-feature">
-            <div class="diagram-feature-head">
-              <h3>Qt6 integration path</h3>
-              <p>In-process only — <code>QtRuntime</code> initializes Vulkan and drives frames from the Qt event loop.</p>
-            </div>
-            <div class="diagram-feature-canvas">
-              <img src="images/figma/qt-embed.png" alt="Qt embed integration" width="1988" height="437" />
-            </div>
-            <div class="diagram-feature-foot"><a href="diagrams.html">More diagrams →</a></div>
-          </article>
+          <p><code>QtRuntime</code> sets up Vulkan and draws into your <code>QWindow</code>. Everything runs in your process, and Qt's event loop asks for the frames.</p>
           <ul>
             <li>You already have a Qt6 desktop application and want Spectra plots inside it.</li>
             <li>You need Spectra to share the application's main event loop and signals/slots.</li>
@@ -67,7 +58,7 @@
           </ul>
           <div class="callout">
             For headless rendering without a window, see the
-            <a href="https://github.com/danlil240/Spectra/blob/main/docs/easy_embed_guide.md">Easy Embed Guide</a>. For a C ABI embed
+            <a href="easy-embed.html">Easy Embed Guide</a>. For a C ABI embed
             surface (non-Qt host applications), see
             <code>SPECTRA_BUILD_EMBED_SHARED=ON</code> and
             <code>include/spectra/embed.h</code>.
@@ -225,7 +216,7 @@ int main(int argc, char** argv)
         <div class="container">
           <h2 id="related">Related</h2>
           <ul>
-            <li><a href="https://github.com/danlil240/Spectra/blob/main/docs/easy_embed_guide.md">Easy Embed Guide</a> — headless one-liner rendering</li>
+            <li><a href="easy-embed.html">Easy Embed Guide</a> — headless one-liner rendering</li>
             <li><a href="architecture.html">Architecture</a> — runtime modes and surface hosts</li>
             <li><a href="https://github.com/danlil240/Spectra/tree/main/src/adapters/qt">src/adapters/qt/</a> — adapter source</li>
           </ul>

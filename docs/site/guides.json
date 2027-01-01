@@ -1,0 +1,12 @@
+{
+  "docs/using_the_app.md": { "page": "using-the-app.html", "title": "Using the app" },
+  "docs/topics.md": { "page": "topics.html", "title": "Live topics" },
+  "docs/layouts.md": { "page": "layouts.html", "title": "Shareable layouts" },
+  "docs/python_properties.md": { "page": "python-properties.html", "title": "Python properties" },
+  "docs/easy_embed_guide.md": { "page": "easy-embed.html", "title": "Easy embed" },
+  "docs/plugin_developer_guide.md": { "page": "plugins.html", "title": "Writing plugins" },
+  "docs/ci/bag-analysis.md": { "page": "bag-analysis.html", "title": "Bag analysis without a window" },
+  "docs/architecture.md": { "page": "architecture-details.html", "title": "Architecture in detail", "nav": "architecture.html" },
+  "docs/getting_started.md": { "page": "getting-started-details.html", "title": "Getting started in detail", "nav": "getting-started.html" },
+  "rust/README.md": { "page": "rust.html", "title": "Rust client" }
+}

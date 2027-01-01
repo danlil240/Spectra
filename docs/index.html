@@ -28,9 +28,9 @@
       <nav class="axis-nav" aria-label="Main">
         <a href="getting-started.html">Getting started</a>
         <a href="features.html">Features</a>
+        <a href="using-the-app.html">Using the app</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
-        <a href="diagrams.html">Diagrams</a>
         <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
         <a href="qt-embed.html">Qt</a>
@@ -101,7 +101,7 @@ sp.contour(z, levels=10, cmap="coolwarm")</pre>
       <section id="app">
         <div class="two">
           <h2>Open a log and look around in the desktop app</h2>
-          <p>Drop a CSV, MCAP or PX4 ULog file on the window and drag its fields onto plots. Linked axes, markers, transforms and an inspector help you read them. Save the layout and open it again on the next log. <a href="https://github.com/danlil240/Spectra/blob/main/docs/using_the_app.md">Using the app</a></p>
+          <p>Drop a CSV, MCAP or PX4 ULog file on the window and drag its fields onto plots. Linked axes, markers, transforms and an inspector help you read them. Save the layout and open it again on the next log. <a href="using-the-app.html">Using the app</a></p>
         </div>
         <img class="pane app-shot" src="images/screenshots/app_flight_log.png" width="2560" height="1600" loading="lazy" alt="The Spectra app with a flight log: three linked plots over time, the tool bar on the left and the inspector on the right" />
       </section>
@@ -110,16 +110,16 @@ sp.contour(z, levels=10, cmap="coolwarm")</pre>
         <div class="words">
           <h2>A redraw costs the same at ten thousand points and ten million</h2>
           <p>Dense lines are reduced to what the screen can show: the first, last, lowest and highest point in each pixel column. No spike is lost.</p>
-          <p class="note">One 1600×900 line plot, rendered offscreen and read back; median of 30 frames. Spectra 0.5.1 and Python 3.12 on one machine: RTX 5080, Ryzen 9 9950X3D, Windows 11. Run <a href="https://github.com/danlil240/Spectra/blob/main/tools/bench_compare/bench_compare.py"><code>bench_compare.py</code></a> on yours.</p>
+          <p class="note">One 1600×900 line plot, rendered offscreen and read back; median of 30 frames, average of five runs. Spectra 0.10.0 and Python 3.12 on one machine: RTX 5080, Ryzen 9 9950X3D, Windows 11. Run <a href="https://github.com/danlil240/Spectra/blob/main/tools/bench_compare/bench_compare.py"><code>bench_compare.py</code></a> on yours.</p>
         </div>
         <div class="pane scroll" tabindex="0" role="region" aria-label="Time to redraw one line plot">
           <table>
             <thead><tr><th scope="col">Points</th><th scope="col">Spectra</th><th scope="col">Spectra, live</th><th scope="col">matplotlib</th><th scope="col">pyqtgraph</th></tr></thead>
             <tbody>
-              <tr><th scope="row">10k</th><td><strong>1.2 ms</strong></td><td>1.2 ms</td><td>12.3 ms</td><td>1.9 ms</td></tr>
-              <tr><th scope="row">100k</th><td><strong>1.1 ms</strong></td><td>1.3 ms</td><td>21.7 ms</td><td>4.9 ms</td></tr>
-              <tr><th scope="row">1M</th><td><strong>1.2 ms</strong></td><td>1.9 ms</td><td>43.7 ms</td><td>27.3 ms</td></tr>
-              <tr><th scope="row">10M</th><td><strong>1.2 ms</strong></td><td>6.1 ms</td><td>221.4 ms</td><td>207.0 ms</td></tr>
+              <tr><th scope="row">10k</th><td><strong>1.2 ms</strong></td><td>1.2 ms</td><td>13.9 ms</td><td>1.9 ms</td></tr>
+              <tr><th scope="row">100k</th><td><strong>1.1 ms</strong></td><td>1.4 ms</td><td>24.4 ms</td><td>5.1 ms</td></tr>
+              <tr><th scope="row">1M</th><td><strong>1.1 ms</strong></td><td>2.0 ms</td><td>45.5 ms</td><td>27.9 ms</td></tr>
+              <tr><th scope="row">10M</th><td><strong>1.1 ms</strong></td><td>7.0 ms</td><td>238.1 ms</td><td>216.2 ms</td></tr>
             </tbody>
           </table>
         </div>
@@ -167,11 +167,11 @@ session.show()?;</pre>
 
       <section class="links-grid">
         <div><span id="feature-map"></span><span id="subpages"></span><span id="core-rendering"></span><span id="visualization-3d"></span><span id="animation-recording"></span><span id="themes-accessibility"></span><span id="quality"></span><h3><a href="features.html">Features</a></h3><p>Every plot type, colormap, style and export format, with the names to call.</p></div>
-        <div><span id="ui-productivity"></span><span id="data-interaction"></span><span id="multi-window-multiprocess"></span><h3><a href="https://github.com/danlil240/Spectra/blob/main/docs/using_the_app.md">Using the app</a></h3><p>Tabs and panels, reading values, editing data, transforms, export and settings.</p></div>
+        <div><span id="ui-productivity"></span><span id="data-interaction"></span><span id="multi-window-multiprocess"></span><h3><a href="using-the-app.html">Using the app</a></h3><p>Tabs and panels, reading values, editing data, transforms, export and settings.</p></div>
         <div><span id="python-api"></span><span id="easy-api"></span><h3><a href="features.html#python-api">Python</a></h3><p>One-liners, a matplotlib-style module, pandas, and live plots in Jupyter.</p></div>
-        <div><h3><a href="topics.md">Live topics</a></h3><p>Publish named streams from any process and plot them in any window.</p></div>
-        <div><span id="export-integration"></span><h3><a href="easy_embed_guide.md">Embedding</a></h3><p>Render without a window in <a href="easy_embed_guide.md">services and reports</a>, or inside a <a href="qt-embed.html">Qt 6 app</a>.</p></div>
-        <div><h3><a href="plugin_developer_guide.md">Plugins</a></h3><p>Add commands, transforms, overlays, data sources and export formats.</p></div>
+        <div><h3><a href="topics.html">Live topics</a></h3><p>Publish named streams from any process and plot them in any window.</p></div>
+        <div><span id="export-integration"></span><h3><a href="easy-embed.html">Embedding</a></h3><p>Render without a window in <a href="easy-embed.html">services and reports</a>, or inside a <a href="qt-embed.html">Qt 6 app</a>.</p></div>
+        <div><h3><a href="plugins.html">Plugins</a></h3><p>Add commands, transforms, overlays, data sources and export formats.</p></div>
         <div><h3><a href="ros2-adapter.html">ROS 2 and PX4</a></h3><p>Optional add-ons for <a href="ros2-adapter.html">live topics and bags</a> and for <a href="px4-adapter.html">flight logs and MAVLink</a>.</p></div>
         <div><span id="architecture-diagrams"></span><h3><a href="architecture.html">Architecture</a></h3><p>How the renderer, the windows and the processes fit together, with diagrams.</p></div>
       </section>

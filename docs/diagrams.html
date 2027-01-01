@@ -22,9 +22,9 @@
       <nav class="axis-nav" aria-label="Main">
         <a href="getting-started.html">Getting started</a>
         <a href="features.html">Features</a>
+        <a href="using-the-app.html">Using the app</a>
         <a href="examples.html">Examples</a>
-        <a href="architecture.html">Architecture</a>
-        <a href="diagrams.html" aria-current="page">Diagrams</a>
+        <a href="architecture.html" aria-current="page">Architecture</a>
         <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
         <a href="qt-embed.html">Qt</a>
@@ -35,161 +35,71 @@
 
     <div class="page-hero" id="content">
       <div class="container">
-        <div class="breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Diagrams</span></div>
-        <h1>Architecture Diagrams</h1>
+        <div class="breadcrumb"><a href="index.html">Docs</a><span>/</span><a href="architecture.html">Architecture</a><span>/</span><span>Diagrams</span></div>
+        <h1>Spectra in diagrams</h1>
         <p class="lead">
-          Visual maps of Spectra's runtime, rendering pipeline, IPC, and live data topics —
-          embedded across the docs.
+          How a figure is built, how it gets to the screen, and how programs, windows and
+          plugins fit around it.
         </p>
       </div>
     </div>
 
     <div class="layout">
       <main class="content">
-      <section class="section section-tight" id="runtime-ipc">
+      <section class="section section-tight">
         <div class="container">
-          <h2>Runtime &amp; IPC</h2>
-          <p class="section-intro">
-            How clients connect to <code>spectra-backend</code>, spawn window agents, and choose
-            in-process vs multi-process mode.
-          </p>
-          <div class="diagram-stack">
-            <article class="diagram-feature">
-              <div class="diagram-feature-head">
-                <h3>Multiproc Architecture</h3>
-                <p>Clients encode IPC messages; the backend daemon owns <code>FigureStore</code> and <code>SessionGraph</code>, then routes work to Vulkan window agents.</p>
-              </div>
-              <div class="diagram-feature-canvas">
-                <img src="images/diagrams/multiproc-architecture.png" alt="Spectra multiproc architecture" width="1120" height="520" />
-              </div>
-              <div class="diagram-feature-foot"><a href="architecture.html#multiproc">Read multiproc docs →</a></div>
-            </article>
-            <article class="diagram-feature">
-              <div class="diagram-feature-head">
-                <h3>Python IPC Sequence</h3>
-                <p>Session lifecycle from socket connect through figure creation, series append, state diff fan-out, and GPU frame render.</p>
-              </div>
-              <div class="diagram-feature-canvas">
-                <img src="images/diagrams/python-ipc-sequence.png" alt="Python IPC sequence diagram" width="1120" height="560" />
-              </div>
-              <div class="diagram-feature-foot"><a href="getting-started.html#python-api">Python quick start →</a></div>
-            </article>
-            <article class="diagram-feature">
-              <div class="diagram-feature-head">
-                <h3>Runtime Modes</h3>
-                <p><code>SPECTRA_RUNTIME_MODE</code> selects in-process <code>build/spectra</code> or the default multiproc backend + agent topology.</p>
-              </div>
-              <div class="diagram-feature-canvas">
-                <img src="images/diagrams/runtime-modes.png" alt="Spectra runtime mode selection" width="1120" height="380" />
-              </div>
-              <div class="diagram-feature-foot"><a href="architecture.html#runtime-modes">Mode selection table →</a></div>
-            </article>
-          </div>
+          <h2 id="figure-parts">The parts of a figure</h2><span id="core-model-rendering"></span>
+          <p class="section-intro">What the C++, Python and Rust calls make, and where it is in the window.</p>
+          <div class="diagram" tabindex="0" role="region" aria-label="Diagram"><img src="images/diagrams/data-model.png" alt="A window with a figure in a tab. The figure has a 2D plot with a line and points, and a 3D plot with a surface; each part is named with the call that makes it" width="1120" height="500" /></div>
+          <p><a href="architecture.html#data-model">In the architecture overview</a></p>
         </div>
       </section>
-
-      <section class="section" id="inproc-topology">
-        <div class="container">
-          <h2>Inproc Topology</h2>
-          <p class="section-intro">Single-process <code>build/spectra</code> — UI, plot state, and Vulkan in one binary.</p>
-          <article class="diagram-feature">
-            <div class="diagram-feature-canvas">
-              <img src="images/diagrams/inproc-topology.png" alt="Inproc runtime topology" width="1120" height="640" />
-            </div>
-            <div class="diagram-feature-foot"><a href="architecture.html#inproc">Architecture docs →</a></div>
-          </article>
-        </div>
-      </section>
-
       <section class="section">
         <div class="container">
-          <h2 id="core-model-rendering">Core Model &amp; Rendering</h2>
-          <p class="section-intro">
-            The object hierarchy from <code>App</code> down to series types, and the GPU path from
-            state change to Vulkan draw calls.
-          </p>
-          <div class="diagram-stack">
-            <article class="diagram-feature">
-              <div class="diagram-feature-head">
-                <h3>Data Model Hierarchy</h3>
-                <p><code>App → Figure → Axes / Axes3D → Series</code> — the stable public object graph mirrored by Python proxies over IPC.</p>
-              </div>
-              <div class="diagram-feature-canvas">
-                <img src="images/diagrams/data-model.png" alt="Data model hierarchy" width="1120" height="720" />
-              </div>
-              <div class="diagram-feature-foot"><a href="architecture.html#data-model">Symbol reference →</a></div>
-            </article>
-            <article class="diagram-feature">
-              <div class="diagram-feature-head">
-                <h3>Render Pipeline</h3>
-                <p>State mutations become draw lists; <code>RenderUpload</code> stages CPU data while SPIR-V shaders and <code>ImGuiIntegration</code> share the swapchain pass.</p>
-              </div>
-              <div class="diagram-feature-canvas">
-                <img src="images/diagrams/render-pipeline.png" alt="Render pipeline" width="1120" height="420" />
-              </div>
-              <div class="diagram-feature-foot"><a href="architecture.html#render-pipeline">Pipeline details →</a></div>
-            </article>
-          </div>
+          <h2 id="from-data-to-pixels">From data to pixels</h2>
+          <p class="section-intro">What a series looks like is written once, for the screen and for files.</p>
+          <div class="diagram" tabindex="0" role="region" aria-label="Diagram"><img src="images/diagrams/render-pipeline.png" alt="A figure goes to src/draw, which lists what to draw. The renderer draws the list on the GPU for windows, PNG and video; vector_scene writes it as SVG or PDF" width="1120" height="380" /></div>
+          <p><a href="architecture-details.html#render-pipeline">The files and classes</a></p>
         </div>
       </section>
-
       <section class="section">
         <div class="container">
-          <h2 id="adapters-extensions">Adapters &amp; Extensions</h2>
-          <p class="section-intro">
-            ROS2, PX4, Qt embedding, headless export, plugins, and the experimental WebGPU path.
-          </p>
-          <div class="diagram-stack">
-            <article class="diagram-feature">
-              <div class="diagram-feature-head"><h3>ROS2 Data Path</h3><p>Background executor introspects messages; SPSC rings decouple the render thread.</p></div>
-              <div class="diagram-feature-canvas"><img src="images/figma/ros2-data-path.png" alt="ROS2 data path" width="3076" height="580" /></div>
-              <div class="diagram-feature-foot"><a href="ros2-adapter.html#architecture">ROS2 docs →</a></div>
-            </article>
-            <article class="diagram-feature">
-              <div class="diagram-feature-head"><h3>PX4 Workflows</h3><p>Offline ULog browsing and live MAVLink telemetry share one plot stack.</p></div>
-              <div class="diagram-feature-canvas"><img src="images/figma/px4-workflows.png" alt="PX4 workflows" width="2468" height="404" /></div>
-              <div class="diagram-feature-foot"><a href="px4-adapter.html">PX4 docs →</a></div>
-            </article>
-            <article class="diagram-feature">
-              <div class="diagram-feature-head"><h3>Qt Embed</h3><p><code>QtRuntime</code> owns Vulkan init; the Qt event loop drives frames.</p></div>
-              <div class="diagram-feature-canvas"><img src="images/figma/qt-embed.png" alt="Qt embed integration" width="1988" height="437" /></div>
-              <div class="diagram-feature-foot"><a href="qt-embed.html">Qt guide →</a></div>
-            </article>
-            <article class="diagram-feature">
-              <div class="diagram-feature-head"><h3>Plugin Extension Points</h3><p><code>spectra_plugin_init</code> registers commands, transforms, overlays, and more.</p></div>
-              <div class="diagram-feature-canvas"><img src="images/figma/plugin-extension-points.png" alt="Plugin extension points" width="1444" height="1252" /></div>
-              <div class="diagram-feature-foot"><a href="https://github.com/danlil240/Spectra/blob/main/docs/plugin_developer_guide.md">Plugin guide →</a></div>
-            </article>
-            <article class="diagram-feature">
-              <div class="diagram-feature-head"><h3>Easy Embed</h3><p>One-liner offscreen render — no window, no daemon, pixels out.</p></div>
-              <div class="diagram-feature-canvas"><img src="images/figma/easy-embed-headless.png" alt="Easy embed headless path" width="1988" height="356" /></div>
-              <div class="diagram-feature-foot"><a href="https://github.com/danlil240/Spectra/blob/main/docs/easy_embed_guide.md">Embed guide →</a></div>
-            </article>
-            <article class="diagram-feature">
-              <div class="diagram-feature-head"><h3>WebGPU Dual Runtime</h3><p>Same C++ core; experimental 2D path via Dawn or browser WebGPU.</p></div>
-              <div class="diagram-feature-canvas"><img src="images/figma/webgpu-dual-runtime.png" alt="WebGPU dual runtime" width="1636" height="580" /></div>
-              <div class="diagram-feature-foot"><a href="webgpu.html">WebGPU docs →</a></div>
-            </article>
-          </div>
+          <h2 id="runtime-ipc">One process or several</h2><span id="inproc-topology"></span>
+          <p class="section-intro">Where the figures live, and who draws them.</p>
+          <div class="diagram" tabindex="0" role="region" aria-label="Diagram"><img src="images/diagrams/processes.png" alt="Left, one process with the figures, the interface and the renderer. Right, a script, spectra-backend with the figures and topics, and one spectra-window process for each window" width="1120" height="486" /></div>
+          <p><a href="architecture.html#runtime-modes">Which one runs when</a></p>
         </div>
       </section>
-
       <section class="section">
         <div class="container">
-          <h2 id="live-data-topics">Live Data Topics</h2>
-          <p class="section-intro">
-            ROS-style named streams published into the backend and plotted on demand from any window.
-          </p>
-          <article class="diagram-feature">
-            <div class="diagram-feature-head">
-              <h3>Topics Publish &amp; Subscribe</h3>
-              <p>Publishers survive client disconnect; window agents subscribe by dragging topics onto axes.</p>
-            </div>
-            <div class="diagram-feature-canvas">
-              <img src="images/diagrams/topics-flow.png" alt="Topics data flow" width="1120" height="340" />
-            </div>
-            <div class="diagram-feature-foot"><a href="https://github.com/danlil240/Spectra/blob/main/docs/topics.md">Topics guide (C++ and Python APIs) →</a></div>
-          </article>
+          <h2 id="python-messages">What a Python script sends</h2>
+          <p class="section-intro">Each call is a message, and the backend keeps the windows up to date.</p>
+          <div class="diagram" tabindex="0" role="region" aria-label="Diagram"><img src="images/diagrams/python-ipc-sequence.png" alt="Six lines of a Python script, the message each one sends to spectra-backend, its answer, and what the backend passes on to spectra-window" width="1120" height="642" /></div>
+          <p><a href="architecture-details.html#ipc-and-multiprocess-runtime">The protocol in the code</a></p>
+        </div>
+      </section>
+      <section class="section">
+        <div class="container">
+          <h2 id="live-data-topics">Live topics</h2>
+          <p class="section-intro">Named streams that any program can feed and any plot can show.</p>
+          <div class="diagram" tabindex="0" role="region" aria-label="Diagram"><img src="images/diagrams/topics-flow.png" alt="Publishers in C++, Python, Rust, over UDP and in plugins send samples to named topics, which Spectra keeps and any plot can show" width="1120" height="392" /></div>
+          <p><a href="topics.html">The topics guide</a></p>
+        </div>
+      </section>
+      <section class="section">
+        <div class="container">
+          <h2 id="ros-2-data-path">A ROS 2 message on its way to a plot</h2><span id="adapters-extensions"></span>
+          <p class="section-intro">Reading messages and drawing do not wait for each other.</p>
+          <div class="diagram" tabindex="0" role="region" aria-label="Diagram"><img src="images/diagrams/ros2-data-path.png" alt="On the ROS thread a message is decoded once and its field goes into a ring buffer; on the main thread RosLivePlots appends the samples to the line once per frame" width="1120" height="424" /></div>
+          <p><a href="ros2-adapter.html#architecture">In the ROS 2 guide</a></p>
+        </div>
+      </section>
+      <section class="section">
+        <div class="container">
+          <h2 id="plugin-places">Where a plugin shows up</h2>
+          <p class="section-intro">Each kind of extension, with the version of the plugin API that brought it.</p>
+          <div class="diagram" tabindex="0" role="region" aria-label="Diagram"><img src="images/diagrams/plugin-extension-points.png" alt="A Spectra window with the places where a plugin shows up: export formats, data sources, commands, custom series, transforms, panels and overlays" width="1120" height="484" /></div>
+          <p><a href="plugins.html">The plugin guide</a></p>
         </div>
       </section>
     </main>

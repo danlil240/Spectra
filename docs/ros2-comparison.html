@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ROS2 Tool Comparison | Spectra Docs</title>
+    <title>PlotJuggler, rqt, RViz2 and Foxglove compared | Spectra</title>
     <meta
       name="description"
       content="Honest comparison of Spectra ROS vs rqt, PlotJuggler, RViz2, and Foxglove — strengths, gaps, and when to use each."
@@ -22,9 +22,9 @@
       <nav class="axis-nav" aria-label="Main">
         <a href="getting-started.html">Getting started</a>
         <a href="features.html">Features</a>
+        <a href="using-the-app.html">Using the app</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
-        <a href="diagrams.html">Diagrams</a>
         <a href="ros2-adapter.html" aria-current="page">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
         <a href="qt-embed.html">Qt</a>
@@ -93,7 +93,7 @@
                   <td class="cmp-yes">Excellent</td>
                   <td class="cmp-part">Separate tools</td>
                   <td class="cmp-yes">Good</td>
-                  <td class="cmp-yes">Unified session (roadmap)</td>
+                  <td class="cmp-yes">One playhead for plots, 3D and echo</td>
                 </tr>
                 <tr>
                   <td>3D / TF / robot model</td>
@@ -133,7 +133,7 @@
                   <td class="cmp-yes">Yes</td>
                   <td class="cmp-no">No</td>
                   <td class="cmp-part">Limited</td>
-                  <td class="cmp-no">Not yet functional</td>
+                  <td class="cmp-yes">Formulas, live or from a bag</td>
                 </tr>
               </tbody>
             </table>
@@ -157,7 +157,7 @@
               <h3>Bag post-mortem with context</h3>
               <p>
                 PlotJuggler owns raw timeline UX; Spectra adds echo, logs, session
-                persistence, and (Phase C) 3D sync on the same playhead — one native
+                persistence, and 3D on the same playhead — one native
                 window instead of side-by-side tools.
               </p>
             </article>
@@ -186,8 +186,7 @@
           <ul>
             <li>
               <strong>RViz plugin ecosystem</strong> — custom costmap layers, Nav2 panels,
-              vendor-specific displays. Spectra does not claim full RViz parity (Phase C
-              targets a nav reference stack, not every plugin).
+              vendor-specific displays. Spectra does not claim full RViz parity.
             </li>
             <li>
               <strong>PlotJuggler-only bag analytics</strong> — if you only need curves and
@@ -204,13 +203,7 @@
             </li>
           </ul>
 
-          <div class="callout warn">
-            <strong>Claims we ship evidence for.</strong> Phase A–C gates in the product
-            plan define falsifiable benchmarks (time-to-first-plot, bag scrub sync,
-            spatiotemporal nav demo). See the
-            <a href="ros2-adapter.html#workflows">named workflows</a> section for
-            copy-paste commands.
-          </div>
+          <p>The <a href="ros2-adapter.html#workflows">named workflows</a> have commands to try it with.</p>
         </div>
       </section>
     </main>

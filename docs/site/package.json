@@ -2,9 +2,9 @@
   "name": "spectra-site",
   "private": true,
   "type": "module",
-  "description": "The tabs of the code samples on the web site (OpenUI components)",
+  "description": "The tabs of the code samples (OpenUI components) and the guide pages of the web site",
   "scripts": {
-    "build": "node bundle.mjs"
+    "build": "node bundle.mjs && node guides.mjs"
   },
   "dependencies": {
     "@openuidev/react-components": "0.0.9",
@@ -14,6 +14,8 @@
     "zustand": "4.5.7"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "github-slugger": "2.0.0",
+    "marked": "18.4.5"
   }
 }

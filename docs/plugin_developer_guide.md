@@ -19,7 +19,7 @@
    - [Data source plugins (v1.3)](#data-source-plugins-v13)
    - [Panels and menu items (v2.3)](#panels-and-menu-items-v23)
    - [Custom series types (v2.0)](#custom-series-types-v20)
-6. [Native plugins (Linux)](#native-plugins-linux)
+6. [Native plugins](#native-plugins)
 7. [ABI rules](#abi-rules)
 8. [Lifetime and thread safety](#lifetime-and-thread-safety)
 9. [Troubleshooting](#troubleshooting)
@@ -28,9 +28,7 @@
 
 ## Overview
 
-![Plugin extension points](images/figma/plugin-extension-points.png)
-
-Full-size version: [diagram gallery](diagrams.html)
+![Where a plugin shows up in the Spectra window](images/diagrams/plugin-extension-points.png)
 
 Spectra plugins are **shared libraries** (`.so` on Linux, `.dylib` on macOS, `.dll` on Windows) that are discovered and loaded at runtime by `PluginManager`. A plugin exports one mandatory symbol, `spectra_plugin_init`, and an optional `spectra_plugin_shutdown`.
 

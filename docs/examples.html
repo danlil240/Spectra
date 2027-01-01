@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Examples | Spectra Docs</title>
+    <title>Plotting examples in C++ and Python | Spectra</title>
     <meta name="description" content="40+ Spectra examples — 2D, 3D, animation, multi-window, Python, and headless export." />
     <meta name="theme-color" content="#262824" />
     <link rel="icon" href="images/site/icon.png" />
@@ -19,9 +19,9 @@
       <nav class="axis-nav" aria-label="Main">
         <a href="getting-started.html">Getting started</a>
         <a href="features.html">Features</a>
+        <a href="using-the-app.html">Using the app</a>
         <a href="examples.html" aria-current="page">Examples</a>
         <a href="architecture.html">Architecture</a>
-        <a href="diagrams.html">Diagrams</a>
         <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
         <a href="qt-embed.html">Qt</a>
@@ -75,7 +75,7 @@ cmake --build build -j$(nproc)
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multi_subplot.cpp"><code>multi_subplot.cpp</code></a></td><td>Grid-based subplot layout</td></tr>
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multi_figure_demo.cpp"><code>multi_figure_demo.cpp</code></a></td><td>Multiple figures with tabs</td></tr>
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multi_window_tabs_demo.cpp"><code>multi_window_tabs_demo.cpp</code></a></td><td>Tab tear-off and multi-window</td></tr>
-                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/plot_styles_demo.cpp"><code>plot_styles_demo.cpp</code></a></td><td>17 marker shapes, dash patterns, format strings</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/plot_styles_demo.cpp"><code>plot_styles_demo.cpp</code></a></td><td>19 marker shapes, dash patterns, format strings</td></tr>
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/stats_demo.cpp"><code>stats_demo.cpp</code></a></td><td>Box plot, violin, histogram, bar chart</td></tr>
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/grid_plots_demo.cpp"><code>grid_plots_demo.cpp</code></a></td><td><code>imshow</code>, a labelled heatmap, <code>contour</code> and <code>contourf</code> with colorbars</td></tr>
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/twinx_demo.cpp"><code>twinx_demo.cpp</code></a></td><td>Second y axis on the right sharing the x axis (<code>twinx</code>)</td></tr>
@@ -154,7 +154,7 @@ python python/examples/easy_live_dashboard.py</code></pre>
       <section class="section">
         <div class="container">
           <h2 id="rust-examples">Rust Examples</h2>
-          <p>Located in <a href="https://github.com/danlil240/Spectra/tree/main/rust/examples"><code>rust/examples/</code></a>; they need <code>spectra-backend</code> on your <code>PATH</code> (see the <a href="https://github.com/danlil240/Spectra/blob/main/rust/README.md">Rust README</a>).</p>
+          <p>Located in <a href="https://github.com/danlil240/Spectra/tree/main/rust/examples"><code>rust/examples/</code></a>; they need <code>spectra-backend</code> on your <code>PATH</code> (see the <a href="rust.html">Rust README</a>).</p>
           <div class="scroll" tabindex="0" role="region" aria-label="Table">
             <table>
               <thead><tr><th>Example</th><th>Description</th></tr></thead>
@@ -205,7 +205,7 @@ cargo run --example gallery -- out</code></pre>
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/plugin_api_demo.cpp"><code>plugin_api_demo.cpp</code></a></td><td>Plugin system demonstration</td></tr>
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/qt_embed_demo.cpp"><code>qt_embed_demo.cpp</code></a></td><td>Native Qt + Vulkan integration — see <a href="qt-embed.html">Qt Embedding</a></td></tr>
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/embed_cpp_demo.cpp"><code>embed_cpp_demo.cpp</code></a></td><td>C++ embed surface (host any OS window)</td></tr>
-                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/easy_embed_demo.cpp"><code>easy_embed_demo.cpp</code></a></td><td>Headless one-liner rendering — see <a href="https://github.com/danlil240/Spectra/blob/main/docs/easy_embed_guide.md">guide</a></td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/easy_embed_demo.cpp"><code>easy_embed_demo.cpp</code></a></td><td>Headless one-liner rendering — see <a href="easy-embed.html">guide</a></td></tr>
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/knob_demo.cpp"><code>knob_demo.cpp</code></a></td><td>Interactive knob overlay widgets</td></tr>
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/interactive_ref_demo.cpp"><code>interactive_ref_demo.cpp</code></a></td><td>Drag sliders to move reference lines and retune a curve live</td></tr>
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/shortcut_usage_demo.cpp"><code>shortcut_usage_demo.cpp</code></a></td><td>Default shortcut tour</td></tr>
@@ -224,7 +224,7 @@ cargo run --example gallery -- out</code></pre>
             <table>
               <thead><tr><th>Example</th><th>Description</th></tr></thead>
               <tbody>
-                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/topic_publisher.cpp"><code>topic_publisher.cpp</code></a></td><td>Publish a named topic to <code>spectra-backend</code> — see <a href="https://github.com/danlil240/Spectra/blob/main/docs/topics.md">Topics guide</a></td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/topic_publisher.cpp"><code>topic_publisher.cpp</code></a></td><td>Publish a named topic to <code>spectra-backend</code> — see <a href="topics.html">Topics guide</a></td></tr>
                 <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multiproc_demo.sh"><code>multiproc_demo.sh</code></a></td><td>End-to-end daemon + window agent walkthrough</td></tr>
               </tbody>
             </table>

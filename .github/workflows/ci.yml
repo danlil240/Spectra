@@ -73,8 +73,13 @@ jobs:
       - name: Check every public setter is saved or excluded
         run: python3 tools/check_doc_properties.py
 
-      # The pages of the web site: links between them, links to them from the
-      # README and the release notes, and anchors that others link to.
+      # The pages of the web site, with those made from the Markdown guides:
+      # links between them, links to them from the README and the release notes,
+      # and anchors that others link to. The deploy runs the same build.
+      - name: Build the web site's guides and scripts
+        working-directory: docs/site
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
+
       - name: Check the links of the web site
         run: python3 tools/check_site_links.py
 

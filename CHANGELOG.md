@@ -29,7 +29,8 @@ summarise the main changes rather than listing every commit.
 ### Changed
 
 - **The web site has a new look**, easier on the eyes and with figures that Spectra drew from the code beside them. All
-  addresses and links into the pages stay the same.
+  addresses and links into the pages stay the same. The guides (using the app, live topics, layouts, plugins and more)
+  are pages of the site instead of Markdown files, the diagrams are drawn again, and tables can be read on a phone.
 - **Cursors** window: type an exact position for A or B. It also lists the standard deviation and the RMS between them,
   and "Copy as TSV" has both before the number of samples. Short times and high frequencies read `5 µs` and `200 kHz`,
   not `5e-06 s`. A long name, such as that of a fit, is shortened there and no longer hides the numbers.
@@ -53,6 +54,7 @@ summarise the main changes rather than listing every commit.
 - A 3D surface needs a twelfth of the memory once it is drawn: 4 bytes for each point of the grid instead of 52, and
   4 instead of 94 with its edges shown. For 2000 x 2000 points that makes 17 MB instead of 208 MB. What it takes on
   the graphics card is the same. Translucent surfaces go from 148 to 124 bytes, because they are sorted for each view.
+- The web site has a sitemap, page titles that say what each page is about, and a picture when you share a link to it.
 
 ### Fixed
 
@@ -93,6 +95,8 @@ summarise the main changes rather than listing every commit.
   mouse is unplugged, or a remote desktop session ends, while the mouse is over the window. The bug is in GLFW, which
   Spectra's own packages now build with a small patch. Packages that use the GLFW of the system (AUR, Homebrew) get
   the fix when GLFW has it.
+- `tools/bench_compare/bench_compare.py` runs with the `spectra-plot` package from PyPI. It stopped with
+  "Cannot find libspectra_embed" unless you had built Spectra yourself. It also says which Spectra it measured.
 
 ### Removed
 

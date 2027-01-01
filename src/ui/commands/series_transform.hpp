@@ -113,6 +113,9 @@ struct SeriesTransformSpec
     bool changes_units = false;
     // Output x is a new absolute domain (FFT frequencies): x offset is cleared.
     bool x_absolute = false;
+    // Output x is computed (x * 1000), so a new subplot is not linked in x with the source,
+    // unless it came out the same.
+    bool changes_x = false;
     // `fn` works with time (the FFT): its x_in is the stored x in seconds.
     bool x_in_seconds = false;
     // The unit of x, see x_time_unit(); Auto: what each source's x axis tells.
@@ -142,10 +145,11 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
 // origin-aware form (SeriesTransformSpec::fn_at): make_registry_transform_spec()
 // uses it for `name`.  The registry's own callback has no x offset to give.
 // `one_result`: it makes one series called `name` (SeriesTransformSpec::
-// series_name) however many series it is applied to.
+// series_name) however many series it is applied to.  `changes_x`: see the spec.
 void set_origin_transform(const std::string&        name,
                           SeriesTransformSpec::FnAt fn,
-                          bool                      one_result = false);
+                          bool                      one_result = false,
+                          bool                      changes_x  = false);
 void clear_origin_transform(const std::string& name);
 
 // Short suffix for a registry transform name ("Derivative" -> "d/dt").

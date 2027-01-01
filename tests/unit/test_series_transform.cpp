@@ -427,6 +427,29 @@ TEST(SeriesTransformApply, AnEmptyPlotShowsTheCopyItGets)
     EXPECT_LT(to.y_limits().max, 0.0);
 }
 
+// An empty plot that is linked in x with others shows what they show: only its y is fitted.
+TEST(SeriesTransformApply, AnEmptyLinkedPlotKeepsTheZoom)
+{
+    Figure fig;
+    Axes&  from = fig.subplot(2, 1, 1);
+    Axes&  to   = fig.subplot(2, 1, 2);
+    auto&  s    = add_line(from, "a", {100, 125, 200}, {1000, 2000, 3000});
+    to.sharex(from);
+    from.xlim(120.0, 150.0);
+
+    SeriesTransformSpec spec = registry_spec("Negate");
+    spec.put_in              = &to;
+    apply_series_transform({{&from, &s}}, spec, SeriesTransformMode::Copy, nullptr);
+    ASSERT_EQ(to.series().size(), 1u);
+    for (const Axes* axes : {&from, &to})
+    {
+        EXPECT_DOUBLE_EQ(axes->x_limits().min, 120.0);
+        EXPECT_DOUBLE_EQ(axes->x_limits().max, 150.0);
+    }
+    EXPECT_LE(to.y_limits().min, -2000.0);
+    EXPECT_GE(to.y_limits().max, -2000.0);
+}
+
 TEST(SeriesTransformApply, YLabelSuffixOnlyWhenWholeAxesOverwritten)
 {
     TwoPlots p;
@@ -940,6 +963,85 @@ TEST(SeriesTransformSubplot, IsNotLinkedWhenTheXIsAnother)
     ASSERT_NE(two.subplot, nullptr);
     EXPECT_FALSE(two.subplot->x_shared());
     EXPECT_FALSE(p.top->x_shared());
+}
+
+// A formula, a saved preset or a plugin that computes x: linked, the zoom of the source would
+// hide the result.
+TEST(SeriesTransformSubplot, IsNotLinkedWhenTheXIsComputed)
+{
+    const auto check = [](TwoPlots& p, const char* what, double last)
+    {
+        SCOPED_TRACE(what);
+        ASSERT_EQ(p.fig.axes().size(), 3u);
+        const Axes& made = *p.fig.axes()[2];
+        EXPECT_FALSE(made.x_shared());
+        EXPECT_FALSE(p.top->x_shared());
+        EXPECT_GE(made.x_limits().max, last);
+        EXPECT_DOUBLE_EQ(p.top->x_limits().min, 1.0);
+        EXPECT_DOUBLE_EQ(p.top->x_limits().max, 2.0);
+    };
+    {
+        TwoPlots p;
+        p.top->xlim(1.0, 2.0);
+        ui::CustomTransformDialog dlg;
+        SeriesTransformMode       output = SeriesTransformMode::NewSubplot;
+        dlg.set_series_transform_hooks(hooks_for(p.fig));
+        dlg.set_output_binding([&]() { return output; },
+                               [&](SeriesTransformMode m) { output = m; });
+        dlg.open(&p.fig);
+        dlg.set_formula("x * 1000");
+        dlg.set_computes_x(true);
+        ASSERT_TRUE(dlg.apply());
+        check(p, "dialog", 3000.0);
+    }
+    const auto from_menu = [](TwoPlots& p, const std::string& name)
+    {
+        p.top->xlim(1.0, 2.0);
+        return apply_series_transform({{p.top, p.speed}},
+                                      registry_spec(name),
+                                      SeriesTransformMode::NewSubplot,
+                                      nullptr,
+                                      hooks_for(p.fig));
+    };
+    const std::string name = "ComputesX_test";
+    {
+        TwoPlots p;
+        ASSERT_TRUE(ui::register_formula_preset(name, "x * 1000", true, &p.fig));
+        from_menu(p, name);
+        check(p, "preset", 3000.0);
+    }
+    {
+        TwoPlots p;
+        ASSERT_TRUE(ui::register_formula_preset(name, "y * 2", false, &p.fig));
+        const auto result = from_menu(p, name);
+        ASSERT_NE(result.subplot, nullptr);
+        EXPECT_TRUE(result.subplot->x_shared()) << "a preset that computes y";
+        clear_origin_transform(name);
+    }
+    for (const float factor : {1000.0f, 1.0f})
+    {
+        TwoPlots p;
+        TransformRegistry::instance().register_xy_transform(
+            name,
+            [factor](std::span<const float> x,
+                     std::span<const float> y,
+                     std::vector<float>&    rx,
+                     std::vector<float>&    ry)
+            {
+                rx.assign(x.begin(), x.end());
+                for (float& v : rx)
+                    v *= factor;
+                ry.assign(y.begin(), y.end());
+            },
+            "");
+        const auto result = from_menu(p, name);
+        ASSERT_NE(result.subplot, nullptr);
+        if (factor == 1.0f)
+            EXPECT_TRUE(result.subplot->x_shared()) << "a plugin that keeps x";
+        else
+            check(p, "plugin", 3000.0);
+    }
+    TransformRegistry::instance().unregister_transform(name);
 }
 
 TEST(SeriesTransformSubplot, IsOneUndoStep)

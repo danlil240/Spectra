@@ -122,7 +122,8 @@ bool register_formula_preset(const std::string& name,
                    std::vector<double>&    x_out,
                    std::vector<double>&    y_out)
         { evaluate(x_origin, seconds_per_x, x_in, y_in, x_out, y_out); },
-        one_result);
+        one_result,
+        to_x);
     return true;
 }
 
@@ -1424,6 +1425,7 @@ bool CustomTransformDialog::apply()
     // Nobody knows the units of a formula: a new subplot does not claim the
     // source's y label for them.
     spec.changes_units = output() == SeriesTransformMode::NewSubplot;
+    spec.changes_x     = to_x;
     if (one_result_)
         spec.series_name = name.empty() ? short_formula_name(formula) : name;
     spec.put_in = result_plot();

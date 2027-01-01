@@ -308,7 +308,8 @@ struct AxesRecord
     ui::AutoFitState fitted;                 // the view showed all data before
     bool             follows_data = false;   // ... and does again
     bool             had_source   = false;   // a source is inside the view's x range
-    Extent           sources;                // y of the sources there
+    bool             was_empty    = false;
+    Extent           sources;   // y of the sources there
 };
 
 struct TransformState
@@ -417,6 +418,14 @@ bool update_view(AxesRecord& a, const std::vector<const Series*>& results, bool 
     if (a.follows_data)
     {
         ax.auto_fit();
+    }
+    else if (a.was_empty)
+    {
+        // Linked with plots that are zoomed: only what they do not decide is fitted.
+        if (a.fitted.x)
+            ax.clear_xlim();
+        if (a.fitted.y)
+            ax.clear_ylim();
     }
     else if (y.valid())
     {
@@ -723,6 +732,7 @@ struct OriginTransform
 {
     SeriesTransformSpec::FnAt fn;
     bool                      one_result = false;
+    bool                      changes_x  = false;
 };
 std::map<std::string, OriginTransform>& origin_transforms()
 {
@@ -731,10 +741,13 @@ std::map<std::string, OriginTransform>& origin_transforms()
 }
 }   // namespace
 
-void set_origin_transform(const std::string& name, SeriesTransformSpec::FnAt fn, bool one_result)
+void set_origin_transform(const std::string&        name,
+                          SeriesTransformSpec::FnAt fn,
+                          bool                      one_result,
+                          bool                      changes_x)
 {
     std::lock_guard lock(origin_transforms_mutex());
-    origin_transforms()[name] = {std::move(fn), one_result};
+    origin_transforms()[name] = {std::move(fn), one_result, changes_x};
 }
 
 void clear_origin_transform(const std::string& name)
@@ -768,6 +781,9 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
         const bool      found = it != origin_transforms().end();
         out.fn_at             = found ? it->second.fn : nullptr;
         out.series_name       = found && it->second.one_result ? name : "";
+        // What a plugin does to x is only known from its result.
+        out.changes_x =
+            found ? it->second.changes_x : t == TransformType::Custom && xform.changes_length();
         if (found)
             out.step.clear();   // reads other series too
     }
@@ -823,7 +839,20 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         rec.old_y  = ax->y_limits();
         rec.fitted = ui::capture_auto_fit_state(*ax);
         if (ax->series().empty())
-            rec.fitted = {true, true};
+        {
+            // It shows all data, unless plots it is linked with are zoomed.
+            const auto fitted = [](const std::vector<Axes*>& linked, bool ui::AutoFitState::*side)
+            {
+                return std::all_of(
+                    linked.begin(),
+                    linked.end(),
+                    [side](const Axes* m)
+                    { return m->series().empty() || ui::capture_auto_fit_state(*m).*side; });
+            };
+            rec.was_empty = true;
+            rec.fitted    = {fitted(ax->shared_x_axes(), &ui::AutoFitState::x),
+                             fitted(ax->shared_y_axes(), &ui::AutoFitState::y)};
+        }
         state->axes.push_back(rec);
         return state->axes.back();
     };
@@ -846,6 +875,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         double                y_off = 0.0;   // value = y_off + y
         std::string           step;
         double                seconds_per_x = 1.0;
+        bool                  same_x        = false;   // the samples are where the source's are
     };
     const auto reads_doubles = [](const SeriesTransformTarget& t)
     { return t.series && (x_of(*t.series).has_doubles() || y_of(*t.series).has_doubles()); };
@@ -905,7 +935,8 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         const size_t n = std::min(x.size(), y.size());
         x.resize(n);
         y.resize(n);
-        if (!named && same_samples(xs, data::SampleView(std::span<const double>(x))))
+        p.same_x = same_samples(xs, data::SampleView(std::span<const double>(x)));
+        if (!named && p.same_x)
             p.depth = detail::column_of(depth_samples(*t.series));
         // Sample by sample: values that had a value and lost it.  One named
         // result has samples of its own: all that have no value.
@@ -958,9 +989,14 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
 
     if (mode == SeriesTransformMode::NewSubplot)
     {
-        const Axes& side = *pending.front().target.axes;
-        const Axes& from = plot_of(side);
-        Figure*     fig  = hooks.figure_of ? hooks.figure_of(pending.front().target.axes) : nullptr;
+        const Axes& side  = *pending.front().target.axes;
+        const Axes& from  = plot_of(side);
+        const bool  own_x = spec.x_absolute
+                           || (spec.changes_x
+                               && !std::all_of(pending.begin(),
+                                               pending.end(),
+                                               [](const Pending& p) { return p.same_x; }));
+        Figure* fig = hooks.figure_of ? hooks.figure_of(pending.front().target.axes) : nullptr;
         if (!fig)
             return result;
         // The subplot and all its series are one structure edit: its undo
@@ -985,7 +1021,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                                       || std::find(shared.begin(), shared.end(), &plot)
                                              != shared.end();
                            };
-                           if (!spec.x_absolute && !made->x_shared()
+                           if (!own_x && !made->x_shared()
                                && std::all_of(pending.begin(), pending.end(), over_same_x))
                            {
                                Axes* plot = pending.front().target.axes;
@@ -1042,7 +1078,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
                            // It joined the shared axes of the figure, if any: other units
                            // and an x of its own have no place there.  An axis that stays
                            // shared shows the view the others have.
-                           if (spec.x_absolute)
+                           if (own_x)
                                made->unshare_x();
                            if (spec.changes_units)
                                made->unshare_y();

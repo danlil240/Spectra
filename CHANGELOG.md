@@ -31,7 +31,8 @@ summarise the main changes rather than listing every commit.
 ### Changed
 
 - **The web site has a new look**, easier on the eyes and with figures that Spectra drew from the code beside them. All
-  addresses and links into the pages stay the same.
+  addresses and links into the pages stay the same. The guides (using the app, live topics, layouts, plugins and more)
+  are pages of the site instead of Markdown files, the diagrams are drawn again, and tables can be read on a phone.
 - All dialogs have the same title bar with a close button, and **Esc** closes each of them as **Cancel** does. The list
   of shortcuts closes with **Esc** too, renaming a tab is a dialog like the others, and questions ("Unsaved changes")
   can be moved away from what they are about.

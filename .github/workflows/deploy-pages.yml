@@ -63,8 +63,8 @@ jobs:
           test -f docs/api/html/index.html
           echo "Doxygen warnings: $(wc -l < doxygen-warnings.log)"
 
-      # The tabs of the code samples. The pages work without them, but a failed
-      # build stops the deploy: the old site stays up.
+      # The guide pages and the tabs of the code samples. A failed build stops the
+      # deploy: the old site stays up.
       - name: Build the page scripts
         working-directory: docs/site
         run: |
@@ -72,6 +72,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
           test -s dist/tabs.js
+          test -s dist/guides/topics.html
 
       # Browser demo at <site>/demo/: the WebGPU 2D build of
       # examples/webgpu_demo.cpp, same toolchain as the CI build-wasm job.
@@ -117,6 +118,7 @@ jobs:
             cp "docs/$1" "_site/$1"
           }
           for f in docs/*.html; do copy "${f#docs/}"; done
+          cp docs/site/dist/guides/*.html _site/
           copy styles.css
           copy site/site.js
           copy site/dist/tabs.js
@@ -124,11 +126,11 @@ jobs:
           for f in docs/fonts/*.woff2 docs/fonts/*.txt docs/images/site/*.png; do copy "${f#docs/}"; done
           # curl -fsSL <site>/install.sh | sh, and irm <site>/install.ps1 | iex
           cp packaging/install.sh packaging/install.ps1 _site/
-          for f in docs/images/diagrams/*.png docs/images/figma/*.png docs/images/screenshots/* \
+          for f in docs/images/diagrams/*.png docs/images/screenshots/* \
                    docs/images/hero/wave.gif; do
             [ -f "$f" ] && copy "${f#docs/}"
           done
-          # User-facing Markdown pages that the HTML pages link to.
+          # The raw Markdown of guides that older links point to. The pages do not.
           for f in topics.md easy_embed_guide.md plugin_developer_guide.md ci/bag-analysis.md \
                    architecture.md getting_started.md; do
             if [ -f "docs/$f" ]; then copy "$f"; else echo "::warning::docs/$f not found"; fi

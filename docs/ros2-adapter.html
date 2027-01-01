@@ -22,9 +22,9 @@
       <nav class="axis-nav" aria-label="Main">
         <a href="getting-started.html">Getting started</a>
         <a href="features.html">Features</a>
+        <a href="using-the-app.html">Using the app</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
-        <a href="diagrams.html">Diagrams</a>
         <a href="ros2-adapter.html" aria-current="page">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
         <a href="qt-embed.html">Qt</a>
@@ -265,14 +265,13 @@ cmake --build build -j$(nproc)
         <div class="container">
           <h2>Named Workflows &amp; Presets</h2>
           <p class="section-intro">
-            Each workflow has a session preset, launch file, and QA scenario.
+            Each workflow has a session preset and a launch file.
             See also <a href="ros2-comparison.html">how Spectra compares</a> to
             rqt, PlotJuggler, RViz, and Foxglove.
           </p>
 
           <div class="panel-grid">
             <article class="card">
-              <div class="phase-label">W1 · Live tuning</div>
               <h3>IMU / PID session</h3>
               <p>Four IMU axes on a 2×2 grid — acceleration and angular rate.</p>
               <div class="cmd-block">
@@ -282,7 +281,6 @@ cmake --build build -j$(nproc)
               </div>
             </article>
             <article class="card">
-              <div class="phase-label">W2 · Bag post-mortem</div>
               <h3>Bag review</h3>
               <p>Transport bar, bag info, plots, and echo on one timeline.</p>
               <div class="cmd-block">
@@ -291,7 +289,6 @@ cmake --build build -j$(nproc)
               </div>
             </article>
             <article class="card">
-              <div class="phase-label">W3 · Bringup</div>
               <h3>cmd_vel + odom</h3>
               <p>Commanded vs measured velocity for integrator bringup.</p>
               <div class="cmd-block">
@@ -299,7 +296,6 @@ cmake --build build -j$(nproc)
               </div>
             </article>
             <article class="card">
-              <div class="phase-label">Nav debug</div>
               <h3>Navigation dashboard</h3>
               <p>cmd_vel, odom, diagnostics — nav stack at a glance.</p>
               <div class="cmd-block">
@@ -320,54 +316,8 @@ cmake --build build -j$(nproc)
             <code>src/adapters/ros2/</code>. It does not modify the Spectra
             core library.
           </p>
-
-          <article class="diagram-feature">
-            <div class="diagram-feature-head">
-              <h3>ROS2 → Spectra data path</h3>
-              <p>Background executor introspects DDS messages; SPSC ring buffers decouple the Vulkan render thread.</p>
-            </div>
-            <div class="diagram-feature-canvas">
-              <img src="images/figma/ros2-data-path.png" alt="ROS2 adapter data path" width="3076" height="580" />
-            </div>
-            <div class="diagram-feature-foot">
-              <a href="diagrams.html">All diagrams</a>
-            </div>
-          </article>
-
-          <div class="arch-row">
-            <div class="arch-box">
-              <h4>ROS2 Thread</h4>
-              <ul>
-                <li><code>Ros2Bridge</code> — node lifecycle</li>
-                <li><code>TopicDiscovery</code> — periodic graph query</li>
-                <li><code>TopicSubscriptionHub</code> — one subscription and one decode per topic, on its own executor thread, shared by plots, expressions, echo and statistics</li>
-                <li><code>GenericSubscriber</code> — extracts fields for a plot</li>
-                <li><code>MessageIntrospector</code> — runtime field extraction</li>
-                <li>Graph, services and parameters run on a second executor thread</li>
-              </ul>
-            </div>
-            <div class="arch-sep"></div>
-            <div class="arch-box">
-              <h4>Lock-free Ring Buffer</h4>
-              <ul>
-                <li>SPSC per subscribed field</li>
-                <li>Default depth: 10 000 samples</li>
-                <li>Zero-copy timestamp + value pairs</li>
-                <li>No blocking on render thread</li>
-              </ul>
-            </div>
-            <div class="arch-sep"></div>
-            <div class="arch-box">
-              <h4>Render Thread</h4>
-              <ul>
-                <li><code>RosLivePlots</code> — polls ring buffers</li>
-                <li>Appends to Spectra <code>LineSeries</code> each frame</li>
-                <li><code>ScrollController</code> — auto-scroll window</li>
-                <li>ImGui panels — all UI rendering</li>
-                <li>Vulkan pipeline — GPU output</li>
-              </ul>
-            </div>
-          </div>
+          <p>A message is received and decoded once, on a ROS thread. The main thread takes the new samples when it draws the next frame, so neither waits for the other.</p>
+          <div class="diagram" tabindex="0" role="region" aria-label="Diagram"><img src="images/diagrams/ros2-data-path.png" alt="On the ROS thread a message is decoded once and its field goes into a ring buffer; on the main thread RosLivePlots appends the samples to the line once per frame" width="1120" height="424" /></div>
 
           <div class="callout">
             <strong>Message introspection at runtime.</strong>
@@ -391,7 +341,6 @@ cmake --build build -j$(nproc)
           <div class="feature-grid">
 
             <article class="card">
-              <p class="phase-label">Phase B</p>
               <h3>Topic Monitor</h3>
               <ul>
                 <li>Tree view grouped by namespace</li>
@@ -406,7 +355,6 @@ cmake --build build -j$(nproc)
             </article>
 
             <article class="card">
-              <p class="phase-label">Phase C</p>
               <h3>Live Plot Engine</h3>
               <ul>
                 <li>Field → <code>LineSeries</code> bridge per subscribed path</li>
@@ -421,7 +369,6 @@ cmake --build build -j$(nproc)
             </article>
 
             <article class="card">
-              <p class="phase-label">Phase D</p>
               <h3>Bag Player</h3>
               <ul>
                 <li>Open <code>.db3</code> / <code>.mcap</code> bags</li>
@@ -433,7 +380,6 @@ cmake --build build -j$(nproc)
             </article>
 
             <article class="card">
-              <p class="phase-label">Phase F</p>
               <h3>Node Graph</h3>
               <ul>
                 <li>Nodes as boxes, topics as ellipses, edges as arrows</li>
@@ -444,7 +390,6 @@ cmake --build build -j$(nproc)
             </article>
 
             <article class="card">
-              <p class="phase-label">Phase F</p>
               <h3>TF Tree Viewer</h3>
               <ul>
                 <li>Subscribes <code>/tf</code> + <code>/tf_static</code></li>
@@ -455,7 +400,6 @@ cmake --build build -j$(nproc)
             </article>
 
             <article class="card">
-              <p class="phase-label">Phase F</p>
               <h3>Parameter Editor</h3>
               <ul>
                 <li>Discover parameters from any running node</li>
@@ -468,7 +412,6 @@ cmake --build build -j$(nproc)
             </article>
 
             <article class="card">
-              <p class="phase-label">Phase F</p>
               <h3>Service Caller</h3>
               <p>Calls need ROS 2 Jazzy or later (<code>rclcpp::GenericClient</code>); on Humble the Call button is disabled.</p>
               <ul>
@@ -482,7 +425,6 @@ cmake --build build -j$(nproc)
             </article>
 
             <article class="card">
-              <p class="phase-label">Phase E</p>
               <h3>Export Tools</h3>
               <ul>
                 <li>Everything in Spectra's File &gt; Export: PNG, SVG, PDF, CSV</li>
@@ -492,7 +434,6 @@ cmake --build build -j$(nproc)
             </article>
 
             <article class="card">
-              <p class="phase-label">Phase C</p>
               <h3>Expression Fields</h3>
               <ul>
                 <li>Plots of a formula over topic fields, live or from a bag</li>
@@ -688,7 +629,7 @@ cmake --build build -j$(nproc)
               <p>
                 Export numeric bag fields to CSV without the GUI — for CI thresholds
                 and post-run reports. See
-                <a href="https://github.com/danlil240/Spectra/blob/main/docs/ci/bag-analysis.md">docs/ci/bag-analysis.md</a>.
+                <a href="bag-analysis.html">Bag analysis without a window</a>.
               </p>
               <pre><code>./build/spectra-ros-analyze \
   --bag tests/data/ros_bags/imu_snippet \
@@ -908,23 +849,23 @@ cmake --build build -j$(nproc)
               <tbody>
                 <tr>
                   <td><code>SPECTRA_USE_ROS2</code></td>
-                  <td><code>OFF</code></td>
-                  <td>Enable the ROS2 adapter. Requires ROS2 workspace sourced.</td>
+                  <td data-label="Default"><code>OFF</code></td>
+                  <td data-label="Description">Enable the ROS2 adapter. Requires ROS2 workspace sourced.</td>
                 </tr>
                 <tr>
                   <td><code>SPECTRA_ROS2_BAG</code></td>
-                  <td><code>ON</code></td>
-                  <td>Enable rosbag2 reader/writer/player. Requires <code>rosbag2</code> packages.</td>
+                  <td data-label="Default"><code>ON</code></td>
+                  <td data-label="Description">Enable rosbag2 reader/writer/player. Requires <code>rosbag2</code> packages.</td>
                 </tr>
                 <tr>
                   <td><code>SPECTRA_BUILD_ROS_PLUGIN</code></td>
-                  <td><code>ON</code> with ROS 2 on Linux</td>
-                  <td>Build the main app's ROS 2 plugin (the ROS menu in <code>spectra</code>).</td>
+                  <td data-label="Default"><code>ON</code> with ROS 2 on Linux</td>
+                  <td data-label="Description">Build the main app's ROS 2 plugin (the ROS menu in <code>spectra</code>).</td>
                 </tr>
                 <tr>
                   <td><code>SPECTRA_USE_ROS2</code> + <code>SPECTRA_USE_FFMPEG</code></td>
-                  <td>—</td>
-                  <td>Enables MP4 video export from the recording panel.</td>
+                  <td data-label="Default">—</td>
+                  <td data-label="Description">Enables MP4 video export from the recording panel.</td>
                 </tr>
               </tbody>
             </table>
@@ -955,53 +896,53 @@ cmake --build build -j$(nproc)
               <tbody>
                 <tr>
                   <td><code>--topics</code> / <code>-t</code></td>
-                  <td><code>--topics /cmd_vel:linear.x /imu/data:angular_velocity.z</code></td>
-                  <td>Subscribe and plot topic or <code>topic:field_path</code> at startup. A topic nobody publishes yet is waited for</td>
+                  <td data-label="Example"><code>--topics /cmd_vel:linear.x /imu/data:angular_velocity.z</code></td>
+                  <td data-label="Description">Subscribe and plot topic or <code>topic:field_path</code> at startup. A topic nobody publishes yet is waited for</td>
                 </tr>
                 <tr>
                   <td><code>--bag</code> / <code>-b</code></td>
-                  <td><code>--bag /path/to/recording.db3</code></td>
-                  <td>Open a rosbag immediately on launch. <code>--rate</code> sets its playback speed, <code>--loop true</code> plays it again when it ends</td>
+                  <td data-label="Example"><code>--bag /path/to/recording.db3</code></td>
+                  <td data-label="Description">Open a rosbag immediately on launch. <code>--rate</code> sets its playback speed, <code>--loop true</code> plays it again when it ends</td>
                 </tr>
                 <tr>
                   <td><code>--sim-time</code></td>
-                  <td><code>--sim-time</code></td>
-                  <td>Run on simulated time (<code>/clock</code>). While nothing moves the clock, samples placed by receive time are left out and the status bar says so</td>
+                  <td data-label="Example"><code>--sim-time</code></td>
+                  <td data-label="Description">Run on simulated time (<code>/clock</code>). While nothing moves the clock, samples placed by receive time are left out and the status bar says so</td>
                 </tr>
                 <tr>
                   <td><code>--session</code> / <code>-s</code></td>
-                  <td><code>--session sessions/presets/tuning.spectra-ros-session</code></td>
-                  <td>Load a <code>.spectra-ros-session</code> preset (plots, panels, layout)</td>
+                  <td data-label="Example"><code>--session sessions/presets/tuning.spectra-ros-session</code></td>
+                  <td data-label="Description">Load a <code>.spectra-ros-session</code> preset (plots, panels, layout)</td>
                 </tr>
                 <tr>
                   <td><code>--no-restore</code></td>
-                  <td><code>--no-restore</code></td>
-                  <td>Start empty. Without <code>--session</code>, <code>--topics</code> or this flag the last session comes back (<code>ros_autosave.session.json</code> in the config directory)</td>
+                  <td data-label="Example"><code>--no-restore</code></td>
+                  <td data-label="Description">Start empty. Without <code>--session</code>, <code>--topics</code> or this flag the last session comes back (<code>ros_autosave.session.json</code> in the config directory)</td>
                 </tr>
                 <tr>
                   <td><code>--layout</code> / <code>-l</code></td>
-                  <td><code>--layout plot-only</code></td>
-                  <td>The ROS panels to show: <code>default</code>, <code>plot-only</code>, <code>debug</code>, <code>monitor</code>, <code>bag-review</code>, <code>rviz</code>, <code>rviz-plot</code></td>
+                  <td data-label="Example"><code>--layout plot-only</code></td>
+                  <td data-label="Description">The ROS panels to show: <code>default</code>, <code>plot-only</code>, <code>debug</code>, <code>monitor</code>, <code>bag-review</code>, <code>rviz</code>, <code>rviz-plot</code></td>
                 </tr>
                 <tr>
                   <td><code>--window-s</code> / <code>-w</code></td>
-                  <td><code>--window-s 60</code></td>
-                  <td>Auto-scroll time window in seconds (default 30)</td>
+                  <td data-label="Example"><code>--window-s 60</code></td>
+                  <td data-label="Description">Auto-scroll time window in seconds (default 30)</td>
                 </tr>
                 <tr>
                   <td><code>--node-name</code> / <code>-n</code></td>
-                  <td><code>--node-name spectra_debug</code></td>
-                  <td>Override the ROS2 node name (default: <code>spectra_ros</code>)</td>
+                  <td data-label="Example"><code>--node-name spectra_debug</code></td>
+                  <td data-label="Description">Override the ROS2 node name (default: <code>spectra_ros</code>)</td>
                 </tr>
                 <tr>
                   <td><code>--rows</code> / <code>--cols</code></td>
-                  <td><code>--rows 2 --cols 2</code></td>
-                  <td>Initial subplot grid dimensions</td>
+                  <td data-label="Example"><code>--rows 2 --cols 2</code></td>
+                  <td data-label="Description">Initial subplot grid dimensions</td>
                 </tr>
                 <tr>
                   <td><code>--ros-args</code></td>
-                  <td><code>--ros-args -r /odom:=/robot1/odom</code></td>
-                  <td>Arguments for ROS itself: remappings, parameters</td>
+                  <td data-label="Example"><code>--ros-args -r /odom:=/robot1/odom</code></td>
+                  <td data-label="Description">Arguments for ROS itself: remappings, parameters</td>
                 </tr>
               </tbody>
             </table>
@@ -1070,9 +1011,6 @@ cmake --build build -j$(nproc)
               <code>sensor_msgs/CompressedImage</code>.
             </li>
           </ul>
-          <p>
-            Run visual QA: <code>xvfb-run -a python3 tests/qa/ros_qa.py --output-dir /tmp/ros_qa</code>
-          </p>
         </div>
       </section>
 

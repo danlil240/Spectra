@@ -9,9 +9,7 @@ onto an axes to plot them in real time.
 This document covers the publish/subscribe API, the Topics panel, and the
 wire protocol used between publishers and the backend.
 
-![Topics publish and subscribe flow](images/diagrams/topics-flow.png)
-
-Full-size version: [diagrams gallery](diagrams.html)
+![Publishers send samples to named topics, and plots show them](images/diagrams/topics-flow.png)
 
 ---
 
@@ -357,10 +355,8 @@ Publisher reconnects, declares again
   (bridges flatten compound messages into one scalar topic per field).
 - Network ingest is UDP only (the UDP JSON / CSV bridge). WebSocket, MQTT,
   ZeroMQ and serial bridges are planned.
-- In-process runtime mode (`SPECTRA_RUNTIME_MODE=inproc`) does not yet
-  expose `Publisher`; multi-process mode required.
-- Workspace v3 does not yet persist subscriptions across save/load
-  (planned).
+- Subscriptions are saved in [layouts](layouts.md), which open again only in
+  the in-process app.
 - Multi-zone drop target (overlay vs. new subplot vs. new figure) is
   planned but not implemented; current drop overlay subscribes to the
   hovered axes only.

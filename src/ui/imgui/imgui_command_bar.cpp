@@ -1432,6 +1432,9 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
         }
     }
     xform_items.emplace_back("", nullptr);
+    xform_items.push_back(command_menu_item("Custom Formula...",
+                                            TRANSFORM_FORMULA_COMMAND,
+                                            [this]() { open_transform_dialog(); }));
 
     // One series from several selected ones.
     {
@@ -1489,11 +1492,6 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
             xform_items.push_back(std::move(item));
         }
     }
-
-    xform_items.emplace_back("", nullptr);
-    xform_items.push_back(command_menu_item("Custom Formula...",
-                                            TRANSFORM_FORMULA_COMMAND,
-                                            [this]() { open_transform_dialog(); }));
 
     // Spectrum / spectrogram of the one target in a new figure (S5-14).
     if (command_registry_ && command_registry_->find("data.show_spectrum"))

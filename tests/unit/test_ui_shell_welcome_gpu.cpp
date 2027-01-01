@@ -1277,6 +1277,45 @@ TEST(UiShellWelcomeGpu, FftNeverGoesOnTheTimeAxes)
     backend.shutdown();
 }
 
+// Custom Formula... is above the long list of transforms, not below it.
+TEST(UiShellWelcomeGpu, TransformsMenuHasTheCustomFormulaAboveTheTransforms)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 1, 1);
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        ImGuiIntegration::HeadlessFrameInput fi{};
+        ui.new_frame_headless(fi);
+        ui.build_ui(fig);
+        ImGui::EndFrame();
+
+        std::vector<std::string> labels;
+        for (const auto& item : ui.transforms_menu_items())
+            labels.push_back(item.label);
+        const auto formula = std::find(labels.begin(), labels.end(), "Custom Formula...");
+        ASSERT_NE(formula, labels.end());
+        ASSERT_GE(formula - labels.begin(), 2);
+        ASSERT_GE(labels.end() - formula, 3);
+        EXPECT_EQ(*(formula - 2), "Replace Source");
+        EXPECT_EQ(*(formula - 1), "") << "a separator";
+        EXPECT_EQ(*(formula + 1), "Combine Selected Series");
+        EXPECT_EQ(*(formula + 2), "Math");
+        EXPECT_EQ(std::count(labels.begin(), labels.end(), "Custom Formula..."), 1);
+        EXPECT_FALSE(labels.back().empty()) << "a separator with nothing below";
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 // With nothing selected and two series in the plot, a Transforms menu item
 // does not transform both; with one selected it transforms that one (QA S2-08).
 TEST(UiShellWelcomeGpu, MenuTransformNeedsASelectionWhenThePlotHasSeveralSeries)

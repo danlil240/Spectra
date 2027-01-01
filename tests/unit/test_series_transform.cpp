@@ -2190,7 +2190,7 @@ TEST(SeriesTransformMenu, GroupsAndNamesTheTransforms)
 }
 
 // QA S2-09: one naming style, the app's menu style (Title Case, as in
-// "Custom Formula..." under them): "Square root" and "Cumulative sum" were
+// "Custom Formula..." above them): "Square root" and "Cumulative sum" were
 // sentence case next to "Custom Formula...".
 TEST(TransformMenu, BuiltInLabelsAreTitleCase)
 {

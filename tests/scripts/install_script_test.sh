@@ -49,6 +49,11 @@ stub apt-get <<< 'exit 1'
 stub sysctl <<< 'echo "$TEST_ARM64"'
 stub sw_vers <<< 'echo 14.7'
 stub update-desktop-database <<< 'exit 0'
+# With TEST_INTERRUPT, the script is ended right after it moved the old version away.
+stub mv <<'STUB'
+/bin/mv "$@" || exit
+case "${TEST_INTERRUPT:-} $2" in "1 "*/old) kill -TERM "$PPID" ;; esac
+STUB
 
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
@@ -153,6 +158,11 @@ run -- --version 7.7.7
 want "no such version" 1 "Is there such a version"
 version_is "after errors" 1.0.0
 nothing_left "after errors"
+release 1.3.1
+run TEST_INTERRUPT=1 --
+[ "$RC" -eq 143 ] || fail "interrupted update: exit $RC (want 143), output: $OUT"
+version_is "interrupted update" 1.0.0
+nothing_left "interrupted update"
 
 run -- --uninstall
 want "--uninstall" 0 "Spectra is removed"
@@ -168,6 +178,18 @@ want "spectra from pip" 1 "not from this script"
 run -- --uninstall
 [ "$(cat "$L/bin/spectra")" = pip ] || fail "the spectra from pip is gone"
 rm "$L/bin/spectra"
+
+# So does a menu entry.
+entry="$L/share/applications/spectra.desktop"
+mkdir -p "${entry%/*}"
+echo 'Exec=/my/own/spectra' > "$entry"
+run -- --user
+want "own menu entry" 0 "Installed spectra 1.4.0"
+want "own menu entry" 0 "$entry is not from this script"
+[ "$(cat "$entry")" = 'Exec=/my/own/spectra' ] || fail "the own menu entry was overwritten"
+run -- --uninstall
+[ "$(cat "$entry")" = 'Exec=/my/own/spectra' ] || fail "the own menu entry is gone"
+rm -f "$entry"
 
 run -- --prefix "$WORK/home/my apps"
 want "--prefix" 0 "Installed spectra 1.4.0"

@@ -241,10 +241,8 @@ install_user() {
     echo "$version" > "$WORK/new/$MARKER"
 
     [ ! -e "$APP" ] || mv "$APP" "$WORK/old"
-    if ! mv "$WORK/new" "$APP"; then
-        [ ! -e "$WORK/old" ] || mv "$WORK/old" "$APP"
-        die "cannot write $APP"
-    fi
+    # When this fails or is interrupted, clean_up puts the old version back.
+    mv "$WORK/new" "$APP" || die "cannot write $APP"
     for program in $PROGRAMS; do
         ln -sf "$APP/$bin/$program" "$PREFIX/bin/$program"
     done
@@ -253,8 +251,14 @@ install_user() {
     check_path "$PREFIX/bin"
 }
 
+is_our_desktop_entry() { grep -q -s -F "Exec=\"$APP/" "$DESKTOP_ENTRY"; }
+
 # Spectra in the menu of the desktop.
 install_desktop_entry() {
+    if { [ -e "$DESKTOP_ENTRY" ] || [ -L "$DESKTOP_ENTRY" ]; } && ! is_our_desktop_entry; then
+        warn "$DESKTOP_ENTRY is not from this script, so it stays as it is"
+        return 0
+    fi
     mkdir -p "${DESKTOP_ENTRY%/*}"
     {
         grep -v -e '^Exec=' -e '^Icon=' "$APP/usr/share/applications/spectra.desktop"
@@ -269,9 +273,7 @@ uninstall_user() {
     for program in $PROGRAMS; do
         ! is_our_link "$PREFIX/bin/$program" || rm -f "$PREFIX/bin/$program"
     done
-    if [ -f "$DESKTOP_ENTRY" ] && grep -q -F "\"$APP/" "$DESKTOP_ENTRY"; then
-        rm -f "$DESKTOP_ENTRY"
-    fi
+    ! is_our_desktop_entry || rm -f "$DESKTOP_ENTRY"
     rm -rf "$APP"
 }
 
@@ -305,6 +307,16 @@ uninstall() {
     fi
     [ -n "$removed" ] || die "found no Spectra that this script installed"
     say "Spectra is removed. Your settings are still in ~/.config/spectra."
+}
+
+# At every end of the script, also an interrupted one.
+clean_up() {
+    [ -n "$WORK" ] || return 0
+    if [ -e "$WORK/old" ] && [ ! -e "$APP" ]; then
+        # Without the old version in its place, keep the folder that has it.
+        mv "$WORK/old" "$APP" || return 0
+    fi
+    rm -rf "$WORK"
 }
 
 main() {
@@ -344,7 +356,7 @@ main() {
     MARKER=.installed-by-install-sh
 
     WORK=
-    trap '[ -z "$WORK" ] || rm -rf "$WORK"' EXIT
+    trap clean_up EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
 

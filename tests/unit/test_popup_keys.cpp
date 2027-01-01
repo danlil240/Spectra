@@ -542,6 +542,8 @@ struct FitWindow
             dialog.draw();
             ImGui::Render();
         };
+        // What is typed in the first one is fitted from the second one on.
+        frame();
         frame();
         for (int i = 0; i < 2000 && (!dialog.result() || dialog.wants_frames()); ++i)
         {

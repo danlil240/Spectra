@@ -797,8 +797,10 @@ void ImGuiIntegration::draw_csv_dialog()
                                            : "No column matches the filter");
                 }
                 // A Selectable's hover band reaches half the item spacing above
-                // it: start that much lower so the first row is not clipped.
-                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + spacing_y * 0.5f);
+                // it: start that much lower so the first row is not clipped.  With
+                // no row after it, Dear ImGui takes the moved cursor for an error.
+                else
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + spacing_y * 0.5f);
                 ImDrawList*      dl = ImGui::GetWindowDrawList();
                 ImGuiListClipper clipper;
                 clipper.Begin(static_cast<int>(listed.size()), ROW_H);

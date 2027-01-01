@@ -484,6 +484,56 @@ TEST(UiShellWelcomeGpu, TheColumnPickerKeepsItsButtonsInView)
     backend.shutdown();
 }
 
+// A filter that no column matches says so, and Dear ImGui has nothing to complain about:
+// its message covered the picker.
+TEST(UiShellWelcomeGpu, AFilterWithoutAMatchIsNoErrorOfTheColumnPicker)
+{
+    namespace fs = std::filesystem;
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(1600, 1200));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    const fs::path file = fs::temp_directory_path() / "spectra_test_picker_filter.csv";
+    std::ofstream(file) << "t,a,b\n1,2,3\n2,3,4\n";
+    {
+        Figure           fig(FigureConfig{.width = 800, .height = 600});
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 1600, 1200));
+        ui.request_csv_load(file.string());
+        // The errors Dear ImGui found in a frame with the picker.
+        const auto errors = [&]
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 1440.0f;
+            fi.display_h = 864.0f;
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            const int found = ImGui::GetCurrentContext()->ErrorCountCurrentFrame;
+            ImGui::EndFrame();
+            return found;
+        };
+        for (int i = 0; i < 200 && !ImGui::FindWindowByName("###csv_dialog"); ++i)
+        {
+            errors();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        ASSERT_NE(ImGui::FindWindowByName("###csv_dialog"), nullptr) << "picker not opened";
+        EXPECT_EQ(errors(), 0) << "with columns in the list";
+        ui.csv_picker().set_filter("no such column");
+        ASSERT_TRUE(ui.csv_picker().listed().empty());
+        for (int i = 0; i < 3; ++i)
+            EXPECT_EQ(errors(), 0) << "frame " << i;
+    }
+    std::error_code ec;
+    fs::remove(file, ec);
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 // The sheets of a workbook stand above the filter, which has the keyboard from the
 // start: in a small window they must not be scrolled away for it.
 TEST(UiShellWelcomeGpu, TheColumnPickerShowsTheSheetsOfAWorkbook)

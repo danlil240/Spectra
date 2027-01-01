@@ -48,6 +48,7 @@ summarise the main changes rather than listing every commit.
 - CSV files with a row of units under the column names, as oscilloscopes and loggers write them, open without a
   warning or a gap at the start. The units show in the axis labels and the Cursors panel.
 - The x formula in the CSV column picker can compare a text column with a word, such as `state == "STABLE" ? t : nan`.
+- A filter that no column matches no longer puts a red error message over the CSV column picker.
 - **Shift in Time**, opened with nothing selected, takes a curve of the plot in front instead of one in another tab.
 - **Move to** or **Copy to > New Subplot Below** keeps the x label, and zooms and pans together with the plot the
   curve came from.

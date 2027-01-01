@@ -31,6 +31,9 @@ foreach ($exe in $unwanted) {
     if (Test-Path (Join-Path $dir "bin\$exe")) { $errors += "bin\$exe should not be in the $Flavor installer" }
 }
 
+& "$PSScriptRoot\check_vc_runtime.ps1" -Folder $dir
+if ($LASTEXITCODE -ne 0) { $errors += "the installer lacks DLLs of the Visual C++ runtime" }
+
 $library = Get-ChildItem -Path $dir -Recurse -File | Where-Object { $_.Extension -in ".lib", ".hpp" }
 if ($library) { $errors += "these belong into spectra-dev: $(($library | Select-Object -First 5).Name -join ', ')" }
 $bytes = (Get-ChildItem -Path $dir -Recurse -File | Measure-Object -Property Length -Sum).Sum

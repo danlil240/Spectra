@@ -41,6 +41,7 @@ How a component reaches you:
 | Font Awesome Free (Solid 900) | 6.5.1 | Font: SIL OFL 1.1; icons: CC BY 4.0; code: MIT | embedded asset (`third_party/fa_solid_900.hpp`) | https://github.com/FortAwesome/Font-Awesome |
 | DejaVu Sans (symbol subset) | 2.37 | Bitstream Vera license (DejaVu changes public domain) | embedded asset (`third_party/fonts/DejaVuSans-Symbols.ttf`, embedded into Emscripten/browser builds only as the symbol fallback font) | https://dejavu-fonts.github.io/ |
 | matplotlib colormap data (viridis, plasma, inferno, magma, cividis, turbo, twilight, coolwarm, RdBu, PuOr, jet, gray, hot) | 3.11.2 | Matplotlib License (PSF-based); viridis family CC0 1.0; turbo Apache-2.0 (Google); RdBu/PuOr ColorBrewer Apache-2.0 | generated lookup tables compiled into `libspectra` (`src/core/colormap_tables.hpp`) and in the Python package (`python/spectra/_colormap_tables.py`), by `tools/gen_colormap_tables.py` | https://matplotlib.org |
+| Microsoft Visual C++ runtime (`msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`) | that of the Visual Studio that built the package | Microsoft Software License Terms; listed as redistributable code ([Visual Studio 2022](https://learn.microsoft.com/visualstudio/releases/2022/redistribution)) | unmodified, beside the programs in the Windows installers and `.zip` packages of Spectra and the PX4 add-on; not in `spectra-dev` or the Python package | https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist |
 
 ## Build-time / test-only components (not redistributed)
 

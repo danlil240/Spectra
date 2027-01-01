@@ -776,8 +776,8 @@ jobs:
             $env:PATH = "${env:ProgramFiles(x86)}\NSIS;$env:PATH"
           }
           cd build
-          cpack -G NSIS -C ${{ env.BUILD_TYPE }}
-          cpack -G NSIS -C ${{ env.BUILD_TYPE }} -D SPECTRA_CPACK_FLAVOR=px4
+          cpack -G "ZIP;NSIS" -C ${{ env.BUILD_TYPE }}
+          cpack -G "ZIP;NSIS" -C ${{ env.BUILD_TYPE }} -D SPECTRA_CPACK_FLAVOR=px4
           cpack -G ZIP -C ${{ env.BUILD_TYPE }} -D SPECTRA_CPACK_FLAVOR=dev
           & "$env:GITHUB_WORKSPACE\.github\scripts\find_and_test_installers.ps1"
 

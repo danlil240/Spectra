@@ -368,8 +368,9 @@ class Series
     void               set_data_binding(std::string uri) { data_binding_ = std::move(uri); }
 
     /// @brief Warning and alarm levels.  The parts of a 2D line or scatter beyond one are
-    /// drawn in the theme's warning or error colour, and the app lists every time the
-    /// samples went beyond.  A level that is not finite counts as none.
+    /// drawn in the theme's warning or error colour (another shade of it when the series has
+    /// nearly that colour), and the app lists every time the samples went beyond.  A level that is
+    /// not finite counts as none.
     const ValueLimits& value_limits() const { return value_limits_; }
     Series&            value_limits(const ValueLimits& limits);
 

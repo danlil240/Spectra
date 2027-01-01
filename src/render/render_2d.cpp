@@ -639,7 +639,10 @@ void Renderer::render_series(Series&             series,
                 const auto  shown = [&](const ui::Color& c)
                 { return series_view_color(Color{c.r, c.g, c.b, c.a}); };
                 split_at_limits(series,
-                                {.warning = shown(theme.warning), .alarm = shown(theme.error)},
+                                limit_colors(shown(theme.warning),
+                                             shown(theme.error),
+                                             color,
+                                             shown(theme.bg_canvas)),
                                 series_draws_);
             }
             const bool banded = !series_draws_.items().empty() && series_draws_.items()[0].band;

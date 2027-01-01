@@ -24,6 +24,13 @@ struct LimitColors
     Color alarm;
 };
 
+/// The colours for the parts of a curve drawn in @p series beyond its limits: @p warning and
+/// @p alarm, each in a lighter or darker shade when it could be taken for @p series.
+LimitColors limit_colors(const Color& warning,
+                         const Color& alarm,
+                         const Color& series,
+                         const Color& canvas);
+
 /// Splits what @p series draws (@p draws, from its module) at its limits.
 /// Leaves it as it is when it has none.
 void split_at_limits(const Series& series, const LimitColors& colors, SeriesDraws& draws);

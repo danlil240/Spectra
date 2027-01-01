@@ -60,6 +60,7 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Windows of the embed API show all of the tool bar. **Help**, its last button, was cut off at the bottom.
 - The Windows app and the PX4 add-on start on a PC without Microsoft's Visual C++ runtime. The installers and the `.zip`
   files now bring its DLLs along; before, Windows only showed the name of a missing one, such as `MSVCP140.dll`.
 - A curve that you move to another plot, copy, paste or duplicate stays with its file: **Reload**, **Follow** and layouts

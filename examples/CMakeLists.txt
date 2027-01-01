@@ -36,6 +36,8 @@ add_spectra_example(depth_cues_3d)
 add_spectra_example(precision_demo)
 add_spectra_example(video_record)
 add_spectra_example(readme_hero)
+# It turns a plot from 2D to 3D with the app's own code.
+target_include_directories(readme_hero PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_BINARY_DIR}/generated)
 add_spectra_example(logger_example)
 add_spectra_example(plot_styles_demo)
 add_spectra_example(advanced_animation_demo)

@@ -97,7 +97,7 @@ See also [`README_3D.md`](README_3D.md).
 |---|---|
 | [`offscreen_export.cpp`](offscreen_export.cpp) | Headless render to PNG without a window. |
 | [`video_record.cpp`](video_record.cpp) | Record an animation to `output.mp4` (needs `SPECTRA_USE_FFMPEG=ON`). |
-| [`readme_hero.cpp`](readme_hero.cpp) | Renders the frames of the two README clips (a line that becomes a surface, a zoom into 10 million points), with Spectra's own window around the plot, without opening one. |
+| [`readme_hero.cpp`](readme_hero.cpp) | Renders the frames of three clips (a line that becomes a surface, a zoom into 10 million points, a drone that a Fourier series draws and that takes off in 3D), with Spectra's own window around the plot, without opening one. |
 | [`easy_embed_demo.cpp`](easy_embed_demo.cpp) | `spectra::easy_embed` one-liner offscreen rendering. |
 | [`embed_cpp_demo.cpp`](embed_cpp_demo.cpp) | C++ embedding API: render a plot into your own buffer. |
 

@@ -157,7 +157,7 @@ class LayoutManager
     static constexpr int NAV_RAIL_BUTTON_COUNT    = 17;
     static constexpr int NAV_RAIL_SEPARATOR_COUNT = 4;
     // Legacy ImGuiIntegration::draw_nav_rail fallback (no AppShell).
-    static constexpr int   NAV_RAIL_FALLBACK_BUTTON_COUNT = 12;
+    static constexpr int   NAV_RAIL_FALLBACK_BUTTON_COUNT = 13;
     static constexpr float NAV_RAIL_CELL_HEIGHT           = 56.0f;
     static constexpr float NAV_RAIL_CELL_HEIGHT_MIN = 32.0f;   // full rail fits a 720 px window
     // A rail separator is a SPACE_2 dummy above and below the hairline (2 * 8 px); keep in

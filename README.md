@@ -21,7 +21,8 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/hero/wave.gif" alt="The Spectra window: one line of a signal lifts into a ridge of lines, fills in to a lit 3D surface, flattens into a heatmap and returns to the line" width="100%">
+  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/hero/fourier-drone.webp" alt="The Spectra window: turning circles of a Fourier series draw a quadcopter in a 2D plot. The plot turns to 3D, and the drone takes off and flies over a rippling surface" width="100%"><br>
+  <sub>A Fourier series draws a drone in 2D, the plot turns to 3D, and the drone takes off.</sub>
 </p>
 
 <p align="center">
@@ -29,8 +30,9 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/hero/zoom.gif" alt="The Spectra window: a signal of 10 million points, zoomed in until 70 single samples show, and back out" width="100%"><br>
-  <sub>10 million points, from the whole signal down to single samples and back.</sub>
+  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/hero/wave.gif" alt="The Spectra window: one line of a signal lifts into a ridge of lines, fills in to a lit 3D surface, flattens into a heatmap and returns to the line" width="49%">
+  <img src="https://raw.githubusercontent.com/danlil240/Spectra/main/docs/images/hero/zoom.gif" alt="The Spectra window: a signal of 10 million points, zoomed in until 70 single samples show, and back out" width="49%"><br>
+  <sub>Left: one signal as a line, a 3D surface and a heatmap. Right: 10 million points, from the whole signal down to single samples and back.</sub>
 </p>
 
 > **Status: 0.x public preview.** Spectra is usable today, but the API may change before 1.0.

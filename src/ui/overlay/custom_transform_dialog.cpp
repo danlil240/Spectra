@@ -1271,19 +1271,17 @@ bool CustomTransformDialog::apply()
                                                                      double        seconds_per_x)
     { return computed_from_curves(from, curves, read, source, seconds_per_x); };
 
-    std::string formula = formula_buf_;
-    std::string suffix  = name_buf_[0] != '\0' ? std::string(name_buf_) : formula;
-    if (suffix.size() > 24)
-        suffix = suffix.substr(0, 23) + "\xE2\x80\xA6";   // ellipsis
-    spec.suffix = suffix;
-    if (name_buf_[0] == '\0' && !apply_to_x_)
+    const std::string formula = formula_buf_;
+    const std::string name    = name_buf_;
+    spec.suffix               = name.empty() ? short_formula_name(formula, 24) : name;
+    if (name.empty() && !apply_to_x_)
         spec.formula = formula;
     spec.description = "Transform: " + formula;
     // Nobody knows the units of a formula: a new subplot does not claim the
     // source's y label for them.
     spec.changes_units = output() == SeriesTransformMode::NewSubplot;
     if (one_result_)
-        spec.series_name = name_buf_[0] != '\0' ? std::string(name_buf_) : formula;
+        spec.series_name = name.empty() ? short_formula_name(formula) : name;
 
     apply_gaps_.clear();
     const auto result =

@@ -341,6 +341,22 @@ TEST(SeriesTransformApply, UnnamedSeriesGetsPositionalName)
     EXPECT_EQ(transform_suffix("my_custom"), "my_custom");
 }
 
+TEST(SeriesTransformApply, ALongFormulaIsAShortName)
+{
+    const std::string dots = "\xE2\x80\xA6";
+    EXPECT_EQ(short_formula_name("speed - accel"), "speed - accel");
+    EXPECT_EQ(short_formula_name(std::string(32, 'a')), std::string(32, 'a'));
+    EXPECT_EQ(short_formula_name(std::string(33, 'a')), std::string(31, 'a') + dots);
+    EXPECT_EQ(short_formula_name("speed - accel", 7), "speed" + dots) << "no space before it";
+
+    // Characters are counted, and none is cut.
+    std::string degrees;
+    for (int i = 0; i < 32; ++i)
+        degrees += "\xC2\xB0";
+    EXPECT_EQ(short_formula_name(degrees), degrees);
+    EXPECT_EQ(short_formula_name(degrees + "C"), degrees.substr(0, 62) + dots);
+}
+
 TEST(SeriesTransformApply, YLabelSuffixOnlyWhenWholeAxesOverwritten)
 {
     TwoPlots p;
@@ -1541,6 +1557,63 @@ TEST(SeriesTransformDialog, AResultKnowsTheCurvesItWasComputedFrom)
                                       *p.speed,
                                       SeriesTransformMode::NewSubplot);
     EXPECT_TRUE(parse_computed_from(apart.computed_from())) << "in a new subplot";
+}
+
+// The legend gets a short name, the formula stays whole: the result is computed again,
+// and so is one that reads it by its short name.
+TEST(SeriesTransformDialog, AResultWithAShortNameIsComputedAgain)
+{
+    TwoPlots          p;
+    UndoManager       undo;
+    const std::string formula = "speed * 1.0 + accel * 2.0 - speed * 3.0 + accel * 4.0";
+    Series&           sum     = test::add_formula(p.fig, undo, formula, *p.top, *p.speed);
+    const std::string name    = "speed * 1.0 + accel * 2.0 - spe\xE2\x80\xA6";
+    EXPECT_EQ(sum.label(), name);
+    const auto from = parse_computed_from(sum.computed_from());
+    ASSERT_TRUE(from) << sum.computed_from();
+    EXPECT_EQ(from->formula, formula);
+
+    // Another one with the same start has the same name; a formula tells them apart.
+    Series& other = test::add_formula(p.fig, undo, formula + " + 1", *p.top, *p.speed);
+    EXPECT_EQ(other.label(), name);
+    EXPECT_NE(other.auto_color_index(), sum.auto_color_index());
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+    EXPECT_EQ(dlg.insert_name(2), "speed_1_0_accel_2_0_spe");
+    EXPECT_EQ(dlg.insert_name(3), "s3_y");
+
+    Series& twice = test::add_formula(p.fig, undo, dlg.insert_name(2) + " * 2", *p.top, *p.speed);
+    EXPECT_EQ(twice.label(), "speed_1_0_accel_2_0_spe * 2");
+
+    p.accel->set_y(std::vector<float>{1, 1, 1, 1});
+    Figure*    figures[] = {&p.fig};
+    const auto again     = curves_to_compute(computed_curves(figures), {p.accel});
+    ASSERT_EQ(again.size(), 3u);
+    for (const auto& curve : again)
+    {
+        const auto inputs = computed_inputs(curve);
+        set_computed(*curve.series, inputs, compute_samples(inputs));
+    }
+    // 6 - 2 * speed
+    EXPECT_EQ(y_of(sum), (std::vector<float>{6, 2, -2, -6}));
+    EXPECT_EQ(y_of(twice), (std::vector<float>{12, 4, -4, -12}));
+}
+
+TEST(SeriesTransformDialog, ATypedNameIsNotShortened)
+{
+    TwoPlots                  p;
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+    const std::string typed = "The difference of the speed and the acceleration";
+    dlg.set_name(typed);
+    dlg.set_formula("speed - accel");
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(p.top->series().back()->label(), typed);
+
+    dlg.preselect({.targets = {{p.bottom, p.temp}}});
+    dlg.set_formula("y * 2");
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(p.bottom->series().back()->label(), "temp" + kDot + typed);
 }
 
 TEST(SeriesTransformDialog, AnotherTransformOfAResultIsNotTheFormula)

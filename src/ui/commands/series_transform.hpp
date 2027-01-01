@@ -177,6 +177,9 @@ std::string transformed_series_name(const std::string& name,
                                     size_t             series_index,
                                     const std::string& formula = {});
 
+// A formula as a name: of more characters than `most` it ends in an ellipsis.
+std::string short_formula_name(const std::string& formula, size_t most = 32);
+
 struct SeriesTransformHooks
 {
     // Removes a series created by a copy-mode transform (undo).  The app

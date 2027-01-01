@@ -25,6 +25,7 @@
 #include "ui/commands/doc_edit.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
+#include "ui/overlay/overlay_text_fit.hpp"
 #include "ui/overlay/visibility_refit.hpp"
 #include "undo_manager.hpp"
 
@@ -638,7 +639,7 @@ constexpr std::string_view DOT = " \xC2\xB7 ";   // U+00B7 middle dot
 // Longer than this, a name that transforms made is shortened.
 constexpr size_t MAX_MADE_NAME = 40;
 
-size_t characters(const std::string& s)
+size_t characters(std::string_view s)
 {
     return static_cast<size_t>(
         std::count_if(s.begin(), s.end(), [](char c) { return (c & 0xC0) != 0x80; }));
@@ -700,6 +701,15 @@ std::string transformed_series_name(const std::string& name,
     if (end == std::string::npos || characters(out) <= MAX_MADE_NAME)
         return out;
     return base.substr(0, end) + std::string(DOT) + "\xE2\x80\xA6" + std::string(DOT) + suffix;
+}
+
+std::string short_formula_name(const std::string& formula, size_t most)
+{
+    return ui::overlay_fit::ellipsize(
+        formula,
+        static_cast<float>(most),
+        [](std::string_view s) { return static_cast<float>(characters(s)); },
+        "\xE2\x80\xA6");
 }
 
 namespace

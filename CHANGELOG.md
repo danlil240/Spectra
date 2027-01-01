@@ -37,6 +37,7 @@ summarise the main changes rather than listing every commit.
 - A 3D surface needs a twelfth of the memory once it is drawn: 4 bytes for each point of the grid instead of 52, and
   4 instead of 94 with its edges shown. For 2000 x 2000 points that makes 17 MB instead of 208 MB. What it takes on
   the graphics card is the same. Translucent surfaces go from 148 to 124 bytes, because they are sorted for each view.
+- The web site has a sitemap, page titles that say what each page is about, and a picture when you share a link to it.
 
 ### Fixed
 

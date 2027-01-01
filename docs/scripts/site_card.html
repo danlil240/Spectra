@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- The picture that chats and social sites show with a link to Spectra.
+     render_site_card.py draws the figure and makes a PNG of this page. -->
+<html lang="en">
+  <meta charset="UTF-8" />
+  <title>Spectra card</title>
+  <link rel="stylesheet" href="../styles.css" />
+  <style>
+    body { width: 100vw; height: 100vh; overflow: hidden; position: relative;
+           background: var(--page) radial-gradient(760px 520px at 78% 30%, rgb(122 130 112 / 34%), transparent 72%); }
+    .plot { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .text { position: absolute; left: 64px; top: 52px; font-size: 37px; line-height: 1.28; }
+    .name { font: 400 112px/1 var(--serif); letter-spacing: -0.02em; margin-bottom: 20px; }
+    .for { color: var(--muted); }
+  </style>
+  <body>
+    <img class="plot" src="site_card_figure.png" alt="" />
+    <div class="text">
+      <div class="name">Spectra</div>
+      <div>Plots drawn on the GPU</div>
+      <div class="for">for C++, Python and Rust</div>
+    </div>
+  </body>
+</html>

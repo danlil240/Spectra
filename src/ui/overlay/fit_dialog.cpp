@@ -416,7 +416,6 @@ void FitDialog::draw_used_formulas()
 void FitDialog::draw_result(const Target& target)
 {
     const auto&  c     = ui::theme();
-    const float  s     = ui::overlay_scale();
     const ImVec4 muted = ui::to_imvec4(c.text_secondary);
 
     // The last one stays until the next is there, so that the window keeps still.

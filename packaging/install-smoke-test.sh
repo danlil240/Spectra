@@ -23,6 +23,11 @@ if [ "$want" = refuse ]; then
     exit 0
 fi
 
+# There the script would use APT, and change a system that may not be a throw-away one.
+if [ "$want" = user ] && grep -q -s '^UBUNTU_CODENAME=' /etc/os-release; then
+    fail "on this system the argument is apt"
+fi
+
 # A plain container: what the user has before the one-line command. Debian only
 # gets wget, to try that too.
 if [ "$(id -u)" -eq 0 ]; then
@@ -34,6 +39,7 @@ if [ "$(id -u)" -eq 0 ]; then
             ca-certificates sudo "$tool" > /dev/null
         echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
     fi
+    command -v su > /dev/null || dnf install -y -q util-linux > /dev/null
     useradd -m tester
     exec su tester -c "sh '$0' $want"
 fi
@@ -58,6 +64,18 @@ sh -s -- $options < "$script"
 bin="$HOME/.local/bin"
 "$bin/spectra" --version
 "$bin/spectra-backend" --version
+if [ "$(uname -s)" = Darwin ]; then
+    # Started through the link it must find its other files, and the libraries.
+    export SPECTRA_NO_NATIVE_DIALOGS=1 SPECTRA_NO_DAEMON_DISCOVERY=1
+    SPECTRA_CONFIG_DIR="$(mktemp -d)" "$bin/spectra" > /tmp/spectra.log 2>&1 < /dev/null &
+    pid=$!
+    sleep 10
+    up=1
+    kill "$pid" 2> /dev/null || up=0
+    wait "$pid" || true
+    cat /tmp/spectra.log
+    [ "$up" -eq 1 ] || fail "spectra ended early"
+fi
 # A second run updates it, and does not change to APT.
 sh -s < "$script"
 [ -L "$bin/spectra" ] || fail "no $bin/spectra after the second run"

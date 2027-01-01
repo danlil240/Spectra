@@ -16,6 +16,7 @@
     #include "core/bidi.hpp"
     #include "core/datetime_ticks.hpp"
     #include "ui/imgui/dialog.hpp"
+    #include "ui/imgui/field_focus.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -29,6 +30,7 @@
     #include "ui/commands/dimension_ops.hpp"
     #include "ui/commands/doc_edit.hpp"
     #include "ui/commands/y_axis_ops.hpp"
+    #include "ui/overlay/inspector_fields.hpp"
     #include "ui/overlay/inspector_undo.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/submenu_placement.hpp"
@@ -43,6 +45,7 @@
     #include "ui/data/axis_link.hpp"
     #include "ui/data/table_file.hpp"
     #include "ui/imgui/popup_keys.hpp"
+    #include "ui/input/axes_selection.hpp"
     #include "ui/input/tool_hints.hpp"
     #include "ui/logs/log_browser_panel.hpp"
     #include "ui/logs/log_plots.hpp"
@@ -3104,6 +3107,51 @@ void ImGuiIntegration::show_series_in_inspector(Figure& figure, Series* series)
         return;
     active_section_ = Section::Series;
     open_inspector_panel();
+}
+
+std::vector<PaletteField> ImGuiIntegration::inspector_palette_fields(Figure& figure) const
+{
+    return ui::list_inspector_fields(
+        figure,
+        selection_ctx_,
+        input_handler_ ? input_handler_->last_pressed_axes() : nullptr);
+}
+
+void ImGuiIntegration::show_inspector_field(Figure& figure, const PaletteField& field)
+{
+    switch (static_cast<ui::InspectorTab>(field.tab))
+    {
+        case ui::InspectorTab::Figure:
+            active_section_ = Section::Figure;
+            break;
+        case ui::InspectorTab::Axes:
+            for (const ui::AxesSlot& slot : ui::figure_axes_slots(figure))
+                if (slot.index == field.axes_index)
+                {
+                    ui::select_axes_slot(selection_ctx_, figure, slot);
+                    break;
+                }
+            active_section_ = Section::Axes;
+            break;
+        case ui::InspectorTab::Series:
+        {
+            // Of several selected series, the one that is shown stays it.
+            const Series* shown = selection_ctx_.type == ui::SelectionType::Series
+                                      ? selection_ctx_.series.get()
+                                      : nullptr;
+            Figure*       fig   = &figure;
+            if (!shown || selection_ctx_.figure != fig || shown->instance_id() != field.series_id)
+                select_only_series(
+                    figure,
+                    ui::find_live_series([fig]() { return std::vector<Figure*>{fig}; },
+                                         field.series_id,
+                                         nullptr));
+            active_section_ = Section::Series;
+            break;
+        }
+    }
+    open_inspector_panel();
+    ui::request_field_focus({ui::FieldPanel::Inspector, field.section, field.label});
 }
 
 bool ImGuiIntegration::select_only_series(Figure& figure, Series* series)

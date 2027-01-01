@@ -44,6 +44,10 @@ enum class PaletteSignalPlace : uint8_t
 // the query as one of its words.
 int palette_signal_score(const PaletteSignal& signal, std::string_view query);
 
+// The same for any row with a name and words around it: `name` counts first, then every word of
+// the query must occur in `name` or `context`.
+int palette_text_score(std::string_view name, std::string_view context, std::string_view query);
+
 // Indices of the signals `query` finds, best first; of those found equally well,
 // first the ones that can be plotted, then short names.  An empty query finds
 // all, in their order.

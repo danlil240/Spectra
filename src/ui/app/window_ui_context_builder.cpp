@@ -33,6 +33,7 @@
     #include "ui/data/csv_plot.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
     #include "ui/data_sidebar/palette_signals.hpp"
+    #include "ui/settings/settings_fields.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/figures/subplot_ops.hpp"
@@ -1208,6 +1209,30 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 });
             if (!result.ok)
                 ui_raw->toasts.warning("Could not plot " + signal.name, result.message);
+        });
+
+    // The fields of the Inspector and of Settings: Enter goes to one.
+    const auto figure_shown = [ui_raw]() -> Figure*
+    { return ui_raw->fig_mgr ? ui_raw->fig_mgr->active_figure() : nullptr; };
+    ui->cmd_palette.set_field_source(
+        [ui_raw, figure_shown]()
+        {
+            std::vector<PaletteField> fields;
+            if (Figure* figure = figure_shown(); figure && ui_raw->imgui_ui)
+                fields = ui_raw->imgui_ui->inspector_palette_fields(*figure);
+            for (PaletteField& field : ui::settings::list_settings_fields())
+                fields.push_back(std::move(field));
+            return fields;
+        });
+    ui->cmd_palette.set_field_opener(
+        [ui_raw, figure_shown](const PaletteField& field)
+        {
+            if (field.panel == PaletteField::Panel::Settings)
+                ui_raw->settings_panel.show_field(field.tab,
+                                                  field.section.c_str(),
+                                                  field.label.c_str());
+            else if (Figure* figure = figure_shown(); figure && ui_raw->imgui_ui)
+                ui_raw->imgui_ui->show_inspector_field(*figure, field);
         });
 
     Figure* initial_figure          = options.registry->get(options.initial_figure_id);

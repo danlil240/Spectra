@@ -207,6 +207,7 @@ set(SPECTRA_UNIT_TESTS
     test_series_fit
     test_command_palette_registry
     test_command_palette_ui
+    test_palette_fields
     test_welcome_actions
     test_launch_files
     test_shortcut_manager
@@ -254,6 +255,8 @@ set(SPECTRA_UNIT_TESTS
     test_json_key
     test_json_read
     test_damaged_files
+    test_r2b_followups
+    test_settings_appearance
     test_theme_toggle_commands
     test_view_commands_undo
     test_glass_persistence
@@ -461,10 +464,10 @@ set(SPECTRA_UNIT_TESTS
     test_popup_keys
     test_raster_sink
     test_exact_samples_3d
+    test_surface_memory
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms
-    test_surface_memory
 add_library(mock_transform_plugin SHARED unit/mock_transform_plugin.cpp)
 target_include_directories(mock_transform_plugin PRIVATE
     ${CMAKE_SOURCE_DIR}/src
@@ -718,7 +721,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         continue()
     endif()
     # The log browser panel, the data sidebar and the Export dialog back end are part of the ImGui UI.
-    if(_test MATCHES "^test_(log_browser_panel|log_plots|time_shift|events_panel|table_panel|px4_log_file_view|data_sidebar|offscreen_export_gpu|popup_keys|command_palette_ui)$" AND NOT DEFINED imgui_SOURCE_DIR)
+    if(_test MATCHES "^test_(log_browser_panel|log_plots|time_shift|events_panel|table_panel|px4_log_file_view|data_sidebar|offscreen_export_gpu|popup_keys|command_palette_ui|palette_fields)$" AND NOT DEFINED imgui_SOURCE_DIR)
         continue()
     endif()
     # Tests of the PX4 add-on (spectra_px4), not of core Spectra.
@@ -772,7 +775,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         # during a theme transition; settings_layout drives the Settings modal;
         # font_fallback checks ImGui decodes code points above U+FFFF;
         # window_ops checks a data tip goes with a series a live op removes.
-        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|log_plots|time_shift|events_panel|data_table|table_panel|px4_log_file_view|mavlink_live|data_sidebar|double_precision_data|data_interaction|nearest_search|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|timeline_editor|font_fallback|marker_actions|window_ops|ui_bridge|file_dialog|data_editor|popup_keys|command_palette_ui|automation_figure_handlers)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|log_plots|time_shift|events_panel|data_table|table_panel|px4_log_file_view|mavlink_live|data_sidebar|double_precision_data|data_interaction|nearest_search|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|timeline_editor|font_fallback|marker_actions|window_ops|ui_bridge|file_dialog|data_editor|popup_keys|command_palette_ui|palette_fields|automation_figure_handlers)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.

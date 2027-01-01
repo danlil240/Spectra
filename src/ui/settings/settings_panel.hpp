@@ -53,6 +53,9 @@ class SettingsPanel
     // Programmatically select a tab: 0=Appearance, 1=Shortcuts, 2=UI Defaults.
     // Safe to call from automation — takes effect on the next draw() call.
     void select_tab(int idx) { pending_tab_ = idx; }
+    // Opens Settings on a tab with its field @p label under the heading @p section in view and
+    // with the keyboard (ui/imgui/field_focus.hpp).
+    void show_field(int tab, const char* section, const char* label);
     // Tab whose body was drawn last frame (0=Appearance, 1=Shortcuts, 2=UI Defaults).
     int active_tab() const { return active_tab_; }
 

@@ -23,6 +23,8 @@ summarise the main changes rather than listing every commit.
   plot with the right button, then drop z on it. Plots over time go on stacking what you drop.
 - **Install or update the app with one line** on Linux and macOS: `curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh`.
   On Ubuntu it sets up the APT repository; elsewhere the app goes into `~/.local`, without `sudo`.
+- **Ctrl+K** finds the fields of the Inspector and of Settings too: type "line width", "x range" or "ui scale" and press
+  **Enter**. The panel opens, scrolls to the field and the field has the keyboard.
 
 ### Changed
 
@@ -30,7 +32,7 @@ summarise the main changes rather than listing every commit.
   of shortcuts closes with **Esc** too, renaming a tab is a dialog like the others, and questions ("Unsaved changes")
   can be moved away from what they are about.
 - A 3D surface needs a twelfth of the memory once it is drawn: 4 bytes for each point of the grid instead of 52, and
-  4 instead of 94 with its edges shown. A surface of 2000 x 2000 points takes 17 MB instead of 208 MB. What it takes on
+  4 instead of 94 with its edges shown. For 2000 x 2000 points that makes 17 MB instead of 208 MB. What it takes on
   the graphics card is the same. Translucent surfaces go from 148 to 124 bytes, because they are sorted for each view.
 
 ### Fixed
@@ -42,7 +44,6 @@ summarise the main changes rather than listing every commit.
   axes group or in a shortcut made Spectra skip what came after it.
 - A plugin manifest with a number in a list no longer hangs Spectra at the start, and a damaged automation request no
   longer hangs the automation server.
-
 - Native Wayland (`SPECTRA_WAYLAND_NATIVE=1`, or a system without XWayland): Spectra no longer crashes when the only
   mouse is unplugged, or a remote desktop session ends, while the mouse is over the window. The bug is in GLFW, which
   Spectra's own packages now build with a small patch. Packages that use the GLFW of the system (AUR, Homebrew) get

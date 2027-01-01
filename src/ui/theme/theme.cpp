@@ -1,6 +1,6 @@
 #include "theme.hpp"
 #include "core/config_paths.hpp"
-#include "core/json_key.hpp"
+#include "core/json_read.hpp"
 #include "io/write_file.hpp"
 
 #include "design_tokens.hpp"
@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <format>
 #include <limits>
+#include <optional>
 #include <cassert>
 #include <cctype>
 #include <cstddef>
@@ -24,6 +25,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 #include <sstream>
+#include <string_view>
 #include <vector>
 
 #include "imgui.h"
@@ -1114,115 +1116,11 @@ std::string theme_colors_to_json(const ThemeColors& c, int indent = 4)
     return os.str();
 }
 
-std::string extract_string_value(const std::string& s, size_t pos)
+// The JSON of a theme or palette file.  An object that is cut off is left out: half
+// of the colors are no theme.
+JsonValue read_theme_file(std::string_view text)
 {
-    size_t q1 = s.find('"', pos);
-    if (q1 == std::string::npos)
-        return "";
-    size_t q2 = s.find('"', q1 + 1);
-    if (q2 == std::string::npos)
-        return "";
-    return s.substr(q1 + 1, q2 - q1 - 1);
-}
-
-// Index one past the bracket that closes the '{' or '[' at `open`, skipping
-// string literals; npos when unbalanced.
-size_t json_block_end(const std::string& s, size_t open)
-{
-    if (open >= s.size())
-        return std::string::npos;
-    int  depth     = 0;
-    bool in_string = false;
-    for (size_t i = open; i < s.size(); ++i)
-    {
-        const char c = s[i];
-        if (in_string)
-        {
-            if (c == '\\')
-                ++i;
-            else if (c == '"')
-                in_string = false;
-            continue;
-        }
-        if (c == '"')
-            in_string = true;
-        else if (c == '{' || c == '[')
-            ++depth;
-        else if (c == '}' || c == ']')
-        {
-            if (--depth == 0)
-                return i + 1;
-        }
-    }
-    return std::string::npos;
-}
-
-// The value of key token `key` (found with json_find_key) when it is an object
-// or array: the bracketed text, or "" when absent or of another type.
-std::string json_block_value(const std::string& json, const char* key, char open_ch)
-{
-    const size_t k = json_find_key(json, key);
-    if (k == std::string::npos)
-        return {};
-    size_t p = json.find(':', k + std::strlen(key) + 2);
-    if (p == std::string::npos)
-        return {};
-    ++p;
-    while (p < json.size() && std::isspace(static_cast<unsigned char>(json[p])))
-        ++p;
-    if (p >= json.size() || json[p] != open_ch)
-        return {};
-    const size_t end = json_block_end(json, p);
-    if (end == std::string::npos)
-        return {};
-    return json.substr(p, end - p);
-}
-
-// String value of key token `key`, unescaping \" and \; "" when absent.
-std::string json_string_value(const std::string& json, const char* key)
-{
-    const size_t k = json_find_key(json, key);
-    if (k == std::string::npos)
-        return {};
-    size_t p = json.find(':', k + std::strlen(key) + 2);
-    if (p == std::string::npos)
-        return {};
-    ++p;
-    while (p < json.size() && std::isspace(static_cast<unsigned char>(json[p])))
-        ++p;
-    if (p >= json.size() || json[p] != '"')
-        return {};
-    std::string out;
-    for (++p; p < json.size() && json[p] != '"'; ++p)
-    {
-        if (json[p] == '\\' && p + 1 < json.size())
-        {
-            ++p;
-            out += json[p] == 'n' ? '\n' : json[p];
-            continue;
-        }
-        out += json[p];
-    }
-    return out;
-}
-
-// Boolean value of key token `key`; `fallback` when absent or not a bool.
-bool json_bool_value(const std::string& json, const char* key, bool fallback)
-{
-    const size_t k = json_find_key(json, key);
-    if (k == std::string::npos)
-        return fallback;
-    size_t p = json.find(':', k + std::strlen(key) + 2);
-    if (p == std::string::npos)
-        return fallback;
-    ++p;
-    while (p < json.size() && std::isspace(static_cast<unsigned char>(json[p])))
-        ++p;
-    if (json.compare(p, 4, "true") == 0)
-        return true;
-    if (json.compare(p, 5, "false") == 0)
-        return false;
-    return fallback;
+    return read_json(text, {.drop_unfinished = true});
 }
 
 // "#rgb", "#rrggbb" or "#rrggbbaa" -> colour; false when malformed.
@@ -1245,68 +1143,34 @@ bool parse_hex_color(std::string_view text, Color& out)
     return true;
 }
 
-// Colours of a JSON array of [r, g, b(, a)] float arrays and/or "#hex" strings.
-// Returns false (with *error) on the first malformed entry.
-bool parse_color_list(const std::string& arr, std::vector<Color>& out, std::string* error)
+// The colour of [r, g, b(, a)] or "#hex"; nothing, and why in @p error, for anything
+// else.
+std::optional<Color> read_color(const JsonValue& json, std::string& error)
 {
-    out.clear();
-    size_t p = 1;   // past '['
-    while (p < arr.size())
+    if (const std::optional<std::string> text = json.string())
     {
-        const char c = arr[p];
-        if (c == '[')
-        {
-            const size_t end = json_block_end(arr, p);
-            if (end == std::string::npos)
-                break;
-            float       v[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-            int         n    = 0;
-            const char* cur  = arr.c_str() + p + 1;
-            const char* stop = arr.c_str() + end - 1;
-            while (cur < stop && n < 4)
-            {
-                while (cur < stop && (*cur == ' ' || *cur == ',' || *cur == '\n' || *cur == '\t'))
-                    ++cur;
-                if (cur >= stop)
-                    break;
-                char*       num_end = nullptr;
-                const float value   = std::strtof(cur, &num_end);
-                if (num_end == cur)
-                    break;
-                v[n++] = value;
-                cur    = num_end;
-            }
-            if (n < 3)
-            {
-                if (error)
-                    *error = "color " + std::to_string(out.size() + 1) + " needs 3 or 4 numbers";
-                return false;
-            }
-            for (float& ch : v)
-                ch = std::clamp(std::isfinite(ch) ? ch : 0.0f, 0.0f, 1.0f);
-            out.emplace_back(v[0], v[1], v[2], v[3]);
-            p = end;
-            continue;
-        }
-        if (c == '"')
-        {
-            const size_t q = arr.find('"', p + 1);
-            if (q == std::string::npos)
-                break;
-            Color col;
-            if (!parse_hex_color(std::string_view(arr).substr(p + 1, q - p - 1), col))
-            {
-                if (error)
-                    *error = "color " + std::to_string(out.size() + 1) + " is not #rrggbb";
-                return false;
-            }
-            out.push_back(col);
-            p = q + 1;
-            continue;
-        }
-        ++p;
+        Color color;
+        if (parse_hex_color(*text, color))
+            return color;
+        error = "is not #rrggbb";
+        return std::nullopt;
     }
-    return true;
+    float v[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    int   n    = 0;
+    for (const JsonValue& item : json.items())
+    {
+        const std::optional<double> number = item.number();
+        if (!number || n == 4)
+            break;
+        const auto value = static_cast<float>(*number);
+        v[n++]           = std::clamp(std::isfinite(value) ? value : 0.0f, 0.0f, 1.0f);
+    }
+    if (n < 3)
+    {
+        error = "needs 3 or 4 numbers";
+        return std::nullopt;
+    }
+    return Color(v[0], v[1], v[2], v[3]);
 }
 
 // The colours of a theme file by key.
@@ -1362,48 +1226,21 @@ constexpr ColorField k_color_fields[] = {
 
 // Overwrites the colours that the "colors" object of a theme file has, each [r, g, b(, a)] or
 // "#rrggbb".  Keys that are unknown or no colour are named in `problems`.
-void parse_theme_colors_from_json(const std::string& json, ThemeColors& out, std::string& problems)
+void read_theme_colors(const JsonValue& json, ThemeColors& out, std::string& problems)
 {
     const auto problem = [&problems](const std::string& key, const char* what)
     { problems += (problems.empty() ? "" : ", ") + ("\"" + key + "\" ") + what; };
 
-    bool   has_error = false, has_critical = false;
-    size_t p = 1;   // past '{'
-    while ((p = json.find('"', p)) != std::string::npos)
+    bool has_error = false, has_critical = false;
+    for (const auto& [key, value] : json.members())
     {
-        const size_t key_end = json.find('"', p + 1);
-        if (key_end == std::string::npos)
-            break;
-        const std::string key   = json.substr(p + 1, key_end - p - 1);
-        size_t            value = json.find(':', key_end);
-        if (value == std::string::npos)
-            break;
-        value = json.find_first_not_of(" \t\r\n", value + 1);
-        if (value == std::string::npos)
-            break;
-        size_t end = std::string::npos;
-        if (json[value] == '[' || json[value] == '{')
-            end = json_block_end(json, value);
-        else if (json[value] == '"')
-            end = json.find('"', value + 1) + 1;   // npos + 1 is 0: caught below
-        else
-            end = json.find_first_of(",}", value);
-        if (end == std::string::npos || end <= value)
-        {
-            problem(key, "has no end");
-            break;
-        }
-        const std::string text = json.substr(value, end - value);
-        p                      = end;
-
         if (key == "glow_intensity")
         {
-            char*       num_end = nullptr;
-            const float v       = std::strtof(text.c_str(), &num_end);
-            if (num_end == text.c_str() || !std::isfinite(v))
-                problem(key, "is not a number");
+            const double v = value.number().value_or(NAN);
+            if (std::isfinite(v))
+                out.glow_intensity = static_cast<float>(v);
             else
-                out.glow_intensity = v;
+                problem(key, "is not a number");
             continue;
         }
         const auto* const field = std::find_if(std::begin(k_color_fields),
@@ -1414,13 +1251,14 @@ void parse_theme_colors_from_json(const std::string& json, ThemeColors& out, std
             problem(key, "is unknown");
             continue;
         }
-        std::vector<Color> colors;
-        if (!parse_color_list("[" + text + "]", colors, nullptr) || colors.size() != 1)
+        std::string                why;
+        const std::optional<Color> color = read_color(value, why);
+        if (!color)
         {
             problem(key, "is not a color");
             continue;
         }
-        out.*(field->field) = colors.front();
+        out.*(field->field) = *color;
         has_error           = has_error || key == "error";
         has_critical        = has_critical || key == "critical";
     }
@@ -1430,28 +1268,34 @@ void parse_theme_colors_from_json(const std::string& json, ThemeColors& out, std
 
 // A palette object ({"name", "description", "colorblind_safe", "sequential",
 // "colors"}).  The name may be empty (the caller decides).
-bool parse_data_palette_json(const std::string& obj, DataPalette& out, std::string* error)
+bool read_data_palette(const JsonValue& json, DataPalette& out, std::string* error)
 {
-    const std::string colors = json_block_value(obj, "colors", '[');
-    if (colors.empty())
+    const auto fail = [error](std::string why)
     {
         if (error)
-            *error = "no \"colors\" array";
+            *error = std::move(why);
         return false;
-    }
+    };
+    const JsonValue colors = json.find("colors");
+    if (!colors.is_array())
+        return fail("no \"colors\" array");
     DataPalette pal;
-    if (!parse_color_list(colors, pal.colors, error))
-        return false;
-    if (pal.colors.empty())
+    for (const JsonValue& item : colors.items())
     {
-        if (error)
-            *error = "\"colors\" is empty";
-        return false;
+        if (!item.is_array() && !item.is_string())
+            continue;
+        std::string                why;
+        const std::optional<Color> color = read_color(item, why);
+        if (!color)
+            return fail("color " + std::to_string(pal.colors.size() + 1) + " " + why);
+        pal.colors.push_back(*color);
     }
-    pal.name            = json_string_value(obj, "name");
-    pal.description     = json_string_value(obj, "description");
-    pal.colorblind_safe = json_bool_value(obj, "colorblind_safe", false);
-    pal.sequential      = json_bool_value(obj, "sequential", false);
+    if (pal.colors.empty())
+        return fail("\"colors\" is empty");
+    pal.name            = json.text("name");
+    pal.description     = json.text("description");
+    pal.colorblind_safe = json.flag("colorblind_safe", false);
+    pal.sequential      = json.flag("sequential", false);
     out                 = std::move(pal);
     return true;
 }
@@ -1519,29 +1363,29 @@ bool read_text_file(const std::string& path, std::string& out)
     return true;
 }
 
-// Parse a theme file's text.  Colours it lacks come from `night`, or from `light` when its
+// Reads the theme of a file.  Colours it lacks come from `night`, or from `light` when its
 // canvas is light.  `has_glass` reports whether a "glass" block was present (its values are
 // read into `glass`, starting from its prior value).  `warning` names colours that were not
 // read; the theme is usable without them.
-bool parse_theme_json(const std::string&  json,
-                      const ThemeColors&  night,
-                      const ThemeColors&  light,
-                      Theme&              theme,
-                      ThemeGlassSettings& glass,
-                      bool&               has_glass,
-                      std::string*        error,
-                      std::string*        warning = nullptr)
+bool read_theme(const JsonValue&    json,
+                const ThemeColors&  night,
+                const ThemeColors&  light,
+                Theme&              theme,
+                ThemeGlassSettings& glass,
+                bool&               has_glass,
+                std::string*        error,
+                std::string*        warning = nullptr)
 {
     has_glass              = false;
-    const std::string name = json_string_value(json, "name");
+    const std::string name = json.text("name");
     if (name.empty())
     {
         if (error)
             *error = "no \"name\"";
         return false;
     }
-    const std::string colors_json = json_block_value(json, "colors", '{');
-    if (colors_json.empty())
+    const JsonValue colors = json.find("colors");
+    if (!colors.is_object())
     {
         if (error)
             *error = "no \"colors\" object";
@@ -1550,48 +1394,39 @@ bool parse_theme_json(const std::string&  json,
 
     Theme t;
     t.name         = name;
-    t.display_name = json_string_value(json, "display_name");
+    t.display_name = json.text("display_name");
     std::string problems;
     t.colors = night;
-    parse_theme_colors_from_json(colors_json, t.colors, problems);
+    read_theme_colors(colors, t.colors, problems);
     if (is_light_plot_background(t.colors))
     {
         problems.clear();
         t.colors = light;
-        parse_theme_colors_from_json(colors_json, t.colors, problems);
+        read_theme_colors(colors, t.colors, problems);
     }
     if (warning)
         *warning = problems;
 
-    auto parse_float = [&](const std::string& src, const char* key, float& out)
+    const auto read_float = [](const JsonValue& in, const char* key, float& out)
     {
-        size_t p = json_find_key(src, key);
-        if (p == std::string::npos)
-            return;
-        p = src.find(':', p);
-        if (p == std::string::npos)
-            return;
-        char*       end = nullptr;
-        const float v   = std::strtof(src.c_str() + p + 1, &end);
-        if (end != src.c_str() + p + 1 && std::isfinite(v))
+        if (const auto v = static_cast<float>(in.number(key, out)); std::isfinite(v))
             out = v;
     };
 
-    parse_float(json, "opacity_panel", t.opacity_panel);
-    parse_float(json, "opacity_tooltip", t.opacity_tooltip);
-    parse_float(json, "shadow_intensity", t.shadow_intensity);
-    parse_float(json, "border_width", t.border_width);
-    parse_float(json, "animation_speed", t.animation_speed);
-    t.enable_animations = json_bool_value(json, "enable_animations", t.enable_animations);
-    t.use_blur          = json_bool_value(json, "use_blur", t.use_blur);
-    t.linearize_colors  = json_bool_value(json, "linearize_colors", t.linearize_colors);
+    read_float(json, "opacity_panel", t.opacity_panel);
+    read_float(json, "opacity_tooltip", t.opacity_tooltip);
+    read_float(json, "shadow_intensity", t.shadow_intensity);
+    read_float(json, "border_width", t.border_width);
+    read_float(json, "animation_speed", t.animation_speed);
+    t.enable_animations = json.flag("enable_animations", t.enable_animations);
+    t.use_blur          = json.flag("use_blur", t.use_blur);
+    t.linearize_colors  = json.flag("linearize_colors", t.linearize_colors);
 
-    const std::string palette_json = json_block_value(json, "data_palette", '{');
-    if (!palette_json.empty())
+    if (const JsonValue palette = json.find("data_palette"); palette.is_object())
     {
         DataPalette pal;
         std::string pal_error;
-        if (parse_data_palette_json(palette_json, pal, &pal_error))
+        if (read_data_palette(palette, pal, &pal_error))
         {
             if (pal.name.empty())
                 pal.name = "default";
@@ -1606,16 +1441,15 @@ bool parse_theme_json(const std::string&  json,
         }
     }
 
-    const std::string glass_json = json_block_value(json, "glass", '{');
-    if (!glass_json.empty())
+    if (const JsonValue saved_glass = json.find("glass"); saved_glass.is_object())
     {
         has_glass = true;
-        parse_float(glass_json, "master_intensity", glass.master_intensity);
-        parse_float(glass_json, "panel_alpha", glass.panel_alpha);
-        parse_float(glass_json, "plot_alpha", glass.plot_alpha);
-        parse_float(glass_json, "toolbar_alpha", glass.toolbar_alpha);
-        parse_float(glass_json, "glow_strength", glass.glow_strength);
-        glass.blur_enabled = json_bool_value(glass_json, "blur_enabled", glass.blur_enabled);
+        read_float(saved_glass, "master_intensity", glass.master_intensity);
+        read_float(saved_glass, "panel_alpha", glass.panel_alpha);
+        read_float(saved_glass, "plot_alpha", glass.plot_alpha);
+        read_float(saved_glass, "toolbar_alpha", glass.toolbar_alpha);
+        read_float(saved_glass, "glow_strength", glass.glow_strength);
+        glass.blur_enabled = saved_glass.flag("blur_enabled", glass.blur_enabled);
     }
 
     theme = std::move(t);
@@ -1686,13 +1520,13 @@ bool ThemeManager::import_theme(const std::string& path)
     Theme              theme;
     ThemeGlassSettings g         = glass_settings_;
     bool               has_glass = false;
-    if (!parse_theme_json(json,
-                          themes_.at("night").colors,
-                          themes_.at("light").colors,
-                          theme,
-                          g,
-                          has_glass,
-                          nullptr))
+    if (!read_theme(read_theme_file(json),
+                    themes_.at("night").colors,
+                    themes_.at("light").colors,
+                    theme,
+                    g,
+                    has_glass,
+                    nullptr))
         return false;
     if (theme.data_palette.colors.empty())
         theme.data_palette = resolve_data_palette("default");
@@ -1719,14 +1553,14 @@ std::string ThemeManager::load_theme_file(const std::string& path,
     Theme              theme;
     ThemeGlassSettings g;
     bool               has_glass = false;
-    if (!parse_theme_json(json,
-                          themes_.at("night").colors,
-                          themes_.at("light").colors,
-                          theme,
-                          g,
-                          has_glass,
-                          error,
-                          warning))
+    if (!read_theme(read_theme_file(json),
+                    themes_.at("night").colors,
+                    themes_.at("light").colors,
+                    theme,
+                    g,
+                    has_glass,
+                    error,
+                    warning))
         return {};
     const std::string id = sanitize_id(theme.name);
     if (!allow_builtin_override && is_builtin_theme(id))
@@ -1771,7 +1605,7 @@ std::string ThemeManager::load_data_palette_file(const std::string& path, std::s
         return {};
     }
     DataPalette pal;
-    if (!parse_data_palette_json(json, pal, error))
+    if (!read_data_palette(read_theme_file(json), pal, error))
         return {};
     if (pal.name.empty())
         pal.name = std::filesystem::path(path).stem().string();
@@ -2004,13 +1838,13 @@ ThemeManager::ImportResult ThemeManager::import_user_file(const std::string&    
         return res;
     }
     // A theme's "colors" is an object, a palette's an array.
-    res.is_palette = json_block_value(json, "colors", '{').empty();
+    res.is_palette = !read_theme_file(json).find("colors").is_object();
 
     std::error_code ec;
     if (res.is_palette)
     {
         DataPalette pal;
-        if (!parse_data_palette_json(json, pal, &res.error))
+        if (!read_data_palette(read_theme_file(json), pal, &res.error))
             return res;
         if (pal.name.empty())
             pal.name = fs::path(path).stem().string();
@@ -2039,14 +1873,14 @@ ThemeManager::ImportResult ThemeManager::import_user_file(const std::string&    
     ThemeGlassSettings g;
     bool               has_glass = false;
     ensure_initialized();
-    if (!parse_theme_json(json,
-                          themes_.at("night").colors,
-                          themes_.at("light").colors,
-                          theme,
-                          g,
-                          has_glass,
-                          &res.error,
-                          &res.warning))
+    if (!read_theme(read_theme_file(json),
+                    themes_.at("night").colors,
+                    themes_.at("light").colors,
+                    theme,
+                    g,
+                    has_glass,
+                    &res.error,
+                    &res.warning))
         return res;
     std::string id = sanitize_id(theme.name);
     if (is_builtin_theme(id))
@@ -2150,13 +1984,8 @@ void ThemeManager::load_default()
     {
         std::ifstream lf(source);
         std::string   json((std::istreambuf_iterator<char>(lf)), std::istreambuf_iterator<char>());
-        size_t        np = json_find_key(json, "name");
-        if (np != std::string::npos)
-        {
-            std::string n = extract_string_value(json, np + 6);
-            if (!n.empty())
-                set_theme(n);
-        }
+        if (const std::string n = read_theme_file(json).text("name"); !n.empty())
+            set_theme(n);
     }
 }
 
@@ -2170,7 +1999,7 @@ bool ThemeManager::read_default_glass(std::string& theme_name, ThemeGlassSetting
     Theme              theme;
     ThemeGlassSettings g;
     bool               has_glass = false;
-    if (!parse_theme_json(json, {}, {}, theme, g, has_glass, nullptr) || !has_glass)
+    if (!read_theme(read_theme_file(json), {}, {}, theme, g, has_glass, nullptr) || !has_glass)
         return false;
     g.clamp();
     theme_name = theme.name;

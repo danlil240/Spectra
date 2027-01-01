@@ -1,11 +1,11 @@
 #include "ui/data/axis_link_state.hpp"
 
 #include <algorithm>
-#include <cstdlib>
+#include <optional>
 #include <utility>
 #include <spectra/figure.hpp>
 
-#include "core/json_key.hpp"
+#include "core/json_read.hpp"
 #include "ui/data/axis_link.hpp"
 
 namespace spectra
@@ -21,25 +21,12 @@ constexpr const char* FIGURE_AXES_KEY = "figure_axes";
 std::vector<size_t> read_figure_axes(const std::string& state)
 {
     std::vector<size_t> out;
-    const size_t        key = json_find_key(state, FIGURE_AXES_KEY);
-    if (key == std::string::npos)
-        return out;
-    const size_t open  = state.find('[', key);
-    const size_t close = state.find(']', key);
-    if (open == std::string::npos || close == std::string::npos || close < open)
-        return out;
-    const char* p   = state.c_str() + open + 1;
-    const char* end = state.c_str() + close;
-    while (p < end)
+    for (const JsonValue& count : read_json(state).find(FIGURE_AXES_KEY).items())
     {
-        char*      next = nullptr;
-        const long n    = std::strtol(p, &next, 10);
-        if (next == p || n < 0)
+        const std::optional<size_t> n = count.integer<size_t>();
+        if (!n)
             return {};
-        out.push_back(static_cast<size_t>(n));
-        p = next;
-        while (p < end && (*p == ',' || *p == ' '))
-            ++p;
+        out.push_back(*n);
     }
     return out;
 }

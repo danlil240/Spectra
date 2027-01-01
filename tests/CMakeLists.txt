@@ -252,9 +252,9 @@ set(SPECTRA_UNIT_TESTS
     test_settings_store
     test_update_check
     test_json_key
-    test_r2b_followups
     test_json_read
     test_settings_appearance
+    test_damaged_files
     test_theme_toggle_commands
     test_view_commands_undo
     test_glass_persistence

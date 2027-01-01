@@ -1,32 +1,14 @@
 #include "split_view.hpp"
-#include "core/json_key.hpp"
+#include "core/json_read.hpp"
 
 #include <cmath>
 
 #include <algorithm>
 #include <atomic>
-#include <charconv>
-#include <locale>
 #include <sstream>
-#include <string_view>
 
 namespace spectra
 {
-
-namespace
-{
-// The whole of @p text as a number; false when it is anything else.
-template <typename T>
-bool parse_number(std::string_view text, T& out)
-{
-    while (!text.empty() && text.front() == ' ')
-        text.remove_prefix(1);
-    while (!text.empty() && text.back() == ' ')
-        text.remove_suffix(1);
-    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), out);
-    return ec == std::errc{} && end == text.data() + text.size();
-}
-}   // namespace
 
 // ─── SplitPane ───────────────────────────────────────────────────────────────
 
@@ -533,140 +515,62 @@ std::string SplitPane::serialize() const
     return ss.str();
 }
 
-std::unique_ptr<SplitPane> SplitPane::deserialize(const std::string& data, int depth)
+std::unique_ptr<SplitPane> SplitPane::deserialize(const std::string& data)
 {
-    // Minimal JSON parser for our known format
-    if (data.empty() || data[0] != '{' || depth > MAX_DEPTH)
+    return read(read_json(data, {.drop_unfinished = true}), 0);
+}
+
+std::unique_ptr<SplitPane> SplitPane::read(const JsonValue& json, int depth)
+{
+    if (!json.is_object() || depth > MAX_DEPTH)
         return nullptr;
 
-    auto find_value = [&](const std::string& key) -> std::string
+    if (json.flag("leaf", false))
     {
-        auto pos = json_find_key(data, key);
-        if (pos == std::string::npos)
-            return "";
-        pos = data.find(':', pos + key.size() + 2) + 1;
-        // Skip whitespace
-        while (pos < data.size() && data[pos] == ' ')
-            ++pos;
-        if (pos >= data.size())
-            return "";
-
-        if (data[pos] == '"')
-        {
-            // String value
-            auto end = data.find('"', pos + 1);
-            if (end == std::string::npos)
-                return "";
-            return data.substr(pos + 1, end - pos - 1);
-        }
-        if (data[pos] == '{')
-        {
-            // Object value — find matching brace
-            int    depth = 0;
-            size_t start = pos;
-            for (size_t i = pos; i < data.size(); ++i)
-            {
-                if (data[i] == '{')
-                    ++depth;
-                else if (data[i] == '}')
-                {
-                    --depth;
-                    if (depth == 0)
-                        return data.substr(start, i - start + 1);
-                }
-            }
-            return "";
-        }
-
-        if (data[pos] == '[')
-        {
-            int    depth = 0;
-            size_t start = pos;
-            for (size_t i = pos; i < data.size(); ++i)
-            {
-                if (data[i] == '[')
-                    ++depth;
-                else if (data[i] == ']')
-                {
-                    --depth;
-                    if (depth == 0)
-                        return data.substr(start, i - start + 1);
-                }
-            }
-            return "";
-        }
-
-        // Number or bool
-        auto end = data.find_first_of(",}", pos);
-        if (end == std::string::npos)
-            return "";
-        return data.substr(pos, end - pos);
-    };
-
-    bool is_leaf = (find_value("leaf") == "true");
-
-    if (is_leaf)
-    {
-        FigureId    fig_idx = 0;
-        std::string fig_str = find_value("figure");
-        if (!fig_str.empty() && !parse_number(fig_str, fig_idx))
+        // A figure that is no number is a damaged layout.
+        const JsonValue figure  = json.find("figure");
+        const auto      fig_idx = figure.integer<FigureId>();
+        if (figure && !fig_idx)
             return nullptr;
-        auto        pane     = std::make_unique<SplitPane>(fig_idx);
-        std::string figs_str = find_value("figures");
-        if (figs_str.size() >= 2 && figs_str.front() == '[' && figs_str.back() == ']')
+        std::vector<FigureId> figures;
+        for (const JsonValue& item : json.find("figures").items())
         {
-            std::vector<FigureId> parsed_figs;
-            std::istringstream    iss(figs_str.substr(1, figs_str.size() - 2));
-            std::string           item;
-            while (std::getline(iss, item, ','))
-            {
-                if (item.empty())
-                    continue;
-                if (!parse_number(item, parsed_figs.emplace_back()))
-                    return nullptr;
-            }
-            if (!parsed_figs.empty())
-            {
-                pane = std::make_unique<SplitPane>(parsed_figs[0]);
-                for (size_t i = 1; i < parsed_figs.size(); ++i)
-                    pane->add_figure(parsed_figs[i]);
-                std::string active_str = find_value("active_local");
-                if (!active_str.empty())
-                {
-                    size_t active_idx = 0;
-                    if (parse_number(active_str, active_idx) && active_idx < pane->figure_count())
-                        pane->set_active_local_index(active_idx);
-                }
-                // The same figure, except in files up to 0.8.1: see
-                // dock_arrange::restore_saved().
-                if (!fig_str.empty())
-                    pane->set_figure_index(fig_idx);
-            }
+            const auto id = item.integer<FigureId>();
+            if (!id)
+                return nullptr;
+            figures.push_back(*id);
         }
+        if (figures.empty())
+            return std::make_unique<SplitPane>(fig_idx.value_or(0));
+
+        auto pane = std::make_unique<SplitPane>(figures[0]);
+        for (size_t i = 1; i < figures.size(); ++i)
+            pane->add_figure(figures[i]);
+        const auto active = json.find("active_local").integer<size_t>();
+        if (active && *active < pane->figure_count())
+            pane->set_active_local_index(*active);
+        // The same figure, except in files up to 0.8.1: see
+        // dock_arrange::restore_saved().
+        if (fig_idx)
+            pane->set_figure_index(*fig_idx);
         return pane;
     }
 
     // Internal node
-    std::string    dir_str = find_value("dir");
-    SplitDirection dir = (dir_str == "v") ? SplitDirection::Vertical : SplitDirection::Horizontal;
+    const SplitDirection dir =
+        json.text("dir") == "v" ? SplitDirection::Vertical : SplitDirection::Horizontal;
 
-    float       ratio     = 0.5f;
-    std::string ratio_str = find_value("ratio");
-    if (!ratio_str.empty())
+    float ratio = 0.5f;
+    if (const JsonValue saved = json.find("ratio"))
     {
-        // Not std::from_chars(): libc++ has none for float.
-        std::istringstream in(ratio_str);
-        in.imbue(std::locale::classic());
-        if (!(in >> ratio) || !std::isfinite(ratio))
+        const double v = saved.number().value_or(NAN);
+        if (!std::isfinite(v))
             return nullptr;
-        ratio = std::clamp(ratio, MIN_RATIO, MAX_RATIO);
+        ratio = std::clamp(static_cast<float>(v), MIN_RATIO, MAX_RATIO);
     }
 
-    std::string first_str  = find_value("first");
-    std::string second_str = find_value("second");
-
-    auto first_child  = deserialize(first_str, depth + 1);
-    auto second_child = deserialize(second_str, depth + 1);
+    auto first_child  = read(json.member("first"), depth + 1);
+    auto second_child = read(json.member("second"), depth + 1);
 
     if (!first_child || !second_child)
         return nullptr;
@@ -1072,57 +976,18 @@ bool SplitViewManager::deserialize(const std::string& data)
     if (data.empty())
         return false;
 
-    // Find active figure index (applied only if the layout is accepted)
-    bool     has_active    = false;
-    FigureId parsed_active = active_figure_index_;
-    auto     active_pos    = data.find("\"active\":");
-    if (active_pos != std::string::npos)
-    {
-        active_pos += 9;
-        auto end = data.find_first_of(",}", active_pos);
-        if (end != std::string::npos)
-        {
-            has_active = parse_number(std::string_view(data).substr(active_pos, end - active_pos),
-                                      parsed_active);
-        }
-    }
+    const JsonValue json     = read_json(data, {.drop_unfinished = true});
+    auto            new_root = SplitPane::read(json.find("root"), 0);
+    // Enforce the same pane limit as split_pane(): reject a layout with more
+    // leaves than MAX_PANES.
+    if (!new_root || new_root->count_leaves() > MAX_PANES)
+        return false;
 
-    // Find root object
-    auto root_pos = data.find("\"root\":");
-    if (root_pos != std::string::npos)
-    {
-        root_pos += 7;
-        // Find matching brace
-        int    depth = 0;
-        size_t start = root_pos;
-        for (size_t i = root_pos; i < data.size(); ++i)
-        {
-            if (data[i] == '{')
-                ++depth;
-            else if (data[i] == '}')
-            {
-                --depth;
-                if (depth == 0)
-                {
-                    auto root_data = data.substr(start, i - start + 1);
-                    auto new_root  = SplitPane::deserialize(root_data);
-                    // Enforce the same pane limit as split_pane(): reject a
-                    // layout with more leaves than MAX_PANES.
-                    if (new_root && new_root->count_leaves() <= MAX_PANES)
-                    {
-                        if (has_active)
-                            active_figure_index_ = parsed_active;
-                        root_ = std::move(new_root);
-                        recompute_layout();
-                        return true;
-                    }
-                    return false;
-                }
-            }
-        }
-    }
-
-    return false;
+    if (const auto active = json.member("active").integer<FigureId>())
+        active_figure_index_ = *active;
+    root_ = std::move(new_root);
+    recompute_layout();
+    return true;
 }
 
 void SplitViewManager::recompute_layout()

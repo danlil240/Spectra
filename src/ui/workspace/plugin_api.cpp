@@ -12,6 +12,7 @@
 
 #include "adapters/data_source_registry.hpp"
 #include "core/config_paths.hpp"
+#include "core/json_read.hpp"
 #include "io/export_registry.hpp"
 #include "math/data_transform.hpp"
 #include "render/backend.hpp"
@@ -1664,67 +1665,14 @@ bool PluginManager::deserialize_state(const std::string& json)
         bool        enabled = true;
     };
 
-    auto read_json_string = [&](size_t from_colon) -> std::pair<std::string, size_t>
-    {
-        auto q1 = json.find('"', from_colon);
-        if (q1 == std::string::npos)
-            return {"", std::string::npos};
-        std::string text;
-        for (size_t i = q1 + 1; i < json.size(); ++i)
-        {
-            if (json[i] == '"')
-                return {text, i + 1};
-            if (json[i] == '\\' && i + 1 < json.size())
-            {
-                const char c = json[++i];
-                text += c == 'n' ? '\n' : c == 'r' ? '\r' : c == 't' ? '\t' : c;
-            }
-            else
-                text += json[i];
-        }
-        return {"", std::string::npos};
-    };
-
     std::vector<StateEntry> entries;
-    size_t                  pos = 0;
-    while ((pos = json.find("\"name\"", pos)) != std::string::npos)
+    for (const JsonValue& plugin : read_json(json).objects("plugins"))
     {
-        StateEntry e;
-
-        auto name_colon = json.find(':', pos);
-        if (name_colon == std::string::npos)
-            break;
-        auto [name, after_name] = read_json_string(name_colon + 1);
-        if (after_name == std::string::npos)
-            break;
-        e.name = name;
-
-        auto path_key = json.find("\"path\"", after_name);
-        if (path_key == std::string::npos)
-            break;
-        auto path_colon = json.find(':', path_key);
-        if (path_colon == std::string::npos)
-            break;
-        auto [path, after_path] = read_json_string(path_colon + 1);
-        if (after_path == std::string::npos)
-            break;
-        e.path = path;
-
-        auto enabled_key = json.find("\"enabled\"", after_path);
-        if (enabled_key != std::string::npos)
-        {
-            auto enabled_colon = json.find(':', enabled_key);
-            if (enabled_colon != std::string::npos)
-            {
-                auto rest = json.substr(enabled_colon + 1, 10);
-                e.enabled = rest.find("true") != std::string::npos;
-            }
-        }
-
+        StateEntry e{.name = plugin.text("name"), .path = plugin.text("path")};
+        if (const JsonValue enabled = plugin.find("enabled"))
+            e.enabled = enabled.boolean().value_or(false);
         if (!e.path.empty())
             entries.push_back(std::move(e));
-
-        pos = after_path;
     }
 
     for (const auto& e : entries)

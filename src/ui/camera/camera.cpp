@@ -1,15 +1,13 @@
 #include "camera.hpp"
 
-#include "core/json_key.hpp"
+#include "core/json_read.hpp"
 
 #include <algorithm>
-#include <cctype>
-#include <cerrno>
 #include <cmath>
-#include <cstdlib>
 #include <iomanip>
-#include <limits>
+#include <optional>
 #include <sstream>
+#include <vector>
 
 namespace spectra
 {
@@ -416,108 +414,42 @@ std::string Camera::serialize() const
 
 void Camera::deserialize(const std::string& json)
 {
-    // Non-throwing parsers: malformed input (hand-edited or truncated workspace
-    // files) leaves the corresponding camera field unchanged.
-    auto parse_number = [](const std::string& s, size_t& pos, float& out) -> bool
+    // What is missing or damaged (a workspace file edited by hand) stays as it is.
+    const JsonValue saved = read_json(json);
+
+    const auto as_float = [](const JsonValue& v) -> std::optional<float>
     {
-        if (pos >= s.size())
-            return false;
-        const char* begin = s.c_str() + pos;
-        char*       end   = nullptr;
-        errno             = 0;
-        const float v     = std::strtof(begin, &end);
-        if (end == begin || errno == ERANGE || !std::isfinite(v))
-            return false;
-        pos += static_cast<size_t>(end - begin);
-        out = v;
-        return true;
+        const std::optional<double> number = v.number();
+        if (!number || !std::isfinite(static_cast<float>(*number)))
+            return std::nullopt;
+        return static_cast<float>(*number);
+    };
+    const auto read_float = [&](const char* key, float& out)
+    { out = as_float(saved.find(key)).value_or(out); };
+    const auto read_vec3 = [&](const char* key, vec3& out)
+    {
+        const std::vector<JsonValue> items = saved.find(key).items();
+        if (items.size() != 3)
+            return;
+        const auto x = as_float(items[0]);
+        const auto y = as_float(items[1]);
+        const auto z = as_float(items[2]);
+        if (x && y && z)
+            out = vec3{*x, *y, *z};
     };
 
-    auto skip_ws = [](const std::string& s, size_t& pos)
+    read_vec3("position", position);
+    read_vec3("target", target);
+    read_vec3("up", up);
+
+    if (const auto mode = as_float(saved.find("projection_mode")))
+        projection_mode =
+            std::trunc(*mode) == 0.0f ? ProjectionMode::Perspective : ProjectionMode::Orthographic;
+
+    if (const JsonValue axis = saved.find("up_axis"))
     {
-        while (pos < s.size() && std::isspace(static_cast<unsigned char>(s[pos])))
-            ++pos;
-    };
-
-    auto expect_char = [&skip_ws](const std::string& s, size_t& pos, char c) -> bool
-    {
-        skip_ws(s, pos);
-        if (pos >= s.size() || s[pos] != c)
-            return false;
-        ++pos;
-        return true;
-    };
-
-    auto parse_vec3 = [&](const std::string& s, size_t pos, vec3& out) -> bool
-    {
-        pos = s.find(':', pos);
-        if (pos == std::string::npos)
-            return false;
-        ++pos;
-        if (!expect_char(s, pos, '['))
-            return false;
-        float x = 0.0f;
-        float y = 0.0f;
-        float z = 0.0f;
-        if (!parse_number(s, pos, x) || !expect_char(s, pos, ',') || !parse_number(s, pos, y)
-            || !expect_char(s, pos, ',') || !parse_number(s, pos, z) || !expect_char(s, pos, ']'))
-            return false;
-        out = vec3{x, y, z};
-        return true;
-    };
-
-    auto parse_float = [&](const std::string& s, size_t pos, float& out) -> bool
-    {
-        pos = s.find(':', pos);
-        if (pos == std::string::npos)
-            return false;
-        ++pos;
-        return parse_number(s, pos, out);
-    };
-
-    auto parse_int = [](const std::string& s, size_t pos, int& out) -> bool
-    {
-        pos = s.find(':', pos);
-        if (pos == std::string::npos)
-            return false;
-        ++pos;
-        const char* begin = s.c_str() + pos;
-        char*       end   = nullptr;
-        errno             = 0;
-        const long v      = std::strtol(begin, &end, 10);
-        if (end == begin || errno == ERANGE || v < std::numeric_limits<int>::min()
-            || v > std::numeric_limits<int>::max())
-            return false;
-        out = static_cast<int>(v);
-        return true;
-    };
-
-    // Callers pass the quoted key token; match it as an exact JSON key.
-    auto find_key = [&json](std::string_view quoted)
-    { return json_find_key(json, quoted.substr(1, quoted.size() - 2)); };
-
-    size_t pos = find_key("\"position\"");
-    if (pos != std::string::npos)
-        parse_vec3(json, pos, position);
-
-    pos = find_key("\"target\"");
-    if (pos != std::string::npos)
-        parse_vec3(json, pos, target);
-
-    pos = find_key("\"up\"");
-    if (pos != std::string::npos)
-        parse_vec3(json, pos, up);
-
-    int ival = 0;
-    pos      = find_key("\"projection_mode\"");
-    if (pos != std::string::npos && parse_int(json, pos, ival))
-        projection_mode = ival == 0 ? ProjectionMode::Perspective : ProjectionMode::Orthographic;
-
-    pos = find_key("\"up_axis\"");
-    if (pos != std::string::npos)
-    {
-        if (parse_int(json, pos, ival))
-            up_axis = ival == 1 ? UpAxis::Z : UpAxis::Y;
+        if (const auto v = as_float(axis))
+            up_axis = std::trunc(*v) == 1.0f ? UpAxis::Z : UpAxis::Y;
     }
     else
     {
@@ -526,33 +458,13 @@ void Camera::deserialize(const std::string& json)
         up_axis = (std::abs(up.z) > std::abs(up.y)) ? UpAxis::Z : UpAxis::Y;
     }
 
-    pos = find_key("\"fov\"");
-    if (pos != std::string::npos)
-        parse_float(json, pos, fov);
-
-    pos = find_key("\"near_clip\"");
-    if (pos != std::string::npos)
-        parse_float(json, pos, near_clip);
-
-    pos = find_key("\"far_clip\"");
-    if (pos != std::string::npos)
-        parse_float(json, pos, far_clip);
-
-    pos = find_key("\"ortho_size\"");
-    if (pos != std::string::npos)
-        parse_float(json, pos, ortho_size);
-
-    pos = find_key("\"azimuth\"");
-    if (pos != std::string::npos)
-        parse_float(json, pos, azimuth);
-
-    pos = find_key("\"elevation\"");
-    if (pos != std::string::npos)
-        parse_float(json, pos, elevation);
-
-    pos = find_key("\"distance\"");
-    if (pos != std::string::npos)
-        parse_float(json, pos, distance);
+    read_float("fov", fov);
+    read_float("near_clip", near_clip);
+    read_float("far_clip", far_clip);
+    read_float("ortho_size", ortho_size);
+    read_float("azimuth", azimuth);
+    read_float("elevation", elevation);
+    read_float("distance", distance);
 
     remember_orbit();
 }

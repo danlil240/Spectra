@@ -29,6 +29,11 @@ summarise the main changes rather than listing every commit.
 - An animation goes on when its tab is dragged out into a new window or into another one, from where it was. It stood
   still until you pressed play. A paused one stays paused, and loop and speed go along.
 - C++ programs that open several windows at once: the animation in front plays in each of them, not only in the first.
+- A bracket in a text no longer breaks the reading of a file: `{`, `}`, `[` or `]` in the name of a formula, of a linked
+  axes group or in a shortcut made Spectra skip what came after it.
+- A plugin manifest with a number in a list no longer hangs Spectra at the start, and a damaged automation request no
+  longer hangs the automation server.
+
 - Native Wayland (`SPECTRA_WAYLAND_NATIVE=1`, or a system without XWayland): Spectra no longer crashes when the only
   mouse is unplugged, or a remote desktop session ends, while the mouse is over the window. The bug is in GLFW, which
   Spectra's own packages now build with a small patch. Packages that use the GLFW of the system (AUR, Homebrew) get

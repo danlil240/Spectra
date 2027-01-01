@@ -10,8 +10,9 @@ LimitColors limit_colors(const Color& warning,
                          const Color& series,
                          const Color& canvas)
 {
-    return {.warning = ui::shade_apart_from(warning, series, canvas),
-            .alarm   = ui::shade_apart_from(alarm, series, canvas)};
+    const Color shown_alarm = ui::shade_apart_from(alarm, series, warning, canvas);
+    return {.warning = ui::shade_apart_from(warning, series, shown_alarm, canvas),
+            .alarm   = shown_alarm};
 }
 
 void split_at_limits(const Series& series, const LimitColors& colors, SeriesDraws& draws)

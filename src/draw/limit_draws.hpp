@@ -25,7 +25,8 @@ struct LimitColors
 };
 
 /// The colours for the parts of a curve drawn in @p series beyond its limits: @p warning and
-/// @p alarm, each in a lighter or darker shade when it could be taken for @p series.
+/// @p alarm, each in a lighter or darker shade when it could be taken for @p series.  Such a
+/// shade is not that of the other one.
 LimitColors limit_colors(const Color& warning,
                          const Color& alarm,
                          const Color& series,

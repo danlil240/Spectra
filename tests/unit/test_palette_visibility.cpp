@@ -440,6 +440,37 @@ TEST_F(PaletteVisibilityTest, LimitColoursCanBeToldFromEveryCurve)
         }
 }
 
+// A shade that one of them takes because of the curve is not that of the other one.
+TEST_F(PaletteVisibilityTest, AShiftedLimitColourIsNotTakenForTheOtherOne)
+{
+    const auto apart = [](const spectra::Color& x, const spectra::Color& y)
+    {
+        const Lab a = oklab(UiColor(x.r, x.g, x.b));
+        const Lab b = oklab(UiColor(y.r, y.g, y.b));
+        return std::hypot(a.L - b.L, a.a - b.a, a.b - b.b);
+    };
+    const auto           gray  = [](float v) { return spectra::rgb(v, v, v); };
+    const spectra::Color black = gray(0.0f);
+    const auto check = [&](const spectra::LimitColors& limits, const spectra::Color& curve)
+    {
+        EXPECT_GE(apart(limits.warning, curve), 0.12);
+        EXPECT_GE(apart(limits.alarm, curve), 0.12);
+        EXPECT_GE(apart(limits.warning, limits.alarm), 0.12);
+    };
+    {
+        SCOPED_TRACE("the warning moves");
+        check(spectra::limit_colors(gray(0.5f), gray(0.65f), gray(0.5f), black), gray(0.5f));
+    }
+    {
+        SCOPED_TRACE("the alarm moves");
+        check(spectra::limit_colors(gray(0.65f), gray(0.5f), gray(0.5f), black), gray(0.5f));
+    }
+    {
+        SCOPED_TRACE("both move");
+        check(spectra::limit_colors(gray(0.5f), gray(0.62f), gray(0.56f), black), gray(0.56f));
+    }
+}
+
 TEST_F(PaletteVisibilityTest, UsesEffectiveSurfaceNotThemeCanvas)
 {
     // Dark theme, but the figure paints a light background: yellow must darken.

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -426,6 +427,7 @@ DataPalette visible_data_palette(const DataPalette&    palette,
 
 spectra::Color shade_apart_from(const spectra::Color& c,
                                 const spectra::Color& other,
+                                const spectra::Color& beside,
                                 const spectra::Color& canvas)
 {
     // OKLab.  The nearest two colours of the default palette are 0.125 apart.
@@ -434,32 +436,39 @@ spectra::Color shade_apart_from(const spectra::Color& c,
 
     const auto rgb = [](const spectra::Color& of)
     { return Rgb{clamp_unit(of.r), clamp_unit(of.g), clamp_unit(of.b)}; };
-    const Rgb   bg    = rgb(canvas);
-    const OkLab from  = srgb_to_oklab(rgb(other));
-    const auto  apart = [&](const Rgb& shade)
+    const Rgb  bg    = rgb(canvas);
+    const auto apart = [&](const Rgb& shade, const spectra::Color& of)
     {
-        const OkLab lab = srgb_to_oklab(shade);
+        const OkLab lab  = srgb_to_oklab(shade);
+        const OkLab from = srgb_to_oklab(rgb(of));
         return std::hypot(lab.L - from.L, lab.a - from.a, lab.b - from.b) >= APART;
     };
-    if (apart(rgb(c)))
+    if (apart(rgb(c), other))
         return c;
     const OkLab  lab      = srgb_to_oklab(rgb(c));
     const double chroma   = std::hypot(lab.a, lab.b);
     const double hue      = std::atan2(lab.b, lab.a);
     const double contrast = std::min(4.5, exact_contrast(rgb(c), bg));
+    // The nearest that is only not taken for `other`.
+    std::optional<spectra::Color> second;
     for (double by = STEP; by <= 1.0; by += STEP)
         for (const double L : {lab.L + by, lab.L - by})
         {
             if (L < 0.0 || L > 1.0)
                 continue;
             const Rgb shade = quantise_8bit(oklch_to_srgb_in_gamut(L, chroma, hue));
-            if (exact_contrast(shade, bg) >= contrast && apart(shade))
-                return {static_cast<float>(shade.r),
-                        static_cast<float>(shade.g),
-                        static_cast<float>(shade.b),
-                        c.a};
+            if (exact_contrast(shade, bg) < contrast || !apart(shade, other))
+                continue;
+            const spectra::Color found{static_cast<float>(shade.r),
+                                       static_cast<float>(shade.g),
+                                       static_cast<float>(shade.b),
+                                       c.a};
+            if (apart(shade, beside))
+                return found;
+            if (!second)
+                second = found;
         }
-    return c;
+    return second.value_or(c);
 }
 
 namespace

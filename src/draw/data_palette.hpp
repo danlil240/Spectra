@@ -127,9 +127,11 @@ DataPalette visible_data_palette(const DataPalette&    palette,
 
 // @p c, or when it is so near to @p other that one could be taken for the other, the nearest
 // lighter or darker shade of it that is not.  A shade keeps a contrast of 4.5 to @p canvas
-// (or that of @p c, if that is less).  Alpha is kept.
+// (or that of @p c, if that is less), and is not taken for @p beside either where there is
+// such a shade.  Alpha is kept.
 spectra::Color shade_apart_from(const spectra::Color& c,
                                 const spectra::Color& other,
+                                const spectra::Color& beside,
                                 const spectra::Color& canvas);
 
 }   // namespace spectra::ui

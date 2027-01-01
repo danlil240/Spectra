@@ -22,6 +22,7 @@
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/overlay/preview_plot.hpp"
+    #include "ui/settings/settings_store.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
 
@@ -70,6 +71,22 @@ void label(const char* text, float width)
     ImGui::SameLine(left + width);
 }
 
+// The small picture.
+float preview_height()
+{
+    return 130.0f * ui::overlay_scale();
+}
+
+// What a fit of a formula with three numbers takes, its form in one line: the room that is
+// kept while there is none.
+float formula_result_height()
+{
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float       text  = ImGui::GetTextLineHeight();
+    return preview_height() + ImGui::GetFrameHeight() + 3.0f * (text + 2.0f * style.CellPadding.y)
+           + text + 4.0f * style.ItemSpacing.y;
+}
+
 // Some of the samples are enough for a small picture.
 constexpr std::size_t MOST_DOTS = 4000;
 
@@ -77,8 +94,9 @@ constexpr std::size_t MOST_DOTS = 4000;
 
 void FitDialog::open(Series* series)
 {
-    open_  = true;
-    focus_ = true;
+    open_          = true;
+    focus_         = true;
+    result_height_ = 0.0f;
     if (series)
         series_ = series;
 }
@@ -95,9 +113,30 @@ void FitDialog::close()
 void FitDialog::set_settings(const FitSettings& settings)
 {
     settings_ = settings;
-    names_    = fit_formula_parameters(settings_.formula, formula_problem_);
+    names_.clear();
+    set_formula(settings.formula);
     for (std::size_t i = 0; i < names_.size(); ++i)
         starts_[names_[i]] = i < settings.start.size() ? settings.start[i] : 1.0;
+}
+
+void FitDialog::choose_model(FitModel model)
+{
+    if (model != settings_.model)
+        result_height_ = 0.0f;
+    settings_.model = model;
+    if (model != FitModel::Formula || std::exchange(formula_offered_, true))
+        return;
+    if (settings_.formula.empty() && store_ && !store_->data().fit_formulas.empty())
+        set_formula(store_->data().fit_formulas.front());
+}
+
+void FitDialog::set_formula(const std::string& formula)
+{
+    settings_.formula              = formula;
+    std::vector<std::string> names = fit_formula_parameters(formula, formula_problem_);
+    // The fields do not come and go while it is half typed.
+    if (formula_problem_.empty() || formula.find_first_not_of(" \t") == std::string::npos)
+        names_ = std::move(names);
 }
 
 std::vector<FitDialog::Target> FitDialog::targets(Figure& figure) const
@@ -136,6 +175,11 @@ std::optional<CursorRange> FitDialog::between(const Figure& figure, const Axes& 
 const FitResult* FitDialog::result() const
 {
     return has_result_ && request_ == wanted_ ? &shown_.fit : nullptr;
+}
+
+bool FitDialog::can_add() const
+{
+    return result() && result()->ok() && settings_ == request_.settings;
 }
 
 void FitDialog::update(double now)
@@ -237,7 +281,7 @@ bool FitDialog::apply()
     Figure* const    figure = host_.figure ? host_.figure() : nullptr;
     const auto       chosen = figure ? target(targets(*figure)) : std::nullopt;
     const FitResult* fit    = result();
-    if (!chosen || !fit || !fit->ok() || chosen->series->instance_id() != request_.series)
+    if (!chosen || !can_add() || chosen->series->instance_id() != request_.series)
         return false;
     // The text first: the subplot can move the axes.
     const std::string equation = fit_equation(*fit, request_.settings, 5);
@@ -256,6 +300,11 @@ bool FitDialog::apply()
                                   residuals_);
     if (!made.curve)
         return false;
+    if (store_ && request_.settings.model == FitModel::Formula)
+    {
+        ui::settings::push_fit_formula(store_->data_mut().fit_formulas, request_.settings.formula);
+        store_->notify_change();
+    }
     if (host_.added)
         host_.added(equation, text);
     return true;
@@ -273,7 +322,7 @@ void FitDialog::draw_curve_choice()
     {
         for (const ModelInfo& m : MODELS)
             if (ImGui::Selectable(m.name, m.model == settings_.model))
-                settings_.model = m.model;
+                choose_model(m.model);
         ImGui::EndCombo();
     }
     if (power)
@@ -290,7 +339,10 @@ void FitDialog::draw_curve_choice()
                          "3\0"
                          "4\0"
                          "5\0"))
+        {
             settings_.degree = choice + 2;
+            result_height_   = 0.0f;
+        }
     }
     if (settings_.model == FitModel::Formula)
         draw_formula();
@@ -304,19 +356,23 @@ void FitDialog::draw_formula()
     char text[512];
     settings_.formula.copy(text, sizeof(text) - 1);
     text[std::min(settings_.formula.size(), sizeof(text) - 1)] = '\0';
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    const bool used = store_ && !store_->data().fit_formulas.empty();
+    ImGui::SetNextItemWidth(used ? -(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x)
+                                 : -FLT_MIN);
     if (ImGui::InputTextWithHint("##formula", "a * exp(-x / tau) + c", text, sizeof(text)))
-    {
-        settings_.formula = text;
-        names_            = fit_formula_parameters(settings_.formula, formula_problem_);
-    }
-    if (names_.empty())
-        return;
-    // Three in a row.
+        set_formula(text);
+    if (used)
+        draw_used_formulas();
+    // Three in a row.  The row is there from the start: nothing below it moves.
     label("Start at", label_w);
     if (ImGui::IsItemHovered())
         ui::widgets::tooltip("Where the search for each number starts.\n"
                              "Only needed when it does not find the curve");
+    if (names_.empty())
+    {
+        ImGui::TextColored(ui::to_imvec4(ui::theme().text_secondary), "the numbers in the formula");
+        return;
+    }
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, 0.0f));
     const bool table = ImGui::BeginTable("##starts", 3, ImGuiTableFlags_SizingStretchSame);
     for (std::size_t i = 0; table && i < names_.size(); ++i)
@@ -341,6 +397,22 @@ void FitDialog::draw_formula()
     ImGui::PopStyleVar();
 }
 
+void FitDialog::draw_used_formulas()
+{
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+    if (ImGui::BeginCombo("##used",
+                          nullptr,
+                          ImGuiComboFlags_NoPreview | ImGuiComboFlags_PopupAlignLeft))
+    {
+        for (const std::string& formula : store_->data().fit_formulas)
+            if (ImGui::Selectable(formula.c_str(), formula == settings_.formula))
+                set_formula(formula);
+        ImGui::EndCombo();
+    }
+    else if (ImGui::IsItemHovered())
+        ui::widgets::tooltip("Formulas of the curves you added");
+}
+
 void FitDialog::draw_result(const Target& target)
 {
     const auto&  c     = ui::theme();
@@ -356,14 +428,15 @@ void FitDialog::draw_result(const Target& target)
                                       : "";
     const bool        good    = fit && problem.empty();
 
+    // The samples are wider than the curve, so that they show beside it.
     const ui::PreviewCurve curves[]{
-        {shown_.x, shown_.y, ui::to_imu32(c.text_secondary, 0.35f), 1.0f, true},
+        {shown_.x, shown_.y, ui::to_imu32(c.text_secondary, 0.6f), 2.0f, true},
         {good ? std::span<const double>(shown_.curve_x) : std::span<const double>(),
          good ? std::span<const double>(shown_.curve_y) : std::span<const double>(),
          ui::to_imu32(c.accent, 1.0f),
-         2.0f},
+         1.25f},
     };
-    ui::draw_preview_plot(ImVec2(ImGui::GetContentRegionAvail().x, 130.0f * s), curves);
+    ui::draw_preview_plot(ImVec2(ImGui::GetContentRegionAvail().x, preview_height()), curves);
 
     ImGui::PushTextWrapPos(0.0f);
     if (!problem.empty())
@@ -386,6 +459,7 @@ void FitDialog::draw_result(const Target& target)
     const float form_y = ImGui::GetCursorPosY();
     ImGui::BeginGroup();
     ImGui::PushTextWrapPos(copy_x - ImGui::GetStyle().ItemSpacing.x);
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(fit->form.c_str());
     const TimeZone* const zone = target.axes->date_zone();
     if (const std::string origin = fit_origin_text(*fit, request_.dates, zone); !origin.empty())
@@ -394,7 +468,7 @@ void FitDialog::draw_result(const Target& target)
     ImGui::EndGroup();
     ImGui::SameLine();
     ImGui::SetCursorPos(ImVec2(copy_x, form_y));
-    if (ImGui::SmallButton("Copy"))
+    if (ImGui::Button("Copy"))
         ImGui::SetClipboardText(
             fit_text(*target.series, *fit, request_.settings, request_.dates, zone).c_str());
     if (ImGui::IsItemHovered())
@@ -504,7 +578,15 @@ void FitDialog::draw()
                     ui::widgets::tooltip("Place both cursors first, with the Cursors tool");
             }
             ImGui::Spacing();
+            const float top = ImGui::GetCursorPosY();
             draw_result(*chosen);
+            const float height = (ImGui::GetCursorPosY() - top) / s;
+            if (result())
+                result_height_ = std::max(result_height_, height);
+            if (settings_.model == FitModel::Formula)
+                result_height_ = std::max(result_height_, formula_result_height() / s);
+            if (height < result_height_)
+                ImGui::SetCursorPosY(top + result_height_ * s);
             ImGui::Spacing();
             ui::widgets::checkbox_field("Residuals in a new subplot", residuals_);
             if (ImGui::IsItemHovered())
@@ -512,10 +594,8 @@ void FitDialog::draw()
         }
         ui::end_dialog_body();
         ImGui::Separator();
-        const bool can_add =
-            result() && result()->ok() && !(settings_.model == FitModel::Formula && names_.empty());
-        const auto hit = ui::widgets::dialog_buttons("Add Curve", can_add);
-        if (((hit == ui::widgets::DialogButton::Main) || (enter && can_add)) && apply())
+        const auto hit = ui::widgets::dialog_buttons("Add Curve", can_add());
+        if ((hit == ui::widgets::DialogButton::Main || enter) && apply())
             closed = true;
         if (hit == ui::widgets::DialogButton::Cancel)
             closed = true;

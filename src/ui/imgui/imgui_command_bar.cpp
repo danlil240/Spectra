@@ -1308,6 +1308,7 @@ void ImGuiIntegration::open_fit(Series* series)
     };
     host.undo = undo_manager_;
     fit_dialog_.set_host(std::move(host));
+    fit_dialog_.set_settings_store(settings_store_);
     fit_dialog_.open(series);
 }
 

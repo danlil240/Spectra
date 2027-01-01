@@ -5,17 +5,29 @@
 
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <algorithm>
+    #include <chrono>
     #include <cstring>
     #include <functional>
     #include <imgui.h>
+    #include <imgui_internal.h>
+    #include <spectra/axes.hpp>
+    #include <spectra/figure.hpp>
+    #include <spectra/series.hpp>
     #include <string>
+    #include <string_view>
+    #include <thread>
     #include <utility>
+    #include <vector>
 
     #include "ui/imgui/dialog.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
+    #include "ui/overlay/fit_dialog.hpp"
     #include "ui/overlay/preview_plot.hpp"
+    #include "ui/settings/settings_store.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/theme/theme_imgui.hpp"
 
 namespace
 {
@@ -497,6 +509,142 @@ TEST_F(PopupKeysTest, ClearButtonWorksWhileTheSearchIsEdited)
     EXPECT_STREQ(text, "");
     frame(content);
     EXPECT_STREQ(text, "");
+}
+
+namespace
+{
+
+// The Fit dialog over a plot of `y` at 0, 1, 2, ...
+struct FitWindow
+{
+    spectra::Figure                      figure;
+    spectra::ui::settings::SettingsStore store;
+    spectra::FitDialog                   dialog;
+
+    explicit FitWindow(const std::vector<double>& y)
+    {
+        std::vector<double> x;
+        for (std::size_t i = 0; i < y.size(); ++i)
+            x.push_back(static_cast<double>(i));
+        spectra::Series& line         = figure.subplot(1, 1, 1).line(x, y);
+        store.data_mut().fit_formulas = {"a * x", "b * x"};
+        dialog.set_host({[this]() { return &figure; }, nullptr, nullptr, nullptr});
+        dialog.set_settings_store(&store);
+        dialog.open(&line);
+    }
+
+    // Draws until the fit is there, and what is as high as its content has its height.
+    bool settle()
+    {
+        const auto frame = [this]()
+        {
+            ImGui::NewFrame();
+            dialog.draw();
+            ImGui::Render();
+        };
+        frame();
+        for (int i = 0; i < 2000 && (!dialog.result() || dialog.wants_frames()); ++i)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            frame();
+        }
+        for (int i = 0; i < 6; ++i)
+            frame();
+        return dialog.result() != nullptr;
+    }
+
+    // From the lowest to the highest y of what is drawn in this color, between `top` and
+    // `bottom`.
+    static ImVec2 height_of(const spectra::ui::Color& color, float top = 0.0f, float bottom = 1e9f)
+    {
+        const ImU32 wanted = spectra::ui::to_imu32(color, 0.0f);
+        ImVec2      out(1e9f, -1e9f);
+        for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+        {
+            if (std::string_view(w->Name).find("##body") == std::string_view::npos)
+                continue;
+            for (const ImDrawVert& v : w->DrawList->VtxBuffer)
+                if ((v.col & ~IM_COL32_A_MASK) == (wanted & ~IM_COL32_A_MASK)
+                    && (v.col & IM_COL32_A_MASK) != 0 && v.pos.y >= top && v.pos.y <= bottom)
+                    out = ImVec2(std::min(out.x, v.pos.y), std::max(out.y, v.pos.y));
+        }
+        return out;
+    }
+    static ImVec2 preview() { return height_of(spectra::ui::theme().bg_primary); }
+};
+
+}   // namespace
+
+// While a formula is typed, what is clicked below it stays where it is: the samples above the
+// small plot, and the residuals and the buttons at the end of the window.
+TEST_F(PopupKeysTest, TheFitDialogKeepsStillWhileAFormulaIsTyped)
+{
+    theme_.ensure_initialized();
+    ImGui::GetIO().DisplaySize = ImVec2(1200.0f, 1000.0f);   // higher than the dialog gets
+    std::vector<double> y;
+    for (int i = 0; i < 30; ++i)
+        y.push_back(0.1 * i * i + 2.0 * i + 1.0);
+    FitWindow fit(y);
+    ASSERT_TRUE(fit.settle());
+    fit.dialog.choose_model(spectra::FitModel::Formula);
+    fit.dialog.set_formula("");
+    ASSERT_TRUE(fit.settle());
+    const ImGuiWindow* window = ImGui::FindWindowByName("###spectra_fit");
+    ASSERT_NE(window, nullptr);
+    const ImVec2 size = window->Size;
+    const ImVec2 pos  = window->Pos;
+    const ImVec2 plot = FitWindow::preview();
+    ASSERT_NEAR(plot.y - plot.x, 130.0f, 2.0f) << "not the small plot";
+
+    for (const char* typed :
+         {"a", "a * x", "a * x +", "a * x + b", "a * x + b + ", "a * x + b + c * x^2", "a * y", ""})
+    {
+        SCOPED_TRACE(typed);
+        fit.dialog.set_formula(typed);
+        ASSERT_TRUE(fit.settle());
+        EXPECT_NEAR(FitWindow::preview().x, plot.x, 1.0f);
+        EXPECT_NEAR(window->Pos.y, pos.y, 1.0f);
+        EXPECT_NEAR(window->Size.y, size.y, 1.0f);
+    }
+
+    // More names need another row; they do not go away again with every letter.
+    fit.dialog.set_formula("a * x + b + c * x^2 + d * x^3");
+    ASSERT_TRUE(fit.settle());
+    const float  high  = window->Size.y;
+    const ImVec2 lower = FitWindow::preview();
+    EXPECT_GT(high, size.y);
+    EXPECT_LT(high, 900.0f);
+    fit.dialog.set_formula("a * x + b + c * x^2 + d * x^");
+    ASSERT_TRUE(fit.settle());
+    EXPECT_NEAR(FitWindow::preview().x, lower.x, 1.0f);
+    EXPECT_NEAR(window->Size.y, high, 1.0f);
+
+    // Another curve: no room is kept for what it does not have.
+    fit.dialog.choose_model(spectra::FitModel::Line);
+    ASSERT_TRUE(fit.settle());
+    EXPECT_LT(window->Size.y, size.y);
+}
+
+// The curve of a good fit goes through the samples: both are seen.
+TEST_F(PopupKeysTest, TheFitDialogShowsTheSamplesBesideTheCurve)
+{
+    theme_.ensure_initialized();
+    std::vector<double> y(41, 50.0);
+    y[10] = 0.0;
+    y[30] = 100.0;
+    FitWindow fit(y);
+    fit.dialog.choose_model(spectra::FitModel::Formula);
+    fit.dialog.set_formula("a + 0 * x");   // a flat curve over most of them
+    ASSERT_TRUE(fit.settle());
+    ASSERT_TRUE(fit.dialog.result()->ok()) << fit.dialog.result()->problem;
+    const auto&  c      = spectra::ui::theme();
+    const ImVec2 box    = FitWindow::preview();
+    const float  middle = (box.x + box.y) * 0.5f;
+    const ImVec2 dots   = FitWindow::height_of(c.text_secondary, middle - 20.0f, middle + 20.0f);
+    const ImVec2 curve  = FitWindow::height_of(c.accent, box.x, box.y);
+    ASSERT_LE(curve.x, curve.y) << "no curve";
+    EXPECT_LE(dots.x, curve.x - 1.0f);
+    EXPECT_GE(dots.y, curve.y + 1.0f);
 }
 
 #endif   // SPECTRA_USE_IMGUI

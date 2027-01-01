@@ -131,6 +131,9 @@ struct SettingsData
     std::vector<std::string> disabled_plugins;
     // Custom Formula presets (Save Preset), in the order they were saved.
     std::vector<FormulaPreset> formula_presets;
+    // Own formulas of the Fit dialog with which a curve was added, newest first.
+    // See push_fit_formula().
+    std::vector<std::string> fit_formulas;
 };
 
 // The window that Spectra started for @p addon ("" for none) opens as, and is saved to.
@@ -150,6 +153,12 @@ void push_recent_file(std::vector<std::string>& list,
                       size_t                    max_entries = MAX_RECENT_FILES);
 // Removes @p path (as given or normalized) from @p list.
 void remove_recent_file(std::vector<std::string>& list, const std::string& path);
+
+// Longest SettingsData::fit_formulas list.
+inline constexpr size_t MAX_FIT_FORMULAS = 8;
+
+// Moves @p formula to the front of @p list, as push_recent_file() does.
+void push_fit_formula(std::vector<std::string>& list, const std::string& formula);
 
 // Theme and data palette an App starts with.
 struct StartupTheme

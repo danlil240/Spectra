@@ -259,6 +259,10 @@ std::string serialize(const SettingsData& d)
     for (size_t i = 0; i < d.disabled_plugins.size(); ++i)
         os << (i ? ", " : "") << '"' << escape_json(d.disabled_plugins[i]) << '"';
     os << "],\n";
+    os << "  \"fit_formulas\": [";
+    for (size_t i = 0; i < d.fit_formulas.size(); ++i)
+        os << (i ? ", " : "") << '"' << escape_json(d.fit_formulas[i]) << '"';
+    os << "],\n";
     // Formula presets as three arrays of the same length (name, formula, x/y).
     auto preset_array = [&](const char* key, auto field)
     {
@@ -345,6 +349,7 @@ SettingsData merge_with_file(const SettingsData& file,
     take(&SettingsData::plugin_scan_dirs);
     take(&SettingsData::disabled_plugins);
     take(&SettingsData::formula_presets);
+    take(&SettingsData::fit_formulas);
     if (now.glass == before.glass && now.glass_theme == before.glass_theme)
     {
         out.glass       = file.glass;
@@ -572,6 +577,15 @@ bool SettingsStore::load(const std::string& path)
             data_.disabled_plugins.push_back(path);
     }
 
+    data_.fit_formulas.clear();
+    for (const std::string& formula : read_texts(json, "fit_formulas"))
+    {
+        if (!formula.empty()
+            && std::ranges::find(data_.fit_formulas, formula) == data_.fit_formulas.end()
+            && data_.fit_formulas.size() < MAX_FIT_FORMULAS)
+            data_.fit_formulas.push_back(formula);
+    }
+
     data_.formula_presets.clear();
     {
         const auto names    = read_texts(json, "formula_preset_names");
@@ -679,6 +693,17 @@ bool SettingsStore::migrate_legacy_glass(const ui::ThemeManager& tm)
     data_.glass_theme = theme;
     notify_change();
     return true;
+}
+
+void push_fit_formula(std::vector<std::string>& list, const std::string& formula)
+{
+    if (formula.empty())
+        return;
+    const std::string newest = formula;   // may be one of the list
+    std::erase(list, newest);
+    list.insert(list.begin(), newest);
+    if (list.size() > MAX_FIT_FORMULAS)
+        list.resize(MAX_FIT_FORMULAS);
 }
 
 PlotDefaults sanitize_plot_defaults(PlotDefaults p)

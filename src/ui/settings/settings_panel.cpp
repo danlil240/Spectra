@@ -1390,6 +1390,7 @@ void SettingsPanel::reset_all_settings()
     fresh.enabled_native_plugins  = std::move(d.enabled_native_plugins);
     fresh.plugin_scan_dirs        = std::move(d.plugin_scan_dirs);
     fresh.formula_presets         = std::move(d.formula_presets);
+    fresh.fit_formulas            = std::move(d.fit_formulas);
     d                             = std::move(fresh);
     theme_mgr_->set_theme(d.default_theme);
     theme_mgr_->set_data_palette(d.default_data_palette);

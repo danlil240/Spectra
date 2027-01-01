@@ -500,6 +500,7 @@ void ImGuiIntegration::draw_csv_dialog()
         const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         const bool popup_open =
             ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        const bool enter = ui::dialog_enter_pressed();   // also out of the filter
 
         if (!csv_error_.empty() || !data)
         {
@@ -1096,7 +1097,7 @@ void ImGuiIntegration::draw_csv_dialog()
             // Enter plots (unless a combo popup has the keys).  In the formula it ends
             // the formula.
             if (focused && !popup_open && !ui::list_had_keys() && can_plot && !formula_has_keys
-                && ui::default_button_key_pressed())
+                && enter)
                 plot = true;
         }
         ui::end_dialog();

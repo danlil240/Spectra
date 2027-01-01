@@ -1027,6 +1027,30 @@ TEST_F(ColumnPickerGpu, TypingReplacesTheFormulaItStartsWith)
     EXPECT_EQ(ui_->csv_picker().x_formula(), "t + a");
 }
 
+// The filter has the keyboard when the picker opens, and Enter plots also from there.  In
+// the x formula it only ends the formula.
+TEST_F(ColumnPickerGpu, EnterPlotsAsSoonAsItIsOpen)
+{
+    const auto enter = [this]
+    {
+        for (const bool down : {true, false})
+        {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, down);
+            frames(3);
+        }
+    };
+    const test::TableFile file("enter.csv", "t,a,b\n1,2,3\n2,3,4\n");
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    ASSERT_TRUE(ImGui::GetIO().WantTextInput) << "the filter does not have the keyboard";
+    enter();
+    EXPECT_FALSE(ui_->csv_dialog_open());
+
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    ASSERT_NO_FATAL_FAILURE(choose_formula());
+    enter();
+    EXPECT_TRUE(ui_->csv_dialog_open());
+}
+
 // Menus without room go into "More": whatever the width of the window, the last
 // button of the menu bar ends inside it, also where the buttons are larger.
 TEST(UiShellWelcomeGpu, TheMenuBarFitsANarrowWindowAtAnyScale)

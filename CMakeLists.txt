@@ -1613,6 +1613,19 @@ if(SPECTRA_RUNTIME_MODE STREQUAL "multiproc" AND NOT SPECTRA_PYTHON_WHEEL)
     endif()
 endif()
 
+# Microsoft's Visual C++ runtime, which a PC may not have, beside the programs.
+# It stays a DLL (/MD): the static libraries of spectra-dev come from the same
+# build and must match what C++ programs use by default.
+set(_spectra_vc_runtime)
+if(MSVC AND SPECTRA_IS_TOP_LEVEL AND NOT SPECTRA_PYTHON_WHEEL)
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP ON)   # only list them
+    include(InstallRequiredSystemLibraries)
+    set(_spectra_vc_runtime ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS})
+endif()
+if(_spectra_vc_runtime)
+    install(PROGRAMS ${_spectra_vc_runtime} DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
 # ROS 2 and PX4 are add-ons: their files go into the "ros" and "px4" install
 # components, which become separate packages (spectra-ros, spectra-px4; see
 # cmake/CPackFlavors.cmake.in). A plain `cmake --install` still installs them.
@@ -1658,6 +1671,11 @@ endif()
 # spectra-px4 (only when built with SPECTRA_USE_PX4=ON)
 if(TARGET spectra-px4)
     install(TARGETS spectra-px4 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT px4)
+    # The add-on is installed into a folder of its own.
+    if(_spectra_vc_runtime)
+        install(PROGRAMS ${_spectra_vc_runtime}
+            DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT px4)
+    endif()
     # Its own menu entry and icon name, so the add-on does not share files
     # with the spectra package.
     if(UNIX AND NOT APPLE)

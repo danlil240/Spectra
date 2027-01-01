@@ -5,49 +5,46 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Examples | Spectra Docs</title>
     <meta name="description" content="40+ Spectra examples — 2D, 3D, animation, multi-window, Python, and headless export." />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Sora:wght@400;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="theme-color" content="#262824" />
+    <link rel="icon" href="images/site/icon.png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body id="top" class="docs-page examples-doc">
-    <nav class="top-nav">
-      <div class="container nav-wrap">
-        <a href="index.html">Home</a>
-        <a href="getting-started.html">Getting Started</a>
-        <a href="features.html">Feature Guide</a>
+    <a class="skip" href="#content">Skip to the text</a>
+    <header class="site-head">
+      <div class="masthead">
+        <a class="brand" href="index.html">Spectra</a>
+        <p><a href="https://github.com/danlil240/Spectra">GitHub</a></p>
+      </div>
+      <nav class="axis-nav" aria-label="Main">
+        <a href="getting-started.html">Getting started</a>
+        <a href="features.html">Features</a>
         <a href="examples.html" aria-current="page">Examples</a>
         <a href="architecture.html">Architecture</a>
         <a href="diagrams.html">Diagrams</a>
-        <a href="ros2-adapter.html">ROS2</a>
+        <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
-        <a href="qt-embed.html">Qt Embed</a>
+        <a href="qt-embed.html">Qt</a>
         <a href="webgpu.html">WebGPU</a>
-      </div>
-    </nav>
+        <a href="api/html/index.html">API reference</a>
+      </nav>
+    </header>
 
-    <header class="page-hero">
+    <div class="page-hero" id="content">
       <div class="container">
         <div class="breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Examples</span></div>
-        <div class="status-row" aria-label="Example catalog scope">
-          <span class="status-chip">C++ recipes</span>
-          <span class="status-chip">Python scripts</span>
-          <span class="status-chip">Adapters</span>
-        </div>
         <h1>Example Recipes</h1>
         <p class="lead">50+ runnable C++, Python and Rust programs covering every major Spectra feature.</p>
       </div>
-    </header>
+    </div>
 
-    <main>
+    <div class="layout">
+      <main class="content">
 
       <!-- RUNNING EXAMPLES -->
       <section class="section section-tight">
         <div class="container">
-          <h2>Running Examples</h2>
+          <h2 id="running-examples">Running Examples</h2>
           <pre><code># Build examples
 cmake -B build -DSPECTRA_BUILD_EXAMPLES=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
@@ -65,82 +62,88 @@ cmake --build build -j$(nproc)
       <!-- C++ CORE -->
       <section class="section">
         <div class="container">
-          <h2>Core Plotting (C++)</h2>
-          <table>
-            <thead><tr><th>Example</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/basic_line.cpp"><code>basic_line.cpp</code></a></td><td>Minimal line plot</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/easy_api_demo.cpp"><code>easy_api_demo.cpp</code></a></td><td>Easy API progressive complexity showcase</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/easy_realtime_demo.cpp"><code>easy_realtime_demo.cpp</code></a></td><td>Multi-signal sensor dashboard with tabs</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/live_stream.cpp"><code>live_stream.cpp</code></a></td><td>Real-time streaming data</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/animated_scatter.cpp"><code>animated_scatter.cpp</code></a></td><td>Animated scatter plot</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multi_subplot.cpp"><code>multi_subplot.cpp</code></a></td><td>Grid-based subplot layout</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multi_figure_demo.cpp"><code>multi_figure_demo.cpp</code></a></td><td>Multiple figures with tabs</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multi_window_tabs_demo.cpp"><code>multi_window_tabs_demo.cpp</code></a></td><td>Tab tear-off and multi-window</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/plot_styles_demo.cpp"><code>plot_styles_demo.cpp</code></a></td><td>17 marker shapes, dash patterns, format strings</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/stats_demo.cpp"><code>stats_demo.cpp</code></a></td><td>Box plot, violin, histogram, bar chart</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/grid_plots_demo.cpp"><code>grid_plots_demo.cpp</code></a></td><td><code>imshow</code>, a labelled heatmap, <code>contour</code> and <code>contourf</code> with colorbars</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/twinx_demo.cpp"><code>twinx_demo.cpp</code></a></td><td>Second y axis on the right sharing the x axis (<code>twinx</code>)</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/precision_demo.cpp"><code>precision_demo.cpp</code></a></td><td>Log-log axes and epoch timestamps kept exact with double-precision data</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/plot_extras_demo.cpp"><code>plot_extras_demo.cpp</code></a></td><td>Step lines, dense-line rendering, annotation boxes, halos and rotation</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/empty_launch_csv.cpp"><code>empty_launch_csv.cpp</code></a></td><td>Empty canvas + CSV data loading</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/comprehensive_subplot_demo.cpp"><code>comprehensive_subplot_demo.cpp</code></a></td><td>Full subplot grid feature tour</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multi_window_demo.cpp"><code>multi_window_demo.cpp</code></a></td><td>Independent OS windows, peer-equivalent</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/eigen_demo.cpp"><code>eigen_demo.cpp</code></a></td><td>Plot directly from Eigen matrices / vectors</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/logger_example.cpp"><code>logger_example.cpp</code></a></td><td>Spectra structured logging</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/shapes_demo.cpp"><code>shapes_demo.cpp</code></a></td><td>2D shape primitives overlay</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/next_level_scientific.cpp"><code>next_level_scientific.cpp</code></a></td><td>GPU colormapped scatter and native uncertainty band</td></tr>
-            </tbody>
-          </table>
+          <h2 id="core-plotting-cpp">Core Plotting (C++)</h2>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Example</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/basic_line.cpp"><code>basic_line.cpp</code></a></td><td>Minimal line plot</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/easy_api_demo.cpp"><code>easy_api_demo.cpp</code></a></td><td>Easy API progressive complexity showcase</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/easy_realtime_demo.cpp"><code>easy_realtime_demo.cpp</code></a></td><td>Multi-signal sensor dashboard with tabs</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/live_stream.cpp"><code>live_stream.cpp</code></a></td><td>Real-time streaming data</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/animated_scatter.cpp"><code>animated_scatter.cpp</code></a></td><td>Animated scatter plot</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multi_subplot.cpp"><code>multi_subplot.cpp</code></a></td><td>Grid-based subplot layout</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multi_figure_demo.cpp"><code>multi_figure_demo.cpp</code></a></td><td>Multiple figures with tabs</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multi_window_tabs_demo.cpp"><code>multi_window_tabs_demo.cpp</code></a></td><td>Tab tear-off and multi-window</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/plot_styles_demo.cpp"><code>plot_styles_demo.cpp</code></a></td><td>17 marker shapes, dash patterns, format strings</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/stats_demo.cpp"><code>stats_demo.cpp</code></a></td><td>Box plot, violin, histogram, bar chart</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/grid_plots_demo.cpp"><code>grid_plots_demo.cpp</code></a></td><td><code>imshow</code>, a labelled heatmap, <code>contour</code> and <code>contourf</code> with colorbars</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/twinx_demo.cpp"><code>twinx_demo.cpp</code></a></td><td>Second y axis on the right sharing the x axis (<code>twinx</code>)</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/precision_demo.cpp"><code>precision_demo.cpp</code></a></td><td>Log-log axes and epoch timestamps kept exact with double-precision data</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/plot_extras_demo.cpp"><code>plot_extras_demo.cpp</code></a></td><td>Step lines, dense-line rendering, annotation boxes, halos and rotation</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/empty_launch_csv.cpp"><code>empty_launch_csv.cpp</code></a></td><td>Empty canvas + CSV data loading</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/comprehensive_subplot_demo.cpp"><code>comprehensive_subplot_demo.cpp</code></a></td><td>Full subplot grid feature tour</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multi_window_demo.cpp"><code>multi_window_demo.cpp</code></a></td><td>Independent OS windows, peer-equivalent</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/eigen_demo.cpp"><code>eigen_demo.cpp</code></a></td><td>Plot directly from Eigen matrices / vectors</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/logger_example.cpp"><code>logger_example.cpp</code></a></td><td>Spectra structured logging</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/shapes_demo.cpp"><code>shapes_demo.cpp</code></a></td><td>2D shape primitives overlay</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/next_level_scientific.cpp"><code>next_level_scientific.cpp</code></a></td><td>GPU colormapped scatter and native uncertainty band</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <!-- 3D -->
       <section class="section">
         <div class="container">
-          <h2>3D Visualization</h2>
-          <table>
-            <thead><tr><th>Example</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/demo_3d.cpp"><code>demo_3d.cpp</code></a></td><td>3D scatter, line, surface, mesh showcase</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/surface_3d.cpp"><code>surface_3d.cpp</code></a></td><td>3D surface with colormap</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/lit_surface_demo.cpp"><code>lit_surface_demo.cpp</code></a></td><td>Blinn-Phong lit surface with materials</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/transparency_demo.cpp"><code>transparency_demo.cpp</code></a></td><td>Transparent surfaces, wireframe, painter's sort</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/mind_blowing_3d.cpp"><code>mind_blowing_3d.cpp</code></a></td><td>Advanced 3D visualization</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/mode_transition_demo.cpp"><code>mode_transition_demo.cpp</code></a></td><td>Animated 2D↔3D view switching</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/axes3d_demo.cpp"><code>axes3d_demo.cpp</code></a></td><td>3D axes / grid / tick label rendering</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/simple_3d_scatter.cpp"><code>simple_3d_scatter.cpp</code></a></td><td>Minimal 3D scatter plot</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/parametric_3d_line.cpp"><code>parametric_3d_line.cpp</code></a></td><td>Parametric 3D curves</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/shapes3d_demo.cpp"><code>shapes3d_demo.cpp</code></a></td><td>3D primitives (cubes, spheres, arrows)</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/realtime_3d_stream.cpp"><code>realtime_3d_stream.cpp</code></a></td><td>Live-streaming 3D data</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/camera_animation_3d.cpp"><code>camera_animation_3d.cpp</code></a></td><td>Scripted 3D camera fly-through</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/depth_cues_3d.cpp"><code>depth_cues_3d.cpp</code></a></td><td>Depth shading, surface edge lines and floor contours</td></tr>
-            </tbody>
-          </table>
+          <h2 id="3d-visualization">3D Visualization</h2>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Example</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/demo_3d.cpp"><code>demo_3d.cpp</code></a></td><td>3D scatter, line, surface, mesh showcase</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/surface_3d.cpp"><code>surface_3d.cpp</code></a></td><td>3D surface with colormap</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/lit_surface_demo.cpp"><code>lit_surface_demo.cpp</code></a></td><td>Blinn-Phong lit surface with materials</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/transparency_demo.cpp"><code>transparency_demo.cpp</code></a></td><td>Transparent surfaces, wireframe, painter's sort</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/mind_blowing_3d.cpp"><code>mind_blowing_3d.cpp</code></a></td><td>Advanced 3D visualization</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/mode_transition_demo.cpp"><code>mode_transition_demo.cpp</code></a></td><td>Animated 2D↔3D view switching</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/axes3d_demo.cpp"><code>axes3d_demo.cpp</code></a></td><td>3D axes / grid / tick label rendering</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/simple_3d_scatter.cpp"><code>simple_3d_scatter.cpp</code></a></td><td>Minimal 3D scatter plot</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/parametric_3d_line.cpp"><code>parametric_3d_line.cpp</code></a></td><td>Parametric 3D curves</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/shapes3d_demo.cpp"><code>shapes3d_demo.cpp</code></a></td><td>3D primitives (cubes, spheres, arrows)</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/realtime_3d_stream.cpp"><code>realtime_3d_stream.cpp</code></a></td><td>Live-streaming 3D data</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/camera_animation_3d.cpp"><code>camera_animation_3d.cpp</code></a></td><td>Scripted 3D camera fly-through</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/depth_cues_3d.cpp"><code>depth_cues_3d.cpp</code></a></td><td>Depth shading, surface edge lines and floor contours</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <!-- PYTHON -->
       <section class="section">
         <div class="container">
-          <h2>Python Examples</h2>
+          <h2 id="python-examples">Python Examples</h2>
           <p>Located in <a href="https://github.com/danlil240/Spectra/tree/main/python/examples"><code>python/examples/</code></a>; the full list is in its <a href="https://github.com/danlil240/Spectra/blob/main/python/examples/README.md">README</a>.</p>
-          <table>
-            <thead><tr><th>Example</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_minimal.py"><code>easy_minimal.py</code></a></td><td>The simplest possible example: one line to plot</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_one_liner.py"><code>easy_one_liner.py</code></a></td><td>A gallery of one-line plots</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_subplots.py"><code>easy_subplots.py</code></a></td><td>Several subplots in one window</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_3d.py"><code>easy_3d.py</code></a></td><td>3D one-liners: helix, scatter cloud, surface</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_showcase.py"><code>easy_showcase.py</code></a></td><td>Every Easy API feature in one script</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_live_dashboard.py"><code>easy_live_dashboard.py</code></a></td><td><code>sp.live()</code> callback-driven live dashboard</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/streaming_update.py"><code>streaming_update.py</code></a></td><td><code>Series.append()</code> and <code>FramePacer</code> at 60 FPS</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/topic_publisher.py"><code>topic_publisher.py</code></a></td><td>Publish a named topic and drag it onto a plot</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_embed_demo.py"><code>easy_embed_demo.py</code></a></td><td>Render to pixels or files without a window</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/qt_backend_demo.py"><code>qt_backend_demo.py</code></a></td><td>matplotlib-style Qt canvas with a navigation toolbar</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/notebook_widget.ipynb"><code>notebook_widget.ipynb</code></a></td><td>Live, pannable plots in Jupyter (<code>spectra.notebook</code>)</td></tr>
-            </tbody>
-          </table>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Example</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_minimal.py"><code>easy_minimal.py</code></a></td><td>The simplest possible example: one line to plot</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_one_liner.py"><code>easy_one_liner.py</code></a></td><td>A gallery of one-line plots</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_subplots.py"><code>easy_subplots.py</code></a></td><td>Several subplots in one window</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_3d.py"><code>easy_3d.py</code></a></td><td>3D one-liners: helix, scatter cloud, surface</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_showcase.py"><code>easy_showcase.py</code></a></td><td>Every Easy API feature in one script</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_live_dashboard.py"><code>easy_live_dashboard.py</code></a></td><td><code>sp.live()</code> callback-driven live dashboard</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/streaming_update.py"><code>streaming_update.py</code></a></td><td><code>Series.append()</code> and <code>FramePacer</code> at 60 FPS</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/topic_publisher.py"><code>topic_publisher.py</code></a></td><td>Publish a named topic and drag it onto a plot</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/easy_embed_demo.py"><code>easy_embed_demo.py</code></a></td><td>Render to pixels or files without a window</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/qt_backend_demo.py"><code>qt_backend_demo.py</code></a></td><td>matplotlib-style Qt canvas with a navigation toolbar</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/python/examples/notebook_widget.ipynb"><code>notebook_widget.ipynb</code></a></td><td>Live, pannable plots in Jupyter (<code>spectra.notebook</code>)</td></tr>
+              </tbody>
+            </table>
+          </div>
           <pre><code>pip install spectra-plot
 python python/examples/easy_minimal.py
 python python/examples/easy_live_dashboard.py</code></pre>
@@ -150,19 +153,21 @@ python python/examples/easy_live_dashboard.py</code></pre>
       <!-- RUST -->
       <section class="section">
         <div class="container">
-          <h2>Rust Examples</h2>
+          <h2 id="rust-examples">Rust Examples</h2>
           <p>Located in <a href="https://github.com/danlil240/Spectra/tree/main/rust/examples"><code>rust/examples/</code></a>; they need <code>spectra-backend</code> on your <code>PATH</code> (see the <a href="https://github.com/danlil240/Spectra/blob/main/rust/README.md">Rust README</a>).</p>
-          <table>
-            <thead><tr><th>Example</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/rust/examples/basic.rs"><code>basic.rs</code></a></td><td>Two lines and a legend</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/rust/examples/gallery.rs"><code>gallery.rs</code></a></td><td>Every chart type, saved as PNG</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/rust/examples/live_stream.rs"><code>live_stream.rs</code></a></td><td>Append at 60 fps from your own loop</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/rust/examples/animate.rs"><code>animate.rs</code></a></td><td>Timed animation driven by a slider</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/rust/examples/topic_publisher.rs"><code>topic_publisher.rs</code></a></td><td>Publish topics from Rust</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/rust/examples/topic_subscriber.rs"><code>topic_subscriber.rs</code></a></td><td>Plot topics live in a window</td></tr>
-            </tbody>
-          </table>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Example</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/rust/examples/basic.rs"><code>basic.rs</code></a></td><td>Two lines and a legend</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/rust/examples/gallery.rs"><code>gallery.rs</code></a></td><td>Every chart type, saved as PNG</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/rust/examples/live_stream.rs"><code>live_stream.rs</code></a></td><td>Append at 60 fps from your own loop</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/rust/examples/animate.rs"><code>animate.rs</code></a></td><td>Timed animation driven by a slider</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/rust/examples/topic_publisher.rs"><code>topic_publisher.rs</code></a></td><td>Publish topics from Rust</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/rust/examples/topic_subscriber.rs"><code>topic_subscriber.rs</code></a></td><td>Plot topics live in a window</td></tr>
+              </tbody>
+            </table>
+          </div>
           <pre><code>cd rust
 cargo run --example basic
 cargo run --example gallery -- out</code></pre>
@@ -172,86 +177,96 @@ cargo run --example gallery -- out</code></pre>
       <!-- ANIMATION -->
       <section class="section">
         <div class="container">
-          <h2>Animation &amp; Recording</h2>
-          <table>
-            <thead><tr><th>Example</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/advanced_animation_demo.cpp"><code>advanced_animation_demo.cpp</code></a></td><td>Frame updates, pacing, timeline workflows</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/timeline_animation_demo.cpp"><code>timeline_animation_demo.cpp</code></a></td><td>Animated series with the timeline as their clock</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/camera_animator_demo.cpp"><code>camera_animator_demo.cpp</code></a></td><td>Camera moving between three poses while the plot changes</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/offscreen_export.cpp"><code>offscreen_export.cpp</code></a></td><td>Headless PNG export</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/video_record.cpp"><code>video_record.cpp</code></a></td><td>MP4 recording via ffmpeg</td></tr>
-            </tbody>
-          </table>
+          <h2 id="animation-recording">Animation &amp; Recording</h2>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Example</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/advanced_animation_demo.cpp"><code>advanced_animation_demo.cpp</code></a></td><td>Frame updates, pacing, timeline workflows</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/timeline_animation_demo.cpp"><code>timeline_animation_demo.cpp</code></a></td><td>Animated series with the timeline as their clock</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/camera_animator_demo.cpp"><code>camera_animator_demo.cpp</code></a></td><td>Camera moving between three poses while the plot changes</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/offscreen_export.cpp"><code>offscreen_export.cpp</code></a></td><td>Headless PNG export</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/video_record.cpp"><code>video_record.cpp</code></a></td><td>MP4 recording via ffmpeg</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <!-- UI & EXTENSIBILITY -->
       <section class="section">
         <div class="container">
-          <h2>UI &amp; Extensibility</h2>
-          <table>
-            <thead><tr><th>Example</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/shortcut_config_demo.cpp"><code>shortcut_config_demo.cpp</code></a></td><td>Custom keybinding persistence</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/plugin_api_demo.cpp"><code>plugin_api_demo.cpp</code></a></td><td>Plugin system demonstration</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/qt_embed_demo.cpp"><code>qt_embed_demo.cpp</code></a></td><td>Native Qt + Vulkan integration — see <a href="qt-embed.html">Qt Embedding</a></td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/embed_cpp_demo.cpp"><code>embed_cpp_demo.cpp</code></a></td><td>C++ embed surface (host any OS window)</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/easy_embed_demo.cpp"><code>easy_embed_demo.cpp</code></a></td><td>Headless one-liner rendering — see <a href="https://github.com/danlil240/Spectra/blob/main/docs/easy_embed_guide.md">guide</a></td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/knob_demo.cpp"><code>knob_demo.cpp</code></a></td><td>Interactive knob overlay widgets</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/interactive_ref_demo.cpp"><code>interactive_ref_demo.cpp</code></a></td><td>Drag sliders to move reference lines and retune a curve live</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/shortcut_usage_demo.cpp"><code>shortcut_usage_demo.cpp</code></a></td><td>Default shortcut tour</td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/axes_menu_demo.cpp"><code>axes_menu_demo.cpp</code></a></td><td>Axes context menu customisation</td></tr>
-            </tbody>
-          </table>
+          <h2 id="ui-extensibility">UI &amp; Extensibility</h2>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Example</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/shortcut_config_demo.cpp"><code>shortcut_config_demo.cpp</code></a></td><td>Custom keybinding persistence</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/plugin_api_demo.cpp"><code>plugin_api_demo.cpp</code></a></td><td>Plugin system demonstration</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/qt_embed_demo.cpp"><code>qt_embed_demo.cpp</code></a></td><td>Native Qt + Vulkan integration — see <a href="qt-embed.html">Qt Embedding</a></td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/embed_cpp_demo.cpp"><code>embed_cpp_demo.cpp</code></a></td><td>C++ embed surface (host any OS window)</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/easy_embed_demo.cpp"><code>easy_embed_demo.cpp</code></a></td><td>Headless one-liner rendering — see <a href="https://github.com/danlil240/Spectra/blob/main/docs/easy_embed_guide.md">guide</a></td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/knob_demo.cpp"><code>knob_demo.cpp</code></a></td><td>Interactive knob overlay widgets</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/interactive_ref_demo.cpp"><code>interactive_ref_demo.cpp</code></a></td><td>Drag sliders to move reference lines and retune a curve live</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/shortcut_usage_demo.cpp"><code>shortcut_usage_demo.cpp</code></a></td><td>Default shortcut tour</td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/axes_menu_demo.cpp"><code>axes_menu_demo.cpp</code></a></td><td>Axes context menu customisation</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <!-- TOPICS / DAEMON -->
       <section class="section">
         <div class="container">
-          <h2>Topics &amp; Multi-Process</h2>
-          <table>
-            <thead><tr><th>Example</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/topic_publisher.cpp"><code>topic_publisher.cpp</code></a></td><td>Publish a named topic to <code>spectra-backend</code> — see <a href="https://github.com/danlil240/Spectra/blob/main/docs/topics.md">Topics guide</a></td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multiproc_demo.sh"><code>multiproc_demo.sh</code></a></td><td>End-to-end daemon + window agent walkthrough</td></tr>
-            </tbody>
-          </table>
+          <h2 id="topics-multi-process">Topics &amp; Multi-Process</h2>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Example</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/topic_publisher.cpp"><code>topic_publisher.cpp</code></a></td><td>Publish a named topic to <code>spectra-backend</code> — see <a href="https://github.com/danlil240/Spectra/blob/main/docs/topics.md">Topics guide</a></td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/multiproc_demo.sh"><code>multiproc_demo.sh</code></a></td><td>End-to-end daemon + window agent walkthrough</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <!-- WEBGPU -->
       <section class="section">
         <div class="container">
-          <h2>WebGPU / WASM</h2>
-          <table>
-            <thead><tr><th>Example</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/webgpu_demo.cpp"><code>webgpu_demo.cpp</code></a></td><td>2D plotting via WebGPU — see <a href="webgpu.html">WebGPU guide</a></td></tr>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/webgpu_shell.html"><code>webgpu_shell.html</code></a></td><td>HTML shell for the Emscripten build</td></tr>
-            </tbody>
-          </table>
+          <h2 id="webgpu-wasm">WebGPU / WASM</h2>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Example</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/webgpu_demo.cpp"><code>webgpu_demo.cpp</code></a></td><td>2D plotting via WebGPU — see <a href="webgpu.html">WebGPU guide</a></td></tr>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/webgpu_shell.html"><code>webgpu_shell.html</code></a></td><td>HTML shell for the Emscripten build</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <!-- ROS2 EXAMPLES -->
       <section class="section">
         <div class="container">
-          <h2>ROS2 Demos</h2>
-          <table>
-            <thead><tr><th>Example</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/ros2_ui_preview.cpp"><code>ros2_ui_preview.cpp</code></a></td><td>ROS2 panel UI preview without a live graph</td></tr>
-            </tbody>
-          </table>
+          <h2 id="ros2-demos">ROS2 Demos</h2>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Example</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><a href="https://github.com/danlil240/Spectra/blob/main/examples/ros2_ui_preview.cpp"><code>ros2_ui_preview.cpp</code></a></td><td>ROS2 panel UI preview without a live graph</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <!-- PX4 -->
       <section class="section">
         <div class="container">
-          <h2>PX4 / ULog</h2>
+          <h2 id="px4-ulog">PX4 / ULog</h2>
           <p>PX4 support is an add-on of the Spectra app, started with <code>spectra-px4</code>, rather than an example program. See the <a href="px4-adapter.html">PX4 Adapter guide</a> for ULog and MAVLink workflows.</p>
           <pre><code>./build/spectra-px4 flight.ulg
 ./build/spectra-px4 --connect --port 14540</code></pre>
@@ -261,16 +276,18 @@ cargo run --example gallery -- out</code></pre>
       <!-- ROS2 LAUNCH FILES -->
       <section class="section">
         <div class="container">
-          <h2>ROS2 Launch Files</h2>
+          <h2 id="ros2-launch-files">ROS2 Launch Files</h2>
           <p>Located in <a href="https://github.com/danlil240/Spectra/tree/main/examples/ros2_launch"><code>examples/ros2_launch/</code></a>:</p>
-          <table>
-            <thead><tr><th>File</th><th>Description</th></tr></thead>
-            <tbody>
-              <tr><td><code>imu_monitor.launch.py</code></td><td>Linear acceleration + angular velocity from <code>sensor_msgs/Imu</code></td></tr>
-              <tr><td><code>nav_dashboard.launch.py</code></td><td>cmd_vel + odom fields for navigation monitoring</td></tr>
-              <tr><td><code>bag_replay.launch.py</code></td><td>Open a rosbag by path with configurable rate and loop</td></tr>
-            </tbody>
-          </table>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>File</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><code>imu_monitor.launch.py</code></td><td>Linear acceleration + angular velocity from <code>sensor_msgs/Imu</code></td></tr>
+                <tr><td><code>nav_dashboard.launch.py</code></td><td>cmd_vel + odom fields for navigation monitoring</td></tr>
+                <tr><td><code>bag_replay.launch.py</code></td><td>Open a rosbag by path with configurable rate and loop</td></tr>
+              </tbody>
+            </table>
+          </div>
           <pre><code>ros2 launch spectra imu_monitor.launch.py
 ros2 launch spectra nav_dashboard.launch.py cmd_vel:=/cmd_vel_mux/input/navi
 ros2 launch spectra bag_replay.launch.py bag:=/data/run42.mcap rate:=2.0</code></pre>
@@ -286,12 +303,15 @@ ros2 launch spectra bag_replay.launch.py bag:=/data/run42.mcap rate:=2.0</code><
         </div>
       </section>
     </main>
+    </div>
 
     <footer class="site-footer">
-      <div class="container footer-wrap">
-        <p>Spectra Docs</p>
-        <a href="index.html">Back to home</a>
+      <div>
+        <span>Spectra is a 0.x preview: the API may change before 1.0.</span>
+        <a href="#top">Back to top</a>
+        <a href="https://github.com/danlil240/Spectra">Source on GitHub</a>
       </div>
     </footer>
+    <script src="site/site.js" type="module"></script>
   </body>
 </html>

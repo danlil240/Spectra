@@ -96,7 +96,8 @@ recoloured to the palette and exported again with the existing export script.
   entries: the script, the fonts and the new images. If that build fails, the deploy stops and
   the old site stays up.
 - The check that refuses internal files stays as it is.
-- `THIRD_PARTY_NOTICES.md` and `licenses/` get the fonts (OFL), OpenUI (MIT) and React (MIT).
+- `THIRD_PARTY_NOTICES.md` lists the fonts (OFL), OpenUI (MIT) and React (MIT). Their license texts
+  are published with the site, not in `licenses/`, which goes into every Spectra package.
 
 ## Errors and edge cases
 

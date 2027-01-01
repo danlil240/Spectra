@@ -26,7 +26,7 @@ samples into tabs. Figures are rendered by a script with the public Python API.
 
 ## Task 1: link check
 
-**Files:** create `tools/check_site_links.py`; create `tests/site/anchors.txt` (all
+**Files:** create `tools/check_site_links.py`; create `tools/site_anchors.txt` (all
 `page.html#id` of `main`); modify the CI format job.
 
 **Produces:** `python tools/check_site_links.py [--site DIR]`, exit 1 and one line per problem.

@@ -2,9 +2,7 @@
 
 This document names the **cross-module contracts** that tie Spectra's subsystems together, with the symbol and file each one lives in.
 
-> **Visual maps:** Full-size diagrams in [`diagrams.html`](diagrams.html).
-
-![Spectra data model hierarchy](images/diagrams/data-model.png)
+![The parts of a figure, with the calls that make them](images/diagrams/data-model.png)
 
 ## Core data model (C++)
 
@@ -23,7 +21,7 @@ Public headers live in `include/spectra/` only. Implementation in `src/core/`.
 
 ## Render pipeline
 
-![Render pipeline: Figure state to VulkanBackend](images/diagrams/render-pipeline.png)
+![From a figure to the window, and to SVG and PDF files](images/diagrams/render-pipeline.png)
 
 | Symbol | Location | Role |
 |--------|----------|------|
@@ -58,11 +56,11 @@ Public headers live in `include/spectra/` only. Implementation in `src/core/`.
 | `FigureManager` | `src/ui/figures/figure_manager.*` | Figure tabs, active figure, registry. |
 | `CommandRegistry` | `src/ui/commands/` | Palette commands and keyboard shortcuts. |
 
-**Flow:** `WindowRuntime::update()` → `ImGuiIntegration::build_ui()` → user edits `Figure`/`Axes`/`Series` → render thread draws via `VulkanBackend`.
+**Flow:** `WindowRuntime::update()` → `ImGuiIntegration::build_ui()` → user edits `Figure`/`Axes`/`Series` → the same thread draws them via `VulkanBackend`.
 
 ## IPC and multiprocess runtime
 
-![Multiproc architecture](images/diagrams/multiproc-architecture.png)
+![One process, or a script, the backend and a process per window](images/diagrams/processes.png)
 
 Two settings are involved, and they are easy to confuse:
 
@@ -79,7 +77,7 @@ Two settings are involved, and they are easy to confuse:
   They are in `$XDG_RUNTIME_DIR` or the temp directory; on Windows in `%TEMP%\spectra`. Only the
   account that runs the server can connect.
 
-![Python IPC sequence](images/diagrams/python-ipc-sequence.png)
+![The messages that a Python script sends](images/diagrams/python-ipc-sequence.png)
 
 | Binary | Role |
 |--------|------|
@@ -143,6 +141,6 @@ token on every request (`$SPECTRA_MCP_TOKEN`, or the one in
 `$XDG_RUNTIME_DIR/spectra-mcp-<pid>.json`). Screenshot paths are confined to
 `$SPECTRA_CAPTURE_DIR`. See [`SECURITY.md`](../SECURITY.md#automation-and-mcp-server).
 
-## Dependency sketch
+## More diagrams
 
-See the full-size diagrams in [`architecture.html`](architecture.html#visual-overview) and [`diagrams.html`](diagrams.html): data model hierarchy, render pipeline, inproc vs multiproc topology, and Python IPC sequence.
+[All diagrams](diagrams.html), also of live topics, ROS 2 and plugins.

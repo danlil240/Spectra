@@ -39,6 +39,11 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- A curve that you move to another plot, copy, paste or duplicate stays with its file: **Reload**, **Follow** and layouts
+  give it the new data like the other curves. It kept the old data without a word. To keep a run for comparison, save it
+  under another name and open both files.
+- When a CSV file is read again or grows, or a file or log is replaced with another one, the message names the curves in
+  the same figure that stay as they are, such as the result of a custom formula or a fit: "Not updated: setpoint - temp".
 - An animation goes on when its tab is dragged out into a new window or into another one, from where it was. It stood
   still until you pressed play. A paused one stays paused, and loop and speed go along.
 - C++ programs that open several windows at once: the animation in front plays in each of them, not only in the first.

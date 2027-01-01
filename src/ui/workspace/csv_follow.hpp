@@ -24,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -47,6 +48,7 @@ struct CsvFollowEvent
         Changed,    // not followed: it was written again
         Rows,       // followed: `rows` came to `data`, or all of `data` is new
         Reloaded,   // followed: it is another file now, its curves were read again
+        Left,       // followed: rows came, and `not_updated` do not get them (said once)
         Trouble,    // followed: it cannot be read now (`text`)
         Trimmed,    // followed: the oldest rows are let go from now on
         Ended,      // a stream has ended; it is followed until its curves have all of it
@@ -56,9 +58,10 @@ struct CsvFollowEvent
     std::shared_ptr<const CsvData> data{};
     std::shared_ptr<const CsvData> rows{};
     CsvFileStamp                   stamp{};
-    size_t                         curves = 0;   // Reloaded: that have the new data
-    size_t                         kept   = 0;   // and those that stayed
-    std::string                    text{};       // why
+    size_t                         curves = 0;      // Reloaded: that have the new data
+    size_t                         kept   = 0;      // and those that stayed
+    std::string                    text{};          // why
+    std::vector<std::string>       not_updated{};   // Reloaded, Left: see CsvReload
 };
 
 class CsvFollow
@@ -178,6 +181,7 @@ class CsvFollow
         bool                        in_trouble = false;
         bool                        trimmed    = false;
         bool                        ended      = false;   // the stream
+        std::set<std::uint64_t>     left{};               // curves that were named as such
     };
     // The live window that an axes got here.
     struct View
@@ -200,6 +204,9 @@ class CsvFollow
                                   const std::vector<Place>& places);
     void               take_rows(Tail& tail, const CsvData& rows, const std::vector<Place>& places);
     bool               let_old_rows_go(Tail& tail, const std::vector<Place>& places);
+    std::vector<std::string> newly_left(const std::string&        path,
+                                        File&                     file,
+                                        const std::vector<Place>& places);
 
     // The curves of `tail` among `places`.
     std::vector<const Place*> curves_of(const Tail& tail, const std::vector<Place>& places) const;

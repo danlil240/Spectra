@@ -36,6 +36,7 @@ struct SeriesSnapshot
     char               color_letter     = '\0';   // format letter (Series::color_letter())
     PlotStyle          style;
     ValueLimits        limits;
+    std::string        file_binding;   // Series::data_binding() of a file; a topic's stays behind
     bool               visible    = true;
     float              line_width = 2.0f;                 // LineSeries / LineSeries3D
     DrawStyle          draw_style = DrawStyle::Default;   // LineSeries

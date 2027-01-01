@@ -173,6 +173,14 @@ TEST_F(Logs, EveryCurveShowsTheOtherLogAsOneStep)
     EXPECT_EQ(open_names(), Names{"b.ulg"});
 }
 
+TEST_F(Logs, CurvesOfNoFileAreNamed)
+{
+    ASSERT_TRUE(plot(open(a), "alt", top));
+    bottom.line().label("alt - lat");
+    open(b);
+    EXPECT_EQ(replace(a, b).curves.not_updated, Names{"alt - lat"});
+}
+
 TEST_F(Logs, FieldsThatTheOtherLogDoesNotHaveKeepTheirCurves)
 {
     const uint32_t old = open(a);

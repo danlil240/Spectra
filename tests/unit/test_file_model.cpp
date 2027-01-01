@@ -2652,6 +2652,54 @@ TEST_F(FileModelFixture, FollowedFilesAreSavedWithTheirFigures)
     fs::remove_all(dir);
 }
 
+// What a formula made of a followed file stays as it is: said by name, not left to be seen.
+TEST_F(FileModelFixture, AMessageNamesTheCurvesThatDoNotFollow)
+{
+    const fs::path    dir = fresh_dir("left_behind");
+    const std::string log = (dir / "log.csv").string();
+    std::ofstream(log) << "t,ax\n0,1\n1,2\n";
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id, true);
+    Axes&          ax = *registry_.get(id)->axes_mut()[0];
+    ax.series_mut()[0]->label("ax * 2");
+    ASSERT_NE(plot_csv_column(ax, parse_csv(log), log, 0, 1), nullptr);
+    {
+        CsvFollowHost host(registry_, [&ui] { return std::vector<WindowUIContext*>{&ui}; }, {});
+        const auto    told = [&](const std::string& title, const std::string& detail)
+        {
+            const auto end   = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            const auto shown = [&]
+            {
+                return std::ranges::any_of(ui.toasts.toasts(),
+                                           [&](const ui::Toast& t)
+                                           { return t.title == title && t.detail == detail; });
+            };
+            while (!shown() && std::chrono::steady_clock::now() < end)
+            {
+                host.update();
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return shown();
+        };
+        host.choose(log, true);
+        const auto rows = [&]
+        { return dynamic_cast<const LineSeries&>(*ax.series()[1]).point_count(); };
+        for (int i = 0; i < 400 && !host.files().rows_of(log, {}); ++i)
+        {
+            host.update();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        std::ofstream(log, std::ios::app) << "2,3\n";
+        EXPECT_TRUE(told("Not every curve follows log.csv", "Not updated: ax * 2"));
+        EXPECT_EQ(rows(), 3u);
+        std::ofstream(log) << "t,ax\n0,7\n";
+        EXPECT_TRUE(told("log.csv was written again",
+                         "1 curve shows what is in it now\nNot updated: ax * 2"));
+    }
+    ui_ctx_.reset();
+    fs::remove_all(dir);
+}
+
 // `my_program | spectra -`: opened once there is a row, and its end is said.
 TEST_F(FileModelFixture, StandardInputOpensWithItsFirstRows)
 {

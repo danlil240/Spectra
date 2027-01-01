@@ -552,6 +552,33 @@ TEST(SeriesOps, CopyToNewSubplotKeepsTheSource)
     EXPECT_EQ(f.figures[2]->axes().size(), 1u);
 }
 
+// Else it goes on showing the old data when its file is read again.
+TEST(SeriesOps, AMovedOrCopiedCurveStaysWithItsFile)
+{
+    const std::string uri = "csv://run.csv?x=t#v";
+    for (const bool copy : {false, true})
+    {
+        Fixture f;
+        auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+        a.set_data_binding(uri);
+        ASSERT_EQ(series_ops::transfer_series(f.host, {{f.ref(1), &a}}, f.ref(2), copy, "Move"),
+                  1u);
+        const auto binding = [&] { return f.ax(2).series().at(0)->data_binding(); };
+        EXPECT_EQ(binding(), uri);
+        ASSERT_TRUE(f.undo.undo());
+        ASSERT_EQ(f.ax(1).series().size(), 1u);
+        EXPECT_EQ(f.ax(1).series()[0]->data_binding(), uri);
+        ASSERT_TRUE(f.undo.redo());
+        EXPECT_EQ(binding(), uri);
+
+        Series* now  = f.ax(2).series()[0].get();
+        Axes*   made = series_ops::transfer_to_new_subplot(f.host, {f.ref(2), now}, copy, "Move");
+        ASSERT_NE(made, nullptr);
+        ASSERT_EQ(made->series().size(), 1u);
+        EXPECT_EQ(made->series()[0]->data_binding(), uri);
+    }
+}
+
 TEST(SeriesOps, RecordAddedSinceMakesPlotUndoable)
 {
     Fixture f;

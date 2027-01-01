@@ -1179,6 +1179,86 @@ TEST(CsvFollow, AFileThatStartsOverIsOneUndoStep)
     EXPECT_EQ(samples(v), (Samples{{0, 5}, {1, 6}, {2, 7}}));
 }
 
+TEST(CsvFollow, CurvesOfNoFileAreNamedWhenItStartsOver)
+{
+    LogFile file;
+    file.write("t,v\n0,10\n1,20\n");
+    Plots       app;
+    LineSeries& v = app.plot(file);
+    app.axes().line().label("v * 2");
+    app.add_figure();
+    app.axes(1).line().label("elsewhere");
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.write("t,v\n0,5\n");
+    ASSERT_TRUE(app.wait_for(What::Reloaded));
+    const auto told = std::ranges::find(app.events, What::Reloaded, &CsvFollowEvent::kind);
+    EXPECT_EQ(told->not_updated, std::vector<std::string>{"v * 2"});
+    // Said already.
+    file.append("1,6\n");
+    ASSERT_TRUE(app.wait_for_points(v, 2));
+    EXPECT_EQ(app.count(What::Left), 0u);
+}
+
+// A curve that stands still beside one that grows looks as if it were up to date.
+TEST(CsvFollow, CurvesOfNoFileAreNamedOnceWhenRowsCome)
+{
+    LogFile file;
+    file.write("t,v\n0,10\n1,20\n");
+    Plots       app;
+    LineSeries& v = app.plot(file);
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.append("2,30\n");
+    ASSERT_TRUE(app.wait_for_points(v, 3));
+    EXPECT_EQ(app.count(What::Left), 0u);
+
+    app.axes().line().label("lowpass(v, 1)");
+    app.a_while();
+    EXPECT_EQ(app.count(What::Left), 0u) << "it has all rows";
+    file.append("3,40\n");
+    ASSERT_TRUE(app.wait_for(What::Left));
+    const auto told = std::ranges::find(app.events, What::Left, &CsvFollowEvent::kind);
+    EXPECT_EQ(told->path, std::filesystem::path(file.path()).generic_string());
+    EXPECT_EQ(told->not_updated, std::vector<std::string>{"lowpass(v, 1)"});
+    file.append("4,50\n");
+    ASSERT_TRUE(app.wait_for_points(v, 5));
+    EXPECT_EQ(app.count(What::Left), 1u);
+
+    app.axes().line().label("v - 1");
+    file.append("5,60\n");
+    ASSERT_TRUE(app.settle([&] { return app.count(What::Left) == 2; }));
+    EXPECT_EQ(app.events.back().not_updated, std::vector<std::string>{"v - 1"});
+}
+
+// Copied, then the file started over, then pasted: it has the rows of the file before.
+TEST(CsvFollow, ACurveWithOlderRowsIsNamed)
+{
+    LogFile file;
+    file.write("t,v\n0,10\n1,20\n2,30\n3,40\n");
+    Plots       app;
+    LineSeries& v = app.plot(file);
+    app.follow.follow(file.path());
+    ASSERT_TRUE(app.wait_for(What::Rows));
+    file.write("t,v\n0,5\n1,6\n2,7\n3,8\n");
+    ASSERT_TRUE(app.wait_for(What::Reloaded));
+
+    LineSeries& old = app.axes().line();
+    old.set_x(std::vector<double>{0, 1, 2, 3}).set_y(std::vector<double>{10, 20, 30, 40});
+    old.label("v (2)").set_data_binding(v.data_binding());
+    file.append("4,9\n");
+    ASSERT_TRUE(app.wait_for_points(v, 5));
+    ASSERT_TRUE(app.wait_for(What::Left));
+    EXPECT_EQ(app.events.back().not_updated, std::vector<std::string>{"v (2)"});
+    EXPECT_EQ(samples(old), (Samples{{0, 10}, {1, 20}, {2, 30}, {3, 40}}));
+    file.write("t,v\n0,1\n");
+    ASSERT_TRUE(app.settle([&] { return app.count(What::Reloaded) == 2; }));
+    const auto told = std::find_if(app.events.rbegin(),
+                                   app.events.rend(),
+                                   [](const auto& e) { return e.kind == What::Reloaded; });
+    EXPECT_EQ(told->not_updated, std::vector<std::string>{"v (2)"});
+}
+
 // A layout can name its file with a folder, from where the layout is.
 TEST(CsvFollow, AFileNamedWithAFolderStartsOver)
 {

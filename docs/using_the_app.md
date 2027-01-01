@@ -372,8 +372,10 @@ A followed file that starts over, such as a log that is rotated, is reloaded by 
 not undo steps. Only complete lines are read. A followed file keeps at most its newest 5 million rows and 100 million
 values, or as many as it had at first when these are more.
 
-Saving the figure or exporting a [layout](layouts.md) keeps which files are followed. Histograms, bars, 3D plots and curves that
-were computed from several others do not grow with the file; **Reload** is for those that have a file.
+Saving the figure or exporting a [layout](layouts.md) keeps which files are followed. A curve that you move, copy, paste or
+duplicate stays with its file. Histograms, bars, 3D plots, fits and the results of custom formulas and of several curves
+do not: they neither grow with it nor change with **Reload**. The message about the file names those in the same figure:
+"Not updated: setpoint - temp". Apply the formula or the fit again for the new data.
 Strips of states do. Excel, NumPy and MATLAB files cannot be followed, only reloaded, as their new rows are not at the end.
 
 To load a *different* file into the same plots, right-click the file in the Data panel and choose

@@ -585,9 +585,16 @@ void CsvFollow::take_news(CsvNews& news, const std::vector<Place>& places)
         if (let_old_rows_go(tail, places) && !std::exchange(file.trimmed, true))
             events_.push_back(
                 {.kind = CsvFollowEvent::Kind::Trimmed, .path = path, .data = tail.all});
-        event.kind = CsvFollowEvent::Kind::Rows;
-        event.data = tail.all;
+        event.kind       = CsvFollowEvent::Kind::Rows;
+        event.data       = tail.all;
+        const bool grown = event.rows && event.rows->num_rows > 0;
         events_.push_back(std::move(event));
+        if (!grown)
+            return;
+        if (auto names = newly_left(path, file, places); !names.empty())
+            events_.push_back({.kind        = CsvFollowEvent::Kind::Left,
+                               .path        = path,
+                               .not_updated = std::move(names)});
         return;
     }
 }
@@ -622,6 +629,7 @@ void CsvFollow::take_whole(const std::string&        path,
     std::vector<const Place*>  others;
     std::vector<std::uint64_t> ids;
     std::set<std::uint64_t>    sorted;
+    std::vector<std::string>   older;
     for (const Place* place : curves_of(tail, places))
     {
         const auto known = tail.curves.find(place->series->instance_id());
@@ -629,8 +637,13 @@ void CsvFollow::take_whole(const std::string&        path,
         const bool own = known != tail.curves.end() && known->second.how == Curve::How::Own;
         if (known != tail.curves.end() && known->second.how == Curve::How::Sorted)
             sorted.insert(known->first);
-        if (attach(tail, *place, true) || own)
+        if (attach(tail, *place, true))
             continue;
+        if (own)
+        {
+            older.push_back(curve_name(*place->series));
+            continue;
+        }
         others.push_back(place);
         ids.push_back(place->series->instance_id());
     }
@@ -652,6 +665,9 @@ void CsvFollow::take_whole(const std::string&        path,
         const CsvReload read = reload_csv(undo, in, path, tail.all, &ids);
         event.curves += read.series;
         event.kept += read.kept;
+        event.not_updated.insert(event.not_updated.end(),
+                                 read.not_updated.begin(),
+                                 read.not_updated.end());
         if (event.text.empty())
             event.text = read.failed;
     }
@@ -664,7 +680,38 @@ void CsvFollow::take_whole(const std::string&        path,
         sort_again(tail, tail.curves[id], *place);
     }
     file.in_trouble = false;
+    event.not_updated.insert(event.not_updated.end(), older.begin(), older.end());
+    if (event.curves > 0)
+        newly_left(path, file, places);   // this event names them
     events_.push_back(std::move(event));
+}
+
+// The curves beside those of the file that stand still while it changes, and those with
+// samples that it had before, but for those that were named already.
+std::vector<std::string> CsvFollow::newly_left(const std::string&        path,
+                                               File&                     file,
+                                               const std::vector<Place>& places)
+{
+    std::vector<Figure*> figures;
+    for (const Place& place : places)
+        if (place.path == path && std::ranges::find(figures, place.figure) == figures.end())
+            figures.push_back(place.figure);
+    std::vector<const Series*> still = curves_of_no_file(figures);
+    for (const auto& [read, tail] : file.tails)
+        for (const Place* place : curves_of(tail, places))
+            if (const auto at = tail.curves.find(place->series->instance_id());
+                at != tail.curves.end() && at->second.how == Curve::How::Own)
+                still.push_back(place->series);
+    std::vector<std::string> names;
+    std::set<std::uint64_t>  left;
+    for (const Series* s : still)
+    {
+        left.insert(s->instance_id());
+        if (!file.left.contains(s->instance_id()))
+            names.push_back(curve_name(*s));
+    }
+    file.left = std::move(left);
+    return names;
 }
 
 void CsvFollow::take_rows(Tail& tail, const CsvData& rows, const std::vector<Place>& places)

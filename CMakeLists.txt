@@ -778,11 +778,20 @@ elseif(SPECTRA_USE_GLFW)
     else()
         message(STATUS "GLFW: building bundled GLFW 3.4 (FetchContent)")
         include(FetchContent)
+        # Only the code for Wayland is changed.  A system GLFW and a folder given with
+        # FETCHCONTENT_SOURCE_DIR_GLFW are used as they are.
+        set(_spectra_glfw_patch "")
+        if(UNIX AND NOT APPLE)
+            set(_spectra_glfw_patch PATCH_COMMAND ${CMAKE_COMMAND}
+                -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/third_party/patches/glfw-3.4-wayland-pointer-lost.patch
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PatchSource.cmake)
+        endif()
         FetchContent_Declare(
             glfw
             GIT_REPOSITORY https://github.com/glfw/glfw.git
             GIT_TAG        3.4  # 7b6aead9fb88b3623e3b3725ebb42670cbe4c579
             GIT_SHALLOW    TRUE
+            ${_spectra_glfw_patch}
         )
         set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
         set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)

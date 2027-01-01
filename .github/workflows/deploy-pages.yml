@@ -122,8 +122,8 @@ jobs:
           copy site/dist/tabs.js
           copy site/dist/tabs.js.LICENSES.txt
           for f in docs/fonts/*.woff2 docs/fonts/*.txt docs/images/site/*.png; do copy "${f#docs/}"; done
-          # curl -fsSL <site>/install.sh | sh
-          cp packaging/install.sh _site/install.sh
+          # curl -fsSL <site>/install.sh | sh, and irm <site>/install.ps1 | iex
+          cp packaging/install.sh packaging/install.ps1 _site/
           for f in docs/images/diagrams/*.png docs/images/figma/*.png docs/images/screenshots/* \
                    docs/images/hero/wave.gif; do
             [ -f "$f" ] && copy "${f#docs/}"

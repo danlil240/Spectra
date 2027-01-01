@@ -2875,6 +2875,20 @@ if(NOT WIN32)
     endif()
 endif()
 
+# The same for Windows, in Windows PowerShell 5.1 and, where it is, in PowerShell 7.
+if(WIN32)
+    foreach(_shell powershell pwsh)
+        find_program(SPECTRA_${_shell} ${_shell})
+        if(SPECTRA_${_shell})
+            add_test(NAME install_script_${_shell}
+                COMMAND ${SPECTRA_${_shell}} -NoProfile -ExecutionPolicy Bypass
+                        -File ${CMAKE_CURRENT_SOURCE_DIR}/scripts/install_script_test.ps1
+                        ${CMAKE_SOURCE_DIR}/packaging/install.ps1)
+            set_tests_properties(install_script_${_shell} PROPERTIES LABELS "packaging" TIMEOUT 180)
+        endif()
+    endforeach()
+endif()
+
 # find_package(spectra) from a downstream project: configure and build
 # tests/consumer against the build-tree package.  Catches usage requirements
 # missing from the exported targets (C++ standard, include dirs, link deps).

@@ -883,6 +883,11 @@ jobs:
             curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh
             ```
 
+            **Windows, one line in PowerShell (the same):**
+            ```
+            irm https://danlil240.github.io/Spectra/install.ps1 | iex
+            ```
+
             **Linux (.deb):**
             ```
             sudo apt update

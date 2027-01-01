@@ -197,7 +197,7 @@ build it). Add it with
 |---|---|---|
 | Linux x86_64 — Ubuntu 22.04 / 24.04 / 26.04 | **Supported** | X11 and Wayland. GCC 13+ or Clang 17+ to build from source. |
 | macOS (Apple Silicon, via MoltenVK) | Experimental | Builds and runs in CI; expect rough edges. |
-| Windows x64 | Experimental | Windows 10 1803 or newer. Installer or .zip with the app, and a `spectra-dev` .zip with the C++ library; the Python package opens plot windows but does not contain the app. |
+| Windows x64 | Experimental | Windows 10 1803 or newer. [One line](#windows-one-line), installer or .zip with the app, and a `spectra-dev` .zip with the C++ library; the Python package opens plot windows but does not contain the app. |
 | Add-ons (PX4, ROS2), Qt embed | Preview | Separate packages or build options; see [Add-ons and integrations](#add-ons-and-integrations-preview). |
 | WebGPU / WebAssembly | Preview | 2D only. |
 
@@ -226,6 +226,26 @@ curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh -s -- --uninstall
 
 To read the script first: [`packaging/install.sh`](https://github.com/danlil240/Spectra/blob/main/packaging/install.sh).
 
+### Windows: one line
+
+In PowerShell:
+
+```powershell
+irm https://danlil240.github.io/Spectra/install.ps1 | iex
+```
+
+This installs the desktop app for your user, without administrator rights, and run again it updates it. The app goes into
+`%LOCALAPPDATA%\Programs\Spectra`, the Start menu and your `PATH`. To remove it, use **Settings > Apps**, or:
+
+```powershell
+& ([scriptblock]::Create((irm https://danlil240.github.io/Spectra/install.ps1))) -Uninstall
+```
+
+The other options go in the same place: `-InstallDir DIR`, `-Version X`. Spectra needs a graphics driver with Vulkan and
+Microsoft's Visual C++ runtime; if one is missing, the script says how to get it.
+
+To read the script first: [`packaging/install.ps1`](https://github.com/danlil240/Spectra/blob/main/packaging/install.ps1).
+
 ### Python
 
 ```bash
@@ -240,8 +260,9 @@ It does not include the ROS 2 add-on: see [Spectra ROS with pip](https://danlil2
 
 No compiler or Vulkan SDK needed — only a Vulkan-capable driver.
 
-On Windows the package does not contain the app, so there is no `spectra` command: use the
-installer from the [releases](https://github.com/danlil240/Spectra/releases) for that.
+On Windows the package does not contain the app, so there is no `spectra` command: install
+the app [with one line](#windows-one-line) or with the installer from the
+[releases](https://github.com/danlil240/Spectra/releases).
 
 ### APT repository (Ubuntu 22.04 / 24.04 / 26.04)
 

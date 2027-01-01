@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PUBLIC = "https://danlil240.github.io/Spectra/"
 ANCHORS = ROOT / "tools" / "site_anchors.txt"
 # Made by the deploy workflow, so they are not in docs/.
-BUILT = {"api", "apt", "demo", "install.sh", "site"}
+BUILT = {"api", "apt", "demo", "install.ps1", "install.sh", "site"}
 
 
 class Page(HTMLParser):

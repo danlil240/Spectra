@@ -625,6 +625,20 @@ TEST_F(PopupKeysTest, TheFitDialogKeepsStillWhileAFormulaIsTyped)
     EXPECT_LT(window->Size.y, size.y);
 }
 
+// A formula is typed as soon as it is chosen, without a click into its field.
+TEST_F(PopupKeysTest, TheFitDialogTakesAFormulaAtOnce)
+{
+    theme_.ensure_initialized();
+    FitWindow fit({1.0, 2.0, 4.0, 8.0});
+    ASSERT_TRUE(fit.settle());
+    fit.dialog.choose_model(spectra::FitModel::Formula);
+    fit.dialog.set_formula("a * x");   // such as the one used last, which is replaced
+    ASSERT_TRUE(fit.settle());
+    ImGui::GetIO().AddInputCharactersUTF8("b + x");
+    ASSERT_TRUE(fit.settle());
+    EXPECT_EQ(fit.dialog.settings().formula, "b + x");
+}
+
 // The curve of a good fit goes through the samples: both are seen.
 TEST_F(PopupKeysTest, TheFitDialogShowsTheSamplesBesideTheCurve)
 {

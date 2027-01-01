@@ -124,6 +124,7 @@ void FitDialog::choose_model(FitModel model)
     if (model != settings_.model)
         result_height_ = 0.0f;
     settings_.model = model;
+    focus_formula_  = model == FitModel::Formula;
     if (model != FitModel::Formula || std::exchange(formula_offered_, true))
         return;
     if (settings_.formula.empty() && store_ && !store_->data().fit_formulas.empty())
@@ -359,6 +360,8 @@ void FitDialog::draw_formula()
     const bool used = store_ && !store_->data().fit_formulas.empty();
     ImGui::SetNextItemWidth(used ? -(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x)
                                  : -FLT_MIN);
+    if (std::exchange(focus_formula_, false))
+        ImGui::SetKeyboardFocusHere();
     if (ImGui::InputTextWithHint("##formula", "a * exp(-x / tau) + c", text, sizeof(text)))
         set_formula(text);
     if (used)

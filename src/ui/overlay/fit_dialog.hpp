@@ -152,6 +152,7 @@ class FitDialog
     std::vector<std::string>      names_;   // of the formula
     std::string                   formula_problem_;
     bool                          formula_offered_ = false;
+    bool                          focus_formula_   = false;   // just chosen: typed at once
     // The highest that the fits of this curve were drawn, at a scale of 1: what is below
     // keeps its place.
     float result_height_ = 0.0f;

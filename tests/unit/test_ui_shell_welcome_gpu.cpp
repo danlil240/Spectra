@@ -42,6 +42,7 @@
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
     #include "ui/native_dialog_policy.hpp"
+    #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/workspace_document.hpp"
@@ -483,6 +484,101 @@ TEST(UiShellWelcomeGpu, TheColumnPickerKeepsItsButtonsInView)
     }
     std::error_code ec;
     fs::remove(file, ec);
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// The windows with the results of an analysis leave the begin of the recording in view,
+// and the legend; where the user put one, it stays.
+TEST(UiShellWelcomeGpu, AnalysisWindowsOpenAtTheRightBesideTheLegend)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(1440, 864));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure             fig(FigureConfig{.width = 1440, .height = 864});
+        Axes&              axes = fig.subplot(1, 1, 1);
+        std::vector<float> x{0.0f, 1.0f, 2.0f, 3.0f};
+        for (const char* name : {"setpoint_C", "temp_C", "duty_pct"})
+            axes.line(x, x).label(name);
+        fig.legend().position = LegendPosition::TopRight;
+        DataInteraction  data;
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 1440, 864));
+        ui.set_data_interaction(&data);
+        data.set_theme_manager(&tm);
+
+        const auto frames = [&](int count)
+        {
+            for (; count > 0; --count)
+            {
+                ImGuiIntegration::HeadlessFrameInput fi{};
+                fi.display_w = 1440.0f;
+                fi.display_h = 864.0f;
+                ui.new_frame_headless(fi);
+                ui.build_ui(fig);
+                const Rect canvas = ui.get_layout_manager().canvas_rect();
+                axes.set_viewport(
+                    {canvas.x + 70.0f, canvas.y + 66.0f, canvas.w - 100.0f, canvas.h - 120.0f});
+                ImGui::EndFrame();
+            }
+        };
+        const auto shown = [](std::string_view name) -> const ImGuiWindow*
+        {
+            for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                if (w->Active && std::string_view(w->Name).starts_with(name))
+                    return w;
+            return nullptr;
+        };
+        frames(4);
+        const ImGuiWindow* legend = shown("##legend_");
+        ASSERT_NE(legend, nullptr) << "no legend drawn";
+        data.put_cursor_a(fig, axes, 1.0, nullptr);
+        data.press_cursor(fig, axes, 900.0, 400.0, 1.0, true);
+        data.end_cursor_drag(900.0, 400.0, true);
+        ASSERT_TRUE(data.cursors_of(fig)->both());
+        frames(4);
+        const ImGuiWindow* cursors = shown("Cursors");
+        ASSERT_NE(cursors, nullptr);
+
+        const Rect canvas = ui.get_layout_manager().canvas_rect();
+        const auto check  = [&](const char* title)
+        {
+            SCOPED_TRACE(title);
+            frames(4);
+            const ImGuiWindow* window = shown(title);
+            ASSERT_NE(window, nullptr);
+            const ImRect at = window->Rect();
+            EXPECT_FALSE(at.Overlaps(legend->Rect()));
+            EXPECT_FALSE(at.Overlaps(cursors->Rect()));
+            EXPECT_GE(at.Min.x, canvas.x);
+            EXPECT_GE(at.Min.y, canvas.y);
+            EXPECT_LE(legend->Pos.x - at.Max.x, 20.0f) << "farther left than it must be";
+        };
+        ui.open_limits(nullptr);
+        check("Limits");
+        ui.events_panel().open(ui::EventsPanel::Tab::Find);
+        check("Events");
+        ui.open_time_shift(nullptr);
+        check("Shift in Time");
+        ui.open_statistics();
+        check("Statistics");
+
+        // Where the user puts it, it is the next time too.
+        ImGui::SetWindowPos("Events", ImVec2(300.0f, 200.0f));
+        ui.events_panel().set_open(false);
+        frames(3);
+        ui.events_panel().open(ui::EventsPanel::Tab::Find);
+        frames(3);
+        ASSERT_NE(shown("Events"), nullptr);
+        EXPECT_EQ(shown("Events")->Pos.x, 300.0f);
+        EXPECT_EQ(shown("Events")->Pos.y, 200.0f);
+    }
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
 }

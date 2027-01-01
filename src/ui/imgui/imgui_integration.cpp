@@ -69,6 +69,7 @@
     #include "../overlay/export_options_dialog.hpp"
     #include "../overlay/csv_export_dialog.hpp"
     #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/shell/floating_panel.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/app/launch_files.hpp"
@@ -602,6 +603,8 @@ void ImGuiIntegration::draw_cursor_panel()
                                            data_interaction_->compare_mode(),
                                            canvas.x + canvas.w - ui::tokens::SPACE_3,
                                            canvas.y + canvas.h - ui::tokens::SPACE_3);
+    if (const auto typed = cursor_panel_.take_typed())
+        data_interaction_->set_cursor(*current_figure_, typed->id, typed->x);
     switch (action)
     {
         case ui::CursorPanel::Action::None:
@@ -659,7 +662,7 @@ void ImGuiIntegration::draw_limits_panel()
 {
     if (!limits_panel_.is_open() || !current_figure_)
         return;
-    place_tool_window();
+    place_tool_window(ui::LimitsPanel::TITLE, ui::LimitsPanel::first_size());
     const auto go = limits_panel_.draw(current_figure_, limit_monitor_, undo_manager_);
     if (limits_panel_.take_copied() && toasts_)
         toasts_->success("Copied the violations", "Tab-separated");
@@ -674,7 +677,7 @@ void ImGuiIntegration::draw_limits_panel()
 void ImGuiIntegration::draw_events_panel()
 {
     if (events_panel_.is_open())
-        place_tool_window();
+        place_tool_window(ui::EventsPanel::TITLE, ui::EventsPanel::first_size());
     AxisLinkManager* const links =
         data_interaction_ ? data_interaction_->axis_link_manager() : nullptr;
     const auto action = events_panel_.draw(current_figure_, links, undo_manager_, theme_mgr_);
@@ -832,7 +835,7 @@ void ImGuiIntegration::draw_time_shift_panel()
 {
     if (!time_shift_panel_.is_open() || !current_figure_)
         return;
-    place_tool_window();
+    place_tool_window(ui::TimeShiftPanel::TITLE, ui::TimeShiftPanel::first_size());
     const auto                  figures = figures_shown_first();
     ui::TimeShiftPanel::Context context{.figure = current_figure_, .figures = figures};
     if (data_interaction_)
@@ -845,15 +848,23 @@ void ImGuiIntegration::draw_time_shift_panel()
     time_shift_panel_.draw(context);
 }
 
-void ImGuiIntegration::place_tool_window() const
+void ImGuiIntegration::place_tool_window(const char* title, ImVec2 size) const
 {
-    if (!layout_manager_)
+    if (!layout_manager_ || ImGui::FindWindowByName(title))
         return;
-    const Rect  canvas = layout_manager_->canvas_rect();
+    std::vector<Rect> taken;
+    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+        if (const std::string_view name = w->Name;
+            w->WasActive && (name.starts_with("##legend_") || name == ui::CursorPanel::TITLE))
+            taken.push_back({w->Pos.x, w->Pos.y, w->Size.x, w->Size.y});
+    const float gap    = ui::tokens::SPACE_3;
     const float tabs   = SplitPane::PANE_TAB_HEIGHT * (theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
-    ImGui::SetNextWindowPos(
-        ImVec2(canvas.x + ui::tokens::SPACE_3, canvas.y + tabs + ui::tokens::SPACE_3),
-        ImGuiCond_FirstUseEver);
+    const Rect  canvas = layout_manager_->canvas_rect();
+    const Rect  area{canvas.x + gap,
+                    canvas.y + tabs + gap,
+                    canvas.w - 2.0f * gap,
+                    canvas.h - tabs - 2.0f * gap};
+    ImGui::SetNextWindowPos(ui::shell::tool_window_pos(area, size, taken), ImGuiCond_FirstUseEver);
 }
 
 void ImGuiIntegration::draw_layout_session()
@@ -862,7 +873,7 @@ void ImGuiIntegration::draw_layout_session()
         return;
     layout_session_->poll();
     if (layout_session_->is_visible())
-        place_tool_window();
+        place_tool_window(LayoutSession::TITLE, LayoutSession::first_size());
     layout_session_->draw();
 }
 
@@ -1841,7 +1852,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                 && selection_ctx_.series)
                 selected.push_back(selection_ctx_.series);
         }
-        place_tool_window();
+        place_tool_window(ui::StatisticsPanel::TITLE, ui::StatisticsPanel::first_size());
         const auto between = data_interaction_ && current_figure_
                                  ? data_interaction_->cursor_range(*current_figure_)
                                  : std::nullopt;

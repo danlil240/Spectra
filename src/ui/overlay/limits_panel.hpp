@@ -13,6 +13,8 @@
 #include "core/live_objects.hpp"
 #include "ui/overlay/limit_monitor.hpp"
 
+struct ImVec2;
+
 namespace spectra
 {
 class UndoManager;
@@ -25,6 +27,7 @@ class LimitsPanel
 {
    public:
     static constexpr const char* TITLE = "Limits";
+    static ImVec2                first_size();
 
     /// A violation to show in its plot.
     struct GoTo
@@ -37,7 +40,8 @@ class LimitsPanel
 
     bool is_open() const { return open_; }
     void set_open(bool open) { open_ = open; }
-    /// Opens the window on @p series, or, when null, on one with limits if there is one.
+    /// Opens the window on @p series.  When null, on the only one of the figure, or to
+    /// choose one.
     void open(Series* series);
 
     /// The violation that was clicked, if any.  Limits set here are one undo step in
@@ -60,7 +64,8 @@ class LimitsPanel
         const limits::Violation* violation = nullptr;
     };
 
-    void                draw_levels(Figure& figure, Series& series, UndoManager* undo);
+    // Of @p chosen; fields that take nothing when null.
+    void                draw_levels(Figure& figure, Series* chosen, UndoManager* undo);
     std::optional<GoTo> draw_list(const std::vector<Row>& rows);
 
     bool                                open_   = false;

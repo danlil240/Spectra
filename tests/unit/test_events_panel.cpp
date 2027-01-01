@@ -1,4 +1,5 @@
-// The Events window: typing a condition, going from hit to hit, and naming an event.
+// The Events window: typing a condition, going from hit to hit, and naming an event; and
+// what is typed into the Limits and the Cursors window.
 // Real ImGui frames, no window.
 
 #include <gtest/gtest.h>
@@ -9,11 +10,14 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ui/commands/undo_manager.hpp"
 #include "ui/imgui/widgets.hpp"
+#include "ui/overlay/cursor_panel.hpp"
 #include "ui/overlay/events_panel.hpp"
+#include "ui/overlay/limits_panel.hpp"
 #include "ui/theme/theme.hpp"
 
 using namespace spectra;
@@ -352,4 +356,368 @@ TEST_F(EventsPanelTest, AFigureWithoutCurvesHasNothingToFind)
     panel_.open(EventsPanel::Tab::Find);
     EXPECT_FALSE(frame(4).has_value());
     EXPECT_FALSE(panel_.can_step(nullptr));
+}
+
+// ─── The list of hits below the options ─────────────────────────────────────
+
+class EventsPanelRoom : public EventsPanelTest
+{
+   protected:
+    void SetUp() override
+    {
+        EventsPanelTest::SetUp();
+        panel_.open(EventsPanel::Tab::Find);
+        frame(4);
+        type("current_a > 8");
+    }
+
+    static ImGuiWindow& window() { return *ImGui::FindWindowByName(EventsPanel::TITLE); }
+
+    void set_height(float height)
+    {
+        ImGui::SetWindowSize(EventsPanel::TITLE, ImVec2(520.0f, height));
+        frame(3);
+    }
+
+    static float row_height()
+    {
+        return ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y;
+    }
+
+    // As high as it takes for a few more than four rows while the options are closed.
+    float set_height_of_four_rows()
+    {
+        set_height(600.0f);
+        const float height = 600.0f - (list_rows().first - 4.2f) * row_height();
+        set_height(height);
+        return height;
+    }
+
+    // Opens or closes the options, as the keyboard does.
+    void toggle_options()
+    {
+        const ImGuiID tabs     = window().GetID("##events_tabs");
+        ImGuiContext& g        = *ImGui::GetCurrentContext();
+        g.NavNextActivateId    = ImHashStr("Options", 0, ImHashStr("Find", 0, tabs));
+        g.NavNextActivateFlags = ImGuiActivateFlags_None;
+        frame(4);
+    }
+
+    // Of the list with the hits, and its part that the window shows.
+    static std::pair<float, float> list_rows()
+    {
+        auto& tables = ImGui::GetCurrentContext()->Tables;
+        for (int i = 0; i < tables.GetMapSize(); ++i)
+            if (const ImGuiTable* t = tables.TryGetMapData(i); t && t->ColumnsCount == 4)
+            {
+                const float row  = row_height();
+                const float seen = std::min(t->OuterRect.Max.y, window().InnerRect.Max.y)
+                                   - std::max(t->OuterRect.Min.y, window().InnerRect.Min.y);
+                // Without the header.
+                return {t->OuterRect.GetHeight() / row - 1.0f, seen / row - 1.0f};
+            }
+        return {0.0f, 0.0f};
+    }
+};
+
+TEST_F(EventsPanelRoom, OpeningTheOptionsMakesTheWindowHigher)
+{
+    const float height = set_height_of_four_rows();
+    ASSERT_GE(list_rows().second, 4.0f);
+    toggle_options();
+    EXPECT_GT(window().Size.y, height);
+    EXPECT_GE(list_rows().second, 4.0f);
+    EXPECT_EQ(window().ScrollMax.y, 0.0f);
+
+    // Enough room: it stays as it is.
+    toggle_options();
+    set_height(600.0f);
+    toggle_options();
+    EXPECT_EQ(window().Size.y, 600.0f);
+    EXPECT_GE(list_rows().second, 4.0f);
+}
+
+TEST_F(EventsPanelRoom, ALowWindowScrollsAndKeepsFourRows)
+{
+    toggle_options();
+    set_height(170.0f);
+    EXPECT_EQ(window().Size.y, 170.0f);   // not higher again
+    EXPECT_GE(list_rows().first, 4.0f);
+    EXPECT_GT(window().ScrollMax.y, 0.0f);
+
+    // At the lower edge of the screen there is no room to grow.
+    toggle_options();
+    const float height = set_height_of_four_rows();
+    ImGui::SetWindowPos(EventsPanel::TITLE, ImVec2(20.0f, 890.0f - height));
+    frame(2);
+    toggle_options();
+    EXPECT_LE(window().Pos.y + window().Size.y, 900.0f);
+    EXPECT_GE(list_rows().first, 4.0f);
+}
+
+// ─── Limits ─────────────────────────────────────────────────────────────────
+
+class LimitsPanelTest : public EventsPanelTest
+{
+   protected:
+    void SetUp() override
+    {
+        EventsPanelTest::SetUp();
+        first_ = axes_.series_mut()[0].get();
+    }
+
+    void draw(int count = 3)
+    {
+        for (; count > 0; --count)
+        {
+            monitor_.update({&figure_});
+            ImGui::NewFrame();
+            limits_.draw(&figure_, monitor_, &undo_);
+            ImGui::Render();
+        }
+    }
+
+    std::string texts()
+    {
+        draw();
+        ImGui::NewFrame();
+        ImGui::LogToBuffer();
+        limits_.draw(&figure_, monitor_, &undo_);
+        std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::Render();
+        return text;
+    }
+
+    // Types a level of the field below @p label; clicks it with the mouse first.
+    void set_level(const char* label, const char* text)
+    {
+        draw();
+        const ImGuiWindow* window = ImGui::FindWindowByName(ui::LimitsPanel::TITLE);
+        ASSERT_NE(window, nullptr);
+        const ImGuiID levels = ImHashStr("##levels", 0, window->ID);
+        const ImGuiID field  = ImHashStr("##level", 0, ImHashStr(label, 0, levels));
+        ImGuiIO&      io     = ImGui::GetIO();
+        bool          found  = false;
+        for (float y = 0.0f; y < window->Size.y && !found; y += 5.0f)
+            for (float x = 4.0f; x < window->Size.x && !found; x += 30.0f)
+            {
+                io.AddMousePosEvent(window->Pos.x + x, window->Pos.y + y);
+                draw(1);
+                found = ImGui::GetCurrentContext()->HoveredId == field;
+            }
+        ASSERT_TRUE(found) << label;
+        io.AddMouseButtonEvent(0, true);
+        draw(2);
+        io.AddMouseButtonEvent(0, false);
+        draw(2);
+        io.AddInputCharactersUTF8(text);
+        draw(2);
+        ImGui::ClearActiveID();   // leaves the field
+        draw(2);
+    }
+
+    Series*         first_ = nullptr;
+    limits::Monitor monitor_;
+    ui::LimitsPanel limits_;
+};
+
+TEST_F(LimitsPanelTest, TheOnlyCurveIsTaken)
+{
+    limits_.open(nullptr);
+    EXPECT_NE(texts().find("current_a"), std::string::npos);
+    set_level("High alarm", "8");
+    EXPECT_EQ(first_->value_limits().alarm_high, 8.0);
+}
+
+TEST_F(LimitsPanelTest, OfSeveralCurvesOneIsChosenFirst)
+{
+    std::vector<float> x{0, 1, 2, 3}, y{1, 2, 3, 4};
+    Series&            second = axes_.line(x, y).label("temp_C");
+    limits_.open(nullptr);
+    EXPECT_NE(texts().find("Choose a curve"), std::string::npos) << texts();
+    set_level("High alarm", "3");
+    EXPECT_EQ(first_->value_limits(), ValueLimits{});
+    EXPECT_EQ(second.value_limits(), ValueLimits{});
+    EXPECT_EQ(undo_.undo_count(), 0u);
+
+    // That of a selection, or of the menu of a curve.
+    limits_.open(&second);
+    EXPECT_EQ(texts().find("Choose a curve"), std::string::npos) << texts();
+    set_level("High alarm", "3");
+    EXPECT_EQ(first_->value_limits(), ValueLimits{});
+    EXPECT_EQ(second.value_limits().alarm_high, 3.0);
+
+    // Opened on no curve, what went beyond its limits is listed all the same.
+    limits_.open(nullptr);
+    const std::string text = texts();
+    EXPECT_NE(text.find("Choose a curve"), std::string::npos) << text;
+    EXPECT_NE(text.find("High alarm"), std::string::npos) << text;
+    EXPECT_NE(text.find("Copy as TSV"), std::string::npos) << text;
+    EXPECT_NE(text.find("temp_C"), std::string::npos) << text;
+}
+
+TEST_F(LimitsPanelTest, AFigureWithoutTheChosenCurveAsksAgain)
+{
+    limits_.open(first_);
+    EXPECT_EQ(texts().find("Choose a curve"), std::string::npos);
+    std::vector<float> x{0, 1, 2, 3}, y{1, 2, 3, 4};
+    axes_.line(x, y).label("a");
+    axes_.line(x, y).label("b");
+    EXPECT_EQ(texts().find("Choose a curve"), std::string::npos);
+    axes_.remove_series(0);
+    EXPECT_NE(texts().find("Choose a curve"), std::string::npos) << texts();
+}
+
+// ─── Cursors ────────────────────────────────────────────────────────────────
+
+class CursorPanelTest : public EventsPanelTest
+{
+   protected:
+    void SetUp() override
+    {
+        EventsPanelTest::SetUp();
+        pair_.a    = TimeCursor{2.0, {}};
+        pair_.b    = TimeCursor{6.0, {}};
+        pair_.home = &axes_;
+        cursors_.tool_picked();
+        theme_.ensure_initialized();   // the first size is for its spacing
+        draw();
+    }
+
+    void draw(int count = 3)
+    {
+        for (; count > 0; --count)
+        {
+            ImGui::NewFrame();
+            cursors_.draw(&figure_, &pair_, nullptr, probe::ProbeMode::Nearest, 1200.0f, 880.0f);
+            ImGui::Render();
+            if (const auto typed = cursors_.take_typed())
+            {
+                typed_.push_back(*typed);
+                pair_.at(typed->id) = TimeCursor{typed->x, {}};
+            }
+        }
+    }
+
+    std::string texts()
+    {
+        ImGui::NewFrame();
+        ImGui::LogToBuffer();
+        cursors_.draw(&figure_, &pair_, nullptr, probe::ProbeMode::Nearest, 1200.0f, 880.0f);
+        std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::Render();
+        return text;
+    }
+
+    void into_field(const char* id, const char* text)
+    {
+        ImGuiContext& g        = *ImGui::GetCurrentContext();
+        g.NavNextActivateId    = ImGui::FindWindowByName(ui::CursorPanel::TITLE)->GetID(id);
+        g.NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        draw(3);
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        draw(2);
+    }
+
+    void hit(ImGuiKey key)
+    {
+        ImGui::GetIO().AddKeyEvent(key, true);
+        draw(2);
+        ImGui::GetIO().AddKeyEvent(key, false);
+        draw(2);
+    }
+
+    CursorPair                          pair_;
+    ui::CursorPanel                     cursors_;
+    std::vector<ui::CursorPanel::Typed> typed_;
+};
+
+TEST_F(CursorPanelTest, ANumberIsTypedForEachCursor)
+{
+    into_field("##A", "3.25");
+    EXPECT_TRUE(typed_.empty()) << "applied before it was finished";
+    hit(ImGuiKey_Enter);
+    ASSERT_EQ(typed_.size(), 1u);
+    EXPECT_EQ(typed_[0].id, CursorId::A);
+    EXPECT_EQ(typed_[0].x, 3.25);
+
+    // Leaving the field applies it too.
+    into_field("##B", "-7.125e-1");
+    ImGui::ClearActiveID();
+    draw();
+    ASSERT_EQ(typed_.size(), 2u);
+    EXPECT_EQ(typed_[1].id, CursorId::B);
+    EXPECT_EQ(typed_[1].x, -0.7125);
+}
+
+TEST_F(CursorPanelTest, NonsenseAndEscLeaveTheCursor)
+{
+    pair_.a->x = 2.123456789012;   // more digits than the field shows
+    draw();
+    for (const char* text : {"1.2.3", "3+", "1e999", " "})
+    {
+        into_field("##A", text);
+        hit(ImGuiKey_Enter);
+        EXPECT_TRUE(typed_.empty()) << text;
+    }
+    into_field("##A", "5");
+    hit(ImGuiKey_Escape);
+    EXPECT_TRUE(typed_.empty());
+    // The field has the place again.
+    EXPECT_NE(texts().find("2.12346"), std::string::npos) << texts();
+    into_field("##A", "5");
+    hit(ImGuiKey_Enter);
+    EXPECT_EQ(typed_.size(), 1u);
+}
+
+TEST_F(CursorPanelTest, TheFieldsHavePlainNumbersAndTheDifferenceAPrefix)
+{
+    pair_.a->x = 1e-5;
+    pair_.b->x = 1.5e-5;
+    draw();
+    const std::string text = texts();
+    EXPECT_NE(text.find("0.00001 "), std::string::npos) << text;
+    EXPECT_NE(text.find("0.000015 "), std::string::npos) << text;
+    EXPECT_NE(text.find("5 \xC2\xB5s"), std::string::npos) << text;
+    EXPECT_NE(text.find("200 kHz"), std::string::npos) << text;
+    EXPECT_EQ(text.find("e-0"), std::string::npos) << text;
+}
+
+TEST_F(CursorPanelTest, ListsDeviationAndRms)
+{
+    const std::string text = texts();
+    const auto        mean = text.find("Mean");
+    const auto        std  = text.find("Std");
+    const auto        rms  = text.find("RMS");
+    ASSERT_NE(rms, std::string::npos) << text;
+    EXPECT_LT(mean, std);
+    EXPECT_LT(std, rms);
+    // 9, 10, 0, 0, 12
+    EXPECT_NE(text.find("6.2"), std::string::npos) << text;
+    EXPECT_NE(text.find("5.76194"), std::string::npos) << text;
+    EXPECT_NE(text.find("8.06226"), std::string::npos) << text;
+    // All of them without scrolling.
+    auto& tables = ImGui::GetCurrentContext()->Tables;
+    for (int i = 0; i < tables.GetMapSize(); ++i)
+        if (const ImGuiTable* t = tables.TryGetMapData(i); t && t->ColumnsCount == 9)
+        {
+            EXPECT_EQ(t->InnerWindow->ScrollMax.x, 0.0f);
+            EXPECT_GE(t->InnerWindow->InnerRect.GetHeight(),
+                      2.0f * (ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y));
+        }
+}
+
+// Text for a date could not be read back.
+TEST_F(CursorPanelTest, DatesAreNotTyped)
+{
+    axes_.xaxis_datetime(true);
+    pair_.a->x = 1710063000.0;
+    pair_.b->x = 1710063060.0;
+    draw();
+    EXPECT_NE(texts().find("2024-03-10"), std::string::npos) << texts();
+    into_field("##A", "5");
+    hit(ImGuiKey_Enter);
+    EXPECT_TRUE(typed_.empty());
 }

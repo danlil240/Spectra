@@ -200,6 +200,13 @@ constexpr ImGuiTableFlags LIST_FLAGS = ImGuiTableFlags_Borders | ImGuiTableFlags
 
 }   // namespace
 
+ImVec2 EventsPanel::first_size()
+{
+    const ImVec2 room = ImGui::GetMainViewport()->WorkSize;
+    return {std::min(520.0f * overlay_scale(), room.x * 0.7f),
+            std::min(420.0f * overlay_scale(), room.y * 0.75f)};
+}
+
 void EventsPanel::open(Tab tab)
 {
     open_       = true;
@@ -503,6 +510,8 @@ void EventsPanel::draw_options(const Axes* x_axes)
             ImGui::SetTooltip("Most hits begin right after the one before, as when noise\n"
                               "goes back and forth over a value: count them as one");
     }
+    grow_         = grow_ || (options && !options_open_);
+    options_open_ = options;
     if (options)
     {
         line("Leave out shorter than", "##shortest", "0", shortest_, unit);
@@ -526,6 +535,26 @@ void EventsPanel::draw_options(const Axes* x_axes)
     query_.ignore   = number(ignore_.data());
     if (query_.ignore && *query_.ignore < 0.0)
         query_.ignore.reset();
+}
+
+ImVec2 EventsPanel::list_size()
+{
+    constexpr float ROWS = 5.0f;   // with the header
+    const float     least =
+        ROWS * (ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y) + 2.0f;
+    const float missing = least - ImGui::GetContentRegionAvail().y;
+    const bool  grow    = std::exchange(grow_, false);
+    if (missing <= 0.0f)
+        return {0.0f, 0.0f};
+    if (grow)
+    {
+        const ImGuiViewport& screen = *ImGui::GetWindowViewport();
+        const ImVec2         size   = ImGui::GetWindowSize();
+        const float room = screen.WorkPos.y + screen.WorkSize.y - ImGui::GetWindowPos().y - size.y;
+        if (room > 0.0f)
+            ImGui::SetWindowSize(ImVec2(size.x, size.y + std::min(std::ceil(missing), room)));
+    }
+    return {0.0f, least};   // the window scrolls
 }
 
 std::string EventsPanel::hits_text(char sep) const
@@ -655,7 +684,10 @@ std::optional<EventsPanel::Action> EventsPanel::draw_find(Figure&               
             220.0f * overlay_scale(),
             [](std::string_view s)
             { return ImGui::CalcTextSize(s.data(), s.data() + s.size()).x; }));
-    if (!ImGui::BeginTable(table_id(*x_axes), static_cast<int>(headers.size()), LIST_FLAGS))
+    if (!ImGui::BeginTable(table_id(*x_axes),
+                           static_cast<int>(headers.size()),
+                           LIST_FLAGS,
+                           list_size()))
         return action;
     ImGui::TableSetupScrollFreeze(0, 1);
     for (const std::string& header : headers)
@@ -831,7 +863,10 @@ std::optional<EventsPanel::Action> EventsPanel::draw_marked(Figure&             
 
     static constexpr const char* HEADERS[] = {"Name", "Start", "End", "Duration", "Note"};
     const Axes&                  on        = *marked.front().places.front().axes;
-    if (!ImGui::BeginTable(table_id(on), static_cast<int>(std::size(HEADERS)), LIST_FLAGS))
+    if (!ImGui::BeginTable(table_id(on),
+                           static_cast<int>(std::size(HEADERS)),
+                           LIST_FLAGS,
+                           list_size()))
         return action;
     ImGui::TableSetupScrollFreeze(0, 1);
     for (const char* header : HEADERS)
@@ -1064,10 +1099,7 @@ std::optional<EventsPanel::Action> EventsPanel::draw_window(Figure&             
 {
     if (to_front_ || step_ != 0)
         ImGui::SetNextWindowCollapsed(false);
-    const ImVec2 room = ImGui::GetMainViewport()->WorkSize;
-    ImGui::SetNextWindowSize(ImVec2(std::min(520.0f * overlay_scale(), room.x * 0.7f),
-                                    std::min(420.0f * overlay_scale(), room.y * 0.75f)),
-                             ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(first_size(), ImGuiCond_FirstUseEver);
     if (std::exchange(to_front_, false))
         ImGui::SetNextWindowFocus();
     std::optional<Action> action;

@@ -19,6 +19,7 @@
 #include "ui/overlay/marked_events.hpp"
 
 struct ImDrawList;
+struct ImVec2;
 
 namespace spectra
 {
@@ -36,6 +37,7 @@ class EventsPanel
 {
    public:
     static constexpr const char* TITLE = "Events";
+    static ImVec2                first_size();
 
     enum class Tab : std::uint8_t
     {
@@ -141,7 +143,9 @@ class EventsPanel
     std::optional<Action> take_step(std::size_t                            count,
                                     const std::function<Row(std::size_t)>& row,
                                     double                                 view_start);
-    std::string           hits_text(char sep) const;
+    // The size for a list: what is left of the window, and room for a few rows at least.
+    ImVec2      list_size();
+    std::string hits_text(char sep) const;
     // What formulas call these curves.
     const std::vector<std::string>& names_of(const std::vector<FormulaCurve>& curves);
     bool                            is_current(double start, double end) const
@@ -170,6 +174,8 @@ class EventsPanel
     bool        caret_set_    = false;
     bool        select_all_   = false;
     bool        show_options_ = false;
+    bool        options_open_ = false;
+    bool        grow_         = false;   // the options opened: room for the list below them
     // names_of() and what they were found for.
     std::vector<std::string>                           names_;
     std::vector<std::pair<std::uint64_t, std::string>> named_;

@@ -937,8 +937,9 @@ class ImGuiIntegration
     Series* curve_of_file(const std::string& path) const;
     // Closes the Statistics, the Events or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
-    // The next window opens at the top left of the plot area for the first time.
-    void place_tool_window() const;
+    // The next window, @p title, opens at the right of the plot area for the first time,
+    // beside the legend.  @p size: its first one.
+    void place_tool_window(const char* title, ImVec2 size) const;
     void draw_layout_session();
     void set_spectrum_redraw_handler(
         std::function<bool(const SpectrumSettings&)>     redraw,

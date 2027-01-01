@@ -1,15 +1,18 @@
 // The cursors A and B of the Cursors tool: which plots they cross, what the
 // series read at them and between them, and how the mouse and the keys move them.
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <gtest/gtest.h>
+#include <limits>
 #include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series_states.hpp>
 #include <spectra/series_stats.hpp>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -170,6 +173,44 @@ TEST(TimeCursorDifference, DatesAreSecondsApart)
     EXPECT_EQ(cursors::length_unit(axes), "s");
 }
 
+// 5 µs, not 5e-06 s; numbers that read well stay as they are.
+TEST(TimeCursorDifference, VeryShortTimesAndHighFrequenciesHaveAPrefix)
+{
+    Figure figure;
+    Axes&  axes = figure.subplot(1, 1, 1);
+    axes.xlabel("Time (s)");
+    const auto lines = [&](double to) { return cursors::difference_lines(axes, 0.0, to); };
+    const auto time  = [&](double to) { return lines(to).at(0).substr(5); };
+    const auto rate  = [&](double to) { return lines(to).at(1).substr(7); };
+
+    EXPECT_EQ(time(5e-6), "5 \xC2\xB5s");
+    EXPECT_EQ(rate(5e-6), "200 kHz");
+    EXPECT_EQ(time(-5e-6), "-5 \xC2\xB5s");
+    EXPECT_EQ(time(0.0125), "12.5 ms");
+    EXPECT_EQ(rate(0.0125), "80 Hz");
+    EXPECT_EQ(time(1.23456789e-7), "123.457 ns");
+    EXPECT_EQ(rate(1e-9), "1 GHz");
+    // To the next prefix once the digits shown say so.
+    EXPECT_EQ(time(0.999999999e-3), "1 ms");
+    EXPECT_EQ(time(0.0999999999), "0.1 s");
+
+    EXPECT_EQ(time(312.709), "312.709 s");
+    EXPECT_EQ(rate(312.709), "0.003198 Hz");
+    EXPECT_EQ(time(0.25), "0.25 s");
+    EXPECT_EQ(time(0.0), "0 s");
+    EXPECT_EQ(time(86400.0), "86400 s");
+    EXPECT_EQ(rate(2e-4), "5000 Hz");
+    EXPECT_EQ(rate(1e-4), "10 kHz");
+    EXPECT_EQ(rate(40000.0), "25 \xC2\xB5Hz");
+
+    // Another unit is not taken apart; the frequency is in Hz all the same.
+    axes.xlabel("t (ms)");
+    EXPECT_EQ(time(0.005), "0.005 ms");
+    EXPECT_EQ(rate(0.005), "200 kHz");
+    axes.xlabel("Distance (m)");
+    EXPECT_EQ(time(5e-6), "5e-06 m");
+}
+
 TEST(TimeCursorStep, SampleBySampleAndToThePeaks)
 {
     Figure fig;
@@ -228,8 +269,51 @@ TEST(TimeCursorTable, ValuesAtAndBetweenTheCursors)
 
     const std::string tsv = table.tsv(&top, pair);
     EXPECT_NE(tsv.find("x\t\t6\t2\t-4\t"), std::string::npos) << tsv;
-    EXPECT_NE(tsv.find("speed\tleft\t6\t2\t-4\t2\t9\t5\t5\n"), std::string::npos) << tsv;
-    EXPECT_NE(tsv.find("short\tleft\t\t4\t\t4\t4\t4\t2\n"), std::string::npos) << tsv;
+    EXPECT_NE(tsv.find("speed\tleft\t6\t2\t-4\t2\t9\t5\t2.7386"), std::string::npos) << tsv;
+    EXPECT_NE(tsv.find("short\tleft\t\t4\t\t4\t4\t4\t0\t4\t2\n"), std::string::npos) << tsv;
+    // As many fields in every line.
+    const auto tabs = [](const std::string& line) { return std::ranges::count(line, '\t'); };
+    EXPECT_TRUE(tsv.starts_with("series\taxis\tat A\tat B\tchange\tmin\tmax\tmean\tstd\trms\tn\n"))
+        << tsv;
+    std::istringstream text(tsv);
+    for (std::string line; std::getline(text, line);)
+        EXPECT_EQ(tabs(line), 10) << line;
+}
+
+// The same numbers as in the Statistics window, also far from zero.
+TEST(TimeCursorTable, DeviationAndRmsAreThoseOfTheStatistics)
+{
+    Figure              fig;
+    Axes&               ax = fig.subplot(1, 1, 1);
+    std::vector<double> x;
+    std::vector<double> low;
+    std::vector<double> high;
+    for (int i = 0; i < 2000; ++i)
+    {
+        x.push_back(i);
+        low.push_back(std::sin(i * 0.1) * 3.0 + 1.0);
+        high.push_back(1.0e9 + (i % 2 == 0 ? 0.5 : -0.5));
+    }
+    low[700] = std::numeric_limits<double>::quiet_NaN();
+    ax.line(x, low).label("low");
+    ax.line(x, high).label("high");
+    cursors::Table table;
+    table.refresh(fig, pair_at(ax, 100.0, 1499.0), nullptr, probe::ProbeMode::Interpolate);
+    ASSERT_EQ(table.rows().size(), 2u);
+    for (const cursors::Row& row : table.rows())
+    {
+        const SeriesStatistics st = compute_series_statistics(*row.series, XRange{100.0, 1499.0});
+        ASSERT_EQ(row.samples, st.y_finite);
+        EXPECT_NEAR(row.std, st.y_std, 1e-9 * st.y_std) << row.name;
+        EXPECT_NEAR(row.rms, st.y_rms, 1e-12 * st.y_rms) << row.name;
+    }
+    EXPECT_NEAR(table.rows()[1].std, 0.5, 1e-3);
+
+    // One sample does not deviate.
+    table.refresh(fig, pair_at(ax, 7.0, 7.5), nullptr, probe::ProbeMode::Interpolate);
+    EXPECT_EQ(table.rows()[0].samples, 1u);
+    EXPECT_EQ(table.rows()[0].std, 0.0);
+    EXPECT_NEAR(table.rows()[0].rms, std::abs(table.rows()[0].mean), 1e-12);
 }
 
 TEST(TimeCursorTable, AStripOfStatesHasNamesAtTheCursors)
@@ -495,6 +579,40 @@ TEST_F(CursorTool, ARowOfTheTableMovesA)
     ASSERT_NE(di_.cursors_of(other), nullptr);
     EXPECT_DOUBLE_EQ(di_.cursors_of(other)->a->x, 1.0);
     EXPECT_DOUBLE_EQ(pair().a->x, 5.0);
+}
+
+// Typed into the Cursors window.
+TEST_F(CursorTool, ATypedPlaceIsExactAndOnEveryPlot)
+{
+    EXPECT_FALSE(di_.set_cursor(*fig_, CursorId::A, 1.0));
+    EXPECT_FALSE(pair().any());
+    click(sx(2.0), sy(top(), 2.0));
+    click(sx(6.0), sy(top(), 6.0));
+    EXPECT_TRUE(di_.set_cursor(*fig_, CursorId::A, 3.21));   // no sample there
+    EXPECT_DOUBLE_EQ(pair().a->x, 3.21);
+    EXPECT_DOUBLE_EQ(pair().b->x, 6.0);
+    EXPECT_EQ(pair().active, CursorId::A);
+    EXPECT_TRUE(crosses(*fig_, pair(), low()));
+    EXPECT_TRUE(di_.step_cursor(*fig_, 1));
+    EXPECT_DOUBLE_EQ(pair().a->x, 4.0);
+
+    // A figure linked to theirs shows the same two.
+    Figure other;
+    Axes&  linked = other.subplot(1, 1, 1);
+    linked.line(ramp(11), ramp(11));
+    AxisLinkManager links;
+    const auto      group = links.create_group("x", LinkAxis::X);
+    links.add_to_group(group, &top());
+    links.add_to_group(group, &linked);
+    di_.set_axis_link_manager(&links);
+    EXPECT_TRUE(di_.set_cursor(other, CursorId::B, 7.77));
+    EXPECT_DOUBLE_EQ(pair().b->x, 7.77);
+    di_.set_axis_link_manager(nullptr);
+
+    // Not where a logarithmic axis has no place.
+    top().xscale(ScaleType::Log10);
+    EXPECT_FALSE(di_.set_cursor(*fig_, CursorId::B, -1.0));
+    EXPECT_DOUBLE_EQ(pair().b->x, 7.77);
 }
 
 TEST_F(CursorTool, ZoomToThemIsOneStepOfTheViewHistory)

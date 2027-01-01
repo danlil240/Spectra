@@ -116,6 +116,8 @@ struct Row
     double min     = 0.0;
     double max     = 0.0;
     double mean    = 0.0;
+    double std     = 0.0;   // as SeriesStatistics::y_std
+    double rms     = 0.0;
 
     std::optional<double> change() const
     {

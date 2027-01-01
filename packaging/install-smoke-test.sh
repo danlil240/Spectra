@@ -51,6 +51,11 @@ if [ "$want" = apt ]; then
     spectra --version
     spectra-backend --version
     sh -s < "$script"
+    # With a copy of this user next to the package, one thing goes at a time.
+    sh -s -- --user < "$script"
+    sh -s -- --uninstall < "$script"
+    expect_gone "$HOME/.local/opt/spectra"
+    /usr/bin/spectra --version || fail "the package went with the copy of one user"
     sh -s -- --uninstall < "$script"
     expect_gone /usr/bin/spectra
     expect_gone /etc/apt/sources.list.d/spectra.list

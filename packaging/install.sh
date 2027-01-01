@@ -117,6 +117,8 @@ install_apt() {
     check_path /usr/bin
 }
 
+is_our_apt_list() { grep -q -s -F "signed-by=$APT_KEY]" "$APT_LIST"; }
+
 uninstall_apt() {
     say "Removing the Spectra package and its APT repository."
     as_root env DEBIAN_FRONTEND=noninteractive apt-get remove -y -q spectra \
@@ -253,11 +255,12 @@ install_user() {
     echo "$version" > "$WORK/new/$MARKER"
 
     [ ! -e "$APP" ] || mv "$APP" "$WORK/old"
-    # When this fails or is interrupted, clean_up puts the old version back.
+    # Until DONE, clean_up puts the old version back.
     mv "$WORK/new" "$APP" || die "cannot write $APP"
     for program in $PROGRAMS; do
-        ln -sf "$APP/$bin/$program" "$PREFIX/bin/$program"
+        ln -sf "$APP/$bin/$program" "$PREFIX/bin/$program" || die "cannot write $PREFIX/bin/$program"
     done
+    DONE=1
     [ "$(uname -s)" = Darwin ] || install_desktop_entry
     say "Installed $("$PREFIX/bin/spectra" --version < /dev/null). To update, run this script again with the same options."
     check_path "$PREFIX/bin"
@@ -271,12 +274,16 @@ install_desktop_entry() {
         warn "$DESKTOP_ENTRY is not from this script, so it stays as it is"
         return 0
     fi
-    mkdir -p "${DESKTOP_ENTRY%/*}"
     {
         grep -v -e '^Exec=' -e '^Icon=' "$APP/usr/share/applications/spectra.desktop"
         printf 'Exec="%s" %%F\n' "$APP/$bin/spectra"
         printf 'Icon=%s\n' "$APP/usr/share/icons/hicolor/256x256/apps/spectra.png"
-    } > "$DESKTOP_ENTRY"
+    } > "$WORK/entry"
+    # Spectra works without it.
+    if ! { mkdir -p "${DESKTOP_ENTRY%/*}" && mv -f "$WORK/entry" "$DESKTOP_ENTRY"; } 2> /dev/null; then
+        warn "cannot write $DESKTOP_ENTRY, so Spectra is not in the menu"
+        return 0
+    fi
     ! has update-desktop-database || update-desktop-database -q "${DESKTOP_ENTRY%/*}" 2> /dev/null || true
 }
 
@@ -287,7 +294,9 @@ uninstall_user() {
         ! is_our_link "$PREFIX/bin/$program" || rm -f "$PREFIX/bin/$program"
     done
     ! is_our_desktop_entry || rm -f "$DESKTOP_ENTRY"
-    rm -rf "$APP"
+    # One rename, so that half a folder never stays; clean_up deletes it.
+    WORK="$(mktemp -d "${APP%/*}/.spectra-install.XXXXXX")"
+    mv "$APP" "$WORK/removed"
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -314,7 +323,10 @@ uninstall() {
         uninstall_user
         removed=1
     fi
-    if [ -z "$USER_ONLY" ] && grep -q -s -F "signed-by=$APT_KEY]" "$APT_LIST"; then
+    if [ -n "$removed" ]; then
+        # The package is for all users of this computer, and may not be meant.
+        ! is_our_apt_list || say "The package of Spectra from APT stays. To remove it too, run this again."
+    elif [ -z "$USER_ONLY" ] && is_our_apt_list; then
         uninstall_apt
         removed=1
     fi
@@ -324,11 +336,14 @@ uninstall() {
 
 # At every end of the script, also an interrupted one.
 clean_up() {
-    # Without the old version in its place, keep the folder that has it.
-    if [ -n "$WORK" ] \
-        && { [ ! -e "$WORK/old" ] || [ -e "$APP" ] || mv "$WORK/old" "$APP"; }; then
-        rm -rf "$WORK"
+    trap '' INT TERM HUP PIPE
+    if [ -n "$WORK" ] && [ -z "$DONE" ] && [ -e "$WORK/old" ]; then
+        if ! { { [ ! -e "$APP" ] || mv "$APP" "$WORK/failed"; } && mv "$WORK/old" "$APP"; }; then
+            warn "the version of Spectra that was installed is now in $WORK/old"
+            WORK=
+        fi
     fi
+    [ -z "$WORK" ] || rm -rf "$WORK"
     [ -z "$LOCK" ] || rmdir "$LOCK"
 }
 
@@ -370,8 +385,11 @@ main() {
 
     WORK=
     LOCK=
+    DONE=
     trap clean_up EXIT
+    trap 'exit 129' HUP
     trap 'exit 130' INT
+    trap 'exit 141' PIPE
     trap 'exit 143' TERM
 
     if [ "$action" = uninstall ]; then

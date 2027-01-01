@@ -14,13 +14,23 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <future>
+#include <iterator>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifndef _WIN32
+    #include <arpa/inet.h>
+    #include <netinet/in.h>
+    #include <sys/socket.h>
+    #include <sys/time.h>
+    #include <sys/un.h>
     #include <unistd.h>
+
+    #include <cstring>
 #endif
 
 #include "env_guard.hpp"
@@ -454,3 +464,123 @@ TEST(AutomationInput, InjectedInputWakesTheIdleRenderer)
     }
     app.shutdown_runtime();
 }
+
+#ifndef _WIN32
+namespace
+{
+
+// Sends @p request from a thread of its own and returns all that comes back
+// until the server closes the connection.
+std::future<std::string> ask(const sockaddr_storage& addr, socklen_t size, std::string request)
+{
+    return std::async(std::launch::async,
+                      [addr, size, request = std::move(request)]
+                      {
+                          const int     fd = ::socket(addr.ss_family, SOCK_STREAM, 0);
+                          const timeval limit{10, 0};
+                          ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+                          std::string text;
+                          if (::connect(fd, reinterpret_cast<const sockaddr*>(&addr), size) == 0
+                              && ::write(fd, request.data(), request.size())
+                                     == static_cast<ssize_t>(request.size()))
+                          {
+                              char    buf[4096];
+                              ssize_t n;
+                              while ((n = ::read(fd, buf, sizeof(buf))) > 0)
+                                  text.append(buf, static_cast<size_t>(n));
+                          }
+                          ::close(fd);
+                          return text;
+                      });
+}
+
+std::future<std::string> ask_socket(const std::string& path, const std::string& request)
+{
+    sockaddr_storage addr{};
+    auto&            un = reinterpret_cast<sockaddr_un&>(addr);
+    un.sun_family       = AF_UNIX;
+    std::strncpy(un.sun_path, path.c_str(), sizeof(un.sun_path) - 1);
+    return ask(addr, sizeof(un), request + "\n");
+}
+
+std::future<std::string> ask_mcp(uint16_t port, const std::string& body)
+{
+    sockaddr_storage addr{};
+    auto&            in = reinterpret_cast<sockaddr_in&>(addr);
+    in.sin_family       = AF_INET;
+    in.sin_port         = htons(port);
+    ::inet_pton(AF_INET, "127.0.0.1", &in.sin_addr);
+    return ask(addr,
+               sizeof(in),
+               "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer quit-token\r\n"
+               "Content-Type: application/json\r\nContent-Length: "
+                   + std::to_string(body.size()) + "\r\n\r\n" + body);
+}
+
+}   // namespace
+
+// The app hung for 30 s when it was closed while a client waited for frames.
+TEST(AutomationQuit, OpenRequestsAreAnsweredAndTheAppEndsAtOnce)
+{
+    const auto dir = std::filesystem::temp_directory_path()
+                     / ("spectra_auto_quit_" + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    test::EnvGuard runtime_dir{"XDG_RUNTIME_DIR"};
+    test::EnvGuard socket_path{"SPECTRA_AUTO_SOCKET"};
+    test::EnvGuard token{"SPECTRA_MCP_TOKEN"};
+    runtime_dir.set(dir.string());
+    socket_path.set((dir / "auto.sock").string());
+    token.set("quit-token");
+
+    AppConfig config;
+    config.headless          = true;
+    config.socket_path       = "";
+    config.enable_automation = true;
+    App app(config);
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device";
+    app.figure({.width = 320, .height = 240}).subplot(1, 1, 1);
+    app.init_runtime();
+
+    std::ifstream     in(dir / ("spectra-mcp-" + std::to_string(::getpid()) + ".json"));
+    const std::string published{std::istreambuf_iterator<char>(in), {}};
+    const std::string host = "http://127.0.0.1:";
+    const size_t      at   = published.find(host);
+    ASSERT_NE(at, std::string::npos) << published;
+    const auto port = static_cast<uint16_t>(std::stoi(published.substr(at + host.size())));
+
+    auto by_mcp = ask_mcp(
+        port,
+        R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wait_frames","arguments":{"count":600}}})");
+    auto by_socket = ask_socket((dir / "auto.sock").string(),
+                                R"({"method":"wait_frames","params":{"count":600}})");
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));   // both wait
+
+    const auto start = std::chrono::steady_clock::now();
+    app.shutdown_runtime();
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+    const std::string mcp_answer    = by_mcp.get();
+    const std::string socket_answer = by_socket.get();
+    EXPECT_NE(mcp_answer.find("The app is closing"), std::string::npos) << mcp_answer;
+    EXPECT_NE(socket_answer.find("The app is closing"), std::string::npos) << socket_answer;
+    std::filesystem::remove_all(dir);
+}
+
+// As with app.quit: the answer is there, and the server stops before it was sent.
+TEST(AutomationQuit, AnAnswerThatIsReadyIsStillSent)
+{
+    App               app({.headless = true, .socket_path = ""});
+    const std::string path = "/tmp/spectra_auto_ready_" + std::to_string(::getpid()) + ".sock";
+    for (int round = 0; round < 5; ++round)
+    {
+        AutomationServer server;
+        ASSERT_TRUE(server.start(path));
+        auto answer = ask_socket(path, R"({"method":"ping","params":{}})");
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        server.poll(app, nullptr);
+        server.stop();
+        const std::string text = answer.get();
+        EXPECT_NE(text.find("\"ok\":true"), std::string::npos) << text;
+    }
+}
+#endif

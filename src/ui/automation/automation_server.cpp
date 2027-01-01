@@ -54,6 +54,9 @@ bool only_reads(const std::string& method)
            || method.rfind("capture_", 0) == 0;
 }
 
+// How long stop() lets its clients take their last answers.
+constexpr std::chrono::milliseconds LAST_ANSWERS{500};
+
 // The longest request, as in the MCP server.
 constexpr size_t kMaxRequestBytes = 64u * 1024u * 1024u;
 
@@ -224,10 +227,18 @@ void AutomationServer::stop()
 
     {
         // Wake the client threads and wait for them; they close their own fds.
+        // Who waits for an answer gets one, but a client that does not read it
+        // must not keep the app open.
         std::unique_lock lock(clients_mutex_);
+        const auto       done = [this] { return active_clients_ == 0; };
         for (int fd : client_fds_)
-            ::shutdown(fd, SHUT_RDWR);
-        clients_cv_.wait(lock, [this] { return active_clients_ == 0; });
+            ::shutdown(fd, SHUT_RD);
+        if (!clients_cv_.wait_for(lock, LAST_ANSWERS, done))
+        {
+            for (int fd : client_fds_)
+                ::shutdown(fd, SHUT_RDWR);
+            clients_cv_.wait(lock, done);
+        }
     }
 
     if (!socket_path_.empty())
@@ -253,11 +264,17 @@ std::string AutomationServer::invoke(const std::string&        method,
         return json_error(0, "Automation server is not running");
 
     AutomationRequest req;
-    req.id                = next_request_id_.fetch_add(1, std::memory_order_relaxed);
-    req.method            = method;
-    req.params            = std::move(params);
-    const uint64_t req_id = req.id;
+    req.id     = next_request_id_.fetch_add(1, std::memory_order_relaxed);
+    req.method = method;
+    req.params = std::move(params);
+    return wait_for_answer(std::move(req), timeout);
+#endif
+}
 
+std::string AutomationServer::wait_for_answer(AutomationRequest         req,
+                                              std::chrono::milliseconds timeout)
+{
+    const uint64_t req_id = req.id;
     {
         std::lock_guard lock(pending_mutex_);
         pending_.push_back(std::move(req));
@@ -267,32 +284,30 @@ std::string AutomationServer::invoke(const std::string&        method,
     wake_main_loop();
 
     const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while (running_.load(std::memory_order_relaxed) && std::chrono::steady_clock::now() < deadline)
+    while (true)
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        std::lock_guard lock(pending_mutex_);
-        for (auto it = pending_.begin(); it != pending_.end(); ++it)
+        // Before the look at the request: an answer that is there when the server
+        // stops is still given.
+        const bool stopped = !running_.load(std::memory_order_acquire);
+        const bool late    = std::chrono::steady_clock::now() >= deadline;
         {
-            if (it->id == req_id && it->responded)
+            std::lock_guard lock(pending_mutex_);
+            // Only this thread takes it out.
+            const auto it =
+                std::find_if(pending_.begin(),
+                             pending_.end(),
+                             [req_id](const AutomationRequest& r) { return r.id == req_id; });
+            if (it->responded || stopped || late)
             {
-                std::string response = std::move(it->response_json);
+                std::string response = it->responded ? std::move(it->response_json)
+                                       : stopped     ? json_error(req_id, "The app is closing")
+                                                     : json_error(req_id, "Timeout");
                 pending_.erase(it);
                 return response;
             }
         }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-
-    {
-        std::lock_guard lock(pending_mutex_);
-        pending_.erase(std::remove_if(pending_.begin(),
-                                      pending_.end(),
-                                      [req_id](const AutomationRequest& pending_req)
-                                      { return pending_req.id == req_id; }),
-                       pending_.end());
-    }
-
-    return json_error(req_id, "Timeout");
-#endif
 }
 
 // ─── Listener thread ─────────────────────────────────────────────────────────
@@ -393,46 +408,8 @@ void AutomationServer::handle_client(int client_fd)
                 send_response(client_fd, json_error(0, "Invalid JSON"));
                 continue;
             }
-            uint64_t req_id = req.id;
-            req.client_fd   = client_fd;
-
-            {
-                std::lock_guard lock(pending_mutex_);
-                pending_.push_back(std::move(req));
-            }
-
-            // Wake the main thread if it's sleeping in WindowManager::wait_events_timeout().
-            wake_main_loop();
-
-            // Wait for main thread to execute (max 30s)
-            auto        deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-            std::string response;
-            bool        got = false;
-
-            while (!got && running_.load(std::memory_order_relaxed)
-                   && std::chrono::steady_clock::now() < deadline)
-            {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                std::lock_guard lock(pending_mutex_);
-                for (auto it = pending_.begin(); it != pending_.end(); ++it)
-                {
-                    if (it->id == req_id && it->responded)
-                    {
-                        response = std::move(it->response_json);
-                        got      = true;
-                        pending_.erase(it);
-                        break;
-                    }
-                }
-            }
-            if (!got)
-            {
-                std::lock_guard lock(pending_mutex_);
-                std::erase_if(pending_,
-                              [req_id](const AutomationRequest& r) { return r.id == req_id; });
-            }
-
-            send_response(client_fd, got ? response : json_error(req_id, "Timeout"));
+            req.client_fd = client_fd;
+            send_response(client_fd, wait_for_answer(std::move(req), std::chrono::seconds(30)));
         }
         searched = buffer.size();
         if (buffer.size() > kMaxRequestBytes)

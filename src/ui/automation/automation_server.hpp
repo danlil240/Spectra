@@ -59,7 +59,8 @@ class AutomationServer
     // Returns true on success.
     bool start(const std::string& socket_path);
 
-    // Stop the listener thread and close all connections.
+    // Stop the listener thread, answer the open requests (those of invoke() too) and
+    // close all connections.
     void stop();
 
     // Must be called from the main thread each frame.
@@ -89,6 +90,10 @@ class AutomationServer
     // Parse a single JSON request string into an AutomationRequest.
     // Returns false if parsing fails.
     bool parse_request(const std::string& json_str, AutomationRequest& req);
+
+    // Client threads: hands @p req to the main thread and returns its answer, or an
+    // error after @p timeout or when the server stops.
+    std::string wait_for_answer(AutomationRequest req, std::chrono::milliseconds timeout);
 
     // Execute a request on the main thread. Fills req.response_json.
     void execute(AutomationRequest& req, App& app, WindowUIContext* ui_ctx);

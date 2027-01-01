@@ -871,6 +871,59 @@ TEST(TimeShiftWindow, ShiftsOnceByTheCursors)
     EXPECT_EQ(runs.b1->time_shift(), 0.0);
 }
 
+// From the menu with nothing selected: what moves is in the figure that is shown.
+TEST(TimeShiftWindow, OpenedOnNoCurveTakesOneOfTheFigureShown)
+{
+    Runs   runs;
+    Window window;
+    window.context = {.figure = &runs.figure, .figures = runs.figures};
+    window.panel.open(runs.a1);
+    window.draw();
+    window.panel.set_open(false);
+    window.draw();
+
+    // The last one while its figure is shown.
+    window.panel.open(nullptr);
+    std::string text = window.texts();
+    EXPECT_NE(text.find("1 curve of run1.csv moves."), std::string::npos) << text;
+    window.panel.set_open(false);
+    window.draw();
+
+    window.context.figure = &runs.second;
+    window.panel.open(nullptr);
+    text = window.texts();
+    EXPECT_EQ(text.find("run1.csv moves"), std::string::npos) << text;
+    EXPECT_NE(text.find("curves of run2.csv move"), std::string::npos) << text;
+
+    // None to move there: still not the one of the other figure.
+    runs.other.clear_series();
+    window.panel.open(runs.a1);
+    window.draw();
+    window.panel.open(nullptr);
+    window.draw();
+    text = window.texts();
+    EXPECT_NE(text.find("Plot a line or a scatter to move it."), std::string::npos) << text;
+}
+
+// It stays on its curve when another tab is shown, and says which one that is.
+TEST(TimeShiftWindow, NamesTheCurveOfAFigureThatIsNotShown)
+{
+    Runs   runs;
+    Window window;
+    window.context = {.figure = &runs.figure, .figures = runs.figures};
+    window.panel.open(runs.a1);
+    window.draw();
+    window.context.figure = &runs.second;
+    window.draw();
+    std::string text = window.texts();
+    EXPECT_NE(text.find("1 curve of run1.csv moves."), std::string::npos) << text;
+
+    window.panel.open(runs.own);   // without a label
+    window.draw();
+    text = window.texts();
+    EXPECT_NE(text.find("Unnamed curve"), std::string::npos) << text;
+}
+
 // Dear ImGui draws letters from left to right, and nothing from "##" on.
 TEST(TimeShiftWindow, ShowsNamesAsTheyAreRead)
 {

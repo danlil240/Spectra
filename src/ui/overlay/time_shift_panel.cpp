@@ -94,7 +94,8 @@ void TimeShiftPanel::stop_job()
 
 void TimeShiftPanel::open(Series* series)
 {
-    open_ = true;
+    open_        = true;
+    figure_only_ = !series;
     if (!series || moving_.is(series))
         return;
     moving_ = series;
@@ -347,6 +348,14 @@ void TimeShiftPanel::draw(const Context& context)
     const auto all     = align::curves_of(shown);
     Series*    moving  = moving_.get();
     ShiftGroup group   = moving ? shift_group(context.figures, *moving) : ShiftGroup{};
+    if (std::exchange(figure_only_, false) && group
+        && group.curves.front().figure != context.figure)
+    {
+        group = {};
+        moving_.reset();
+        fixed_.reset();
+        level_.reset();
+    }
     if (!group)
     {
         moving = align::curve_to_move(all, context.figures);
@@ -377,10 +386,11 @@ void TimeShiftPanel::draw(const Context& context)
         ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch);
         row("Curve");
-        const auto entry = std::ranges::find(all, moving, &align::Choice::series);
-        if (ImGui::BeginCombo(
-                "##curve",
-                widgets::name_label(entry != all.end() ? entry->name : moving->label()).c_str()))
+        const auto        entry = std::ranges::find(all, moving, &align::Choice::series);
+        const std::string name  = entry != all.end()        ? entry->name
+                                  : moving->label().empty() ? "Unnamed curve"
+                                                            : moving->label();
+        if (ImGui::BeginCombo("##curve", widgets::name_label(name).c_str()))
         {
             for (const align::Choice& c : all)
             {

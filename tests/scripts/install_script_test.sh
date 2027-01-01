@@ -55,14 +55,14 @@ stub update-desktop-database <<< 'exit 0'
 # TEST_NO_LINK names the program whose link fails.
 stub ln <<< 'case "$*" in *"/${TEST_NO_LINK:-none}") exit 1 ;; esac; exec /bin/ln "$@"'
 # Right after the script moved the old version away: TEST_INTERRUPT ends it, and
-# TEST_OVERLAP is another copy of it that installs version 1.0.0 meanwhile.  The
-# same signal comes a second time when it puts the old version back.
+# TEST_OVERLAP is another copy of it that runs meanwhile, with TEST_OVERLAP_OPTIONS.
+# The same signal comes a second time when it puts the old version back.
 stub mv <<'STUB'
 /bin/mv "$@" || exit
 case "$2" in
     */old)
         [ -z "${TEST_INTERRUPT:-}" ] || kill -"$TEST_INTERRUPT" "$PPID"
-        [ -z "${TEST_OVERLAP:-}" ] || TEST_OVERLAP='' sh "$TEST_OVERLAP" --version 1.0.0 > "$TEST_LOG.2" 2>&1
+        [ -z "${TEST_OVERLAP:-}" ] || TEST_OVERLAP='' sh "$TEST_OVERLAP" $TEST_OVERLAP_OPTIONS > "$TEST_LOG.2" 2>&1
         ;;
     */opt/spectra)
         case "$1" in */old) [ -z "${TEST_INTERRUPT:-}" ] || kill -"$TEST_INTERRUPT" "$PPID" ;; esac
@@ -196,11 +196,15 @@ run TEST_NO_LINK=spectra-window --
 version_is "links fail" 1.0.0
 nothing_left "links fail"
 
-run TEST_OVERLAP="$SCRIPT" --
-want "two at once" 0 "Installed spectra 1.3.1"
-version_is "two at once" 1.3.1
-grep -q "another installation" "$TEST_LOG.2" || fail "two at once: the second one said: $(cat "$TEST_LOG.2")"
-nothing_left "two at once"
+# The system is Ubuntu: without the copy of the user it would be the turn of APT.
+for options in "--version 1.0.0" "--uninstall" ""; do
+    run TEST_OVERLAP="$SCRIPT" TEST_OVERLAP_OPTIONS="$options" --
+    want "update and '$options'" 0 "Installed spectra 1.3.1"
+    version_is "update and '$options'" 1.3.1
+    grep -q "another installation" "$TEST_LOG.2" || fail "update and '$options': the second one said: $(cat "$TEST_LOG.2")"
+    if grep -q sudo "$TEST_LOG"; then fail "update and '$options': the second one used sudo"; fi
+    nothing_left "update and '$options'"
+done
 
 run -- --uninstall
 want "--uninstall" 0 "Spectra is removed"

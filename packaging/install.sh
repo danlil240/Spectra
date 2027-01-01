@@ -139,6 +139,7 @@ set_folders() {
 
 # One run at a time may change $PREFIX; clean_up ends the lock. (macOS has no flock.)
 lock() {
+    [ -z "$LOCK" ] || return 0
     mkdir -p "${APP%/*}" || die "cannot write ${APP%/*}"
     lock="${APP%/*}/.spectra-install.lock"
     if ! mkdir "$lock" 2> /dev/null; then
@@ -414,6 +415,8 @@ main() {
     trap 'exit 141' PIPE
     trap 'exit 143' TERM
 
+    # Before looking for an installation: another run may just have moved it away.
+    [ ! -w "${APP%/*}" ] || lock
     if [ "$action" = uninstall ]; then
         uninstall
         return 0

@@ -123,9 +123,14 @@ class SpectraBackend:
     name = "Spectra (Vulkan)"
 
     def __init__(self) -> None:
-        from spectra._embed import EmbedSurface
+        import spectra
+        from spectra._embed import EmbedSurface, _find_library
 
         self.EmbedSurface = EmbedSurface
+        local = REPO_ROOT in Path(spectra.__file__).resolve().parents
+        origin = "this checkout" if local else "installed package"
+        self.version = f"Spectra {spectra.__version__} ({origin})"
+        print(f"{self.version}: {_find_library()}", file=sys.stderr)
 
     def setup(self, x, y, w, h):
         surface = self.EmbedSurface(w, h)
@@ -193,12 +198,15 @@ def main() -> int:
 
     sizes = [int(s) for s in args.sizes]
     rows = []
+    versions = []
     for lib in args.libs:
         try:
             backend = BACKENDS[lib]()
         except Exception as exc:  # missing package or driver
             print(f"[skip] {lib}: {exc}", file=sys.stderr)
             continue
+        if lib == "spectra":
+            versions.append(backend.version)
         too_slow = False
         for n in sizes:
             if too_slow:
@@ -229,7 +237,8 @@ def main() -> int:
         return f"{ms:.1f} ms ({1000.0 / ms:.0f} fps)" if ms > 0 else "-"
 
     print(f"\n{args.width}x{args.height}, median of {args.frames} frames, "
-          f"{platform.system()} {platform.machine()}, Python {platform.python_version()}\n")
+          + ", ".join([f"{platform.system()} {platform.machine()}",
+                       f"Python {platform.python_version()}", *versions]) + "\n")
     print("| Library | Points | Static redraw | Stream update + redraw |")
     print("|---|---:|---:|---:|")
     for name, n, s, u in rows:

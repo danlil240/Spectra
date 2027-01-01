@@ -55,6 +55,8 @@ summarise the main changes rather than listing every commit.
   mouse is unplugged, or a remote desktop session ends, while the mouse is over the window. The bug is in GLFW, which
   Spectra's own packages now build with a small patch. Packages that use the GLFW of the system (AUR, Homebrew) get
   the fix when GLFW has it.
+- `tools/bench_compare/bench_compare.py` runs with the `spectra-plot` package from PyPI. It stopped with
+  "Cannot find libspectra_embed" unless you had built Spectra yourself. It also says which Spectra it measured.
 
 ### Removed
 

@@ -5,8 +5,8 @@ and export. It is for the `spectra` app, also when it runs as `spectra-px4` or `
 a script opens have the same tools for the plots.
 
 Opening and saving files, comparing CSV files and recovering unsaved work are in
-[Getting Started](getting_started.md#files-saving-and-recovery). Layouts are in [layouts.md](layouts.md),
-live topics in [topics.md](topics.md).
+[Getting Started](getting_started.md#files-saving-and-recovery). Other guides:
+[shareable layouts](layouts.md) and [live topics](topics.md).
 
 **Find anything:** **Ctrl+K** opens the command palette. Type what you want ("grid", "screenshot", "statistics").
 A command that cannot run now says what is missing. **F1** lists every key and mouse gesture.

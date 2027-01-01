@@ -19,9 +19,9 @@
       <nav class="axis-nav" aria-label="Main">
         <a href="getting-started.html">Getting started</a>
         <a href="features.html">Features</a>
+        <a href="using-the-app.html">Using the app</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html" aria-current="page">Architecture</a>
-        <a href="diagrams.html">Diagrams</a>
         <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
         <a href="qt-embed.html">Qt</a>
@@ -46,41 +46,13 @@
       <section class="section section-tight" id="visual-overview">
         <div class="container">
           <h2>Visual Overview</h2>
-          <p class="section-intro">
-            Full-size diagrams for runtime topology, rendering, data model, and live topics.
-          </p>
-          <div class="diagram-stack">
-            <article class="diagram-feature" id="data-model">
-              <div class="diagram-feature-head">
-                <h3>Data Model</h3>
-                <p>Stable object graph from <code>App</code> through <code>Figure</code>, 2D/3D axes, and series types. Python proxies mirror this hierarchy over IPC.</p>
-              </div>
-              <div class="diagram-feature-canvas">
-                <img src="images/diagrams/data-model.png" alt="Spectra data model hierarchy from App through Figure to Axes and Series types" width="1120" height="720" />
-              </div>
-            </article>
-            <article class="diagram-feature" id="render-pipeline">
-              <div class="diagram-feature-head">
-                <h3>Render Pipeline</h3>
-                <p>State mutations on the app thread become draw lists on the render thread. Uploads, SPIR-V shaders, and ImGui share the Vulkan swapchain pass.</p>
-              </div>
-              <div class="diagram-feature-canvas">
-                <img src="images/diagrams/render-pipeline.png" alt="Spectra render pipeline from state change through Renderer and VulkanBackend to GPU" width="1120" height="420" />
-              </div>
-            </article>
-            <article class="diagram-feature" id="multiproc">
-              <div class="diagram-feature-head">
-                <h3>Multiproc Topology</h3>
-                <p>Clients talk to <code>spectra-backend</code>, which owns session state and routes IPC to one or more <code>spectra-window</code> Vulkan agents.</p>
-              </div>
-              <div class="diagram-feature-canvas">
-                <img src="images/diagrams/multiproc-architecture.png" alt="Spectra multiproc architecture with clients, backend daemon, and window agents" width="1120" height="520" />
-              </div>
-              <div class="diagram-feature-foot">
-                <a href="diagrams.html#runtime-ipc">Full IPC sequence and runtime mode diagrams →</a>
-              </div>
-            </article>
-          </div>
+          <h3 id="data-model">The parts of a figure</h3>
+          <p>An <code>App</code> has figures, a figure has 2D and 3D axes, and axes have series. Python and Rust have the same objects.</p>
+          <div class="diagram" tabindex="0" role="region" aria-label="Diagram"><img src="images/diagrams/data-model.png" alt="A window with a figure in a tab. The figure has a 2D plot with a line and points, and a 3D plot with a surface; each part is named with the call that makes it" width="1120" height="500" /></div>
+          <h3 id="render-pipeline">From data to pixels</h3>
+          <p>Each series type says once what it looks like. The renderer draws that on the GPU, and the SVG and PDF export writes the same shapes to a file.</p>
+          <div class="diagram" tabindex="0" role="region" aria-label="Diagram"><img src="images/diagrams/render-pipeline.png" alt="A figure goes to src/draw, which lists what to draw. The renderer draws the list on the GPU for windows, PNG and video; vector_scene writes it as SVG or PDF" width="1120" height="380" /></div>
+          <p><a href="diagrams.html">All diagrams</a>, also of live topics, ROS 2 and plugins</p>
         </div>
       </section>
 
@@ -120,30 +92,10 @@
       <!-- SYSTEM TOPOLOGY -->
       <section class="section" id="system-topology">
         <div class="container">
-          <h2>System Topology</h2>
-          <p class="section-intro">How components are arranged in the default in-process binary versus the multiproc daemon + agent layout.</p>
-
-          <div class="diagram-stack">
-            <article class="diagram-feature" id="inproc">
-              <div class="diagram-feature-head">
-                <h3>Inproc Mode (default)</h3>
-                <p>One <code>build/spectra</code> process owns UI managers, plot state, and the Vulkan render thread. Best for desktop apps and lowest latency.</p>
-              </div>
-              <div class="diagram-feature-canvas">
-                <img src="images/diagrams/inproc-topology.png" alt="Spectra inproc runtime: UI, plot state, and render thread inside a single App process" width="1120" height="640" />
-              </div>
-            </article>
-            <article class="diagram-feature">
-              <div class="diagram-feature-head">
-                <h3>Multiproc Mode (IPC)</h3>
-                <p>Clients connect over Unix sockets to <code>spectra-backend</code>; window agents handle Vulkan and ImGui. Default for Python <code>show()</code> and orchestrated sessions.</p>
-              </div>
-              <div class="diagram-feature-canvas">
-                <img src="images/diagrams/multiproc-architecture.png" alt="Spectra multiproc topology with backend daemon and window agents" width="1120" height="520" />
-              </div>
-              <div class="diagram-feature-foot"><a href="diagrams.html#runtime-ipc">Python IPC sequence diagram →</a></div>
-            </article>
-          </div>
+          <h2>One process or several</h2><span id="inproc"></span><span id="multiproc"></span>
+          <p>A C++ program and the Spectra app do everything in one process. Python and Rust scripts talk to a backend, which keeps the figures and starts a process for each window.</p>
+          <div class="diagram" tabindex="0" role="region" aria-label="Diagram"><img src="images/diagrams/processes.png" alt="Left, one process with the figures, the interface and the renderer. Right, a script, spectra-backend with the figures and topics, and one spectra-window process for each window" width="1120" height="486" /></div>
+          <p><a href="diagrams.html#python-messages">What a Python script sends</a></p>
         </div>
       </section>
 
@@ -182,18 +134,7 @@
               </tbody>
             </table>
           </div>
-          <div class="callout">Both code paths are always compiled — mode is selected at runtime (no <code>#ifdef</code>). The CMake option <code>SPECTRA_RUNTIME_MODE</code> (<code>multiproc</code> by default) only controls which binaries are built: <code>multiproc</code> additionally builds <code>spectra-backend</code> and <code>spectra-window</code>. The Python client always uses the multiproc path and auto-launches the backend.</div>
-
-          <article class="diagram-feature">
-            <div class="diagram-feature-head">
-              <h3>Mode selection flow</h3>
-              <p><code>AppConfig::socket_path</code> or <code>SPECTRA_SOCKET</code> pick multiproc at startup; otherwise the app runs in-process. <code>SPECTRA_RUNTIME_MODE</code> is a build-time option that selects which binaries are built.</p>
-            </div>
-            <div class="diagram-feature-canvas">
-              <img src="images/diagrams/runtime-modes.png" alt="Spectra runtime mode selection: inproc single binary or multiproc backend and agents" width="1120" height="380" />
-            </div>
-            <div class="diagram-feature-foot"><a href="diagrams.html#runtime-ipc">Python IPC sequence →</a></div>
-          </article>
+          <div class="callout">Both code paths are always compiled — mode is selected at runtime (no <code>#ifdef</code>). The CMake option <code>SPECTRA_RUNTIME_MODE</code> (<code>multiproc</code> by default) only controls which binaries are built: <code>multiproc</code> additionally builds <code>spectra-backend</code> and <code>spectra-window</code>. The Python client uses the multiproc path and starts the backend itself, except with <code>SPECTRA_TRANSPORT=local</code>, which draws without windows in the Python process.</div>
         </div>
       </section>
 
@@ -206,14 +147,14 @@
             <li><strong>Screen-space SDF rendering</strong> — Lines and markers use signed-distance-field anti-aliasing; resolution-independent at any zoom</li>
             <li><strong>GPU-accelerated styling</strong> — Dash patterns and 19 marker shapes rendered entirely in fragment shaders</li>
             <li><strong>GPU text pipeline</strong> — Vulkan text rendering with stb_truetype atlas, depth-tested 3D labels</li>
-            <li><strong>Lock-free threading</strong> — SPSC ring buffer decouples the user's app thread from the GPU render thread</li>
+            <li><strong>One thread for plots</strong> — Updating and drawing share the main thread; live topics, ROS and MAVLink data arrive on threads of their own and wait in queues for the next frame</li>
             <li><strong>No global state</strong> — All managers are stack-allocated and passed by pointer; thread-safe via <code>std::mutex</code></li>
             <li><strong>No primary window</strong> — All OS windows are peer-equivalent, managed uniformly by <code>WindowManager</code></li>
             <li><strong>Stable figure IDs</strong> — <code>FigureId</code> typedef with <code>FigureRegistry</code> replaces positional indexing</li>
             <li><strong>Runtime dual-mode</strong> — Inproc vs multiproc selected at runtime, both code paths always compiled</li>
             <li><strong>Header-only math</strong> — Self-contained vec3/vec4/mat4/quat library (~350 LOC); no GLM dependency</li>
             <li><strong>Workspace backward compat</strong> — v4 format loads v1/v2/v3 files with sensible defaults</li>
-            <li><strong>IPC protocol</strong> — Versioned TLV binary protocol with <code>request_id</code> correlation, <code>seq</code> ordering, snapshot + diff</li>
+            <li><strong>IPC protocol</strong> — Versioned FlatBuffers messages with <code>request_id</code> correlation, <code>seq</code> ordering, snapshot + diff</li>
           </ul>
         </div>
       </section>
@@ -254,7 +195,7 @@
 │   │                     #   ModeTransition, Inspector,
 │   │                     #   DataInteraction, AxisLinkManager, DataTransform,
 │   │                     #   RecordingExport, Workspace, PluginAPI, CsvLoader
-│   ├── ipc/              # IPC protocol: message types, TLV codec, transport
+│   ├── ipc/              # IPC protocol: message types, codec, transport
 │   ├── daemon/           # spectra-backend: FigureStore, SessionGraph,
 │   │                     #   ClientRouter, ProcessManager
 │   └── agent/            # spectra-window: agent main loop, snapshot→Figure
@@ -262,12 +203,12 @@
 │   ├── spectra/          # Python package: Session, Figure, Axes, Series,
 │   │                     #   easy API, codec, transport
 │   ├── examples/         # Python example scripts
-│   └── tests/            # Python test suite (50+ tests)
+│   └── tests/            # Python test suite
 ├── examples/             # 40+ C++ example programs
 ├── tests/
-│   ├── unit/             # 1,200+ unit tests (Google Test)
+│   ├── unit/             # Unit tests (Google Test)
 │   ├── golden/           # Golden image tests (2D + 3D phases)
-│   ├── bench/            # Performance benchmarks (100+)
+│   ├── bench/            # Performance benchmarks
 │   └── util/             # MultiWindowFixture, ValidationGuard, GpuHangDetector
 ├── docker/               # Docker Compose + Dockerfile
 ├── packaging/            # AppImage, AUR, Homebrew, shell completions
@@ -292,8 +233,8 @@
             </article>
             <article class="card link-card">
               <h3>Python IPC Architecture</h3>
-              <p>TLV protocol, session management, codec layers, backend daemon design.</p>
-              <a href="https://github.com/danlil240/Spectra/blob/main/docs/architecture.md#ipc-and-multiprocess-runtime">Read the IPC section →</a>
+              <p>Messages, sessions, codecs and the backend.</p>
+              <a href="architecture-details.html#ipc-and-multiprocess-runtime">Read the IPC section →</a>
             </article>
           </div>
         </div>

@@ -60,6 +60,8 @@ The pages in `docs/` are published with these. No Spectra package contains them.
 | IBM Plex Sans and Mono (Latin subset) | Fontsource 6.0.3 | SIL OFL 1.1, [text](docs/fonts/IBM-Plex-OFL.txt) | text and code (`docs/fonts/`) | https://github.com/IBM/plex |
 | OpenUI React components | 0.0.9 | MIT | tabs of the code samples, built by `docs/site/` | https://github.com/thesysdev/openui |
 | React and React DOM | 19.3.1 | MIT | used by OpenUI | https://github.com/facebook/react |
+| marked | 18.4.5 | MIT | makes pages of the Markdown guides in the build, not published | https://github.com/markedjs/marked |
+| github-slugger | 2.0.0 | ISC | the anchors of those pages in the build, not published | https://github.com/Flet/github-slugger |
 
 The build of `docs/site/` writes the license of every package in the script to
 `tabs.js.LICENSES.txt`, and the site publishes that file beside the script.

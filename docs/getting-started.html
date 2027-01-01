@@ -19,9 +19,9 @@
       <nav class="axis-nav" aria-label="Main">
         <a href="getting-started.html" aria-current="page">Getting started</a>
         <a href="features.html">Features</a>
+        <a href="using-the-app.html">Using the app</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
-        <a href="diagrams.html">Diagrams</a>
         <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
         <a href="qt-embed.html">Qt</a>
@@ -229,25 +229,13 @@ spectra            # launch the desktop app from the same environment
 # Or a development install from the repository root (pure Python, uses ./build/ for the backend)
 pip install -e ".[dev]" -Cwheel.cmake=false</code></pre>
           <p>The Python package (<code>spectra-plot</code>) communicates with the <code>spectra-backend</code> daemon over a local socket. The backend ships inside the wheel and is auto-launched on first connection. Since 0.5.3 the wheel also installs the <code>spectra</code> command, which starts the desktop app (<code>spectra --help</code> lists its options), and a <code>spectra-backend</code> command that other clients, such as the Rust crate, find on <code>PATH</code>. Wheels are available for Linux, macOS and Windows (Windows 10 1803 or newer), for Python 3.9 or newer. The wheel does not contain the ROS 2 add-on; see <a href="ros2-adapter.html#install-pip">spectra-ros with Spectra from pip</a>. On Windows, plot windows, live data, <code>savefig</code> and notebooks work, but the wheel does not contain the desktop app, so there is no <code>spectra</code> command: get the app from the <a href="https://github.com/danlil240/Spectra/releases/latest">installer</a>.</p>
-          <article class="diagram-feature">
-            <div class="diagram-feature-head">
-              <h3>Python IPC sequence</h3>
-              <p>Session lifecycle from socket connect through figure creation, series updates, and GPU render.</p>
-            </div>
-            <div class="diagram-feature-canvas">
-              <img src="images/diagrams/python-ipc-sequence.png" alt="Python IPC sequence" width="1120" height="560" />
-            </div>
-            <div class="diagram-feature-foot">
-              <a href="diagrams.html">Diagram gallery</a>
-            </div>
-          </article>
           <pre><code>import spectra as sp
 sp.plot([1, 4, 9, 16, 25])
 sp.show()</code></pre>
           <p>Existing matplotlib code can switch with one import: <code>import spectra.pyplot as plt</code> covers <code>subplots</code>, <code>plot</code>, <code>errorbar</code>, <code>imshow</code>, <code>twinx</code>, <code>savefig</code> and more. In Jupyter, figures appear inline under each cell.</p>
           <h3>Rust</h3>
           <pre><code>cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.10.0</code></pre>
-          <p>The <code>spectra-plot</code> crate is pure Rust and talks to the same backend; install Spectra (<code>pip install spectra-plot</code>, a release package or the apt repository) so <code>spectra-backend</code> is on your <code>PATH</code>. See the <a href="https://github.com/danlil240/Spectra/blob/main/rust/README.md">Rust README</a>.</p>
+          <p>The <code>spectra-plot</code> crate is pure Rust and talks to the same backend; install Spectra (<code>pip install spectra-plot</code>, a release package or the apt repository) so <code>spectra-backend</code> is on your <code>PATH</code>. See the <a href="rust.html">Rust README</a>.</p>
           <div class="callout warn">For Qt embed mode, build with <code>-DSPECTRA_BUILD_EMBED_SHARED=ON</code>.</div>
         </div>
       </section>
@@ -272,7 +260,7 @@ spectra::show();</code></pre>
         <div class="container">
           <h2 id="cmake-integration-downstream-projects">8. CMake Integration (Downstream Projects)</h2>
           <p>After installing Spectra (<code>cmake --install build</code>), use it from your project:</p>
-          <pre><code>find_package(spectra 0.1 REQUIRED)
+          <pre><code>find_package(spectra REQUIRED)
 target_link_libraries(myapp PRIVATE spectra::spectra)</code></pre>
         </div>
       </section>
@@ -391,13 +379,13 @@ cmake --build build -j$(nproc)
 cd build &amp;&amp; ctest --output-on-failure</code></pre>
           <div class="scroll" tabindex="0" role="region" aria-label="Table">
             <table>
-              <thead><tr><th>Category</th><th>Count</th><th>Description</th></tr></thead>
+              <thead><tr><th>Category</th><th>Description</th></tr></thead>
               <tbody>
-                <tr><td><strong>Unit tests</strong></td><td>1,200+</td><td>All core systems, UI, animation, serialization, 3D, IPC</td></tr>
-                <tr><td><strong>Golden image tests</strong></td><td>50+</td><td>Headless renders compared pixel-by-pixel (2D + 3D)</td></tr>
-                <tr><td><strong>Integration tests</strong></td><td>100+</td><td>Cross-component workflows, 3D regression</td></tr>
-                <tr><td><strong>Benchmarks</strong></td><td>100+</td><td>Rendering, data structures, animation, 3D scaling</td></tr>
-                <tr><td><strong>Python tests</strong></td><td>50+</td><td>Codec, transport, session, easy API</td></tr>
+                <tr><td><strong>Unit tests</strong></td><td>All core systems, UI, animation, serialization, 3D, IPC</td></tr>
+                <tr><td><strong>Golden image tests</strong></td><td>Headless renders compared pixel-by-pixel (2D + 3D)</td></tr>
+                <tr><td><strong>Integration tests</strong></td><td>Cross-component workflows, 3D regression</td></tr>
+                <tr><td><strong>Benchmarks</strong></td><td>Rendering, data structures, animation, 3D scaling</td></tr>
+                <tr><td><strong>Python tests</strong></td><td>Codec, transport, session, easy API</td></tr>
               </tbody>
             </table>
           </div>
@@ -476,7 +464,7 @@ vulkaninfo --summary</code></pre>
             <article class="card link-card">
               <h3>Using the App</h3>
               <p>Tabs, panels, reading values, editing data, transforms, export and settings.</p>
-              <a href="https://github.com/danlil240/Spectra/blob/main/docs/using_the_app.md">Open guide →</a>
+              <a href="using-the-app.html">Open guide →</a>
             </article>
             <article class="card link-card">
               <h3>Examples</h3>

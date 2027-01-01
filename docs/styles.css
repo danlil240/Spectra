@@ -58,7 +58,7 @@ pre code { font-size: inherit; overflow-wrap: normal; }
 .skip:focus { left: 12px; top: 12px; z-index: 9; padding: 8px 14px; background: var(--pane-solid); }
 
 /* ---- Glass ------------------------------------------------------------- */
-.pane, .content pre, .content .cmd-block, .callout, .arch-box, .diagram-feature-canvas {
+.pane, .content pre, .content .cmd-block, .callout {
   background: var(--pane);
   border: 1px solid var(--pane-edge);
   border-top-color: var(--pane-top);
@@ -73,7 +73,7 @@ pre code { font-size: inherit; overflow-wrap: normal; }
   .home .pane { background: var(--pane-solid); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .pane, .content pre, .content .cmd-block, .callout, .arch-box, .diagram-feature-canvas { background: var(--pane-solid); }
+  .pane, .content pre, .content .cmd-block, .callout { background: var(--pane-solid); }
   .home .pane { -webkit-backdrop-filter: none; backdrop-filter: none; }
   .light { display: none; }
 }
@@ -95,7 +95,7 @@ pre code { font-size: inherit; overflow-wrap: normal; }
 .axis-nav a::before { content: ""; position: absolute; left: 0; top: 0; width: 1px; height: 10px; background: var(--text); }
 .axis-nav a:hover::before, .axis-nav a[aria-current]::before { width: 3px; height: 16px; background: var(--accent); }
 .axis-nav a[aria-current] { font-weight: 600; }
-@media (max-width: 900px) {
+@media (max-width: 1100px) {
   .axis-nav { display: flex; gap: 28px; margin-right: calc(-1 * var(--side)); overflow-x: auto; scrollbar-width: none; }
   .axis-nav a { flex: none; }
 }
@@ -138,6 +138,7 @@ pre { line-height: 1.65; font-size: 15px; white-space: pre; overflow-x: auto; ta
 .content pre, .content .cmd-block { padding: 16px 18px; }
 .cmd-block { font: 15px/1.65 var(--mono); overflow-x: auto; white-space: nowrap; }
 .section .cmd-block { max-width: none; }
+.card .cmd-block { white-space: normal; overflow-wrap: anywhere; }
 .comment { color: var(--muted); }
 .code { position: relative; }
 .copy {
@@ -156,7 +157,20 @@ th { font-weight: 600; }
 thead th { border-bottom-color: var(--rule); white-space: nowrap; }
 th:last-child, td:last-child { padding-right: 0; }
 td code { overflow-wrap: normal; }
+.card pre, .command-panel pre, .code-showcase pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .content table { min-width: 560px; }
+.content .card table { min-width: 0; }
+@media (max-width: 700px) {
+  /* A row of up to three cells is a block, with the first cell as its name. */
+  .content table:not(:has(th:nth-child(4))) { min-width: 0; }
+  .content table:not(:has(th:nth-child(4))) :is(tbody, tr, td) { display: block; }
+  .content table:not(:has(th:nth-child(4))) thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .content table:not(:has(th:nth-child(4))) tr { padding: 11px 0; border-bottom: 1px solid var(--hair); }
+  .content table:not(:has(th:nth-child(4))) td { padding: 0; border: 0; overflow-wrap: anywhere; }
+  .content table:not(:has(th:nth-child(4))) td:first-child { font-weight: 600; }
+  .content table:not(:has(th:nth-child(4))) td + td { margin-top: 3px; color: var(--muted); }
+  td code { overflow-wrap: anywhere; }
+}
 .cmp-yes::before, .cmp-part::before, .cmp-no::before { display: inline-block; width: 1.3em; font-weight: 600; }
 .cmp-yes::before { content: "+" / "Yes:"; color: var(--hover); }
 .cmp-part::before { content: "~" / "Partly:"; color: var(--accent); }
@@ -164,36 +178,37 @@ td code { overflow-wrap: normal; }
 .cmp-no { color: var(--muted); }
 
 /* What used to be cards: columns under a thin rule */
-.grid, .panel-grid, .feature-grid, .capability-grid, .command-grid, .related-grid, .split-section, .arch-row {
+.grid, .panel-grid, .feature-grid, .capability-grid, .command-grid, .related-grid, .split-section {
   display: grid; gap: 32px 40px; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
 }
-.cards-3, .feature-grid, .arch-row { grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); }
+.cards-3, .feature-grid { grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); }
 .card, .capability-panel, .command-panel, .related-card, .code-showcase, .architecture-panel {
   min-width: 0; padding-top: 16px; border-top: 1px solid var(--hair);
 }
 .card > * + *, .command-panel > * + *, .code-showcase > * + *, .architecture-panel > * + * { margin-top: 10px; }
 .card li { font-size: 16px; }
-.phase-label, .panel-kicker, .panel-note, .command-panel-header span, .related-card span { color: var(--muted); font-size: 15px; }
+.panel-kicker, .panel-note, .command-panel-header span, .related-card span { color: var(--muted); font-size: 15px; }
 .command-panel-header, .related-card { display: flex; flex-direction: column; }
 .pipeline-list { display: flex; flex-wrap: wrap; gap: 6px 12px; }
 .pipeline-list span + span::before { content: "\2192"; margin-right: 12px; color: var(--muted); }
-.arch-box { padding: 16px 18px; }
-.arch-sep { display: none; }
 .shortcut-table td:first-child { white-space: nowrap; }
-.step-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
-.step-list .cmd-block { margin-top: 10px; }
+.step-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.step-list .cmd-block { margin: 10px 0 14px; }
 .list-tight li { margin: 0.25em 0; }
 
 .callout { padding: 14px 18px; }
 .callout.warn { border-left: 3px solid var(--accent); }
 
-/* Diagrams */
-.diagram-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 44px; }
-.diagram-feature > * + * { margin-top: 12px; }
-.diagram-feature-head p, .diagram-feature-foot { color: var(--muted); }
-.diagram-feature-canvas { padding: 20px; overflow-x: auto; background: #2f312c; /* as in the pictures */ }
-.diagram-feature-canvas img { margin: 0 auto; }
-@media (max-width: 700px) { .diagram-feature-canvas { padding: 12px; } .diagram-feature-canvas img { max-width: none; width: 680px; } }
+.content blockquote { margin: 0; padding: 2px 0 2px 18px; border-left: 1px solid var(--rule); }
+
+/* Pages made from the Markdown guides (docs/site/guides.mjs) */
+.guide .section .container > * + * { margin-top: 16px; }
+.guide .section .container > h3 { margin-top: 40px; }
+.guide .section .container > h4 { margin-top: 28px; }
+
+/* Diagrams: drawn on the colour of the page, by docs/scripts/render_diagrams.py */
+.diagram { margin: 28px 0; overflow-x: auto; mix-blend-mode: lighten; }
+@media (max-width: 800px) { .diagram img { max-width: none; width: 800px; } }
 
 /* ---- Home --------------------------------------------------------------- */
 .home { position: relative; overflow-x: clip; }

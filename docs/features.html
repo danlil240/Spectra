@@ -19,9 +19,9 @@
       <nav class="axis-nav" aria-label="Main">
         <a href="getting-started.html">Getting started</a>
         <a href="features.html" aria-current="page">Features</a>
+        <a href="using-the-app.html">Using the app</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
-        <a href="diagrams.html">Diagrams</a>
         <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
         <a href="qt-embed.html">Qt</a>
@@ -81,16 +81,16 @@
                 <tr><td>Data Interaction</td><td>Tooltips, crosshair, markers, linked axes, shared cursor, 14 transforms</td><td>DataInteraction, AxisLinkManager, TransformPipeline</td></tr>
                 <tr><td>Multi-window / IPC</td><td>Independent windows, tab tear-off, inproc + multiproc modes</td><td><code>spectra-backend</code>, <code>spectra-window</code></td></tr>
                 <tr><td>Python</td><td>Easy one-liners, matplotlib-style <code>spectra.pyplot</code>, <code>savefig</code>, pandas, live streaming, Jupyter inline and live canvas</td><td><code>pip install spectra-plot</code>, <a href="#python-api">Python API</a></td></tr>
-                <tr><td>Rust</td><td>Pure-Rust client with the Python client's surface: figures, every series type, streaming, topics, knobs, export</td><td><code>spectra-plot</code> crate, <a href="https://github.com/danlil240/Spectra/blob/main/rust/README.md">Rust README</a></td></tr>
+                <tr><td>Rust</td><td>Pure-Rust client with the Python client's surface: figures, every series type, streaming, topics, knobs, export</td><td><code>spectra-plot</code> crate, <a href="rust.html">Rust README</a></td></tr>
                 <tr><td>Files &amp; Layouts</td><td>CSV, PX4 ULog and MCAP by drag and drop, data sidebar, layout files with data bindings</td><td><a href="#files-layouts">Files and layouts</a></td></tr>
                 <tr><td>Export</td><td>Headless rendering, PNG / SVG / PDF with an export dialog, MP4 / WebM / GIF recording from code, GIF / MP4 recording in spectra-ros, plugin API</td><td>Offscreen framebuffer, RecordingSession</td></tr>
                 <tr><td>ROS2</td><td>Topic monitor, live plotter, bag player, TF tree, node graph</td><td><code>spectra-ros</code>, <a href="ros2-adapter.html">full docs →</a></td></tr>
                 <tr><td>PX4 / ULog</td><td>Offline ULog browsing + live MAVLink telemetry, auto-plot groups</td><td><code>spectra-px4</code>, <a href="px4-adapter.html">full docs →</a></td></tr>
                 <tr><td>Qt Embedding</td><td>Run Spectra rendering inside a <code>QWindow</code> via <code>QtRuntime</code></td><td><a href="qt-embed.html">Qt embed guide</a></td></tr>
                 <tr><td>WebGPU / WASM</td><td>Experimental 2D backend; native (Dawn) and browser (Emscripten)</td><td><a href="webgpu.html">WebGPU guide</a></td></tr>
-                <tr><td>Headless embed</td><td>One-liner offscreen PNG rendering; no window, no daemon</td><td><a href="https://github.com/danlil240/Spectra/blob/main/docs/easy_embed_guide.md">Easy Embed guide</a></td></tr>
-                <tr><td>Plugins</td><td>C-ABI shared libraries: commands, transforms, overlays, data sources, exporters</td><td><a href="https://github.com/danlil240/Spectra/blob/main/docs/plugin_developer_guide.md">Plugin guide</a></td></tr>
-                <tr><td>Topics</td><td>Named live streams published into <code>spectra-backend</code></td><td><a href="https://github.com/danlil240/Spectra/blob/main/docs/topics.md">Topics guide</a></td></tr>
+                <tr><td>Headless embed</td><td>One-liner offscreen PNG rendering; no window, no daemon</td><td><a href="easy-embed.html">Easy Embed guide</a></td></tr>
+                <tr><td>Plugins</td><td>C-ABI shared libraries: commands, transforms, overlays, data sources, exporters</td><td><a href="plugins.html">Plugin guide</a></td></tr>
+                <tr><td>Topics</td><td>Named live streams published into <code>spectra-backend</code></td><td><a href="topics.html">Topics guide</a></td></tr>
               </tbody>
             </table>
           </div>
@@ -221,13 +221,13 @@
       <section class="section" id="ui-productivity">
         <div class="container">
           <h2>UI &amp; Productivity</h2>
-          <p>How to use all this: <a href="https://github.com/danlil240/Spectra/blob/main/docs/using_the_app.md">Using the App</a>.</p>
+          <p>How to use all this: <a href="using-the-app.html">Using the App</a>.</p>
           <ul>
-            <li><strong>Command palette</strong> — Fuzzy search (Ctrl+K), 30+ registered commands, recent tracking, category headers</li>
+            <li><strong>Command palette</strong> — Ctrl+K finds commands, signals and settings by a part of the name</li>
             <li><strong>Configurable shortcuts</strong> — Rebindable keybindings with JSON persistence (<code>~/.config/spectra/keybindings.json</code>)</li>
             <li><strong>Undo/redo system</strong> — Full property change history with grouped operations, undoable property helpers</li>
             <li><strong>Multi-figure tabs</strong> — Tab switching (Ctrl+Tab), duplication, context menus (rename, close others, close to right), per-figure state</li>
-            <li><strong>Docking &amp; split view</strong> — Horizontal / vertical splits (Ctrl+\\), drag-to-dock with edge detection, splitter handles with grip dots, max 8 panes</li>
+            <li><strong>Docking &amp; split view</strong> — Horizontal / vertical splits (Ctrl+\), drag-to-dock with edge detection, splitter handles with grip dots, max 8 panes</li>
             <li><strong>Movable panels</strong> — Drag Topics, Log Browser, Plugins and add-on panels out of the window, also to another monitor, and dock them again</li>
             <li><strong>Data Editor</strong> — Edit samples in a table; an empty cell makes a gap</li>
             <li><strong>Inspector panel</strong> — Series statistics (min / max / mean / median / std / percentiles / count), sparkline preview, style editing, axes aggregate stats</li>
@@ -381,7 +381,7 @@ plt.savefig("flight.pdf")</code></pre>
         <div class="container">
           <h2>Quality &amp; Reliability</h2>
           <ul>
-            <li>Nearly 7,000 unit tests, integration tests and benchmarks</li>
+            <li>More than 10,000 unit tests, and integration tests and benchmarks</li>
             <li>Golden image tests that compare 2D and 3D drawings with saved pictures</li>
             <li>CI on Linux, macOS and Windows, with sanitizer jobs</li>
             <li>CI also builds and publishes the releases and their packages</li>

@@ -45,6 +45,26 @@ void leave_pane(WindowUIContext& ui, FigureId id)
         ui.fig_mgr->switch_to(next);
 }
 
+// True when the timeline of @p ui is the clock of an animation it shows, other than
+// @p id: in front, or in a pane beside a figure that has none.
+bool drives_another_animation(const WindowUIContext& ui, FigureId id)
+{
+    if (ui.timeline_figure_id != INVALID_FIGURE_ID && ui.timeline_figure_id != id)
+        return true;
+    if (!ui.fig_mgr || !ui.dock_system.is_split())
+        return false;
+    const auto panes = ui.dock_system.get_pane_infos();
+    return std::any_of(panes.begin(),
+                       panes.end(),
+                       [&](const auto& pane)
+                       {
+                           const Figure* shown = pane.figure_index != id
+                                                     ? ui.fig_mgr->get_figure(pane.figure_index)
+                                                     : nullptr;
+                           return shown && shown->has_animation();
+                       });
+}
+
 }   // namespace
 
 MovedFigure begin_figure_move(WindowUIContext& from, FigureId id, const Figure* figure)
@@ -55,6 +75,13 @@ MovedFigure begin_figure_move(WindowUIContext& from, FigureId id, const Figure* 
         moved.overlays = from.data_interaction->capture_overlay_snapshot(*figure);
     if (from.ops_undo)
         moved.undo = from.ops_undo->take_figure(from.undo_mgr, id, figure);
+    // The timeline of a window without an animation in front stands still for that
+    // reason; its recorded data (a log) is not the figure's.
+    const TimelineEditor& timeline = from.timeline_editor;
+    if (figure && figure->has_animation() && !timeline.recorded()
+        && (from.timeline_figure_id != INVALID_FIGURE_ID
+            || timeline.playback_state() != PlaybackState::Stopped))
+        moved.playback = timeline.playback();
     leave_pane(from, id);
     return moved;
 }
@@ -80,6 +107,9 @@ void finish_figure_move(WindowUIContext* from,
         to->document.adopt_figure(id, std::move(moved.document));
         if (to->ops_undo)
             to->ops_undo->adopt_figure(to->undo_mgr, std::move(moved.undo));
+        // A window that shows another animation has one clock for both: its own.
+        if (moved.playback && !to->timeline_editor.recorded() && !drives_another_animation(*to, id))
+            to->timeline_editor.set_playback(*moved.playback);
     }
 }
 
@@ -104,6 +134,24 @@ void queue_figure_detach(SessionRuntime& session,
         {figure_id, win_w, win_h, title, static_cast<int>(screen_x), static_cast<int>(screen_y)});
 }
 
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+void wire_input_handler_from_figure(WindowUIContext& ui_ctx, Figure* figure)
+{
+    if (!figure)
+        return;
+
+    ui_ctx.input_handler.set_figure(figure);
+    if (figure->axes().empty() || !figure->axes()[0])
+        return;
+
+    ui_ctx.input_handler.set_active_axes(figure->axes()[0].get());
+    const auto& vp = figure->axes()[0]->viewport();
+    ui_ctx.input_handler.set_viewport(vp.x, vp.y, vp.w, vp.h);
+}
+    #endif
+
+}   // namespace
+
 void wire_timeline_from_figure(WindowUIContext& ui_ctx, Figure* figure, bool has_animation)
 {
     if (!figure)
@@ -123,24 +171,6 @@ void wire_timeline_from_figure(WindowUIContext& ui_ctx, Figure* figure, bool has
     if (has_animation)
         ui_ctx.timeline_editor.play();
 }
-
-    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-void wire_input_handler_from_figure(WindowUIContext& ui_ctx, Figure* figure)
-{
-    if (!figure)
-        return;
-
-    ui_ctx.input_handler.set_figure(figure);
-    if (figure->axes().empty() || !figure->axes()[0])
-        return;
-
-    ui_ctx.input_handler.set_active_axes(figure->axes()[0].get());
-    const auto& vp = figure->axes()[0]->viewport();
-    ui_ctx.input_handler.set_viewport(vp.x, vp.y, vp.w, vp.h);
-}
-    #endif
-
-}   // namespace
 
 void wire_window_ui_runtime(const WindowUIContextRuntimeWireOptions& options)
 {

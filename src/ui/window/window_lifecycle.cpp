@@ -13,6 +13,7 @@
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/window_ui_context_builder.hpp"
 #include "ui/app/window_ui_context.hpp"
+#include "ui/app/window_ui_context_runtime.hpp"
 #include "ui/input/input.hpp"
 #include "ui/theme/theme.hpp"
 #include "io/export_registry.hpp"
@@ -1110,6 +1111,12 @@ WindowContext* WindowManager::create_window_with_ui(uint32_t           width,
             "create_window_with_ui: UI init failed for window " + std::to_string(wctx->id));
         // Window still usable as a bare render window — don't destroy it
     }
+#ifdef SPECTRA_USE_IMGUI
+    // A new timeline is stopped, and the animation would stand still with it.
+    if (Figure* shown = registry_->get(initial_figure_id);
+        shown && shown->has_animation() && wctx->ui_ctx)
+        wire_timeline_from_figure(*wctx->ui_ctx, shown, true);
+#endif
 
     SPECTRA_LOG_INFO("window_manager",
                      "Created window with UI " + std::to_string(wctx->id) + ": "

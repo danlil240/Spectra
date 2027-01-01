@@ -22,6 +22,12 @@ summarise the main changes rather than listing every commit.
 - A field of a log dropped on a plot of one field over another is the z, and the plot turns to 3D: drag x and y onto a
   plot with the right button, then drop z on it. Plots over time go on stacking what you drop.
 
+### Fixed
+
+- An animation goes on when its tab is dragged out into a new window or into another one, from where it was. It stood
+  still until you pressed play. A paused one stays paused, and loop and speed go along.
+- C++ programs that open several windows at once: the animation in front plays in each of them, not only in the first.
+
 ## [0.10.0] - 2026-12-30
 
 The tools for PX4 and ROS 2 are now plugins that you switch on, so Spectra itself has only what everyone needs. The

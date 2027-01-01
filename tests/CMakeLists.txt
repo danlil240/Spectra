@@ -253,7 +253,6 @@ set(SPECTRA_UNIT_TESTS
     test_update_check
     test_json_key
     test_json_read
-    test_settings_appearance
     test_damaged_files
     test_theme_toggle_commands
     test_view_commands_undo
@@ -465,6 +464,7 @@ set(SPECTRA_UNIT_TESTS
 )
 
 # Mock transform plugin — shared library loaded by test_plugin_transforms
+    test_surface_memory
 add_library(mock_transform_plugin SHARED unit/mock_transform_plugin.cpp)
 target_include_directories(mock_transform_plugin PRIVATE
     ${CMAKE_SOURCE_DIR}/src

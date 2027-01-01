@@ -3231,9 +3231,7 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const Figure& figure)
                 note_custom_series_skipped(c, *cs, "plugin series in 3D axes cannot be exported");
             continue;
         }
-        const std::unique_ptr<Series> copy =
-            module->prepared_copy ? module->prepared_copy(*sp) : nullptr;
-        const Series& s   = copy ? *copy : *sp;
+        const Series& s   = *sp;
         Color         col = theme_series_color(s, st);
         col.a             = series_alpha(s);
         draws.clear();

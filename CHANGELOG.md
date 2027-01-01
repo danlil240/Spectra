@@ -24,6 +24,12 @@ summarise the main changes rather than listing every commit.
 - **Install or update the app with one line** on Linux and macOS: `curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh`.
   On Ubuntu it sets up the APT repository; elsewhere the app goes into `~/.local`, without `sudo`.
 
+### Changed
+
+- A 3D surface needs a twelfth of the memory once it is drawn: 4 bytes for each point of the grid instead of 52, and
+  4 instead of 94 with its edges shown. A surface of 2000 x 2000 points takes 17 MB instead of 208 MB. What it takes on
+  the graphics card is the same. Translucent surfaces go from 148 to 124 bytes, because they are sorted for each view.
+
 ### Fixed
 
 - An animation goes on when its tab is dragged out into a new window or into another one, from where it was. It stood

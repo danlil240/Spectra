@@ -589,6 +589,7 @@ TEST_F(PopupKeysTest, TheFitDialogKeepsStillWhileAFormulaIsTyped)
     fit.dialog.choose_model(spectra::FitModel::Formula);
     fit.dialog.set_formula("");
     ASSERT_TRUE(fit.settle());
+    ImGui::ClearActiveID();   // the field would keep its own text instead of those set below
     const ImGuiWindow* window = ImGui::FindWindowByName("###spectra_fit");
     ASSERT_NE(window, nullptr);
     const ImVec2 size = window->Size;

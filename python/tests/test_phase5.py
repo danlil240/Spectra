@@ -1,17 +1,14 @@
-"""Phase 5 Python IPC tests — chunked transfer, shared memory, animation, persistence.
+"""Phase 5 Python IPC tests — chunked transfer, animation, persistence.
 
 Tests are organized into suites:
   - TestChunkedTransferProtocol: protocol constants for chunking
   - TestChunkedTransferSeries: Series._set_samples chunking
-  - TestBlobStore: BlobStore lifecycle management
-  - TestBlobRef: BlobRef creation and cleanup
-  - TestBlobProtocol: BLOB_RELEASE / TAG_BLOB_SHM constants
+  - TestReservedNumbers: numbers of the removed shared-memory transfer
   - TestAnimationCodec: ANIM_START/STOP/TICK encode/decode
   - TestAnimationProtocol: animation protocol constants
   - TestBackendAnimator: BackendAnimator API
   - TestSessionPersistence: save/restore session state
   - TestSessionAnimatorRegistration: animator registration in Session
-  - TestSessionBlobStore: blob store integration in Session
   - TestCMakeLibSplit: verify CMake targets exist
 
 Run: python -m pytest tests/test_phase5.py -v
@@ -30,10 +27,8 @@ from spectra._codec import (
     encode_req_anim_start,
     encode_req_anim_stop,
     decode_anim_tick,
-    decode_blob_release,
 )
 from spectra import _protocol as P
-from spectra._blob import BlobStore, BlobRef, SHM_THRESHOLD, BLOB_TTL, _next_blob_name
 from spectra._animation import BackendAnimator
 from spectra._persistence import save_session, load_session_metadata, restore_session
 
@@ -78,99 +73,29 @@ class TestChunkedTransferSeries:
         assert "chunk_index" in source
 
 
-# ─── Blob Store Tests ────────────────────────────────────────────────────────
+# ─── Reserved Numbers Tests ──────────────────────────────────────────────────
 
-class TestBlobStore:
-    """Test BlobStore lifecycle management."""
+class TestReservedNumbers:
+    """The numbers of the removed shared-memory transfer stay taken."""
 
-    def test_create_empty_store(self):
-        store = BlobStore()
-        assert store.active_count == 0
-
-    def test_create_blob_small_data(self):
-        """Small data should still work if explicitly created."""
-        store = BlobStore()
-        ref = store.create_blob(b"hello world")
-        # May be None if shm not available, or a valid ref
-        if ref is not None:
-            assert ref.size == 11
-            assert ref.name.startswith("/spectra-blob-")
-            store.cleanup_all()
-
-    def test_release_blob_by_name(self):
-        store = BlobStore()
-        ref = store.create_blob(b"x" * 1024)
-        if ref is not None:
-            name = ref.name
-            assert store.active_count == 1
-            store.release_blob(name)
-            assert store.active_count == 0
-
-    def test_release_nonexistent_blob(self):
-        store = BlobStore()
-        store.release_blob("/nonexistent-blob")  # should not raise
-
-    def test_cleanup_all(self):
-        store = BlobStore()
-        for _ in range(5):
-            store.create_blob(b"x" * 1024)
-        store.cleanup_all()
-        assert store.active_count == 0
-
-    def test_cleanup_expired(self):
-        store = BlobStore()
-        ref = store.create_blob(b"x" * 1024)
-        if ref is not None:
-            # Force expiry by backdating
-            ref.created_at = ref.created_at - BLOB_TTL - 1
-            count = store.cleanup_expired()
-            assert count >= 1
-            assert store.active_count == 0
-
-
-class TestBlobRef:
-    """Test BlobRef creation and cleanup."""
-
-    def test_blob_ref_creation(self):
-        ref = BlobRef("/test-blob", 1024)
-        assert ref.name == "/test-blob"
-        assert ref.size == 1024
-        assert not ref._released
-
-    def test_blob_ref_release_idempotent(self):
-        ref = BlobRef("/test-blob", 1024)
-        ref.release()
-        assert ref._released
-        ref.release()  # should not raise
-        assert ref._released
-
-    def test_blob_ref_is_expired(self):
-        ref = BlobRef("/test-blob", 1024)
-        assert not ref.is_expired
-        ref.created_at = ref.created_at - BLOB_TTL - 1
-        assert ref.is_expired
-
-    def test_blob_name_uniqueness(self):
-        names = set()
-        for _ in range(100):
-            names.add(_next_blob_name())
-        assert len(names) == 100
-
-
-class TestBlobProtocol:
-    """Verify blob protocol constants."""
-
-    def test_tag_blob_shm(self):
+    def test_numbers_are_kept(self):
         assert P.TAG_BLOB_SHM == 0xB2
-
-    def test_blob_release_message_type(self):
         assert P.BLOB_RELEASE == 0x0570
 
-    def test_shm_threshold(self):
-        assert SHM_THRESHOLD == 1 * 1024 * 1024
+    def test_no_other_message_has_the_number(self):
+        same = [n for n, v in vars(P).items() if v == P.BLOB_RELEASE]
+        assert same == ["BLOB_RELEASE"]
 
-    def test_blob_ttl(self):
-        assert BLOB_TTL == 60.0
+    def test_session_ignores_the_message(self):
+        """An event that the client does not know must not disturb the session."""
+        from spectra._session import Session
+
+        enc = PayloadEncoder()
+        enc.put_string(P.TAG_BLOB_SHM, "/spectra-blob-123-1")
+        sess = Session.__new__(Session)
+        sess._figures = []
+        sess._handle_event({"header": {"type": P.BLOB_RELEASE}, "payload": enc.take()})
+        assert sess._figures == []
 
 
 # ─── Animation Codec Tests ───────────────────────────────────────────────────
@@ -227,18 +152,6 @@ class TestAnimationCodec:
         assert result["frame_num"] == 42
         assert abs(result["t"] - 1.5) < 0.01
         assert abs(result["dt"] - 0.016) < 0.001
-
-    def test_decode_blob_release(self):
-        enc = PayloadEncoder()
-        enc.put_string(P.TAG_BLOB_SHM, "/spectra-blob-123-1")
-        data = enc.take()
-
-        name = decode_blob_release(data)
-        assert name == "/spectra-blob-123-1"
-
-    def test_decode_blob_release_empty(self):
-        name = decode_blob_release(b"")
-        assert name == ""
 
 
 class TestAnimationProtocol:
@@ -476,27 +389,6 @@ class TestSessionAnimatorRegistration:
         sess._tick_animators()
         assert len(ticks) == n
 
-    def test_session_handles_blob_release(self):
-        """Verify _handle_event dispatches BLOB_RELEASE."""
-        from spectra._session import Session
-        import inspect
-        source = inspect.getsource(Session._handle_event)
-        assert "BLOB_RELEASE" in source
-
-
-class TestSessionBlobStore:
-    """Test blob store integration in Session."""
-
-    def test_session_has_blob_store(self):
-        from spectra._session import Session
-        assert hasattr(Session, "blob_store")
-
-    def test_blob_store_module_exists(self):
-        from spectra import _blob
-        assert hasattr(_blob, "BlobStore")
-        assert hasattr(_blob, "BlobRef")
-        assert hasattr(_blob, "try_create_shm_blob")
-
 
 # ─── CMake Library Split Tests ───────────────────────────────────────────────
 
@@ -531,27 +423,3 @@ class TestCMakeLibSplit:
     def test_spectra_ipc_links_spectra(self):
         cmake = self._read_cmake()
         assert "target_link_libraries(spectra-ipc INTERFACE spectra)" in cmake
-
-
-# ─── C++ blob_store.hpp existence test ───────────────────────────────────────
-
-class TestCppBlobStore:
-    """Verify C++ blob_store.hpp exists."""
-
-    def test_blob_store_hpp_exists(self):
-        path = os.path.join(
-            os.path.dirname(__file__), "..", "..", "src", "ipc", "blob_store.hpp"
-        )
-        assert os.path.exists(path)
-
-    def test_blob_store_hpp_has_class(self):
-        path = os.path.join(
-            os.path.dirname(__file__), "..", "..", "src", "ipc", "blob_store.hpp"
-        )
-        with open(path) as f:
-            content = f.read()
-        assert "class BlobStore" in content
-        assert "register_blob" in content
-        assert "ack_blob" in content
-        assert "cleanup_expired" in content
-        assert "BLOB_TTL" in content

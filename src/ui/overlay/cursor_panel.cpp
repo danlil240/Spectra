@@ -181,7 +181,7 @@ CursorPanel::Action CursorPanel::draw(const Figure*          figure,
             ImGui::Dummy(ImVec2(line * 0.7f, line));
             ImGui::SameLine(0.0f, line * 0.3f);
             // A long name, such as that of a fit, leaves room for the numbers.
-            const std::string name = ellipsize(
+            const std::string name = overlay_fit::ellipsize(
                 r.name,
                 200.0f * overlay_scale(),
                 [](std::string_view text)

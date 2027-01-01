@@ -128,6 +128,15 @@ uninstall_apt() {
 
 # ─── One user ────────────────────────────────────────────────────────────────
 
+# Sets the folders from PREFIX. Links and the menu entry have its real path, or a
+# later run with another name for it (./x, a link) would not know them as ours.
+set_folders() {
+    [ ! -d "$PREFIX" ] || PREFIX="$(cd "$PREFIX" && pwd -P)" || die "cannot open $PREFIX"
+    PREFIX="${PREFIX%/}"
+    APP="$PREFIX/opt/spectra"
+    DESKTOP_ENTRY="$PREFIX/share/applications/spectra.desktop"
+}
+
 # One run at a time may change $PREFIX; clean_up ends the lock. (macOS has no flock.)
 lock() {
     mkdir -p "${APP%/*}" || die "cannot write ${APP%/*}"
@@ -197,6 +206,8 @@ sha256_of() {
 # install_user VERSION: the newest version when that is empty
 install_user() {
     choose_asset
+    mkdir -p "$PREFIX" || die "cannot write $PREFIX"
+    set_folders
     lock
     for program in $PROGRAMS; do
         link="$PREFIX/bin/$program"
@@ -306,7 +317,7 @@ uninstall_user() {
 # check_path DIR: whether the shell finds the spectra in DIR
 check_path() {
     found="$(command -v spectra || true)"
-    if [ "$found" = "$1/spectra" ]; then
+    if [ -n "$found" ] && [ "$(cd "$(dirname "$found")" 2> /dev/null && pwd -P)" = "$(cd "$1" && pwd -P)" ]; then
         say "Start it with: spectra"
         return 0
     fi
@@ -390,9 +401,7 @@ main() {
         /*) ;;
         *) PREFIX="$(pwd)/$PREFIX" ;;
     esac
-    PREFIX="${PREFIX%/}"
-    APP="$PREFIX/opt/spectra"
-    DESKTOP_ENTRY="$PREFIX/share/applications/spectra.desktop"
+    set_folders
     MARKER=.installed-by-install-sh
 
     WORK=

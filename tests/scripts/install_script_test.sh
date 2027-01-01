@@ -7,7 +7,10 @@
 
 SCRIPT="$1"
 [ -f "$SCRIPT" ] || { echo "usage: $0 <install.sh>" >&2; exit 2; }
+SCRIPT="$(cd "$(dirname "$SCRIPT")" && pwd)/$(basename "$SCRIPT")"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/spectra install.XXXXXX")" || exit 2
+# macOS has its temporary folders behind a link; the script prints real paths.
+WORK="$(cd "$WORK" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
 FAILED=0
 SITE="$WORK/site"
@@ -238,6 +241,26 @@ want "--prefix" 0 "Installed spectra 1.4.0"
 [ "$("$WORK/home/my apps/bin/spectra")" = "spectra 1.4.0" ] || fail "--prefix: does not run"
 run -- --prefix "$WORK/home/my apps" --uninstall
 empty_home "--prefix"
+
+# The same folder by another name is the same installation.
+ln -s "$WORK/home" "$WORK/alias"
+cd "$WORK/home" || exit 2
+for prefix in .local ./.local/ "$WORK/home//x/../.local" "$WORK/alias/.local"; do
+    mkdir -p "$WORK/home/x"
+    run -- --prefix "$prefix"
+    want "--prefix $prefix" 0 "Installed spectra 1.4.0"
+    run --
+    want "update after --prefix $prefix" 0 "Installed spectra 1.4.0"
+    run -- --uninstall
+    want "--uninstall after --prefix $prefix" 0 "Spectra is removed"
+    empty_home "--uninstall after --prefix $prefix"
+    rm -rf "$L"
+done
+run HOME="$WORK/alias" PATH="$WORK/alias/.local/bin:$WORK/stub:$SYSTEM_PATH" -- --user
+want "home behind a link" 0 "Start it with: spectra"
+run -- --uninstall
+empty_home "home behind a link"
+cd "$WORK" || exit 2
 
 # Systems without a download.
 echo 'ID=alpine' > "$WORK/os-release"

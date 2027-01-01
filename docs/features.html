@@ -5,76 +5,95 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Feature Guide | Spectra Docs</title>
     <meta name="description" content="Spectra feature guide: rendering, 2D and 3D plot types, Python and Rust clients, live data, log files, UI, export and integrations." />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Sora:wght@400;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="theme-color" content="#262824" />
+    <link rel="icon" href="images/site/icon.png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body id="top" class="docs-page features-doc">
-    <nav class="top-nav">
-      <div class="container nav-wrap">
-        <a href="index.html">Home</a>
-        <a href="getting-started.html">Getting Started</a>
-        <a href="features.html" aria-current="page">Feature Guide</a>
+    <a class="skip" href="#content">Skip to the text</a>
+    <header class="site-head">
+      <div class="masthead">
+        <a class="brand" href="index.html">Spectra</a>
+        <p><a href="https://github.com/danlil240/Spectra">GitHub</a></p>
+      </div>
+      <nav class="axis-nav" aria-label="Main">
+        <a href="getting-started.html">Getting started</a>
+        <a href="features.html" aria-current="page">Features</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
         <a href="diagrams.html">Diagrams</a>
-        <a href="ros2-adapter.html">ROS2</a>
+        <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
-        <a href="qt-embed.html">Qt Embed</a>
+        <a href="qt-embed.html">Qt</a>
         <a href="webgpu.html">WebGPU</a>
-      </div>
-    </nav>
+        <a href="api/html/index.html">API reference</a>
+      </nav>
+    </header>
 
-    <header class="page-hero">
+    <div class="page-hero" id="content">
       <div class="container">
         <div class="breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Feature Guide</span></div>
-        <div class="status-row" aria-label="Feature domains">
-          <span class="status-chip">Rendering</span>
-          <span class="status-chip">Interaction</span>
-          <span class="status-chip">Adapters</span>
-          <span class="status-chip">Export</span>
-        </div>
         <h1>Spectra Feature Guide</h1>
         <p class="lead">Everything Spectra supports, organized by domain for fast scanning.</p>
       </div>
-    </header>
+    </div>
 
-    <main>
+    <div class="layout with-toc">
+      <nav class="toc" aria-label="On this page">
+        <h2>On this page</h2>
+        <ul>
+          <li><a href="#capability-matrix">Capability Matrix</a></li>
+          <li><a href="#core-rendering">Core Rendering</a></li>
+          <li><a href="#plot-types">2D Plot Types</a></li>
+          <li><a href="#files-layouts">Files &amp; Layouts</a></li>
+          <li><a href="#3d-visualization">3D Visualization</a></li>
+          <li><a href="#easy-api">Easy API (MATLAB-style)</a></li>
+          <li><a href="#animation">Animation &amp; Recording</a></li>
+          <li><a href="#ui-productivity">UI &amp; Productivity</a></li>
+          <li><a href="#data-interaction">Data Interaction</a></li>
+          <li><a href="#themes">Themes &amp; Accessibility</a></li>
+          <li><a href="#multi-window">Multi-Window &amp; Multi-Process</a></li>
+          <li><a href="#python-api">Python API</a></li>
+          <li><a href="#export">Export &amp; Integration</a></li>
+          <li><a href="#quality">Quality &amp; Reliability</a></li>
+          <li><a href="#roadmap">Roadmap</a></li>
+          <li><a href="#recommended-paths">Recommended Paths</a></li>
+        </ul>
+      </nav>
+      <main class="content">
 
       <!-- QUICK MATRIX -->
       <section class="section section-tight">
         <div class="container">
-          <h2>Capability Matrix</h2>
-          <table>
-            <thead>
-              <tr><th>Domain</th><th>Highlights</th><th>API / Components</th></tr>
-            </thead>
-            <tbody>
-              <tr><td>Core Rendering</td><td>Vulkan backend, anti-aliased lines, 19 marker shapes, dash patterns, GPU text, MSAA 4x</td><td><code>Renderer</code>, Vulkan pipelines, format strings</td></tr>
-              <tr><td>2D Plot Types</td><td>Lines, scatter, step, error bars, bands, <code>twinx</code>, log and date-time axes, <code>imshow</code>, labelled heatmaps, <code>contour</code> / <code>contourf</code>, colorbars</td><td><a href="#plot-types">Plot types</a></td></tr>
-              <tr><td>3D Visualization</td><td>Line3D / Scatter3D / Surface / Mesh, Blinn-Phong lighting, transparency, wireframe</td><td><code>Axes3D</code>, <code>series3d</code>, camera controls</td></tr>
-              <tr><td>Easy API</td><td>MATLAB-style one-liners, progressive complexity (7 levels)</td><td><code>plot</code>, <code>scatter</code>, <code>subplot</code>, <code>plot3</code>, <code>surf</code></td></tr>
-              <tr><td>Animation</td><td>Frame callbacks, timeline</td><td><code>animate()</code>, Timeline panel</td></tr>
-              <tr><td>Productivity UI</td><td>Command palette, shortcuts, undo/redo, dock/split, inspector, workspace</td><td>CommandRegistry, ShortcutManager, UndoManager</td></tr>
-              <tr><td>Data Interaction</td><td>Tooltips, crosshair, markers, linked axes, shared cursor, 14 transforms</td><td>DataInteraction, AxisLinkManager, TransformPipeline</td></tr>
-              <tr><td>Multi-window / IPC</td><td>Independent windows, tab tear-off, inproc + multiproc modes</td><td><code>spectra-backend</code>, <code>spectra-window</code></td></tr>
-              <tr><td>Python</td><td>Easy one-liners, matplotlib-style <code>spectra.pyplot</code>, <code>savefig</code>, pandas, live streaming, Jupyter inline and live canvas</td><td><code>pip install spectra-plot</code>, <a href="#python-api">Python API</a></td></tr>
-              <tr><td>Rust</td><td>Pure-Rust client with the Python client's surface: figures, every series type, streaming, topics, knobs, export</td><td><code>spectra-plot</code> crate, <a href="https://github.com/danlil240/Spectra/blob/main/rust/README.md">Rust README</a></td></tr>
-              <tr><td>Files &amp; Layouts</td><td>CSV, PX4 ULog and MCAP by drag and drop, data sidebar, layout files with data bindings</td><td><a href="#files-layouts">Files and layouts</a></td></tr>
-              <tr><td>Export</td><td>Headless rendering, PNG / SVG / PDF with an export dialog, MP4 / WebM / GIF recording from code, GIF / MP4 recording in spectra-ros, plugin API</td><td>Offscreen framebuffer, RecordingSession</td></tr>
-              <tr><td>ROS2</td><td>Topic monitor, live plotter, bag player, TF tree, node graph</td><td><code>spectra-ros</code>, <a href="ros2-adapter.html">full docs →</a></td></tr>
-              <tr><td>PX4 / ULog</td><td>Offline ULog browsing + live MAVLink telemetry, auto-plot groups</td><td><code>spectra-px4</code>, <a href="px4-adapter.html">full docs →</a></td></tr>
-              <tr><td>Qt Embedding</td><td>Run Spectra rendering inside a <code>QWindow</code> via <code>QtRuntime</code></td><td><a href="qt-embed.html">Qt embed guide</a></td></tr>
-              <tr><td>WebGPU / WASM</td><td>Experimental 2D backend; native (Dawn) and browser (Emscripten)</td><td><a href="webgpu.html">WebGPU guide</a></td></tr>
-              <tr><td>Headless embed</td><td>One-liner offscreen PNG rendering; no window, no daemon</td><td><a href="https://github.com/danlil240/Spectra/blob/main/docs/easy_embed_guide.md">Easy Embed guide</a></td></tr>
-              <tr><td>Plugins</td><td>C-ABI shared libraries: commands, transforms, overlays, data sources, exporters</td><td><a href="https://github.com/danlil240/Spectra/blob/main/docs/plugin_developer_guide.md">Plugin guide</a></td></tr>
-              <tr><td>Topics</td><td>Named live streams published into <code>spectra-backend</code></td><td><a href="https://github.com/danlil240/Spectra/blob/main/docs/topics.md">Topics guide</a></td></tr>
-            </tbody>
-          </table>
+          <h2 id="capability-matrix">Capability Matrix</h2>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead>
+                <tr><th>Domain</th><th>Highlights</th><th>API / Components</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Core Rendering</td><td>Vulkan backend, anti-aliased lines, 19 marker shapes, dash patterns, GPU text, MSAA 4x</td><td><code>Renderer</code>, Vulkan pipelines, format strings</td></tr>
+                <tr><td>2D Plot Types</td><td>Lines, scatter, step, error bars, bands, <code>twinx</code>, log and date-time axes, <code>imshow</code>, labelled heatmaps, <code>contour</code> / <code>contourf</code>, colorbars</td><td><a href="#plot-types">Plot types</a></td></tr>
+                <tr><td>3D Visualization</td><td>Line3D / Scatter3D / Surface / Mesh, Blinn-Phong lighting, transparency, wireframe</td><td><code>Axes3D</code>, <code>series3d</code>, camera controls</td></tr>
+                <tr><td>Easy API</td><td>MATLAB-style one-liners, progressive complexity (7 levels)</td><td><code>plot</code>, <code>scatter</code>, <code>subplot</code>, <code>plot3</code>, <code>surf</code></td></tr>
+                <tr><td>Animation</td><td>Frame callbacks, timeline</td><td><code>animate()</code>, Timeline panel</td></tr>
+                <tr><td>Productivity UI</td><td>Command palette, shortcuts, undo/redo, dock/split, inspector, workspace</td><td>CommandRegistry, ShortcutManager, UndoManager</td></tr>
+                <tr><td>Data Interaction</td><td>Tooltips, crosshair, markers, linked axes, shared cursor, 14 transforms</td><td>DataInteraction, AxisLinkManager, TransformPipeline</td></tr>
+                <tr><td>Multi-window / IPC</td><td>Independent windows, tab tear-off, inproc + multiproc modes</td><td><code>spectra-backend</code>, <code>spectra-window</code></td></tr>
+                <tr><td>Python</td><td>Easy one-liners, matplotlib-style <code>spectra.pyplot</code>, <code>savefig</code>, pandas, live streaming, Jupyter inline and live canvas</td><td><code>pip install spectra-plot</code>, <a href="#python-api">Python API</a></td></tr>
+                <tr><td>Rust</td><td>Pure-Rust client with the Python client's surface: figures, every series type, streaming, topics, knobs, export</td><td><code>spectra-plot</code> crate, <a href="https://github.com/danlil240/Spectra/blob/main/rust/README.md">Rust README</a></td></tr>
+                <tr><td>Files &amp; Layouts</td><td>CSV, PX4 ULog and MCAP by drag and drop, data sidebar, layout files with data bindings</td><td><a href="#files-layouts">Files and layouts</a></td></tr>
+                <tr><td>Export</td><td>Headless rendering, PNG / SVG / PDF with an export dialog, MP4 / WebM / GIF recording from code, GIF / MP4 recording in spectra-ros, plugin API</td><td>Offscreen framebuffer, RecordingSession</td></tr>
+                <tr><td>ROS2</td><td>Topic monitor, live plotter, bag player, TF tree, node graph</td><td><code>spectra-ros</code>, <a href="ros2-adapter.html">full docs →</a></td></tr>
+                <tr><td>PX4 / ULog</td><td>Offline ULog browsing + live MAVLink telemetry, auto-plot groups</td><td><code>spectra-px4</code>, <a href="px4-adapter.html">full docs →</a></td></tr>
+                <tr><td>Qt Embedding</td><td>Run Spectra rendering inside a <code>QWindow</code> via <code>QtRuntime</code></td><td><a href="qt-embed.html">Qt embed guide</a></td></tr>
+                <tr><td>WebGPU / WASM</td><td>Experimental 2D backend; native (Dawn) and browser (Emscripten)</td><td><a href="webgpu.html">WebGPU guide</a></td></tr>
+                <tr><td>Headless embed</td><td>One-liner offscreen PNG rendering; no window, no daemon</td><td><a href="https://github.com/danlil240/Spectra/blob/main/docs/easy_embed_guide.md">Easy Embed guide</a></td></tr>
+                <tr><td>Plugins</td><td>C-ABI shared libraries: commands, transforms, overlays, data sources, exporters</td><td><a href="https://github.com/danlil240/Spectra/blob/main/docs/plugin_developer_guide.md">Plugin guide</a></td></tr>
+                <tr><td>Topics</td><td>Named live streams published into <code>spectra-backend</code></td><td><a href="https://github.com/danlil240/Spectra/blob/main/docs/topics.md">Topics guide</a></td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -292,7 +311,7 @@
             </article>
           </div>
 
-          <h3 style="margin-top:1.5rem">Python Examples</h3>
+          <h3>Python Examples</h3>
           <pre><code># Session API
 import spectra as sp
 import numpy as np
@@ -353,6 +372,19 @@ plt.savefig("flight.pdf")</code></pre>
             <li><strong>Zero-copy data</strong> — <code>std::span&lt;const float&gt;</code> interfaces avoid unnecessary copies</li>
             <li><strong>CMake find_package</strong> — <code>find_package(spectra)</code> + <code>target_link_libraries</code></li>
             <li><strong>Optional Eigen support</strong> — Adapters for <code>Eigen::VectorXf</code> behind a feature flag</li>
+            <li><strong>Packages</strong> — apt repository, AppImage, Homebrew formula, AUR PKGBUILD, Python wheels, and release files for Linux, macOS and Windows</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section" id="quality">
+        <div class="container">
+          <h2>Quality &amp; Reliability</h2>
+          <ul>
+            <li>Nearly 7,000 unit tests, integration tests and benchmarks</li>
+            <li>Golden image tests that compare 2D and 3D drawings with saved pictures</li>
+            <li>CI on Linux, macOS and Windows, with sanitizer jobs</li>
+            <li>CI also builds and publishes the releases and their packages</li>
           </ul>
         </div>
       </section>
@@ -376,7 +408,7 @@ plt.savefig("flight.pdf")</code></pre>
       <!-- RECOMMENDED PATHS -->
       <section class="section">
         <div class="container">
-          <h2>Recommended Paths</h2>
+          <h2 id="recommended-paths">Recommended Paths</h2>
           <div class="grid cards-3">
             <article class="card">
               <h3>Scientific Analysis</h3>
@@ -406,12 +438,15 @@ plt.savefig("flight.pdf")</code></pre>
         </div>
       </section>
     </main>
+    </div>
 
     <footer class="site-footer">
-      <div class="container footer-wrap">
-        <p>Spectra Docs</p>
-        <a href="index.html">Back to home</a>
+      <div>
+        <span>Spectra is a 0.x preview: the API may change before 1.0.</span>
+        <a href="#top">Back to top</a>
+        <a href="https://github.com/danlil240/Spectra">Source on GitHub</a>
       </div>
     </footer>
+    <script src="site/site.js" type="module"></script>
   </body>
 </html>

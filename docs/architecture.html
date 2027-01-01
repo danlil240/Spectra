@@ -5,51 +5,42 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Architecture | Spectra Docs</title>
     <meta name="description" content="Spectra architecture — system topology, runtime modes, project structure, and design decisions." />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Sora:wght@400;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="theme-color" content="#262824" />
+    <link rel="icon" href="images/site/icon.png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body id="top" class="docs-page architecture-doc">
-    <nav class="top-nav">
-      <div class="container nav-wrap">
-        <a href="index.html">Home</a>
-        <a href="getting-started.html">Getting Started</a>
-        <a href="features.html">Feature Guide</a>
+    <a class="skip" href="#content">Skip to the text</a>
+    <header class="site-head">
+      <div class="masthead">
+        <a class="brand" href="index.html">Spectra</a>
+        <p><a href="https://github.com/danlil240/Spectra">GitHub</a></p>
+      </div>
+      <nav class="axis-nav" aria-label="Main">
+        <a href="getting-started.html">Getting started</a>
+        <a href="features.html">Features</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html" aria-current="page">Architecture</a>
         <a href="diagrams.html">Diagrams</a>
-        <a href="ros2-adapter.html">ROS2</a>
+        <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
-        <a href="qt-embed.html">Qt Embed</a>
+        <a href="qt-embed.html">Qt</a>
         <a href="webgpu.html">WebGPU</a>
-      </div>
-    </nav>
-
-    <header class="page-hero">
-      <div class="container">
-        <div class="breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Architecture</span></div>
-        <div class="status-row" aria-label="Architecture scope">
-          <span class="status-chip">In-process</span>
-          <span class="status-chip">Multi-process</span>
-          <span class="status-chip">Vulkan backend</span>
-        </div>
-        <h1>Architecture Overview</h1>
-        <p class="lead">System topology, runtime modes, project structure, and core design decisions.</p>
-        <div class="figma-banner" style="margin-top: 1.25rem">
-          <div>
-            <strong>Visual architecture maps</strong>
-            <p>Diagrams for multiproc IPC, render pipeline, data model, and runtime modes.</p>
-          </div>
-          <a class="btn btn-primary" href="diagrams.html">View all diagrams</a>
-        </div>
-      </div>
+        <a href="api/html/index.html">API reference</a>
+      </nav>
     </header>
 
-    <main>
+    <div class="page-hero" id="content">
+      <div class="container">
+        <div class="breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Architecture</span></div>
+        <h1>Architecture Overview</h1>
+        <p class="lead">System topology, runtime modes, project structure, and core design decisions.</p>
+      <p class="links"><a href="diagrams.html">All diagrams</a></p>
+      </div>
+    </div>
+
+    <div class="layout">
+      <main class="content">
 
       <!-- VISUAL OVERVIEW -->
       <section class="section section-tight" id="visual-overview">
@@ -96,7 +87,7 @@
       <!-- HIGH-LEVEL LAYERS -->
       <section class="section section-tight">
         <div class="container">
-          <h2>High-Level Layers</h2>
+          <h2 id="high-level-layers">High-Level Layers</h2>
           <div class="grid cards-3">
             <article class="card">
               <h3>API Layer</h3>
@@ -160,36 +151,40 @@
       <section class="section" id="runtime-modes">
         <div class="container">
           <h2>Runtime Modes</h2>
-          <table>
-            <thead>
-              <tr><th>Mode</th><th>Description</th><th>When to Use</th></tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>In-process</strong></td>
-                <td>UI, renderer, and plotting state in one process</td>
-                <td>Desktop apps, low-latency interactive use</td>
-              </tr>
-              <tr>
-                <td><strong>Multi-process</strong></td>
-                <td>Backend daemon + window/agent processes via IPC protocol</td>
-                <td>Isolation, orchestration, Python-driven sessions</td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead>
+                <tr><th>Mode</th><th>Description</th><th>When to Use</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>In-process</strong></td>
+                  <td>UI, renderer, and plotting state in one process</td>
+                  <td>Desktop apps, low-latency interactive use</td>
+                </tr>
+                <tr>
+                  <td><strong>Multi-process</strong></td>
+                  <td>Backend daemon + window/agent processes via IPC protocol</td>
+                  <td>Isolation, orchestration, Python-driven sessions</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
-          <h3 style="margin-top:1.5rem">Mode Selection</h3>
-          <table>
-            <thead><tr><th>Condition</th><th>Mode</th></tr></thead>
-            <tbody>
-              <tr><td><code>AppConfig::socket_path</code> is set</td><td>Multiproc (connects to <code>spectra-backend</code>)</td></tr>
-              <tr><td><code>SPECTRA_SOCKET</code> env var is set</td><td>Multiproc</td></tr>
-              <tr><td>Neither</td><td>Inproc (default, single-process)</td></tr>
-            </tbody>
-          </table>
+          <h3>Mode Selection</h3>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Condition</th><th>Mode</th></tr></thead>
+              <tbody>
+                <tr><td><code>AppConfig::socket_path</code> is set</td><td>Multiproc (connects to <code>spectra-backend</code>)</td></tr>
+                <tr><td><code>SPECTRA_SOCKET</code> env var is set</td><td>Multiproc</td></tr>
+                <tr><td>Neither</td><td>Inproc (default, single-process)</td></tr>
+              </tbody>
+            </table>
+          </div>
           <div class="callout">Both code paths are always compiled — mode is selected at runtime (no <code>#ifdef</code>). The CMake option <code>SPECTRA_RUNTIME_MODE</code> (<code>multiproc</code> by default) only controls which binaries are built: <code>multiproc</code> additionally builds <code>spectra-backend</code> and <code>spectra-window</code>. The Python client always uses the multiproc path and auto-launches the backend.</div>
 
-          <article class="diagram-feature" style="margin-top: 1.5rem">
+          <article class="diagram-feature">
             <div class="diagram-feature-head">
               <h3>Mode selection flow</h3>
               <p><code>AppConfig::socket_path</code> or <code>SPECTRA_SOCKET</code> pick multiproc at startup; otherwise the app runs in-process. <code>SPECTRA_RUNTIME_MODE</code> is a build-time option that selects which binaries are built.</p>
@@ -205,7 +200,7 @@
       <!-- KEY DESIGN DECISIONS -->
       <section class="section">
         <div class="container">
-          <h2>Key Design Decisions</h2>
+          <h2 id="key-design-decisions">Key Design Decisions</h2>
           <ul>
             <li><strong>Vulkan 1.2+</strong> — Explicit memory management, headless rendering, async buffer uploads, depth buffer for 3D, MSAA</li>
             <li><strong>Screen-space SDF rendering</strong> — Lines and markers use signed-distance-field anti-aliasing; resolution-independent at any zoom</li>
@@ -226,7 +221,7 @@
       <!-- RENDERING SAFETY -->
       <section class="section">
         <div class="container">
-          <h2>Rendering Safety Principles</h2>
+          <h2 id="rendering-safety-principles">Rendering Safety Principles</h2>
           <ul>
             <li>Fence-aware frame lifecycle — never destroy resources without waiting on fences</li>
             <li>Swapchain recreation paths for resize / <code>VK_ERROR_OUT_OF_DATE_KHR</code></li>
@@ -241,7 +236,7 @@
       <!-- PROJECT STRUCTURE -->
       <section class="section">
         <div class="container">
-          <h2>Project Structure</h2>
+          <h2 id="project-structure">Project Structure</h2>
           <pre><code>spectra/
 ├── include/spectra/       # Public headers: spectra.hpp, easy.hpp, math3d.hpp,
 │                          #   plot_style.hpp, axes.hpp, axes3d.hpp, series.hpp,
@@ -288,7 +283,7 @@
       <!-- DEEP DIVES -->
       <section class="section">
         <div class="container">
-          <h2>Deep Dives</h2>
+          <h2 id="deep-dives">Deep Dives</h2>
           <div class="grid cards-3">
             <article class="card link-card">
               <h3>Multi-Window Architecture</h3>
@@ -307,7 +302,7 @@
       <!-- CONTRIBUTING -->
       <section class="section">
         <div class="container">
-          <h2>Contributing Guidelines</h2>
+          <h2 id="contributing-guidelines">Contributing Guidelines</h2>
           <p>The codebase is organized into independent modules — see <a href="https://github.com/danlil240/Spectra/blob/main/CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a> for the build, test, and review workflow.</p>
           <ol>
             <li><strong>C++20</strong> — No global state, RAII throughout, thread-safe via <code>std::mutex</code></li>
@@ -325,12 +320,15 @@ cd docker &amp;&amp; docker compose up --build spectra-xvfb</code></pre>
         </div>
       </section>
     </main>
+    </div>
 
     <footer class="site-footer">
-      <div class="container footer-wrap">
-        <p>Spectra Docs</p>
-        <a href="index.html">Back to home</a>
+      <div>
+        <span>Spectra is a 0.x preview: the API may change before 1.0.</span>
+        <a href="#top">Back to top</a>
+        <a href="https://github.com/danlil240/Spectra">Source on GitHub</a>
       </div>
     </footer>
+    <script src="site/site.js" type="module"></script>
   </body>
 </html>

@@ -8,38 +8,34 @@
       name="description"
       content="Embed Spectra's Vulkan-accelerated plotting inside a Qt6 application using QtRuntime and QVulkanInstance."
     />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Sora:wght@400;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="theme-color" content="#262824" />
+    <link rel="icon" href="images/site/icon.png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body id="top" class="docs-page qt-doc">
-    <nav class="top-nav">
-      <div class="container nav-wrap">
-        <a href="index.html">Home</a>
-        <a href="getting-started.html">Getting Started</a>
-        <a href="features.html">Feature Guide</a>
+    <a class="skip" href="#content">Skip to the text</a>
+    <header class="site-head">
+      <div class="masthead">
+        <a class="brand" href="index.html">Spectra</a>
+        <p><a href="https://github.com/danlil240/Spectra">GitHub</a></p>
+      </div>
+      <nav class="axis-nav" aria-label="Main">
+        <a href="getting-started.html">Getting started</a>
+        <a href="features.html">Features</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
         <a href="diagrams.html">Diagrams</a>
-        <a href="ros2-adapter.html">ROS2</a>
+        <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
-        <a href="qt-embed.html" aria-current="page">Qt Embed</a>
+        <a href="qt-embed.html" aria-current="page">Qt</a>
         <a href="webgpu.html">WebGPU</a>
-      </div>
-    </nav>
+        <a href="api/html/index.html">API reference</a>
+      </nav>
+    </header>
 
-    <header class="page-hero">
+    <div class="page-hero" id="content">
       <div class="container">
         <div class="breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Qt Embedding</span></div>
-        <div class="status-row" aria-label="Qt adapter scope">
-          <span class="status-chip">Qt6</span>
-          <span class="status-chip">QVulkanInstance</span>
-          <span class="status-chip">In-process</span>
-        </div>
         <h1>Embedding Spectra in Qt6 Applications</h1>
         <p class="lead">
           Use Spectra's Vulkan rendering inside a <code>QWindow</code> via the
@@ -47,13 +43,14 @@
           separate window.
         </p>
       </div>
-    </header>
+    </div>
 
-    <main>
+    <div class="layout">
+      <main class="content">
       <section class="section section-tight">
         <div class="container">
-          <h2>When to Use Qt Embedding</h2>
-          <article class="diagram-feature" style="margin-bottom: 1.25rem">
+          <h2 id="when-to-use-qt-embedding">When to Use Qt Embedding</h2>
+          <article class="diagram-feature">
             <div class="diagram-feature-head">
               <h3>Qt6 integration path</h3>
               <p>In-process only — <code>QtRuntime</code> initializes Vulkan and drives frames from the Qt event loop.</p>
@@ -80,26 +77,28 @@
 
       <section class="section">
         <div class="container">
-          <h2>Build Configuration</h2>
+          <h2 id="build-configuration">Build Configuration</h2>
           <pre><code>cmake -B build \
   -DSPECTRA_USE_QT=ON \
   -DSPECTRA_BUILD_QT_EXAMPLE=ON \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target qt_embed_demo -j$(nproc)
 ./build/examples/qt_embed_demo</code></pre>
-          <table>
-            <thead><tr><th>Flag</th><th>Purpose</th></tr></thead>
-            <tbody>
-              <tr><td><code>SPECTRA_USE_QT</code></td><td>Build the Qt adapter (<code>src/adapters/qt/</code>)</td></tr>
-              <tr><td><code>SPECTRA_BUILD_QT_EXAMPLE</code></td><td>Build <code>qt_embed_demo</code> (requires Qt6)</td></tr>
-            </tbody>
-          </table>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Flag</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td><code>SPECTRA_USE_QT</code></td><td>Build the Qt adapter (<code>src/adapters/qt/</code>)</td></tr>
+                <tr><td><code>SPECTRA_BUILD_QT_EXAMPLE</code></td><td>Build <code>qt_embed_demo</code> (requires Qt6)</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <section class="section">
         <div class="container">
-          <h2>Minimal Integration</h2>
+          <h2 id="minimal-integration">Minimal Integration</h2>
           <p>Give Spectra a <code>QWindow</code> with a Vulkan surface.  Sizes are framebuffer pixels:
           the window size times its <code>devicePixelRatio()</code>.</p>
           <pre><code>#include &lt;QApplication&gt;
@@ -187,30 +186,32 @@ int main(int argc, char** argv)
 
       <section class="section">
         <div class="container">
-          <h2>QtRuntime API Surface</h2>
-          <table>
-            <thead><tr><th>Method</th><th>Purpose</th></tr></thead>
-            <tbody>
-              <tr><td><code>init()</code></td><td>Create <code>VkInstance</code>, <code>VkDevice</code>, and the shared <code>Renderer</code>.</td></tr>
-              <tr><td><code>vulkan_instance()</code></td><td>Returns the <code>QVulkanInstance*</code> to assign to your <code>QWindow</code>.</td></tr>
-              <tr><td><code>attach_window(QWindow*, w, h)</code></td><td>Create surface + swapchain for an exposed Qt window (size in framebuffer pixels).</td></tr>
-              <tr><td><code>detach_window(QWindow*)</code></td><td>Release them; also done when the window is destroyed.</td></tr>
-              <tr><td><code>mark_swapchain_dirty(QWindow*)</code></td><td>Call it when the window was resized: the next frame takes the new size.</td></tr>
-              <tr><td><code>render_window(QWindow*, Figure&amp;)</code></td><td>Draw one frame.</td></tr>
-              <tr><td><code>set_redraw_callback(cb)</code>, <code>needs_frame(QWindow*)</code></td><td>Tells when a window needs a frame, so that an idle canvas costs nothing.</td></tr>
-              <tr><td><code>set_device_lost_callback(cb)</code>, <code>device_lost()</code></td><td>The GPU device is gone (driver reset or update): make a new runtime.</td></tr>
-              <tr><td><code>set_input_handler()</code>, <code>forward_mouse_move()</code>, <code>forward_mouse_button()</code>, <code>forward_wheel()</code>, <code>forward_key()</code>, <code>forward_char()</code></td><td>Pass input on.</td></tr>
-              <tr><td><code>map_to_layout(QWindow*, pos)</code></td><td>Position of a Qt mouse event in the layout of the figure, as the <code>InputHandler</code> takes it.</td></tr>
-              <tr><td><code>begin_frame() / render_figure(Figure&amp;) / end_frame()</code></td><td>The same frame in three steps.</td></tr>
-              <tr><td><code>shutdown()</code></td><td>Tear down all Vulkan resources (idempotent).</td></tr>
-            </tbody>
-          </table>
+          <h2 id="qtruntime-api-surface">QtRuntime API Surface</h2>
+          <div class="scroll" tabindex="0" role="region" aria-label="Table">
+            <table>
+              <thead><tr><th>Method</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td><code>init()</code></td><td>Create <code>VkInstance</code>, <code>VkDevice</code>, and the shared <code>Renderer</code>.</td></tr>
+                <tr><td><code>vulkan_instance()</code></td><td>Returns the <code>QVulkanInstance*</code> to assign to your <code>QWindow</code>.</td></tr>
+                <tr><td><code>attach_window(QWindow*, w, h)</code></td><td>Create surface + swapchain for an exposed Qt window (size in framebuffer pixels).</td></tr>
+                <tr><td><code>detach_window(QWindow*)</code></td><td>Release them; also done when the window is destroyed.</td></tr>
+                <tr><td><code>mark_swapchain_dirty(QWindow*)</code></td><td>Call it when the window was resized: the next frame takes the new size.</td></tr>
+                <tr><td><code>render_window(QWindow*, Figure&amp;)</code></td><td>Draw one frame.</td></tr>
+                <tr><td><code>set_redraw_callback(cb)</code>, <code>needs_frame(QWindow*)</code></td><td>Tells when a window needs a frame, so that an idle canvas costs nothing.</td></tr>
+                <tr><td><code>set_device_lost_callback(cb)</code>, <code>device_lost()</code></td><td>The GPU device is gone (driver reset or update): make a new runtime.</td></tr>
+                <tr><td><code>set_input_handler()</code>, <code>forward_mouse_move()</code>, <code>forward_mouse_button()</code>, <code>forward_wheel()</code>, <code>forward_key()</code>, <code>forward_char()</code></td><td>Pass input on.</td></tr>
+                <tr><td><code>map_to_layout(QWindow*, pos)</code></td><td>Position of a Qt mouse event in the layout of the figure, as the <code>InputHandler</code> takes it.</td></tr>
+                <tr><td><code>begin_frame() / render_figure(Figure&amp;) / end_frame()</code></td><td>The same frame in three steps.</td></tr>
+                <tr><td><code>shutdown()</code></td><td>Tear down all Vulkan resources (idempotent).</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
       <section class="section">
         <div class="container">
-          <h2>Notes &amp; Limitations</h2>
+          <h2 id="notes-limitations">Notes &amp; Limitations</h2>
           <ul>
             <li>Qt embedding runs in <strong>inproc</strong> mode only — there is no daemon.</li>
             <li>The Qt window owns input: the host passes it on (see above).</li>
@@ -222,7 +223,7 @@ int main(int argc, char** argv)
 
       <section class="section">
         <div class="container">
-          <h2>Related</h2>
+          <h2 id="related">Related</h2>
           <ul>
             <li><a href="https://github.com/danlil240/Spectra/blob/main/docs/easy_embed_guide.md">Easy Embed Guide</a> — headless one-liner rendering</li>
             <li><a href="architecture.html">Architecture</a> — runtime modes and surface hosts</li>
@@ -231,12 +232,15 @@ int main(int argc, char** argv)
         </div>
       </section>
     </main>
+    </div>
 
     <footer class="site-footer">
-      <div class="container footer-wrap">
-        <p>Spectra Docs</p>
-        <a href="index.html">Back to home</a>
+      <div>
+        <span>Spectra is a 0.x preview: the API may change before 1.0.</span>
+        <a href="#top">Back to top</a>
+        <a href="https://github.com/danlil240/Spectra">Source on GitHub</a>
       </div>
     </footer>
+    <script src="site/site.js" type="module"></script>
   </body>
 </html>

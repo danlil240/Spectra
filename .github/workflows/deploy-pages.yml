@@ -63,6 +63,16 @@ jobs:
           test -f docs/api/html/index.html
           echo "Doxygen warnings: $(wc -l < doxygen-warnings.log)"
 
+      # The tabs of the code samples. The pages work without them, but a failed
+      # build stops the deploy: the old site stays up.
+      - name: Build the page scripts
+        working-directory: docs/site
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          test -s dist/tabs.js
+
       # Browser demo at <site>/demo/: the WebGPU 2D build of
       # examples/webgpu_demo.cpp, same toolchain as the CI build-wasm job.
       # A failed wasm build leaves the docs deploy intact (demo is skipped).
@@ -108,6 +118,10 @@ jobs:
           }
           for f in docs/*.html; do copy "${f#docs/}"; done
           copy styles.css
+          copy site/site.js
+          copy site/dist/tabs.js
+          copy site/dist/tabs.js.LICENSES.txt
+          for f in docs/fonts/*.woff2 docs/fonts/*.txt docs/images/site/*.png; do copy "${f#docs/}"; done
           # curl -fsSL <site>/install.sh | sh
           cp packaging/install.sh _site/install.sh
           for f in docs/images/diagrams/*.png docs/images/figma/*.png docs/images/screenshots/* \
@@ -133,6 +147,9 @@ jobs:
             mkdir -p _site/apt
             cp -r gh-pages-tree/apt/. _site/apt/
           fi
+
+      - name: Check the links of the assembled site
+        run: python3 tools/check_site_links.py --site _site
 
       - name: Refuse internal material
         run: |

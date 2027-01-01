@@ -8,45 +8,44 @@
       name="description"
       content="Architecture diagrams for Spectra — multiproc IPC, render pipeline, data model, topics, and runtime modes."
     />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Sora:wght@400;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="theme-color" content="#262824" />
+    <link rel="icon" href="images/site/icon.png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body id="top" class="docs-page diagrams-doc">
-    <nav class="top-nav">
-      <div class="container nav-wrap">
-        <a href="index.html">Home</a>
-        <a href="getting-started.html">Getting Started</a>
-        <a href="features.html">Feature Guide</a>
+    <a class="skip" href="#content">Skip to the text</a>
+    <header class="site-head">
+      <div class="masthead">
+        <a class="brand" href="index.html">Spectra</a>
+        <p><a href="https://github.com/danlil240/Spectra">GitHub</a></p>
+      </div>
+      <nav class="axis-nav" aria-label="Main">
+        <a href="getting-started.html">Getting started</a>
+        <a href="features.html">Features</a>
         <a href="examples.html">Examples</a>
         <a href="architecture.html">Architecture</a>
         <a href="diagrams.html" aria-current="page">Diagrams</a>
-        <a href="ros2-adapter.html">ROS2</a>
+        <a href="ros2-adapter.html">ROS 2</a>
         <a href="px4-adapter.html">PX4</a>
-        <a href="qt-embed.html">Qt Embed</a>
+        <a href="qt-embed.html">Qt</a>
         <a href="webgpu.html">WebGPU</a>
-      </div>
-    </nav>
+        <a href="api/html/index.html">API reference</a>
+      </nav>
+    </header>
 
-    <header class="page-hero">
+    <div class="page-hero" id="content">
       <div class="container">
         <div class="breadcrumb"><a href="index.html">Docs</a><span>/</span><span>Diagrams</span></div>
-        <div class="status-row" aria-label="Diagram scope">
-          <span class="status-chip">Architecture</span>
-        </div>
         <h1>Architecture Diagrams</h1>
         <p class="lead">
           Visual maps of Spectra's runtime, rendering pipeline, IPC, and live data topics —
           embedded across the docs.
         </p>
       </div>
-    </header>
+    </div>
 
-    <main>
+    <div class="layout">
+      <main class="content">
       <section class="section section-tight" id="runtime-ipc">
         <div class="container">
           <h2>Runtime &amp; IPC</h2>
@@ -104,7 +103,7 @@
 
       <section class="section">
         <div class="container">
-          <h2>Core Model &amp; Rendering</h2>
+          <h2 id="core-model-rendering">Core Model &amp; Rendering</h2>
           <p class="section-intro">
             The object hierarchy from <code>App</code> down to series types, and the GPU path from
             state change to Vulkan draw calls.
@@ -136,7 +135,7 @@
 
       <section class="section">
         <div class="container">
-          <h2>Adapters &amp; Extensions</h2>
+          <h2 id="adapters-extensions">Adapters &amp; Extensions</h2>
           <p class="section-intro">
             ROS2, PX4, Qt embedding, headless export, plugins, and the experimental WebGPU path.
           </p>
@@ -177,7 +176,7 @@
 
       <section class="section">
         <div class="container">
-          <h2>Live Data Topics</h2>
+          <h2 id="live-data-topics">Live Data Topics</h2>
           <p class="section-intro">
             ROS-style named streams published into the backend and plotted on demand from any window.
           </p>
@@ -194,12 +193,15 @@
         </div>
       </section>
     </main>
+    </div>
 
     <footer class="site-footer">
-      <div class="container footer-wrap">
-        <p>Spectra Docs — architecture diagrams</p>
-        <a href="index.html">Back to home</a>
+      <div>
+        <span>Spectra is a 0.x preview: the API may change before 1.0.</span>
+        <a href="#top">Back to top</a>
+        <a href="https://github.com/danlil240/Spectra">Source on GitHub</a>
       </div>
     </footer>
+    <script src="site/site.js" type="module"></script>
   </body>
 </html>

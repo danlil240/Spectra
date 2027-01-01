@@ -1,0 +1,19 @@
+{
+  "name": "spectra-site",
+  "private": true,
+  "type": "module",
+  "description": "The tabs of the code samples on the web site (OpenUI components)",
+  "scripts": {
+    "build": "node bundle.mjs"
+  },
+  "dependencies": {
+    "@openuidev/react-components": "0.0.9",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7",
+    "zustand": "4.5.7"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

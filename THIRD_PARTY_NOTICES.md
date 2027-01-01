@@ -50,6 +50,20 @@ How a component reaches you:
 | Google Benchmark | v1.8.3 | Apache-2.0 | fetched for benchmarks (`SPECTRA_BUILD_BENCHMARKS`) | https://github.com/google/benchmark |
 | Vulkan-Headers | v1.3.275 | Apache-2.0 | fetched for Emscripten/WebGPU builds only (headers) | https://github.com/KhronosGroup/Vulkan-Headers |
 
+## Web site only (not in any package)
+
+The pages in `docs/` are published with these. No Spectra package contains them.
+
+| Component | Version | License | Use | Upstream |
+|-----------|---------|---------|-----|----------|
+| STIX Two Text (Latin subset) | Fontsource 6.0.2 | SIL OFL 1.1, [text](docs/fonts/STIX-Two-OFL.txt) | headings (`docs/fonts/`) | https://github.com/stipub/stixfonts |
+| IBM Plex Sans and Mono (Latin subset) | Fontsource 6.0.3 | SIL OFL 1.1, [text](docs/fonts/IBM-Plex-OFL.txt) | text and code (`docs/fonts/`) | https://github.com/IBM/plex |
+| OpenUI React components | 0.0.9 | MIT | tabs of the code samples, built by `docs/site/` | https://github.com/thesysdev/openui |
+| React and React DOM | 19.3.1 | MIT | used by OpenUI | https://github.com/facebook/react |
+
+The build of `docs/site/` writes the license of every package in the script to
+`tabs.js.LICENSES.txt`, and the site publishes that file beside the script.
+
 ## System dependencies (not bundled)
 
 These are found on the build machine and are not shipped by Spectra. Their

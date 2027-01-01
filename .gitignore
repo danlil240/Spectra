@@ -76,6 +76,8 @@ install/
 
 # Docs diagram export tooling (SVG sources + Playwright PNG export)
 docs/images/figma/node_modules/
+docs/site/node_modules/
+docs/site/dist/
 docs/images/figma/package.json
 docs/images/figma/package-lock.json
 docs/.playwright-verify/

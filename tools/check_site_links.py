@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PUBLIC = "https://danlil240.github.io/Spectra/"
 ANCHORS = ROOT / "tools" / "site_anchors.txt"
 # Made by the deploy workflow, so they are not in docs/.
-BUILT = ("api/", "apt/", "demo/", "install.sh", "site/")
+BUILT = {"api", "apt", "demo", "install.sh", "site"}
 
 
 class Page(HTMLParser):
@@ -59,7 +59,7 @@ def main() -> int:
         if url.scheme or url.netloc:
             return
         path, anchor = unquote(url.path), unquote(url.fragment)
-        if path.startswith(BUILT) and not args.site:
+        if path.split("/")[0] in BUILT and not args.site:
             return
         name = path or page
         if name in pages:

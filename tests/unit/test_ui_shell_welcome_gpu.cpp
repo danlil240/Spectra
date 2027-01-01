@@ -564,6 +564,17 @@ TEST(UiShellWelcomeGpu, AnalysisWindowsOpenAtTheRightBesideTheLegend)
         check("Limits");
         ui.events_panel().open(ui::EventsPanel::Tab::Find);
         check("Events");
+        for (const char c : std::string_view("temp_C > 1"))
+            ui.add_headless_char(static_cast<unsigned char>(c));
+        frames(12);
+        ASSERT_NE(shown("Events"), nullptr);
+        bool  listed = false;
+        auto& tables = ImGui::GetCurrentContext()->Tables;
+        for (int i = 0; i < tables.GetMapSize(); ++i)
+            if (const ImGuiTable* t = tables.TryGetMapData(i); t && t->ColumnsCount == 4)
+                listed = true;
+        EXPECT_TRUE(listed) << "no hits found";
+        EXPECT_EQ(shown("Events")->ScrollMax.y, 0.0f) << "a scroll bar beside the one of the list";
         ui.open_time_shift(nullptr);
         check("Shift in Time");
         ui.open_statistics();

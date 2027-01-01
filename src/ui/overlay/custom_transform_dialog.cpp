@@ -409,8 +409,9 @@ void CustomTransformDialog::draw()
         formula_changed_ = false;
     }
 
-    // Everything but the function list in sight, when the window is tall enough.
-    const float height = std::clamp(ImGui::GetIO().DisplaySize.y - 60.0f, 400.0f, 800.0f);
+    // Everything but the function list in sight, when the window is tall enough.  Clear of the
+    // menu bar and the status bar.
+    const float height = std::clamp(ImGui::GetIO().DisplaySize.y - 104.0f, 400.0f, 800.0f);
     ImGui::SetNextWindowSize(ImVec2(620.0f, height), ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints(ImVec2(500.0f, 400.0f), ImVec2(900.0f, 860.0f));
 

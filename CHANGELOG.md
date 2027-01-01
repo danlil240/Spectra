@@ -72,7 +72,7 @@ summarise the main changes rather than listing every commit.
 - The list in the **Events** window keeps at least four rows when its options are open.
 - **Move to** or **Copy to > New Subplot Below** keeps the x label, and zooms and pans together with the plot the
   curve came from. So does the new subplot of a transform or a formula, unless its x is another one, such as frequency.
-- **Enter** plots as soon as the CSV column picker is open. The first one only left the filter field.
+- **Enter** plots as soon as the CSV column picker is open. It did nothing until you clicked somewhere.
 - **Show Spectrum** and **Show Spectrogram** say which curve they used when several are selected.
 - **Find Events** shows the highest or lowest value of what the condition compares: for `abs(a - b) > 1` that of
   `abs(a - b)`, not of `a`.

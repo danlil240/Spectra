@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <memory>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -578,6 +580,354 @@ TEST(UiShellWelcomeGpu, TheColumnPickerShowsTheSheetsOfAWorkbook)
     }
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
+}
+
+namespace
+{
+
+// The column picker in a window of 1440 x 864, drawn and used as in the app.
+class ColumnPickerGpu : public testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        if (!backend_.init(true))
+            GTEST_SKIP() << "No Vulkan device";
+        ready_ = true;
+        ASSERT_TRUE(backend_.create_offscreen_framebuffer(1600, 1200));
+        ui::ThemeManager::set_current(&tm_);
+        tm_.ensure_initialized();
+        ui_ = std::make_unique<ImGuiIntegration>();
+        ui_->set_theme_manager(&tm_);
+        ASSERT_TRUE(ui_->init_headless(backend_, 1600, 1200));
+        input_.display_w = 1440.0f;
+        input_.display_h = 864.0f;
+    }
+    void TearDown() override
+    {
+        ui_.reset();
+        ui::ThemeManager::set_current(nullptr);
+        if (ready_)
+            backend_.shutdown();
+    }
+
+    void frames(int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            ui_->new_frame_headless(input_);
+            ui_->build_ui(fig_);
+            frame_h_ = ImGui::GetFrameHeight();
+            line_h_  = ImGui::GetTextLineHeight();
+            ImGui::EndFrame();
+        }
+    }
+
+    // The window shown now with `part` in its name; with `scrolled_away`, also one that is
+    // out of view.
+    static ImGuiWindow* window(std::string_view part, bool scrolled_away = false)
+    {
+        for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+            if (w->Active && (scrolled_away || !w->Hidden)
+                && std::string_view(w->Name).find(part) != std::string_view::npos)
+                return w;
+        return nullptr;
+    }
+
+    void open(const std::string& path)
+    {
+        ui_->request_csv_load(path);
+        for (int i = 0; i < 200 && !window("##csv_y_cols"); ++i)
+        {
+            frames(1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        frames(4);
+        ASSERT_NE(window("##csv_y_cols"), nullptr) << "column picker not opened";
+    }
+
+    void click(float x, float y)
+    {
+        input_.mouse_x = x;
+        input_.mouse_y = y;
+        frames(2);
+        input_.mouse_down[0] = true;
+        frames(1);
+        input_.mouse_down[0] = false;
+        frames(4);
+    }
+
+    // The middle of the row with the x column, which stands above the filter; with
+    // `below`, of what stands between them.
+    float x_row(float below = 0.0f) const
+    {
+        return window("##csv_y_cols")->Pos.y - 2.0f * (frame_h_ + spacing()) - below
+               + frame_h_ * 0.5f;
+    }
+    static float spacing() { return ImGui::GetStyle().ItemSpacing.y; }
+    static float left() { return window("##csv_body")->Pos.x; }
+    static float right() { return left() + window("##csv_body")->Size.x; }
+
+    // Clicks entry `i` of the list that is open.
+    void choose(int i)
+    {
+        const ImGuiWindow* list = window("##Combo_");
+        ASSERT_NE(list, nullptr) << "no list is open";
+        const ImVec2 first = list->DC.CursorStartPos;
+        click(first.x + 20.0f,
+              first.y + static_cast<float>(i) * (line_h_ + spacing()) + line_h_ * 0.5f);
+    }
+
+    void choose_formula()
+    {
+        click(left() + 150.0f, x_row());
+        choose(2);
+        ASSERT_EQ(ui_->csv_picker().x_source(), CsvXSource::Formula);
+    }
+
+    void insert_column(int i)
+    {
+        // The line with the first values is between the formula and the filter.
+        click(right() - 20.0f, x_row(line_h_ + spacing()));
+        choose(i);
+    }
+
+    // What must not move under the mouse: the corner, the list with all that is above
+    // it, and the row of buttons, the lowest content.
+    struct Places
+    {
+        ImVec2 corner;
+        float  list    = 0.0f;
+        float  buttons = 0.0f;
+    };
+    static Places places()
+    {
+        const ImGuiWindow* dialog = window("###csv_dialog");
+        const ImGuiWindow* list   = window("##csv_y_cols", true);
+        if (!dialog || !list)
+            return {};
+        return {dialog->Pos, list->Pos.y, dialog->DC.CursorMaxPos.y};
+    }
+    static void expect_same(const Places& now, const Places& before)
+    {
+        EXPECT_EQ(now.corner.x, before.corner.x);
+        EXPECT_EQ(now.corner.y, before.corner.y);
+        EXPECT_EQ(now.list, before.list);
+        EXPECT_EQ(now.buttons, before.buttons);
+    }
+
+    // `columns` numbers in `rows` rows: the names, then the values.
+    static std::string table(int columns, int rows = 4)
+    {
+        std::string text;
+        for (int r = -1; r < rows; ++r)
+            for (int c = 0; c < columns; ++c)
+                text += (r < 0 ? "c" + std::to_string(c) : std::to_string(r * (c + 1)))
+                        + (c + 1 < columns ? "," : "\n");
+        return text;
+    }
+    static std::string sheet(int columns)
+    {
+        std::string text;
+        for (int r = 1; r < 5; ++r)
+        {
+            text += "<row>";
+            for (int c = 0; c < columns; ++c)
+                text += "<c><v>" + std::to_string(r + c) + "</v></c>";
+            text += "</row>";
+        }
+        return text;
+    }
+
+    VulkanBackend                        backend_;
+    bool                                 ready_ = false;
+    ui::ThemeManager                     tm_;
+    Figure                               fig_{FigureConfig{.width = 800, .height = 600}};
+    std::unique_ptr<ImGuiIntegration>    ui_;
+    ImGuiIntegration::HeadlessFrameInput input_;
+    float                                frame_h_ = 0.0f;
+    float                                line_h_  = 0.0f;
+};
+
+}   // namespace
+
+// The list was three rows high in a window with lots of room: what was below was missed.
+TEST_F(ColumnPickerGpu, ShowsUpToTenColumnsWhereThereIsRoom)
+{
+    const test::TableFile ten("ten.csv", table(11));   // x and ten others
+    ASSERT_NO_FATAL_FAILURE(open(ten.path()));
+    EXPECT_EQ(window("##csv_y_cols")->ScrollMax.y, 0.0f) << "columns below the fold";
+    EXPECT_EQ(window("##csv_body")->ScrollMax.y, 0.0f);
+    EXPECT_NE(window("##csv_preview"), nullptr);
+    const float height = window("###csv_dialog")->Size.y;
+    ui_->csv_picker().set_filter("c1");
+    frames(3);
+    EXPECT_EQ(window("###csv_dialog")->Size.y, height) << "the filter must not change it";
+}
+
+TEST_F(ColumnPickerGpu, ScrollsAmongManyColumns)
+{
+    const test::TableFile many("many.csv", table(30));
+    ASSERT_NO_FATAL_FAILURE(open(many.path()));
+    const auto rows_shown = []
+    {
+        const ImGuiWindow* list = window("##csv_y_cols");
+        return list->Size.y / (list->ContentSize.y / 29.0f);
+    };
+    EXPECT_GE(rows_shown(), 10.0f);
+    EXPECT_LE(rows_shown(), 11.0f);
+    const auto expect_in_the_middle = [&]
+    {
+        const ImGuiWindow* dialog = window("###csv_dialog");
+        EXPECT_NEAR(dialog->Pos.x + dialog->Size.x * 0.5f, input_.display_w * 0.5f, 1.0f);
+        EXPECT_NEAR(dialog->Pos.y + dialog->Size.y * 0.5f, input_.display_h * 0.5f, 1.0f);
+    };
+    expect_in_the_middle();
+    input_.display_w = 720.0f;
+    input_.display_h = 432.0f;
+    frames(4);
+    EXPECT_GE(rows_shown(), 3.0f);
+    expect_in_the_middle();
+}
+
+// The list of sheets took the room of the first rows.
+TEST_F(ColumnPickerGpu, ShowsTheFirstRowsOfAWorkbook)
+{
+    const test::TableFile book(
+        "book.xlsx",
+        test::xlsx({{"Run 1", sheet(6)}, {"Run 2", sheet(6)}, {"Run 3", sheet(6)}}));
+    ASSERT_NO_FATAL_FAILURE(open(book.path()));
+    EXPECT_NE(window("##csv_preview"), nullptr) << "no first rows";
+    EXPECT_EQ(window("##csv_y_cols")->ScrollMax.y, 0.0f);
+}
+
+// A line about the x column came above the list and pushed it, and what follows, down.
+TEST_F(ColumnPickerGpu, StaysWhereItIsWhenALineAboutXAppears)
+{
+    const test::TableFile file("lines.csv",
+                               "t,back,day\n1,3,03/04/2024\n2,2,02/04/2024\n3,1,01/04/2024\n");
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    for (const float height : {864.0f, 432.0f})
+    {
+        SCOPED_TRACE(height);
+        input_.display_w = height == 864.0f ? 1440.0f : 720.0f;
+        input_.display_h = height;
+        ui_->csv_picker().set_x_col(0);
+        frames(4);
+        const Places before = places();
+        const bool   rows   = window("##csv_preview") != nullptr;
+        for (const int x : {1, 2, 0})
+        {
+            SCOPED_TRACE(x);
+            ui_->csv_picker().set_x_col(x);
+            EXPECT_EQ(ui_->csv_picker().x_in_order(), x == 0);
+            EXPECT_EQ(ui_->csv_picker().x_date_ambiguous(), x == 2);
+            for (int i = 0; i < 3; ++i)
+            {
+                frames(1);
+                expect_same(places(), before);
+            }
+            EXPECT_EQ(window("##csv_preview") != nullptr, rows);
+        }
+    }
+}
+
+// The dialog was centred again for the row of the formula, which the title, and all
+// between it and the formula, did not survive.
+TEST_F(ColumnPickerGpu, KeepsItsCornerWhenRowsAreAdded)
+{
+    const test::TableFile file("rows.csv", table(6));
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    const Places before = places();
+    ASSERT_NO_FATAL_FAILURE(choose_formula());
+    const Places with_formula = places();
+    EXPECT_EQ(with_formula.corner.y, before.corner.y);
+    EXPECT_GT(with_formula.list, before.list);
+    EXPECT_GT(with_formula.buttons, before.buttons) << "the dialog has room to grow";
+    EXPECT_LE(with_formula.buttons, 864.0f);
+
+    // An error longer than the line, as it is typed.
+    ui_->csv_picker().edit_x_formula(std::string(200, 'n'));
+    ASSERT_FALSE(ui_->csv_picker().x_error().empty());
+    frames(3);
+    expect_same(places(), with_formula);
+
+    ui_->csv_picker().set_x_col(0);
+    frames(3);
+    EXPECT_EQ(places().corner.y, before.corner.y);
+}
+
+TEST_F(ColumnPickerGpu, ImportOptionsOpenWithoutMovingAnything)
+{
+    const test::TableFile file("options.csv", table(4));
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    const Places before = places();
+    const float  row    = x_row() - frame_h_ * 0.5f - spacing() - 8.0f;
+    click(left() + 40.0f, row);
+    expect_same(places(), before);
+    // The choices have taken the place of the button.
+    click(left() + 120.0f, row);
+    ASSERT_NO_FATAL_FAILURE(choose(1));
+    EXPECT_EQ(ui_->csv_data().options.header_line, CsvOptions::NO_HEADER);
+    EXPECT_EQ(places().corner.y, before.corner.y);
+}
+
+// Beside the list of sheets is the button, and the choices get a row of their own.
+TEST_F(ColumnPickerGpu, ImportOptionsOfASheetOpenBelowIt)
+{
+    const test::TableFile book("book.xlsx", test::xlsx({{"One", sheet(4)}, {"Two", sheet(4)}}));
+    ASSERT_NO_FATAL_FAILURE(open(book.path()));
+    const Places before = places();
+    const float  row    = x_row() - frame_h_ - spacing();
+    click(right() - 40.0f, row);
+    const Places now = places();
+    EXPECT_EQ(now.corner.y, before.corner.y);
+    EXPECT_FLOAT_EQ(now.list, before.list + frame_h_ + spacing());
+    EXPECT_GT(now.buttons, before.buttons);
+    EXPECT_NE(window("##csv_preview"), nullptr);
+}
+
+// Another sheet is read as a file is, which centred the dialog again.
+TEST_F(ColumnPickerGpu, KeepsItsCornerForAnotherSheet)
+{
+    const test::TableFile book("book.xlsx", test::xlsx({{"Small", sheet(3)}, {"Large", sheet(9)}}));
+    ASSERT_NO_FATAL_FAILURE(open(book.path()));
+    const ImVec2 corner = window("###csv_dialog")->Pos;
+    const float  height = window("###csv_dialog")->Size.y;
+    ui_->read_csv_again({.table = ui_->csv_data().tables[1].name});
+    frames(5);
+    ASSERT_EQ(ui_->csv_data().num_cols, 9u);
+    const ImGuiWindow* dialog = window("###csv_dialog");
+    ASSERT_NE(dialog, nullptr);
+    EXPECT_EQ(dialog->Pos.x, corner.x);
+    EXPECT_EQ(dialog->Pos.y, corner.y);
+    EXPECT_GT(dialog->Size.y, height) << "more columns";
+    EXPECT_LE(dialog->Pos.y + dialog->Size.y, 864.0f);
+}
+
+// The formula starts with the x column: what is typed replaces it, and a column from the
+// list is added to it.
+TEST_F(ColumnPickerGpu, TypingReplacesTheFormulaItStartsWith)
+{
+    const test::TableFile file("formula.csv", "t,a,b\n1,2,3\n2,3,4\n");
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    ASSERT_NO_FATAL_FAILURE(choose_formula());
+    ASSERT_EQ(ui_->csv_picker().x_formula(), "t");
+    ui_->add_headless_char('a');
+    frames(3);
+    EXPECT_EQ(ui_->csv_picker().x_formula(), "a");
+    ASSERT_NO_FATAL_FAILURE(insert_column(2));
+    EXPECT_EQ(ui_->csv_picker().x_formula(), "a + b");
+    ui_->add_headless_char('2');
+    frames(3);
+    EXPECT_EQ(ui_->csv_picker().x_formula(), "a + b2") << "the cursor is after the column";
+
+    ui_->csv_picker().set_x_col(0);
+    frames(3);
+    ASSERT_NO_FATAL_FAILURE(choose_formula());
+    ASSERT_EQ(ui_->csv_picker().x_formula(), "t");
+    ASSERT_NO_FATAL_FAILURE(insert_column(1));
+    EXPECT_EQ(ui_->csv_picker().x_formula(), "t + a");
 }
 
 // Menus without room go into "More": whatever the width of the window, the last

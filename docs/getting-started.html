@@ -264,8 +264,14 @@ target_link_libraries(myapp PRIVATE spectra::spectra)</code></pre>
         <div class="container">
           <h2>9. Deployment &amp; Packaging</h2>
 
-          <h3>APT Repository (Ubuntu 22.04 / 24.04)</h3>
-          <p>The recommended Linux install — adds the Spectra repo so <code>apt</code> handles updates automatically:</p>
+          <h3>One Line (Linux and macOS)</h3>
+          <pre><code>curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh</code></pre>
+          <p>Ubuntu 22.04, 24.04 and 26.04 get the package from the APT repository below (with <code>sudo</code>). Other x86_64 Linux systems with glibc 2.35 or newer, and Macs with Apple Silicon, macOS 15 or newer and <a href="https://brew.sh">Homebrew</a>, get the app in <code>~/.local</code>. Run it again to update.</p>
+          <p>Options go after <code>sh -s --</code>: <code>--user</code> (no <code>sudo</code> on Ubuntu either), <code>--prefix DIR</code>, <code>--version X</code>, <code>--uninstall</code>:</p>
+          <pre><code>curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh -s -- --uninstall</code></pre>
+
+          <h3 style="margin-top:1.5rem">APT Repository (Ubuntu 22.04 / 24.04 / 26.04)</h3>
+          <p>The same by hand — adds the Spectra repo so <code>apt</code> handles updates automatically:</p>
           <pre><code># Import the signing key
 curl -fsSL https://danlil240.github.io/Spectra/apt/spectra-archive-keyring.asc \
   | sudo gpg --dearmor -o /etc/apt/keyrings/spectra.gpg
@@ -280,7 +286,7 @@ sudo apt install spectra
 
 # Also the C++ library, for programs of your own
 sudo apt install spectra-dev</code></pre>
-          <div class="callout">Supported codenames: <strong>jammy</strong> (22.04) and <strong>noble</strong> (24.04). The <code>$(lsb_release -cs)</code> command auto-detects the correct one.</div>
+          <div class="callout">Supported codenames: <strong>jammy</strong> (22.04), <strong>noble</strong> (24.04) and <strong>resolute</strong> (26.04). The <code>$(lsb_release -cs)</code> command auto-detects the correct one.</div>
 
           <h3 style="margin-top:1.5rem">Install from Source</h3>
           <pre><code>cmake -B build -DCMAKE_BUILD_TYPE=Release

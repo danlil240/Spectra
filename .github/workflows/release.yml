@@ -878,6 +878,11 @@ jobs:
 
             **Rust:** `cargo add spectra-plot --git https://github.com/${{ github.repository }} --tag ${{ github.ref_name }}`
 
+            **Linux and macOS, one line (installs or updates the app):**
+            ```
+            curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh
+            ```
+
             **Linux (.deb):**
             ```
             sudo apt update

@@ -204,6 +204,28 @@ build it). Add it with
 Every platform needs a working Vulkan 1.2 driver (Mesa, NVIDIA, AMD, Intel, or MoltenVK on
 macOS).
 
+### Linux and macOS: one line
+
+```bash
+curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh
+```
+
+This installs the desktop app, and run again it updates it:
+
+- **Ubuntu 22.04 / 24.04 / 26.04**: the package from the [APT repository](#apt-repository-ubuntu-2204--2404--2604),
+  with `sudo`. Updates then come with `apt upgrade`.
+- **Other x86_64 Linux** with glibc 2.35 or newer (Debian 12, Fedora 36, Arch): into `~/.local`, without `sudo`.
+- **macOS 15 or newer on Apple Silicon**: into `~/.local`. The libraries it needs come from
+  [Homebrew](https://brew.sh), which must be there.
+
+Options go after `sh -s --`: `--user` (no `sudo` on Ubuntu either), `--prefix DIR`, `--version X`, `--uninstall`:
+
+```bash
+curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh -s -- --uninstall
+```
+
+To read the script first: [`packaging/install.sh`](https://github.com/danlil240/Spectra/blob/main/packaging/install.sh).
+
 ### Python
 
 ```bash

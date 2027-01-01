@@ -1,0 +1,68 @@
+name: Install script
+
+# packaging/install.sh on clean systems, against the newest release and the APT
+# repository. The unit tests (install_script) cover it without a network; this one
+# also runs when the website was deployed for a release: then the APT repository has
+# the new packages, and a file that got another name would break the script.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - packaging/install.sh
+      - packaging/install-smoke-test.sh
+      - .github/workflows/install-script.yml
+  workflow_run:
+    workflows: ["Deploy GitHub Pages"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-script-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: ${{ matrix.image }} (${{ matrix.want }})
+    # Of the deploys, only those that the Release workflow started.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "ubuntu:22.04", want: apt }
+          - { image: "ubuntu:24.04", want: apt }
+          - { image: "ubuntu:26.04", want: apt }
+          - { image: "debian:12", want: user }
+          - { image: "fedora:latest", want: user }
+          - { image: "archlinux:latest", want: user }
+          - { image: "debian:11", want: refuse }
+          - { image: "alpine:latest", want: refuse }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install, update and remove
+        run: |
+          docker run --rm -v "$PWD/packaging:/p:ro" "${{ matrix.image }}" \
+            sh /p/install-smoke-test.sh ${{ matrix.want }}
+
+  macos:
+    name: macOS
+    # Of the deploys, only those that the Release workflow started.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install, update and remove
+        run: sh packaging/install-smoke-test.sh user

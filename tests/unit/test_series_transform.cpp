@@ -1935,6 +1935,37 @@ TEST(SeriesTransformDialog, PreviewIsWhatApplyGives)
         EXPECT_NEAR(out.y_offset() + applied[i], preview.y[i], 1e-6);
 }
 
+// Two values of a parameter can give the same range: the RMS tells which is better.
+TEST(SeriesTransformDialog, ThePreviewSaysTheRmsOfTheResult)
+{
+    TwoPlots                  p;
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+    dlg.set_formula("speed - accel");   // 0, 1, 0, -3
+    EXPECT_DOUBLE_EQ(dlg.preview().rms, std::sqrt(2.5));
+    EXPECT_EQ(ui::formula_preview_text(dlg.preview(), true), "Result: -3 to 1, RMS 1.581");
+
+    dlg.set_formula("sqrt(speed - 2.5)");   // two gaps, then the roots of 1.5 and 3.5
+    EXPECT_NEAR(dlg.preview().rms, std::sqrt(2.5), 1e-12);
+    EXPECT_EQ(ui::formula_preview_text(dlg.preview(), true),
+              "Result: 1.225 to 1.871, RMS 1.581, with 2 of 4 samples left as gaps");
+
+    dlg.set_formula("speed * 0");
+    EXPECT_EQ(dlg.preview().rms, 0.0);
+    // Their squares are no doubles.
+    dlg.set_formula("speed * 0 - 3e200");
+    EXPECT_NEAR(dlg.preview().rms / 3e200, 1.0, 1e-12);
+    dlg.set_formula("speed * 0 + 3e-200");
+    EXPECT_NEAR(dlg.preview().rms / 3e-200, 1.0, 1e-12);
+
+    dlg.set_formula("y * 2");
+    EXPECT_TRUE(
+        ui::formula_preview_text(dlg.preview(), false).starts_with("Result for speed: 0 to"))
+        << ui::formula_preview_text(dlg.preview(), false);
+    dlg.set_formula("speed * 0 + sqrt(-1)");
+    EXPECT_EQ(ui::formula_preview_text(dlg.preview(), true), "No sample of speed has a value");
+}
+
 // A formula of named series has the times of all of them, in the preview and
 // as a preset too; one of y keeps the times of the series it transforms.
 TEST(SeriesTransformDialog, OneResultHasTheTimesOfEverySeriesItNames)

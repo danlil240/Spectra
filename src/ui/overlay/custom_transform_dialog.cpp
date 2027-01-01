@@ -901,6 +901,16 @@ FormulaPreview CustomTransformDialog::preview() const
         out.hi = any ? std::max(out.hi, v) : v;
         any    = true;
     }
+
+    // Of parts of the largest one: the square of a large value may be no double.
+    if (const double largest = std::max(std::abs(out.lo), std::abs(out.hi)); largest > 0.0)
+    {
+        double squares = 0.0;
+        for (const double v : apply_to_x_ ? out.x : out.y)
+            if (std::isfinite(v))
+                squares += (v / largest) * (v / largest);
+        out.rms = largest * std::sqrt(squares / static_cast<double>(out.y.size() - out.gaps));
+    }
     return out;
 }
 
@@ -928,6 +938,29 @@ const FormulaPreview& CustomTransformDialog::shown_preview(double now)
         preview_time_ = now;
     }
     return preview_;
+}
+
+std::string formula_preview_text(const FormulaPreview& preview, bool one_result)
+{
+    const size_t n = preview.y.size();
+    if (preview.gaps == n)
+        return "No sample of " + preview.source + " has a value";
+    std::string text = one_result ? "Result: " : "Result for " + preview.source + ": ";
+    char        numbers[96];
+    std::snprintf(numbers,
+                  sizeof(numbers),
+                  "%.4g to %.4g, RMS %.4g",
+                  preview.lo,
+                  preview.hi,
+                  preview.rms);
+    text += numbers;
+    if (preview.gaps > 0)
+        text += ", with " + std::to_string(preview.gaps) + " of " + std::to_string(n)
+                + " samples left as gaps";
+    if (n < preview.samples)
+        text +=
+            " (first " + std::to_string(n) + " of " + std::to_string(preview.samples) + " samples)";
+    return text;
 }
 
 void CustomTransformDialog::draw_preview()
@@ -1023,20 +1056,7 @@ void CustomTransformDialog::draw_preview()
     flush();
     dl->PopClipRect();
 
-    if (p.gaps == n)
-    {
-        ImGui::TextColored(opaque(colors.warning), "No sample of %s has a value", p.source.c_str());
-        return;
-    }
-    std::string note = one_result_ ? "Result: " : "Result for " + p.source + ": ";
-    char        range[64];
-    std::snprintf(range, sizeof(range), "%.4g to %.4g", p.lo, p.hi);
-    note += range;
-    if (p.gaps > 0)
-        note += ", with " + std::to_string(p.gaps) + " of " + std::to_string(n)
-                + " samples left as gaps";
-    if (n < p.samples)
-        note += " (first " + std::to_string(n) + " of " + std::to_string(p.samples) + " samples)";
+    const std::string note = formula_preview_text(p, one_result_);
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextColored(opaque(p.gaps > 0 ? colors.warning : colors.text_secondary),
                        "%s",

@@ -64,9 +64,14 @@ struct FormulaPreview
     size_t              samples = 0;   // of the whole series; x and y have at most MAX_SAMPLES
     size_t              gaps    = 0;   // samples without a value among those
     double              lo = 0.0, hi = 0.0;   // range of the finite values
+    double              rms = 0.0;            // of the finite values
 
     static constexpr size_t MAX_SAMPLES = 100000;
 };
+
+// The line under the dialog's plot: "Result: -21.58 to 351, RMS 62.1".  A formula that
+// runs on several series (`one_result` false) says for which one.
+std::string formula_preview_text(const FormulaPreview& preview, bool one_result);
 
 // ─── Custom Formula dialog ──────────────────────────────────────────────────
 //

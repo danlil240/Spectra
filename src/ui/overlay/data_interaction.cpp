@@ -2040,6 +2040,22 @@ bool DataInteraction::step_cursor(const Figure& figure, int steps, bool to_extre
     return true;
 }
 
+bool DataInteraction::set_cursor(const Figure& figure, CursorId id, double x)
+{
+    drop_dead_targets();
+    const CursorPair* shown = cursors_of(figure);
+    const Axes* axes = shown ? cursors::reference_axes(figure, *shown, axis_link_mgr_) : nullptr;
+    if (!axes || !AxisMapping(*axes).x_drawable(x))
+        return false;
+    for (FigureCursors& c : cursors_)
+        if (&c.pair == shown)
+        {
+            c.pair.at(id) = TimeCursor{x, {}};
+            c.pair.active = id;
+        }
+    return true;
+}
+
 void DataInteraction::draw_measurement_label(ImDrawList*                     dl,
                                              float                           x,
                                              float                           y,

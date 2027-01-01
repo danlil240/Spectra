@@ -92,6 +92,12 @@ void TimeShiftPanel::stop_job()
     job_.reset();
 }
 
+ImVec2 TimeShiftPanel::first_size()
+{
+    // It is as high as what it says needs: about this.
+    return {440.0f * overlay_scale(), 400.0f * overlay_scale()};
+}
+
 void TimeShiftPanel::open(Series* series)
 {
     open_        = true;
@@ -326,7 +332,7 @@ void TimeShiftPanel::draw(const Context& context)
     }
     // As high as what it says needs, on the screen.
     const ImVec2 screen = ImGui::GetMainViewport()->Size;
-    const float  width  = std::min(440.0f * overlay_scale(), screen.x);
+    const float  width  = std::min(first_size().x, screen.x);
     ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, screen.y));
     if (!ImGui::Begin(TITLE,
                       &open_,

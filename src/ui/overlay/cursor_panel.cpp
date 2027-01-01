@@ -3,6 +3,11 @@
     #include "ui/overlay/cursor_panel.hpp"
 
     #include <algorithm>
+    #include <charconv>
+    #include <cmath>
+    #include <cstdio>
+    #include <cstdlib>
+    #include <cstring>
     #include <imgui.h>
     #include <iterator>
     #include <spectra/axes.hpp>
@@ -11,12 +16,59 @@
     #include <string>
 
     #include "core/bidi.hpp"
+    #include "ui/overlay/axis_readout.hpp"
     #include "ui/overlay/overlay_scale.hpp"
+    #include "ui/overlay/overlay_text_fit.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
 
 namespace spectra::ui
 {
+
+namespace
+{
+
+// "0.000005" for "5e-06", to type over.
+std::string plain_number(const std::string& text)
+{
+    if (text.find('e') == std::string::npos)
+        return text;
+    std::array<char, 40> plain{};
+    const auto [end, error] = std::to_chars(plain.data(),
+                                            plain.data() + plain.size(),
+                                            std::strtod(text.c_str(), nullptr),
+                                            std::chars_format::fixed);
+    return error == std::errc{} ? std::string(plain.data(), end) : text;
+}
+
+// A field that shows @p now unless it is being typed in.  The number, once another one was
+// typed.
+std::optional<double> place_field(const char*           id,
+                                  const std::string&    now,
+                                  std::array<char, 48>& text)
+{
+    ImGui::SetNextItemWidth(
+        std::max(90.0f * overlay_scale(),
+                 ImGui::CalcTextSize(now.c_str()).x + 3.0f * ImGui::GetStyle().FramePadding.x));
+    ImGui::InputText(id,
+                     text.data(),
+                     text.size(),
+                     ImGuiInputTextFlags_CharsScientific | ImGuiInputTextFlags_AutoSelectAll);
+    std::optional<double> typed;
+    if (ImGui::IsItemDeactivatedAfterEdit() && now != text.data())
+    {
+        char*        end    = nullptr;
+        const double number = std::strtod(text.data(), &end);
+        if (end != text.data() && std::strspn(end, " ") == std::strlen(end)
+            && std::isfinite(number))
+            typed = number;
+    }
+    if (!typed && !ImGui::IsItemActive())
+        std::snprintf(text.data(), text.size(), "%s", now.c_str());
+    return typed;
+}
+
+}   // namespace
 
 CursorPanel::Action CursorPanel::draw(const Figure*          figure,
                                       const CursorPair*      pair,
@@ -39,10 +91,9 @@ CursorPanel::Action CursorPanel::draw(const Figure*          figure,
     const ImGuiStyle& style  = ImGui::GetStyle();
     const float       row_h  = ImGui::GetTextLineHeight() + style.CellPadding.y * 2.0f;
     const auto        rows   = static_cast<float>(std::clamp<size_t>(table_.rows().size(), 2, 8));
-    const float       height = ImGui::GetFrameHeight() * 2.0f + ImGui::GetTextLineHeight()
-                         + style.ItemSpacing.y * 2.0f + style.WindowPadding.y * 2.0f
-                         + row_h * (rows + 1.5f);
-    ImGui::SetNextWindowSize(ImVec2(560.0f * scale, height), ImGuiCond_FirstUseEver);
+    const float       height = ImGui::GetFrameHeight() * 3.0f + style.ItemSpacing.y * 2.0f
+                         + style.WindowPadding.y * 2.0f + row_h * (rows + 1.5f);
+    ImGui::SetNextWindowSize(ImVec2(720.0f * scale, height), ImGuiCond_FirstUseEver);
     bool       keep_open = true;
     const bool visible   = ImGui::Begin(TITLE, &keep_open, ImGuiWindowFlags_NoFocusOnAppearing);
     if (!keep_open)
@@ -58,18 +109,28 @@ CursorPanel::Action CursorPanel::draw(const Figure*          figure,
 
     // ── Where they are ──────────────────────────────────────────────────
     const std::string unit  = cursors::x_unit(*ref);
-    const auto        place = [&](const char* name, double x)
+    const bool        dates = axis_is_datetime(ref, ReadoutAxis::X);
+    const auto        place = [&](CursorId id, const char* name, const char* field)
     {
+        const double x = pair->at(id)->x;
+        ImGui::AlignTextToFramePadding();
         ImGui::TextColored(muted, "%s", name);
         ImGui::SameLine();
-        std::string text = statistics_text(ref, 'x', x, pair->range());
+        const std::string text = statistics_text(ref, 'x', x, pair->range());
+        if (dates)
+            ImGui::TextUnformatted(text.c_str());
+        else if (const auto typed =
+                     place_field(field, plain_number(text), text_[id == CursorId::B]))
+            typed_ = Typed{id, *typed};
         if (!unit.empty())
-            text += " " + unit;
-        ImGui::TextUnformatted(text.c_str());
+        {
+            ImGui::SameLine();
+            ImGui::TextUnformatted(unit.c_str());
+        }
         ImGui::SameLine(0.0f, 18.0f * scale);
     };
-    place("A", pair->a->x);
-    place("B", pair->b->x);
+    place(CursorId::A, "A", "##A");
+    place(CursorId::B, "B", "##B");
     std::string difference;
     for (const std::string& line : cursors::difference_lines(*ref, pair->a->x, pair->b->x))
         difference += (difference.empty() ? "" : "     ") + line;
@@ -93,7 +154,7 @@ CursorPanel::Action CursorPanel::draw(const Figure*          figure,
 
     // ── What the series read ────────────────────────────────────────────
     static constexpr const char* HEADERS[] =
-        {"Series", "At A", "At B", "Change", "Min", "Max", "Mean"};
+        {"Series", "At A", "At B", "Change", "Min", "Max", "Mean", "Std", "RMS"};
     const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
                                   | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY
                                   | ImGuiTableFlags_SizingFixedFit;
@@ -119,7 +180,15 @@ CursorPanel::Action CursorPanel::draw(const Figure*          figure,
                 ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 1.0f)));
             ImGui::Dummy(ImVec2(line * 0.7f, line));
             ImGui::SameLine(0.0f, line * 0.3f);
-            ImGui::TextUnformatted(r.name.c_str());
+            // A long name, such as that of a fit, leaves room for the numbers.
+            const std::string name = overlay_fit::ellipsize(
+                r.name,
+                200.0f * overlay_scale(),
+                [](std::string_view text)
+                { return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x; });
+            ImGui::TextUnformatted(name.c_str());
+            if (name != r.name && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                ImGui::SetTooltip("%s", r.name.c_str());
 
             const bool   any  = r.samples > 0;
             const XRange seen = any ? XRange{r.min, r.max} : XRange{};
@@ -140,6 +209,8 @@ CursorPanel::Action CursorPanel::draw(const Figure*          figure,
             cell('y', any ? std::optional(r.min) : std::nullopt, seen);
             cell('y', any ? std::optional(r.max) : std::nullopt, seen);
             cell('y', any ? std::optional(r.mean) : std::nullopt, seen);
+            cell(0, any ? std::optional(r.std) : std::nullopt, {});
+            cell('y', any ? std::optional(r.rms) : std::nullopt, seen);
         }
         ImGui::EndTable();
     }

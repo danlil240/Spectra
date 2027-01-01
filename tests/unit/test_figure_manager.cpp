@@ -1148,6 +1148,67 @@ TEST_F(FigureManagerTest, RemoveLastFigureSetsInvalidActive)
     EXPECT_EQ(mgr.active_index(), INVALID_FIGURE_ID);
 }
 
+// ─── Two tabs of one name ────────────────────────────────────────────────────
+
+TEST_F(FigureManagerTest, ASecondTabOfAFileGetsANumber)
+{
+    FigureManager  mgr(registry_);
+    const FigureId a = mgr.active_index();
+    const FigureId b = mgr.create_figure();
+    const FigureId c = mgr.create_figure();
+    mgr.name_after_file(a, "/data/heater.csv");
+    mgr.name_after_file(b, "/other/heater.csv");
+    mgr.name_after_file(c, "/data/heater.csv");
+    EXPECT_EQ(mgr.get_title(a), "heater");
+    EXPECT_EQ(mgr.get_title(b), "heater (2)");
+    EXPECT_EQ(mgr.get_title(c), "heater (3)");
+    EXPECT_EQ(mgr.file_name_for(b), "heater (2)");
+    EXPECT_FALSE(mgr.has_default_title(b));
+    // It has a name now.
+    mgr.name_after_file(b, "/data/heater.csv");
+    EXPECT_EQ(mgr.get_title(b), "heater (2)");
+
+    // A number that is free again, and the own name, are not taken.
+    mgr.set_title(b, "mine");
+    mgr.set_numbered_title(c, "heater");
+    EXPECT_EQ(mgr.get_title(c), "heater (2)");
+    mgr.set_numbered_title(a, "heater");
+    EXPECT_EQ(mgr.get_title(a), "heater");
+    // A typed name stays as typed.
+    mgr.set_title(b, "heater");
+    EXPECT_EQ(mgr.get_title(b), "heater");
+
+    const FigureId d = mgr.create_figure();
+    const FigureId e = mgr.create_figure();
+    mgr.name_after_file(d, "run1.csv", 4);
+    mgr.name_after_file(e, "run1.csv", 4);
+    EXPECT_EQ(mgr.get_title(e), "run1 + 4 more (2)");
+}
+
+TEST(TabTitles, FollowTheirFile)
+{
+    const auto to_run2 = [](const std::string& title)
+    { return title_after_file_change(title, "/data/run1.csv", "/data/run2.csv"); };
+    EXPECT_EQ(to_run2("run1"), "run2");
+    EXPECT_EQ(to_run2("run1 (2)"), "run2");
+    EXPECT_EQ(to_run2("run1 (12)"), "run2");
+    EXPECT_EQ(to_run2("run1 + 4 more"), "run2 + 4 more");
+    EXPECT_EQ(to_run2("run1 + 4 more (3)"), "run2 + 4 more");
+    for (const char* typed : {"",
+                              "run",
+                              "run10",
+                              "run1 (cold)",
+                              "run1 (2) b",
+                              "run1 (1)",
+                              "run1 ()",
+                              "run1 more",
+                              "my run1 (2)"})
+        EXPECT_EQ(to_run2(typed), "") << typed;
+    // The name of a second download of a file.
+    EXPECT_EQ(title_after_file_change("log (2)", "log (2).csv", "new.csv"), "new");
+    EXPECT_EQ(title_after_file_change("log (2) (2)", "log (2).csv", "new.csv"), "new");
+}
+
 // ─── Reopen Closed Figure (QA S2-19) ─────────────────────────────────────────
 
 TEST_F(FigureManagerTest, ReopenClosedFigureBringsBackItsDataAndName)

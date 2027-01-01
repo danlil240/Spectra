@@ -74,6 +74,19 @@ struct TwoPlots
     }
 };
 
+SeriesTransformHooks hooks_for(Figure& fig)
+{
+    SeriesTransformHooks hooks;
+    hooks.figure_of = [&fig](Axes*) -> Figure* { return &fig; };
+    return hooks;
+}
+
+std::vector<float> y_of(const Series& s)
+{
+    const auto* l = dynamic_cast<const LineSeries*>(&s);
+    return l ? to_vec(l->y_data()) : std::vector<float>{};
+}
+
 SeriesTransformSpec registry_spec(const std::string& name)
 {
     SeriesTransformSpec spec;
@@ -339,6 +352,102 @@ TEST(SeriesTransformApply, UnnamedSeriesGetsPositionalName)
     EXPECT_EQ(transformed_series_name(own, "neg", 0), own + kDot + "neg");
     EXPECT_EQ(transform_suffix("Derivative"), "d/dt");
     EXPECT_EQ(transform_suffix("my_custom"), "my_custom");
+}
+
+TEST(SeriesTransformApply, ALongFormulaIsAShortName)
+{
+    const std::string dots = "\xE2\x80\xA6";
+    EXPECT_EQ(short_formula_name("speed - accel"), "speed - accel");
+    EXPECT_EQ(short_formula_name(std::string(32, 'a')), std::string(32, 'a'));
+    EXPECT_EQ(short_formula_name(std::string(33, 'a')), std::string(31, 'a') + dots);
+    EXPECT_EQ(short_formula_name("speed - accel", 7), "speed" + dots) << "no space before it";
+
+    // Characters are counted, and none is cut.
+    std::string degrees;
+    for (int i = 0; i < 32; ++i)
+        degrees += "\xC2\xB0";
+    EXPECT_EQ(short_formula_name(degrees), degrees);
+    EXPECT_EQ(short_formula_name(degrees + "C"), degrees.substr(0, 62) + dots);
+}
+
+TEST(SeriesTransformApply, ACopyCanGoIntoAnotherPlot)
+{
+    TwoPlots    p;
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        OpsUndo::Figures{[] { return std::vector<FigureId>{1}; },
+                         [&](FigureId id) -> Figure* { return id == 1 ? &p.fig : nullptr; }});
+    p.top->xlim(10.0, 20.0);   // the source is not in this view
+    p.top->ylim(0.0, 1.0);
+    SeriesTransformSpec spec = registry_spec("Negate");
+    spec.put_in              = p.bottom;
+    const auto result        = apply_series_transform({{p.top, p.accel}, {p.bottom, p.temp}},
+                                               spec,
+                                               SeriesTransformMode::Copy,
+                                               &undo,
+                                               hooks_for(p.fig));
+    EXPECT_EQ(result.applied, 2u);
+    EXPECT_EQ(p.top->series().size(), 2u);
+    ASSERT_EQ(p.bottom->series().size(), 3u);
+    EXPECT_EQ(p.bottom->series()[1]->label(), "temp" + kDot + "neg") << "beside its source";
+    EXPECT_EQ(p.bottom->series()[2]->label(), "accel" + kDot + "neg");
+    EXPECT_EQ(y_of(*p.bottom->series()[2]), (std::vector<float>{0, -1, -4, -9}));
+    EXPECT_NE(p.bottom->series()[2]->auto_color_index(), p.temp->auto_color_index());
+
+    // The plot that gets it shows it; the source's keeps its view.
+    EXPECT_LE(p.bottom->y_limits().min, -9.0);
+    EXPECT_EQ(p.top->x_limits().min, 10.0);
+    EXPECT_EQ(p.top->y_limits().max, 1.0);
+    EXPECT_EQ(result.rescaled, std::vector<Axes*>{p.bottom});
+
+    ASSERT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(p.bottom->series().size(), 1u);
+    EXPECT_GT(p.bottom->y_limits().min, 0.0);
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(p.bottom->series().size(), 3u);
+    EXPECT_LE(p.bottom->y_limits().min, -9.0);
+}
+
+TEST(SeriesTransformApply, AnEmptyPlotShowsTheCopyItGets)
+{
+    Figure fig;
+    Axes&  from = fig.subplot(2, 1, 1);
+    Axes&  to   = fig.subplot(2, 1, 2);
+    auto&  s    = add_line(from, "a", {100, 200}, {1000, 3000});
+
+    SeriesTransformSpec spec = registry_spec("Negate");
+    spec.put_in              = &to;
+    apply_series_transform({{&from, &s}}, spec, SeriesTransformMode::Copy, nullptr);
+    ASSERT_EQ(to.series().size(), 1u);
+    EXPECT_LE(to.x_limits().min, 100.0);
+    EXPECT_GE(to.x_limits().max, 200.0);
+    EXPECT_LE(to.y_limits().min, -3000.0);
+    EXPECT_LT(to.y_limits().max, 0.0);
+}
+
+// An empty plot that is linked in x with others shows what they show: only its y is fitted.
+TEST(SeriesTransformApply, AnEmptyLinkedPlotKeepsTheZoom)
+{
+    Figure fig;
+    Axes&  from = fig.subplot(2, 1, 1);
+    Axes&  to   = fig.subplot(2, 1, 2);
+    auto&  s    = add_line(from, "a", {100, 125, 200}, {1000, 2000, 3000});
+    to.sharex(from);
+    from.xlim(120.0, 150.0);
+
+    SeriesTransformSpec spec = registry_spec("Negate");
+    spec.put_in              = &to;
+    apply_series_transform({{&from, &s}}, spec, SeriesTransformMode::Copy, nullptr);
+    ASSERT_EQ(to.series().size(), 1u);
+    for (const Axes* axes : {&from, &to})
+    {
+        EXPECT_DOUBLE_EQ(axes->x_limits().min, 120.0);
+        EXPECT_DOUBLE_EQ(axes->x_limits().max, 150.0);
+    }
+    EXPECT_LE(to.y_limits().min, -2000.0);
+    EXPECT_GE(to.y_limits().max, -2000.0);
 }
 
 TEST(SeriesTransformApply, YLabelSuffixOnlyWhenWholeAxesOverwritten)
@@ -767,24 +876,6 @@ TEST(SeriesTransformApply, NothingToDoPushesNoUndo)
 
 // ─── New subplot ────────────────────────────────────────────────────────────
 
-namespace
-{
-
-SeriesTransformHooks hooks_for(Figure& fig)
-{
-    SeriesTransformHooks hooks;
-    hooks.figure_of = [&fig](Axes*) -> Figure* { return &fig; };
-    return hooks;
-}
-
-std::vector<float> y_of(const Series& s)
-{
-    const auto* l = dynamic_cast<const LineSeries*>(&s);
-    return l ? to_vec(l->y_data()) : std::vector<float>{};
-}
-
-}   // namespace
-
 TEST(SeriesTransformSubplot, HoldsAllResultsAndLeavesTheSource)
 {
     TwoPlots p;
@@ -814,6 +905,143 @@ TEST(SeriesTransformSubplot, HoldsAllResultsAndLeavesTheSource)
     EXPECT_EQ(p.speed->label(), "speed");
     EXPECT_EQ(p.top->x_limits().min, 1.0);   // the source plot keeps its view
     EXPECT_EQ(p.top->x_limits().max, 2.0);
+}
+
+// The result is over the time of its source: both zoom together, as with "Move to".
+TEST(SeriesTransformSubplot, IsLinkedInXWithItsSource)
+{
+    TwoPlots p;
+    p.top->xlim(1.0, 2.0);
+    UndoManager undo;
+    OpsUndo::install(
+        undo,
+        OpsUndo::Figures{[] { return std::vector<FigureId>{1}; },
+                         [&](FigureId id) -> Figure* { return id == 1 ? &p.fig : nullptr; }});
+    const auto result = apply_series_transform({{p.top, p.speed}},
+                                               registry_spec("Negate"),
+                                               SeriesTransformMode::NewSubplot,
+                                               &undo,
+                                               hooks_for(p.fig));
+    ASSERT_NE(result.subplot, nullptr);
+    for (const Axes* axes : {result.subplot, p.top})   // the view stays
+    {
+        EXPECT_DOUBLE_EQ(axes->x_limits().min, 1.0);
+        EXPECT_DOUBLE_EQ(axes->x_limits().max, 2.0);
+    }
+    p.top->xlim(0.5, 1.5);
+    EXPECT_DOUBLE_EQ(result.subplot->x_limits().min, 0.5);
+
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FALSE(p.fig.axes()[0]->x_shared());
+    EXPECT_DOUBLE_EQ(p.fig.axes()[0]->x_limits().min, 0.5);
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(p.fig.axes().size(), 3u);
+    p.fig.axes_mut()[0]->xlim(0.25, 0.75);
+    EXPECT_DOUBLE_EQ(p.fig.axes()[2]->x_limits().min, 0.25);
+}
+
+// A spectrum has an x of its own, and two plots that are not linked may show two times.
+TEST(SeriesTransformSubplot, IsNotLinkedWhenTheXIsAnother)
+{
+    TwoPlots p;
+    auto     other_x   = registry_spec("Negate");
+    other_x.x_absolute = true;
+    const auto own     = apply_series_transform({{p.top, p.speed}},
+                                            other_x,
+                                            SeriesTransformMode::NewSubplot,
+                                            nullptr,
+                                            hooks_for(p.fig));
+    ASSERT_NE(own.subplot, nullptr);
+    EXPECT_FALSE(own.subplot->x_shared());
+
+    Series&    below = *p.bottom->series().front();
+    const auto two   = apply_series_transform({{p.top, p.speed}, {p.bottom, &below}},
+                                            registry_spec("Negate"),
+                                            SeriesTransformMode::NewSubplot,
+                                            nullptr,
+                                            hooks_for(p.fig));
+    ASSERT_NE(two.subplot, nullptr);
+    EXPECT_FALSE(two.subplot->x_shared());
+    EXPECT_FALSE(p.top->x_shared());
+}
+
+// A formula, a saved preset or a plugin that computes x: linked, the zoom of the source would
+// hide the result.
+TEST(SeriesTransformSubplot, IsNotLinkedWhenTheXIsComputed)
+{
+    const auto check = [](TwoPlots& p, const char* what, double last)
+    {
+        SCOPED_TRACE(what);
+        ASSERT_EQ(p.fig.axes().size(), 3u);
+        const Axes& made = *p.fig.axes()[2];
+        EXPECT_FALSE(made.x_shared());
+        EXPECT_FALSE(p.top->x_shared());
+        EXPECT_GE(made.x_limits().max, last);
+        EXPECT_DOUBLE_EQ(p.top->x_limits().min, 1.0);
+        EXPECT_DOUBLE_EQ(p.top->x_limits().max, 2.0);
+    };
+    {
+        TwoPlots p;
+        p.top->xlim(1.0, 2.0);
+        ui::CustomTransformDialog dlg;
+        SeriesTransformMode       output = SeriesTransformMode::NewSubplot;
+        dlg.set_series_transform_hooks(hooks_for(p.fig));
+        dlg.set_output_binding([&]() { return output; },
+                               [&](SeriesTransformMode m) { output = m; });
+        dlg.open(&p.fig);
+        dlg.set_formula("x * 1000");
+        dlg.set_computes_x(true);
+        ASSERT_TRUE(dlg.apply());
+        check(p, "dialog", 3000.0);
+    }
+    const auto from_menu = [](TwoPlots& p, const std::string& name)
+    {
+        p.top->xlim(1.0, 2.0);
+        return apply_series_transform({{p.top, p.speed}},
+                                      registry_spec(name),
+                                      SeriesTransformMode::NewSubplot,
+                                      nullptr,
+                                      hooks_for(p.fig));
+    };
+    const std::string name = "ComputesX_test";
+    {
+        TwoPlots p;
+        ASSERT_TRUE(ui::register_formula_preset(name, "x * 1000", true, &p.fig));
+        from_menu(p, name);
+        check(p, "preset", 3000.0);
+    }
+    {
+        TwoPlots p;
+        ASSERT_TRUE(ui::register_formula_preset(name, "y * 2", false, &p.fig));
+        const auto result = from_menu(p, name);
+        ASSERT_NE(result.subplot, nullptr);
+        EXPECT_TRUE(result.subplot->x_shared()) << "a preset that computes y";
+        clear_origin_transform(name);
+    }
+    for (const float factor : {1000.0f, 1.0f})
+    {
+        TwoPlots p;
+        TransformRegistry::instance().register_xy_transform(
+            name,
+            [factor](std::span<const float> x,
+                     std::span<const float> y,
+                     std::vector<float>&    rx,
+                     std::vector<float>&    ry)
+            {
+                rx.assign(x.begin(), x.end());
+                for (float& v : rx)
+                    v *= factor;
+                ry.assign(y.begin(), y.end());
+            },
+            "");
+        const auto result = from_menu(p, name);
+        ASSERT_NE(result.subplot, nullptr);
+        if (factor == 1.0f)
+            EXPECT_TRUE(result.subplot->x_shared()) << "a plugin that keeps x";
+        else
+            check(p, "plugin", 3000.0);
+    }
+    TransformRegistry::instance().unregister_transform(name);
 }
 
 TEST(SeriesTransformSubplot, IsOneUndoStep)
@@ -1543,6 +1771,115 @@ TEST(SeriesTransformDialog, AResultKnowsTheCurvesItWasComputedFrom)
     EXPECT_TRUE(parse_computed_from(apart.computed_from())) << "in a new subplot";
 }
 
+// The legend gets a short name, the formula stays whole: the result is computed again,
+// and so is one that reads it by its short name.
+TEST(SeriesTransformDialog, AResultWithAShortNameIsComputedAgain)
+{
+    TwoPlots          p;
+    UndoManager       undo;
+    const std::string formula = "speed * 1.0 + accel * 2.0 - speed * 3.0 + accel * 4.0";
+    Series&           sum     = test::add_formula(p.fig, undo, formula, *p.top, *p.speed);
+    const std::string name    = "speed * 1.0 + accel * 2.0 - spe\xE2\x80\xA6";
+    EXPECT_EQ(sum.label(), name);
+    const auto from = parse_computed_from(sum.computed_from());
+    ASSERT_TRUE(from) << sum.computed_from();
+    EXPECT_EQ(from->formula, formula);
+
+    // Another one with the same start has the same name; a formula tells them apart.
+    Series& other = test::add_formula(p.fig, undo, formula + " + 1", *p.top, *p.speed);
+    EXPECT_EQ(other.label(), name);
+    EXPECT_NE(other.auto_color_index(), sum.auto_color_index());
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+    EXPECT_EQ(dlg.insert_name(2), "speed_1_0_accel_2_0_spe");
+    EXPECT_EQ(dlg.insert_name(3), "s3_y");
+
+    Series& twice = test::add_formula(p.fig, undo, dlg.insert_name(2) + " * 2", *p.top, *p.speed);
+    EXPECT_EQ(twice.label(), "speed_1_0_accel_2_0_spe * 2");
+
+    p.accel->set_y(std::vector<float>{1, 1, 1, 1});
+    Figure*    figures[] = {&p.fig};
+    const auto again     = curves_to_compute(computed_curves(figures), {p.accel});
+    ASSERT_EQ(again.size(), 3u);
+    for (const auto& curve : again)
+    {
+        const auto inputs = computed_inputs(curve);
+        set_computed(*curve.series, inputs, compute_samples(inputs));
+    }
+    // 6 - 2 * speed
+    EXPECT_EQ(y_of(sum), (std::vector<float>{6, 2, -2, -6}));
+    EXPECT_EQ(y_of(twice), (std::vector<float>{12, 4, -4, -12}));
+}
+
+TEST(SeriesTransformDialog, ATypedNameIsNotShortened)
+{
+    TwoPlots                  p;
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+    const std::string typed = "The difference of the speed and the acceleration";
+    dlg.set_name(typed);
+    dlg.set_formula("speed - accel");
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(p.top->series().back()->label(), typed);
+
+    dlg.preselect({.targets = {{p.bottom, p.temp}}});
+    dlg.set_formula("y * 2");
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(p.bottom->series().back()->label(), "temp" + kDot + typed);
+}
+
+// "Same plot" can be another one of the figure, until the dialog opens again.
+TEST(SeriesTransformDialog, TheResultCanGoIntoAnotherPlot)
+{
+    TwoPlots                  p;
+    UndoManager               undo;
+    ui::CustomTransformDialog dlg;
+    SeriesTransformMode       output = SeriesTransformMode::Copy;
+    dlg.set_undo_manager(&undo);
+    dlg.set_series_transform_hooks(hooks_for(p.fig));
+    dlg.set_output_binding([&]() { return output; }, [&](SeriesTransformMode m) { output = m; });
+    dlg.open(&p.fig);
+    dlg.set_formula("speed - accel");
+    EXPECT_EQ(dlg.result_plot(), nullptr) << "the plot of the source";
+
+    dlg.put_result_in_plot(1);
+    EXPECT_EQ(dlg.result_plot(), p.bottom);
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(p.top->series().size(), 2u);
+    ASSERT_EQ(p.bottom->series().size(), 2u);
+    const Series& made = *p.bottom->series()[1];
+    EXPECT_EQ(made.label(), "speed - accel");
+    EXPECT_EQ(y_of(made), (std::vector<float>{0, 1, 0, -3}));
+    const auto from = parse_computed_from(made.computed_from());
+    ASSERT_TRUE(from) << made.computed_from();
+    EXPECT_EQ(from->target, p.speed->node_id());
+    Figure* figures[] = {&p.fig};
+    EXPECT_EQ(computed_curves(figures).size(), 1u);
+    EXPECT_LE(p.bottom->y_limits().min, -3.0);
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(p.bottom->series().size(), 1u);
+
+    // A new subplot is a new subplot.
+    output = SeriesTransformMode::NewSubplot;
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(p.fig.axes().size(), 3u);
+    EXPECT_EQ(p.bottom->series().size(), 1u);
+
+    output = SeriesTransformMode::Copy;
+    dlg.open(&p.fig);
+    dlg.set_formula("speed - accel");
+    EXPECT_EQ(dlg.result_plot(), nullptr) << "opened again";
+
+    // Not where x counts the time in another way.
+    dlg.put_result_in_plot(1);
+    p.bottom->xaxis_datetime(true);
+    EXPECT_EQ(dlg.result_plot(), nullptr);
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(p.top->series().size(), 3u);
+    EXPECT_EQ(p.bottom->series().size(), 1u);
+}
+
 TEST(SeriesTransformDialog, AnotherTransformOfAResultIsNotTheFormula)
 {
     TwoPlots    p;
@@ -1860,6 +2197,37 @@ TEST(SeriesTransformDialog, PreviewIsWhatApplyGives)
     EXPECT_TRUE(std::isnan(applied[0]) && std::isnan(preview.y[0]));
     for (size_t i = 1; i < applied.size(); ++i)
         EXPECT_NEAR(out.y_offset() + applied[i], preview.y[i], 1e-6);
+}
+
+// Two values of a parameter can give the same range: the RMS tells which is better.
+TEST(SeriesTransformDialog, ThePreviewSaysTheRmsOfTheResult)
+{
+    TwoPlots                  p;
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+    dlg.set_formula("speed - accel");   // 0, 1, 0, -3
+    EXPECT_DOUBLE_EQ(dlg.preview().rms, std::sqrt(2.5));
+    EXPECT_EQ(ui::formula_preview_text(dlg.preview(), true), "Result: -3 to 1, RMS 1.581");
+
+    dlg.set_formula("sqrt(speed - 2.5)");   // two gaps, then the roots of 1.5 and 3.5
+    EXPECT_NEAR(dlg.preview().rms, std::sqrt(2.5), 1e-12);
+    EXPECT_EQ(ui::formula_preview_text(dlg.preview(), true),
+              "Result: 1.225 to 1.871, RMS 1.581, with 2 of 4 samples left as gaps");
+
+    dlg.set_formula("speed * 0");
+    EXPECT_EQ(dlg.preview().rms, 0.0);
+    // Their squares are no doubles.
+    dlg.set_formula("speed * 0 - 3e200");
+    EXPECT_NEAR(dlg.preview().rms / 3e200, 1.0, 1e-12);
+    dlg.set_formula("speed * 0 + 3e-200");
+    EXPECT_NEAR(dlg.preview().rms / 3e-200, 1.0, 1e-12);
+
+    dlg.set_formula("y * 2");
+    EXPECT_TRUE(
+        ui::formula_preview_text(dlg.preview(), false).starts_with("Result for speed: 0 to"))
+        << ui::formula_preview_text(dlg.preview(), false);
+    dlg.set_formula("speed * 0 + sqrt(-1)");
+    EXPECT_EQ(ui::formula_preview_text(dlg.preview(), true), "No sample of speed has a value");
 }
 
 // A formula of named series has the times of all of them, in the preview and
@@ -2190,7 +2558,7 @@ TEST(SeriesTransformMenu, GroupsAndNamesTheTransforms)
 }
 
 // QA S2-09: one naming style, the app's menu style (Title Case, as in
-// "Custom Formula..." under them): "Square root" and "Cumulative sum" were
+// "Custom Formula..." above them): "Square root" and "Cumulative sum" were
 // sentence case next to "Custom Formula...".
 TEST(TransformMenu, BuiltInLabelsAreTitleCase)
 {

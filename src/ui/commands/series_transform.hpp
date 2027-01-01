@@ -113,6 +113,9 @@ struct SeriesTransformSpec
     bool changes_units = false;
     // Output x is a new absolute domain (FFT frequencies): x offset is cleared.
     bool x_absolute = false;
+    // Output x is computed (x * 1000), so a new subplot is not linked in x with the source,
+    // unless it came out the same.
+    bool changes_x = false;
     // `fn` works with time (the FFT): its x_in is the stored x in seconds.
     bool x_in_seconds = false;
     // The unit of x, see x_time_unit(); Auto: what each source's x axis tells.
@@ -128,6 +131,10 @@ struct SeriesTransformSpec
     // `changes_units` is set).
     std::string x_label;
     std::string y_label;
+    // SeriesTransformMode::Copy: another plot of the sources' figure for the
+    // results, on its left Y axis.  Null: each goes beside its source, as do those
+    // of the sources that are in this plot.  Its x must count the time as theirs do.
+    Axes* put_in = nullptr;
 };
 
 // Spec for a TransformRegistry entry (built-in or registered by name).
@@ -138,10 +145,11 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
 // origin-aware form (SeriesTransformSpec::fn_at): make_registry_transform_spec()
 // uses it for `name`.  The registry's own callback has no x offset to give.
 // `one_result`: it makes one series called `name` (SeriesTransformSpec::
-// series_name) however many series it is applied to.
+// series_name) however many series it is applied to.  `changes_x`: see the spec.
 void set_origin_transform(const std::string&        name,
                           SeriesTransformSpec::FnAt fn,
-                          bool                      one_result = false);
+                          bool                      one_result = false,
+                          bool                      changes_x  = false);
 void clear_origin_transform(const std::string& name);
 
 // Short suffix for a registry transform name ("Derivative" -> "d/dt").
@@ -176,6 +184,9 @@ std::string transformed_series_name(const std::string& name,
                                     const std::string& suffix,
                                     size_t             series_index,
                                     const std::string& formula = {});
+
+// A formula as a name: of more characters than `most` it ends in an ellipsis.
+std::string short_formula_name(const std::string& formula, size_t most = 32);
 
 struct SeriesTransformHooks
 {
@@ -220,10 +231,10 @@ std::string transform_gaps_message(const SeriesTransformResult& result, const st
 // not known (SeriesTransformHooks::figure_of) or has 3D axes, whose layout
 // takes no subplot; the source plots keep their view.
 //
-// Autoscale rule: a view that showed all data shows all data again.  A view the
-// user chose keeps its x range, and its y range too unless the result is above
-// or below it, or fills less than a quarter of its height and less than the
-// source did.  Then y is fitted to what the x range shows.
+// Autoscale rule, for the plots that get results: a view that showed all data shows all data again.
+// A view the user chose keeps its x range, and its y range too unless the result is above or below
+// it, or fills less than a quarter of its height and less than the source did.  Then y is fitted to
+// what the x range shows.
 SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTarget>& targets,
                                              const SeriesTransformSpec&                spec,
                                              SeriesTransformMode                       mode,

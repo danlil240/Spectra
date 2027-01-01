@@ -492,7 +492,7 @@ FigureId open_spectrum_figure(FigureManager&          figures,
         return INVALID_FIGURE_ID;
     }
     // create_figure() named the tab "Figure N", which wins over the figure's own title.
-    figures.set_title(id, figure->tab_title());
+    figures.set_numbered_title(id, figure->tab_title());
     figures.switch_to(id);
     if (source_out)
         *source_out = std::move(source);

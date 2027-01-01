@@ -937,8 +937,9 @@ class ImGuiIntegration
     Series* curve_of_file(const std::string& path) const;
     // Closes the Statistics, the Events or the Data Bindings window if it has the focus (Esc).
     bool close_focused_tool_window();
-    // The next window opens at the top left of the plot area for the first time.
-    void place_tool_window() const;
+    // The next window, @p title, opens at the right of the plot area for the first time,
+    // beside the legend.  @p size: its first one.
+    void place_tool_window(const char* title, ImVec2 size) const;
     void draw_layout_session();
     void set_spectrum_redraw_handler(
         std::function<bool(const SpectrumSettings&)>     redraw,
@@ -1788,10 +1789,21 @@ class ImGuiIntegration
     size_t csv_formula_begin_ = 0;
     size_t csv_formula_end_   = 0;
     bool   csv_formula_focus_ = false;
+    // All of it is selected since "Formula..." was chosen.
+    bool csv_formula_prefilled_ = false;
     // Window size the picker was last placed for: a resize centres it again.
     float csv_dialog_display_w_ = 0.0f;
     float csv_dialog_display_h_ = 0.0f;
     float csv_dialog_scale_     = 0.0f;
+    // What the last frame measured: its height with all of its content, and with the
+    // shortest list.
+    float csv_dialog_height_       = 0.0f;
+    float csv_dialog_least_height_ = 0.0f;
+    // On the next frame it takes that height, and its place in the middle.
+    bool csv_dialog_fit_    = false;
+    bool csv_dialog_centre_ = false;
+    // The file of the picker is read with other options: it stays where it is.
+    bool csv_dialog_read_again_ = false;
     // "1 of 3": position in the batch of files queued together.
     size_t csv_batch_total_ = 0;
     size_t csv_batch_index_ = 0;

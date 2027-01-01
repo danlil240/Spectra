@@ -9,6 +9,7 @@
 
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <functional>
 #include <initializer_list>
@@ -79,6 +80,31 @@ bool has_curves(const Axes& axes)
 bool is_empty(const Axes& axes)
 {
     return axes.series().empty() && (!axes.twin() || axes.twin()->series().empty());
+}
+
+// "5 µs" for 5e-06 s and "200 kHz" for 2e+05 Hz.  Empty for a number that reads well
+// as it is: 0.1 s and longer (no kiloseconds), 0.001 Hz to 9999 Hz.
+std::string with_prefix(double v, int digits, std::string_view unit)
+{
+    constexpr std::pair<double, const char*> PREFIXES[] = {{1e12, "T"},
+                                                           {1e9, "G"},
+                                                           {1e6, "M"},
+                                                           {1e3, "k"},
+                                                           {1.0, ""},
+                                                           {1e-3, "m"},
+                                                           {1e-6, "\xC2\xB5"},
+                                                           {1e-9, "n"},
+                                                           {1e-12, "p"}};
+    // The digits shown decide: 0.9999999 ms is 1 ms.
+    const auto   shown = [digits](double x) { return std::format("{:.{}g}", x, digits); };
+    const double size  = std::abs(std::strtod(shown(v).c_str(), nullptr));
+    const bool   plain = unit == "s" ? size >= 0.1 : size >= 1e-3 && size < 1e4;
+    if (plain || !std::isfinite(size))
+        return {};
+    for (const auto& [factor, prefix] : PREFIXES)
+        if (size >= factor)
+            return shown(v / factor).append(" ").append(prefix).append(unit);
+    return {};   // zero, or beyond them
 }
 
 uint64_t bits(double v)
@@ -166,12 +192,23 @@ std::vector<std::string> difference_lines(const Axes& axes, double from, double 
     std::string       line = measure::x_difference_line(axes, from, to, unit);
     if (time && line.starts_with("\xCE\x94x"))
         line.replace(0, 3, "\xCE\x94t");
+    if (unit == "s")
+        if (const std::string short_time = with_prefix(to - from, 6, unit); !short_time.empty())
+        {
+            const size_t at = line.find("  ") + 2;
+            line.replace(at, line.find(" s", at) + 2 - at, short_time);
+        }
     std::vector<std::string> lines{std::move(line)};
     // A period reads as a frequency too.
     const auto   seconds = seconds_per(unit);
     const double period  = seconds ? std::abs(to - from) * *seconds : 0.0;
     if (period > 0.0 && std::isfinite(1.0 / period))
-        lines.push_back("1/\xCE\x94t  " + std::format("{:.4g}", 1.0 / period) + " Hz");
+    {
+        std::string rate = with_prefix(1.0 / period, 4, "Hz");
+        if (rate.empty())
+            rate = std::format("{:.4g}", 1.0 / period) + " Hz";
+        lines.push_back("1/\xCE\x94t  " + rate);
+    }
     return lines;
 }
 
@@ -374,8 +411,12 @@ bool Table::refresh(const Figure&          figure,
             continue;
         const XRange range = pair.range();
         double       sum   = 0.0;
-        double       lo    = std::numeric_limits<double>::max();
-        double       hi    = std::numeric_limits<double>::lowest();
+        // Of the distances from the first sample: far from zero, squares lose the rest.
+        double first   = 0.0;
+        double middle  = 0.0;
+        double squares = 0.0;
+        double lo      = std::numeric_limits<double>::max();
+        double hi      = std::numeric_limits<double>::lowest();
         probe::visit_samples(*row.series,
                              range.lo,
                              range.hi,
@@ -384,7 +425,11 @@ bool Table::refresh(const Figure&          figure,
                                  ++read_;
                                  if (x >= range.lo && x <= range.hi && std::isfinite(y))
                                  {
-                                     ++row.samples;
+                                     if (row.samples++ == 0)
+                                         first = y;
+                                     const double off = (y - first) - middle;
+                                     middle += off / static_cast<double>(row.samples);
+                                     squares += off * ((y - first) - middle);
                                      sum += y;
                                      lo = std::min(lo, y);
                                      hi = std::max(hi, y);
@@ -393,9 +438,12 @@ bool Table::refresh(const Figure&          figure,
                              });
         if (row.samples > 0)
         {
-            row.min  = lo;
-            row.max  = hi;
-            row.mean = sum / static_cast<double>(row.samples);
+            row.min      = lo;
+            row.max      = hi;
+            const auto n = static_cast<double>(row.samples);
+            row.mean     = sum / n;
+            row.std      = std::sqrt(squares / (row.samples > 1 ? n - 1.0 : 1.0));
+            row.rms      = std::hypot(row.mean, std::sqrt(squares / n));
         }
     }
     return true;
@@ -411,11 +459,11 @@ std::string Table::tsv(const Axes* reference, const CursorPair& pair) const
     std::string x_name = reference ? mathtext::to_plain_text(reference->xlabel()) : std::string();
     if (x_name.empty())
         x_name = "x";
-    std::string out = "series\taxis\tat A\tat B\tchange\tmin\tmax\tmean\tn\n";
+    std::string out = "series\taxis\tat A\tat B\tchange\tmin\tmax\tmean\tstd\trms\tn\n";
     out += x_name + "\t\t" + text(reference, 'x', place(pair.a)) + '\t'
            + text(reference, 'x', place(pair.b)) + '\t'
            + (pair.both() ? exact_text(nullptr, 0, pair.b->x - pair.a->x) : std::string())
-           + "\t\t\t\t\n";
+           + "\t\t\t\t\t\t\n";
     for (const Row& r : rows_)
     {
         // A series has either values or states.
@@ -424,9 +472,10 @@ std::string Table::tsv(const Axes* reference, const CursorPair& pair) const
                + text(nullptr, 0, r.change()) + '\t';
         if (r.samples > 0)
             out += exact_text(r.axes, 'y', r.min) + '\t' + exact_text(r.axes, 'y', r.max) + '\t'
-                   + exact_text(r.axes, 'y', r.mean);
+                   + exact_text(r.axes, 'y', r.mean) + '\t' + exact_text(nullptr, 0, r.std) + '\t'
+                   + exact_text(r.axes, 'y', r.rms);
         else
-            out += "\t\t";
+            out += "\t\t\t\t";
         out += '\t' + std::to_string(r.samples) + '\n';
     }
     return out;

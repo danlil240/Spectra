@@ -33,6 +33,23 @@ summarise the main changes rather than listing every commit.
 - **The web site has a new look**, easier on the eyes and with figures that Spectra drew from the code beside them. All
   addresses and links into the pages stay the same. The guides (using the app, live topics, layouts, plugins and more)
   are pages of the site instead of Markdown files, the diagrams are drawn again, and tables can be read on a phone.
+- **Cursors** window: type an exact position for A or B. It also lists the standard deviation and the RMS between them,
+  and "Copy as TSV" has both before the number of samples. Short times and high frequencies read `5 µs` and `200 kHz`,
+  not `5e-06 s`. A long name, such as that of a fit, is shortened there and no longer hides the numbers.
+- **Custom Formula** is near the top of the Transforms menu. Its fields keep their place while you type, the preview also
+  shows the RMS of the result, and in a figure with several plots the result can go into another of them. A long formula
+  gives its curve a short name, so the legend stays small; a name you type is never shortened.
+- **Fit** keeps still while you type a formula, shows the samples beside the curve, and remembers the last eight formulas
+  you added a curve with.
+- The CSV column picker is as high as its columns need (up to ten rows), shows the first rows of Excel files too, and no
+  longer moves while you use it. Typing in the x formula replaces the column it starts with.
+- **Limits**, **Events**, **Statistics**, **Shift in Time** and **Data Bindings** open at the upper right of the plot,
+  beside the legend, and no longer over the start of a recording.
+- **Limits** asks for a curve when none is selected and several could be meant. It took the first one.
+- **Ctrl+click** on a legend entry selects its curve; with **Shift** it is added to the selection.
+- A narrow zoom box over the whole height of a plot zooms to that slice of x, and one over the whole width to that
+  slice of y.
+- A second tab of the same file is called "heater (2)", so the two can be told apart.
 - All dialogs have the same title bar with a close button, and **Esc** closes each of them as **Cancel** does. The list
   of shortcuts closes with **Esc** too, renaming a tab is a dialog like the others, and questions ("Unsaved changes")
   can be moved away from what they are about.
@@ -58,8 +75,10 @@ summarise the main changes rather than listing every commit.
 - The x formula in the CSV column picker can compare a text column with a word, such as `state == "STABLE" ? t : nan`.
 - A filter that no column matches no longer puts a red error message over the CSV column picker.
 - **Shift in Time**, opened with nothing selected, takes a curve of the plot in front instead of one in another tab.
+- The list in the **Events** window keeps at least four rows when its options are open.
 - **Move to** or **Copy to > New Subplot Below** keeps the x label, and zooms and pans together with the plot the
-  curve came from.
+  curve came from. So does the new subplot of a transform or a formula, unless its x is another one, such as frequency.
+- **Enter** plots as soon as the CSV column picker is open. It did nothing until you clicked somewhere.
 - **Show Spectrum** and **Show Spectrogram** say which curve they used when several are selected.
 - **Find Events** shows the highest or lowest value of what the condition compares: for `abs(a - b) > 1` that of
   `abs(a - b)`, not of `a`.

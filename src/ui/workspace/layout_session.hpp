@@ -16,6 +16,8 @@
 #include "csv_match.hpp"
 #include "layout.hpp"
 
+struct ImVec2;
+
 namespace spectra
 {
 
@@ -138,6 +140,7 @@ class LayoutSession
         shown_unasked_ = false;
     }
     static constexpr const char* TITLE = "Data Bindings";
+    static ImVec2                first_size();
     // Draws the Data Bindings window.  No-op unless visible.
     void draw();
 

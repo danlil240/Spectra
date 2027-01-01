@@ -23,6 +23,10 @@ namespace spectra
 {
 
 class UndoManager;
+namespace ui::settings
+{
+class SettingsStore;
+}
 
 class FitDialog
 {
@@ -38,6 +42,8 @@ class FitDialog
         UndoManager*                                                              undo = nullptr;
     };
     void set_host(Host host) { host_ = std::move(host); }
+    // Keeps the own formulas with which a curve was added.
+    void set_settings_store(ui::settings::SettingsStore* store) { store_ = store; }
 
     enum class Range : uint8_t
     {
@@ -59,8 +65,11 @@ class FitDialog
     // As the controls do.
     const FitSettings& settings() const { return settings_; }
     void               set_settings(const FitSettings& settings);
-    void               set_range(Range range) { range_ = range; }
-    void               set_residuals(bool on) { residuals_ = on; }
+    // The first time the own formula is chosen it is the one used last.
+    void choose_model(FitModel model);
+    void set_formula(const std::string& formula);
+    void set_range(Range range) { range_ = range; }
+    void set_residuals(bool on) { residuals_ = on; }
 
     // The fit of what is chosen now, once it is computed; null until then.
     const FitResult* result() const;
@@ -122,11 +131,16 @@ class FitDialog
     std::optional<Target>      target(const std::vector<Target>& all) const;
     std::optional<CursorRange> between(const Figure& figure, const Axes& axes) const;
 
+    // There is a fit, and it is of what the fields say now.
+    bool can_add() const;
     void draw_curve_choice();
     void draw_formula();
+    void draw_used_formulas();
     void draw_result(const Target& target);
 
-    Host              host_;
+    Host                         host_;
+    ui::settings::SettingsStore* store_ = nullptr;
+
     bool              open_  = false;
     bool              focus_ = false;   // opened, or asked for again
     SeriesRef<Series> series_;
@@ -137,6 +151,11 @@ class FitDialog
     std::map<std::string, double> starts_;
     std::vector<std::string>      names_;   // of the formula
     std::string                   formula_problem_;
+    bool                          formula_offered_ = false;
+    bool                          focus_formula_   = false;   // just chosen: typed at once
+    // The highest that the fits of this curve were drawn, at a scale of 1: what is below
+    // keeps its place.
+    float result_height_ = 0.0f;
 
     std::unique_ptr<Job> job_;
     Request              request_;   // of shown_

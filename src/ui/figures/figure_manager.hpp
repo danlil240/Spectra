@@ -24,6 +24,17 @@ class TabBar;
 // Existing code that uses FigureState continues to compile unchanged.
 using FigureState = FigureViewModel;
 
+// "heater", or the first of "heater (2)", "heater (3)", ... that is not @p taken.
+std::string numbered_title(const std::string&                             title,
+                           const std::function<bool(const std::string&)>& taken);
+
+// What a tab called @p title after the file @p from is called when the file @p to takes its
+// place: "run1", "run1 + 4 more" and "run1 (2)" begin with "run2" then.  The number is left
+// out, see numbered_title().  Empty when the tab is not called after that file.
+std::string title_after_file_change(const std::string& title,
+                                    const std::string& from,
+                                    const std::string& to);
+
 /**
  * FigureManager — Manages multi-figure lifecycle for Spectra.
  *
@@ -115,6 +126,9 @@ class FigureManager
     // Title management
     std::string get_title(FigureId index) const;
     void        set_title(FigureId index, const std::string& title);
+    // For a name that is not typed but made from a file or a curve: with a number when another
+    // tab has it, "heater (2)".
+    void set_numbered_title(FigureId index, const std::string& title);
     // Names a tab that is still called "Figure N" after the file it shows, and
     // the number of other files shown with it: "run1", "run1 + 4 more".
     void name_after_file(FigureId index, const std::string& path, size_t more = 0);

@@ -15,6 +15,8 @@
 
 #include "ui/data/series_statistics.hpp"
 
+struct ImVec2;
+
 namespace spectra
 {
 class Figure;
@@ -66,6 +68,7 @@ class StatisticsPanel
     std::string tsv() const { return statistics_tsv(rows_); }
 
     static constexpr const char* TITLE = "Statistics";
+    static ImVec2                first_size();
     // The window (inside an ImGui frame); refreshes first.  True when the table was
     // copied to the clipboard.
     bool draw(const Figure*                  fig,

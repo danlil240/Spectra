@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "ui/commands/undo_manager.hpp"
+#include "ui/figures/figure_manager.hpp"
 #include "ui/figures/spectrum_figure.hpp"
 #include "core/data_binding.hpp"
 
@@ -37,6 +38,26 @@ void sine(std::vector<float>& x, std::vector<float>& y, size_t n, double rate, d
 }
 
 }   // namespace
+
+TEST(SpectrumFigure, ASecondSpectrumOfACurveGetsANumber)
+{
+    Figure             source;
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);
+    auto& series = source.subplot(1, 1, 1).line(x, y);
+    series.label("gyro");
+    SpectrumSource samples;
+    std::string    error;
+    ASSERT_TRUE(
+        spectrum_source(series, SpectrumView::Spectrum, SpectrumTimeUnit::Auto, samples, error))
+        << error;
+    FigureRegistry registry;
+    FigureManager  figures(registry);
+    const FigureId first  = open_spectrum_figure(figures, samples, error);
+    const FigureId second = open_spectrum_figure(figures, samples, error);
+    ASSERT_NE(second, INVALID_FIGURE_ID) << error;
+    EXPECT_EQ(figures.get_title(second), figures.get_title(first) + " (2)");
+}
 
 TEST(SpectrumFigure, SpectrumPeaksAtTheToneFrequency)
 {

@@ -32,11 +32,12 @@ arrows go from control to control. **Esc** gives it back to the plot. On macOS o
 | Wheel | Zoom at the pointer | Zoom at the pointer |
 | Shift + wheel | Zoom X only | Zoom the axis ranges |
 | Ctrl + wheel | Zoom Y only | |
-| Ctrl + drag | Zoom to a box | |
+| Ctrl + drag | Zoom to a box; a narrow one over the whole height of the plot zooms X only | |
 | Right-drag | Zoom | Along an axis: zoom the range of that axis |
 | Double-click | Fit the view to the data (Pan tool) | Fit the view to the data |
 | Drag, wheel or double-click on an axis | Pan, zoom or fit that axis only | |
 
+- A click on a legend entry hides the curve, and **Ctrl+click** selects it (with **Shift** too: adds it to the selection).
 - **A** fits the active plot and **R** all plots. **Home** goes back to the original view.
 - **Shift+A** fits only the y axes, to what is in view: zoom in on a moment, press it, and every plot with a linked
   x axis uses its whole height. Turn on **View > Keep Y Fitted** and it happens after each zoom and pan. Setting the
@@ -197,12 +198,13 @@ Press **X** and click twice: the first click places cursor **A**, the second **B
 every plot over the same x axis, so you can click a peak in one plot and its answer in another. The top plot
 shows the time between them, and its frequency when the axis is in seconds, milliseconds or another unit of
 time. The **Cursors** window lists every visible curve with its value at A and at B, the change, and the
-minimum, maximum and mean between them.
+minimum, maximum, mean, standard deviation and RMS between them.
 
 | To | Do this |
 |---|---|
 | Move a cursor | Drag its line, or click somewhere else to move the one you used last |
 | Place it off the samples | Hold **Alt**. Without it a cursor goes to the nearest sample of a curve under the pointer |
+| Put it at an exact place | Type the number in the window (not on a date axis) |
 | Step it by one sample | **Left**, **Right** (with **Shift** ten samples) |
 | Go to the next peak or trough | **Ctrl+Left**, **Ctrl+Right** |
 | Show only what is between them | **Zoom to** in the window |
@@ -243,9 +245,9 @@ Filter the rows, click one of them and clear the filter again to see what was be
 
 ### Limits and alarms
 
-Right-click a line or a scatter > **Limits...**, or pick **Tools > Limits and Alarms...**, and type any of the four
-levels: low alarm, low warning, high warning, high alarm. An empty field is no limit. A value on a limit is
-still within it.
+Right-click a line or a scatter > **Limits...**, or pick **Tools > Limits and Alarms...** (and choose the curve there
+if none is selected). Type any of the four levels: low alarm, low warning, high warning, high alarm. An empty field is
+no limit. A value on a limit is still within it.
 
 - **In the plot** the parts of the curve beyond a limit have the warning or the alarm colour, in a lighter or darker
   shade when the curve has nearly that colour, also in exported images.
@@ -434,7 +436,7 @@ others. If a plot has only one curve, you need not select it. The **Transforms**
 | Choice | Result |
 |---|---|
 | **Same Plot** | A new curve beside the source |
-| **New Subplot** | A new curve in a subplot below the source |
+| **New Subplot** | A new curve in a subplot below the source, which zooms and pans in x together with it, unless its x is another one (frequency, or a formula that computes x) |
 | **Replace Source** | The data of the source changes. Ctrl+Z gives back exactly the samples there were |
 
 The menu has:
@@ -484,7 +486,9 @@ interpolated.
 
 ### Custom Formula
 
-**Transforms > Custom Formula...** computes anything else. A plot shows the result while you type.
+**Transforms > Custom Formula...** computes anything else. A plot shows the result while you type, with
+its lowest and highest value and its RMS. In a figure with several plots, the list beside **Same plot** picks the plot
+that gets the result.
 
 - **`y`** is the curve that the formula is applied to, and `x` its time: `y * 2`, `deriv(y)`, `integ(y)`,
   `lowpass(y, 5)` (cutoff in Hz). With several curves chosen under **Apply to**, each gets a result.
@@ -520,7 +524,7 @@ while you choose, and its numbers:
 
 - **Curve:** a line, a polynomial of degree 2 to 5, an exponential `a·e^(b·x) + c`, a power `a·x^b`, a sine, or your own
   formula. In a formula of `x` every other name is a number to find: `a * exp(-x / tau) + c`. If the search does not find
-  them, type values that are near under **Start at**.
+  them, type values that are near under **Start at**. The arrow beside the field lists the formulas you used before.
 - **Samples:** all, those in view, or those between the two cursors.
 - **The numbers** have their standard errors (±). **R²** is the part of the variation that the curve explains, and **RMSE**
   how far the samples are from it, in the unit of y. **Copy** copies the equation and the numbers with all digits.

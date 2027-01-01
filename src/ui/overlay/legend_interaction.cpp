@@ -1124,19 +1124,29 @@ bool LegendInteraction::draw_entry_row(Series&         s,
     if ((label.truncated || !went_beyond.empty())
         && ImGui::IsMouseHoveringRect(ImVec2(row_x, row_y), ImVec2(row_x + width, row_y + row_h))
         && ImGui::IsWindowHovered())
-        ImGui::SetTooltip("%s%s%s",
+        ImGui::SetTooltip("%s%s%s%s",
                           visual_order(full).c_str(),
                           went_beyond.empty() ? "" : "\n",
-                          went_beyond.c_str());
+                          went_beyond.c_str(),
+                          !toggleable_ || !select_series_        ? ""
+                          : ImGui::GetIO().ConfigMacOSXBehaviors ? "\nCmd+click: select"
+                                                                 : "\nCtrl+click: select");
 
     // Click-to-toggle: invisible button over the whole row, including the
     // visibility icon slot at its right end.
     if (toggleable_)
     {
+        const bool selects = ImGui::GetIO().KeyCtrl && select_series_ && drawing_axes_;
         ImGui::SetCursorScreenPos(ImVec2(row_x, row_y));
         if (ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, width), row_h)))
         {
-            if (suppress_click_id_ == s.instance_id())
+            if (selects)
+            {
+                suppress_click_id_ = 0;
+                last_toggled_id_   = 0;
+                select_series_(*drawing_axes_, s, ImGui::GetIO().KeyShift);
+            }
+            else if (suppress_click_id_ == s.instance_id())
             {
                 suppress_click_id_ = 0;   // release of a double-click: already handled
             }
@@ -1162,7 +1172,8 @@ bool LegendInteraction::draw_entry_row(Series&         s,
 
         // Hover highlight
         const bool hovered = ImGui::IsItemHovered();
-        if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && drawing_axes_)
+        if (hovered && !selects && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
+            && drawing_axes_)
         {
             // Double-click: solo this series (again: restore).  The first
             // click of the pair toggled it: undo that, so the solo is the one

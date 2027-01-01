@@ -678,6 +678,87 @@ TEST(LegendBoundsImGui, EntryDraggedToAnotherPlotLeavesTheLegend)
     ImGui::DestroyContext();
 }
 
+// Ctrl+click on an entry selects its series, and with Shift adds it.  It hides nothing, and
+// two quick ones are no double-click, which shows one series alone.
+TEST(LegendBoundsImGui, CtrlClickOnAnEntrySelectsItsSeries)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io              = ImGui::GetIO();
+    io.DisplaySize           = ImVec2(800.0f, 600.0f);
+    io.DeltaTime             = 1.0f / 60.0f;
+    io.IniFilename           = nullptr;
+    io.ConfigMacOSXBehaviors = false;   // Ctrl is Ctrl
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    ui::ThemeManager theme;
+    theme.ensure_initialized();
+    LegendInteraction legend;
+    legend.set_theme_manager(&theme);
+    Axes               ax;
+    std::vector<float> x    = {0.0f, 1.0f};
+    Series&            line = ax.line(x, x).label("alpha");
+
+    std::vector<bool> selected;   // each time: added?
+    int               edits = 0;
+    legend.set_select_series(
+        [&](AxesBase& axes, Series& series, bool add)
+        {
+            EXPECT_EQ(&axes, &ax);
+            EXPECT_EQ(&series, &line);
+            selected.push_back(add);
+        });
+    legend.set_visibility_edit(
+        [&](AxesBase*, const std::string&, const std::function<void()>& change)
+        {
+            ++edits;
+            change();
+        });
+
+    const Rect   vp{20.0f, 30.0f, 300.0f, 400.0f};
+    LegendConfig cfg;
+    cfg.position     = LegendPosition::TopLeft;
+    const auto frame = [&]()
+    {
+        ImGui::NewFrame();
+        legend.draw(ax, vp, 0, cfg, 1);
+        ImGui::Render();
+    };
+    for (int i = 0; i < 3; ++i)
+        frame();
+    const ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+    ASSERT_NE(win, nullptr);
+    io.AddMousePosEvent(win->Pos.x + win->Size.x * 0.5f, win->Pos.y + win->Size.y * 0.5f);
+    frame();
+    const auto click = [&](bool ctrl, bool shift)
+    {
+        io.AddKeyEvent(ImGuiMod_Ctrl, ctrl);
+        io.AddKeyEvent(ImGuiMod_Shift, shift);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+    };
+    click(true, false);
+    click(true, false);   // soon after: a double-click for ImGui
+    EXPECT_EQ(selected, (std::vector<bool>{false, false}));
+    click(true, true);
+    EXPECT_EQ(selected, (std::vector<bool>{false, false, true}));
+    EXPECT_EQ(edits, 0);
+    EXPECT_TRUE(line.visible());
+
+    for (int i = 0; i < 60; ++i)
+        frame();
+    click(false, false);
+    EXPECT_EQ(selected.size(), 3u);
+    EXPECT_EQ(edits, 1);
+    EXPECT_FALSE(line.visible());
+    ImGui::DestroyContext();
+}
+
 // QA S2-13: the row of the series selected on the canvas is highlighted (a
 // tinted row with an accent bar); other rows are not.
 TEST(LegendBoundsImGui, SelectedSeriesRowIsHighlighted)

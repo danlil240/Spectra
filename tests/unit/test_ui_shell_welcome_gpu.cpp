@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <memory>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -33,12 +35,14 @@
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/series_ops.hpp"
     #include "ui/commands/undo_manager.hpp"
+    #include "ui/data/csv_plot.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/docking/dock_system.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
     #include "ui/native_dialog_policy.hpp"
+    #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/workspace_document.hpp"
@@ -484,6 +488,112 @@ TEST(UiShellWelcomeGpu, TheColumnPickerKeepsItsButtonsInView)
     backend.shutdown();
 }
 
+// The windows with the results of an analysis leave the begin of the recording in view,
+// and the legend; where the user put one, it stays.
+TEST(UiShellWelcomeGpu, AnalysisWindowsOpenAtTheRightBesideTheLegend)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(1440, 864));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure             fig(FigureConfig{.width = 1440, .height = 864});
+        Axes&              axes = fig.subplot(1, 1, 1);
+        std::vector<float> x{0.0f, 1.0f, 2.0f, 3.0f};
+        for (const char* name : {"setpoint_C", "temp_C", "duty_pct"})
+            axes.line(x, x).label(name);
+        fig.legend().position = LegendPosition::TopRight;
+        DataInteraction  data;
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 1440, 864));
+        ui.set_data_interaction(&data);
+        data.set_theme_manager(&tm);
+
+        const auto frames = [&](int count)
+        {
+            for (; count > 0; --count)
+            {
+                ImGuiIntegration::HeadlessFrameInput fi{};
+                fi.display_w = 1440.0f;
+                fi.display_h = 864.0f;
+                ui.new_frame_headless(fi);
+                ui.build_ui(fig);
+                const Rect canvas = ui.get_layout_manager().canvas_rect();
+                axes.set_viewport(
+                    {canvas.x + 70.0f, canvas.y + 66.0f, canvas.w - 100.0f, canvas.h - 120.0f});
+                ImGui::EndFrame();
+            }
+        };
+        const auto shown = [](std::string_view name) -> const ImGuiWindow*
+        {
+            for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                if (w->Active && std::string_view(w->Name).starts_with(name))
+                    return w;
+            return nullptr;
+        };
+        frames(4);
+        const ImGuiWindow* legend = shown("##legend_");
+        ASSERT_NE(legend, nullptr) << "no legend drawn";
+        data.put_cursor_a(fig, axes, 1.0, nullptr);
+        data.press_cursor(fig, axes, 900.0, 400.0, 1.0, true);
+        data.end_cursor_drag(900.0, 400.0, true);
+        ASSERT_TRUE(data.cursors_of(fig)->both());
+        frames(4);
+        const ImGuiWindow* cursors = shown("Cursors");
+        ASSERT_NE(cursors, nullptr);
+
+        const Rect canvas = ui.get_layout_manager().canvas_rect();
+        const auto check  = [&](const char* title)
+        {
+            SCOPED_TRACE(title);
+            frames(4);
+            const ImGuiWindow* window = shown(title);
+            ASSERT_NE(window, nullptr);
+            const ImRect at = window->Rect();
+            EXPECT_FALSE(at.Overlaps(legend->Rect()));
+            EXPECT_FALSE(at.Overlaps(cursors->Rect()));
+            EXPECT_GE(at.Min.x, canvas.x);
+            EXPECT_GE(at.Min.y, canvas.y);
+            EXPECT_LE(legend->Pos.x - at.Max.x, 20.0f) << "farther left than it must be";
+        };
+        ui.open_limits(nullptr);
+        check("Limits");
+        ui.events_panel().open(ui::EventsPanel::Tab::Find);
+        check("Events");
+        for (const char c : std::string_view("temp_C > 1"))
+            ui.add_headless_char(static_cast<unsigned char>(c));
+        frames(12);
+        ASSERT_NE(shown("Events"), nullptr);
+        bool  listed = false;
+        auto& tables = ImGui::GetCurrentContext()->Tables;
+        for (int i = 0; i < tables.GetMapSize(); ++i)
+            if (const ImGuiTable* t = tables.TryGetMapData(i); t && t->ColumnsCount == 4)
+                listed = true;
+        EXPECT_TRUE(listed) << "no hits found";
+        EXPECT_EQ(shown("Events")->ScrollMax.y, 0.0f) << "a scroll bar beside the one of the list";
+        ui.open_time_shift(nullptr);
+        check("Shift in Time");
+        ui.open_statistics();
+        check("Statistics");
+
+        // Where the user puts it, it is the next time too.
+        ImGui::SetWindowPos("Events", ImVec2(300.0f, 200.0f));
+        ui.events_panel().set_open(false);
+        frames(3);
+        ui.events_panel().open(ui::EventsPanel::Tab::Find);
+        frames(3);
+        ASSERT_NE(shown("Events"), nullptr);
+        EXPECT_EQ(shown("Events")->Pos.x, 300.0f);
+        EXPECT_EQ(shown("Events")->Pos.y, 200.0f);
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 // A filter that no column matches says so, and Dear ImGui has nothing to complain about:
 // its message covered the picker.
 TEST(UiShellWelcomeGpu, AFilterWithoutAMatchIsNoErrorOfTheColumnPicker)
@@ -578,6 +688,378 @@ TEST(UiShellWelcomeGpu, TheColumnPickerShowsTheSheetsOfAWorkbook)
     }
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
+}
+
+namespace
+{
+
+// The column picker in a window of 1440 x 864, drawn and used as in the app.
+class ColumnPickerGpu : public testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        if (!backend_.init(true))
+            GTEST_SKIP() << "No Vulkan device";
+        ready_ = true;
+        ASSERT_TRUE(backend_.create_offscreen_framebuffer(1600, 1200));
+        ui::ThemeManager::set_current(&tm_);
+        tm_.ensure_initialized();
+        ui_ = std::make_unique<ImGuiIntegration>();
+        ui_->set_theme_manager(&tm_);
+        ASSERT_TRUE(ui_->init_headless(backend_, 1600, 1200));
+        input_.display_w = 1440.0f;
+        input_.display_h = 864.0f;
+    }
+    void TearDown() override
+    {
+        ui_.reset();
+        ui::ThemeManager::set_current(nullptr);
+        if (ready_)
+            backend_.shutdown();
+    }
+
+    void frames(int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            ui_->new_frame_headless(input_);
+            ui_->build_ui(fig_);
+            frame_h_ = ImGui::GetFrameHeight();
+            line_h_  = ImGui::GetTextLineHeight();
+            ImGui::EndFrame();
+        }
+    }
+
+    // The window shown now with `part` in its name; with `scrolled_away`, also one that is
+    // out of view.
+    static ImGuiWindow* window(std::string_view part, bool scrolled_away = false)
+    {
+        for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+            if (w->Active && (scrolled_away || !w->Hidden)
+                && std::string_view(w->Name).find(part) != std::string_view::npos)
+                return w;
+        return nullptr;
+    }
+
+    void open(const std::string& path)
+    {
+        ui_->request_csv_load(path);
+        for (int i = 0; i < 200 && !window("##csv_y_cols"); ++i)
+        {
+            frames(1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        frames(4);
+        ASSERT_NE(window("##csv_y_cols"), nullptr) << "column picker not opened";
+    }
+
+    void click(float x, float y)
+    {
+        input_.mouse_x = x;
+        input_.mouse_y = y;
+        frames(2);
+        input_.mouse_down[0] = true;
+        frames(1);
+        input_.mouse_down[0] = false;
+        frames(4);
+    }
+
+    // The middle of the row with the x column, which stands above the filter; with
+    // `below`, of what stands between them.
+    float x_row(float below = 0.0f) const
+    {
+        return window("##csv_y_cols")->Pos.y - 2.0f * (frame_h_ + spacing()) - below
+               + frame_h_ * 0.5f;
+    }
+    static float spacing() { return ImGui::GetStyle().ItemSpacing.y; }
+    static float left() { return window("##csv_body")->Pos.x; }
+    static float right() { return left() + window("##csv_body")->Size.x; }
+
+    // Clicks entry `i` of the list that is open.
+    void choose(int i)
+    {
+        const ImGuiWindow* list = window("##Combo_");
+        ASSERT_NE(list, nullptr) << "no list is open";
+        const ImVec2 first = list->DC.CursorStartPos;
+        click(first.x + 20.0f,
+              first.y + static_cast<float>(i) * (line_h_ + spacing()) + line_h_ * 0.5f);
+    }
+
+    void choose_formula()
+    {
+        click(left() + 150.0f, x_row());
+        choose(2);
+        ASSERT_EQ(ui_->csv_picker().x_source(), CsvXSource::Formula);
+    }
+
+    void insert_column(int i)
+    {
+        // The line with the first values is between the formula and the filter.
+        click(right() - 20.0f, x_row(line_h_ + spacing()));
+        choose(i);
+    }
+
+    // What must not move under the mouse: the corner, the list with all that is above
+    // it, and the row of buttons, the lowest content.
+    struct Places
+    {
+        ImVec2 corner;
+        float  list    = 0.0f;
+        float  buttons = 0.0f;
+    };
+    static Places places()
+    {
+        const ImGuiWindow* dialog = window("###csv_dialog");
+        const ImGuiWindow* list   = window("##csv_y_cols", true);
+        if (!dialog || !list)
+            return {};
+        return {dialog->Pos, list->Pos.y, dialog->DC.CursorMaxPos.y};
+    }
+    static void expect_same(const Places& now, const Places& before)
+    {
+        EXPECT_EQ(now.corner.x, before.corner.x);
+        EXPECT_EQ(now.corner.y, before.corner.y);
+        EXPECT_EQ(now.list, before.list);
+        EXPECT_EQ(now.buttons, before.buttons);
+    }
+
+    // `columns` numbers in `rows` rows: the names, then the values.
+    static std::string table(int columns, int rows = 4)
+    {
+        std::string text;
+        for (int r = -1; r < rows; ++r)
+            for (int c = 0; c < columns; ++c)
+                text += (r < 0 ? "c" + std::to_string(c) : std::to_string(r * (c + 1)))
+                        + (c + 1 < columns ? "," : "\n");
+        return text;
+    }
+    static std::string sheet(int columns)
+    {
+        std::string text;
+        for (int r = 1; r < 5; ++r)
+        {
+            text += "<row>";
+            for (int c = 0; c < columns; ++c)
+                text += "<c><v>" + std::to_string(r + c) + "</v></c>";
+            text += "</row>";
+        }
+        return text;
+    }
+
+    VulkanBackend                        backend_;
+    bool                                 ready_ = false;
+    ui::ThemeManager                     tm_;
+    Figure                               fig_{FigureConfig{.width = 800, .height = 600}};
+    std::unique_ptr<ImGuiIntegration>    ui_;
+    ImGuiIntegration::HeadlessFrameInput input_;
+    float                                frame_h_ = 0.0f;
+    float                                line_h_  = 0.0f;
+};
+
+}   // namespace
+
+// The list was three rows high in a window with lots of room: what was below was missed.
+TEST_F(ColumnPickerGpu, ShowsUpToTenColumnsWhereThereIsRoom)
+{
+    const test::TableFile ten("ten.csv", table(11));   // x and ten others
+    ASSERT_NO_FATAL_FAILURE(open(ten.path()));
+    EXPECT_EQ(window("##csv_y_cols")->ScrollMax.y, 0.0f) << "columns below the fold";
+    EXPECT_EQ(window("##csv_body")->ScrollMax.y, 0.0f);
+    EXPECT_NE(window("##csv_preview"), nullptr);
+    const float height = window("###csv_dialog")->Size.y;
+    ui_->csv_picker().set_filter("c1");
+    frames(3);
+    EXPECT_EQ(window("###csv_dialog")->Size.y, height) << "the filter must not change it";
+}
+
+TEST_F(ColumnPickerGpu, ScrollsAmongManyColumns)
+{
+    const test::TableFile many("many.csv", table(30));
+    ASSERT_NO_FATAL_FAILURE(open(many.path()));
+    const auto rows_shown = []
+    {
+        const ImGuiWindow* list = window("##csv_y_cols");
+        return list->Size.y / (list->ContentSize.y / 29.0f);
+    };
+    EXPECT_GE(rows_shown(), 10.0f);
+    EXPECT_LE(rows_shown(), 11.0f);
+    const auto expect_in_the_middle = [&]
+    {
+        const ImGuiWindow* dialog = window("###csv_dialog");
+        EXPECT_NEAR(dialog->Pos.x + dialog->Size.x * 0.5f, input_.display_w * 0.5f, 1.0f);
+        EXPECT_NEAR(dialog->Pos.y + dialog->Size.y * 0.5f, input_.display_h * 0.5f, 1.0f);
+    };
+    expect_in_the_middle();
+    input_.display_w = 720.0f;
+    input_.display_h = 432.0f;
+    frames(4);
+    EXPECT_GE(rows_shown(), 3.0f);
+    expect_in_the_middle();
+}
+
+// The list of sheets took the room of the first rows.
+TEST_F(ColumnPickerGpu, ShowsTheFirstRowsOfAWorkbook)
+{
+    const test::TableFile book(
+        "book.xlsx",
+        test::xlsx({{"Run 1", sheet(6)}, {"Run 2", sheet(6)}, {"Run 3", sheet(6)}}));
+    ASSERT_NO_FATAL_FAILURE(open(book.path()));
+    EXPECT_NE(window("##csv_preview"), nullptr) << "no first rows";
+    EXPECT_EQ(window("##csv_y_cols")->ScrollMax.y, 0.0f);
+}
+
+// A line about the x column came above the list and pushed it, and what follows, down.
+TEST_F(ColumnPickerGpu, StaysWhereItIsWhenALineAboutXAppears)
+{
+    const test::TableFile file("lines.csv",
+                               "t,back,day\n1,3,03/04/2024\n2,2,02/04/2024\n3,1,01/04/2024\n");
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    for (const float height : {864.0f, 432.0f})
+    {
+        SCOPED_TRACE(height);
+        input_.display_w = height == 864.0f ? 1440.0f : 720.0f;
+        input_.display_h = height;
+        ui_->csv_picker().set_x_col(0);
+        frames(4);
+        const Places before = places();
+        const bool   rows   = window("##csv_preview") != nullptr;
+        for (const int x : {1, 2, 0})
+        {
+            SCOPED_TRACE(x);
+            ui_->csv_picker().set_x_col(x);
+            EXPECT_EQ(ui_->csv_picker().x_in_order(), x == 0);
+            EXPECT_EQ(ui_->csv_picker().x_date_ambiguous(), x == 2);
+            for (int i = 0; i < 3; ++i)
+            {
+                frames(1);
+                expect_same(places(), before);
+            }
+            EXPECT_EQ(window("##csv_preview") != nullptr, rows);
+        }
+    }
+}
+
+// The dialog was centred again for the row of the formula, which the title, and all
+// between it and the formula, did not survive.
+TEST_F(ColumnPickerGpu, KeepsItsCornerWhenRowsAreAdded)
+{
+    const test::TableFile file("rows.csv", table(6));
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    const Places before = places();
+    ASSERT_NO_FATAL_FAILURE(choose_formula());
+    const Places with_formula = places();
+    EXPECT_EQ(with_formula.corner.y, before.corner.y);
+    EXPECT_GT(with_formula.list, before.list);
+    EXPECT_GT(with_formula.buttons, before.buttons) << "the dialog has room to grow";
+    EXPECT_LE(with_formula.buttons, 864.0f);
+
+    // An error longer than the line, as it is typed.
+    ui_->csv_picker().edit_x_formula(std::string(200, 'n'));
+    ASSERT_FALSE(ui_->csv_picker().x_error().empty());
+    frames(3);
+    expect_same(places(), with_formula);
+
+    ui_->csv_picker().set_x_col(0);
+    frames(3);
+    EXPECT_EQ(places().corner.y, before.corner.y);
+}
+
+TEST_F(ColumnPickerGpu, ImportOptionsOpenWithoutMovingAnything)
+{
+    const test::TableFile file("options.csv", table(4));
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    const Places before = places();
+    const float  row    = x_row() - frame_h_ * 0.5f - spacing() - 8.0f;
+    click(left() + 40.0f, row);
+    expect_same(places(), before);
+    // The choices have taken the place of the button.
+    click(left() + 120.0f, row);
+    ASSERT_NO_FATAL_FAILURE(choose(1));
+    EXPECT_EQ(ui_->csv_data().options.header_line, CsvOptions::NO_HEADER);
+    EXPECT_EQ(places().corner.y, before.corner.y);
+}
+
+// Beside the list of sheets is the button, and the choices get a row of their own.
+TEST_F(ColumnPickerGpu, ImportOptionsOfASheetOpenBelowIt)
+{
+    const test::TableFile book("book.xlsx", test::xlsx({{"One", sheet(4)}, {"Two", sheet(4)}}));
+    ASSERT_NO_FATAL_FAILURE(open(book.path()));
+    const Places before = places();
+    const float  row    = x_row() - frame_h_ - spacing();
+    click(right() - 40.0f, row);
+    const Places now = places();
+    EXPECT_EQ(now.corner.y, before.corner.y);
+    EXPECT_FLOAT_EQ(now.list, before.list + frame_h_ + spacing());
+    EXPECT_GT(now.buttons, before.buttons);
+    EXPECT_NE(window("##csv_preview"), nullptr);
+}
+
+// Another sheet is read as a file is, which centred the dialog again.
+TEST_F(ColumnPickerGpu, KeepsItsCornerForAnotherSheet)
+{
+    const test::TableFile book("book.xlsx", test::xlsx({{"Small", sheet(3)}, {"Large", sheet(9)}}));
+    ASSERT_NO_FATAL_FAILURE(open(book.path()));
+    const ImVec2 corner = window("###csv_dialog")->Pos;
+    const float  height = window("###csv_dialog")->Size.y;
+    ui_->read_csv_again({.table = ui_->csv_data().tables[1].name});
+    frames(5);
+    ASSERT_EQ(ui_->csv_data().num_cols, 9u);
+    const ImGuiWindow* dialog = window("###csv_dialog");
+    ASSERT_NE(dialog, nullptr);
+    EXPECT_EQ(dialog->Pos.x, corner.x);
+    EXPECT_EQ(dialog->Pos.y, corner.y);
+    EXPECT_GT(dialog->Size.y, height) << "more columns";
+    EXPECT_LE(dialog->Pos.y + dialog->Size.y, 864.0f);
+}
+
+// The formula starts with the x column: what is typed replaces it, and a column from the
+// list is added to it.
+TEST_F(ColumnPickerGpu, TypingReplacesTheFormulaItStartsWith)
+{
+    const test::TableFile file("formula.csv", "t,a,b\n1,2,3\n2,3,4\n");
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    ASSERT_NO_FATAL_FAILURE(choose_formula());
+    ASSERT_EQ(ui_->csv_picker().x_formula(), "t");
+    ui_->add_headless_char('a');
+    frames(3);
+    EXPECT_EQ(ui_->csv_picker().x_formula(), "a");
+    ASSERT_NO_FATAL_FAILURE(insert_column(2));
+    EXPECT_EQ(ui_->csv_picker().x_formula(), "a + b");
+    ui_->add_headless_char('2');
+    frames(3);
+    EXPECT_EQ(ui_->csv_picker().x_formula(), "a + b2") << "the cursor is after the column";
+
+    ui_->csv_picker().set_x_col(0);
+    frames(3);
+    ASSERT_NO_FATAL_FAILURE(choose_formula());
+    ASSERT_EQ(ui_->csv_picker().x_formula(), "t");
+    ASSERT_NO_FATAL_FAILURE(insert_column(1));
+    EXPECT_EQ(ui_->csv_picker().x_formula(), "t + a");
+}
+
+// The filter has the keyboard when the picker opens, and Enter plots also from there.  In
+// the x formula it only ends the formula.
+TEST_F(ColumnPickerGpu, EnterPlotsAsSoonAsItIsOpen)
+{
+    const auto enter = [this]
+    {
+        for (const bool down : {true, false})
+        {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, down);
+            frames(3);
+        }
+    };
+    const test::TableFile file("enter.csv", "t,a,b\n1,2,3\n2,3,4\n");
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    ASSERT_TRUE(ImGui::GetIO().WantTextInput) << "the filter does not have the keyboard";
+    enter();
+    EXPECT_FALSE(ui_->csv_dialog_open());
+
+    ASSERT_NO_FATAL_FAILURE(open(file.path()));
+    ASSERT_NO_FATAL_FAILURE(choose_formula());
+    enter();
+    EXPECT_TRUE(ui_->csv_dialog_open());
 }
 
 // Menus without room go into "More": whatever the width of the window, the last
@@ -1273,6 +1755,165 @@ TEST(UiShellWelcomeGpu, FftNeverGoesOnTheTimeAxes)
         EXPECT_EQ(fig.axes()[1]->series().size(), 1u);
     }
 
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// The Custom Formula dialog while a formula is typed: what is below the field keeps its
+// place, whatever the formula is, and everything but the list of functions is in view.
+TEST(UiShellWelcomeGpu, TheFormulaDialogStaysInPlaceWhileTyping)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(1440, 864));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    for (const int plots : {1, 2})
+    {
+        SCOPED_TRACE(testing::Message() << plots << " plots");
+        const std::vector<float> t{0.0f, 1.0f, 2.0f};
+        Figure                   fig(FigureConfig{.width = 1440, .height = 864});
+        Axes&                    ax = fig.subplot(plots, 1, 1);
+        ax.line(t, std::vector<float>{60.0f, 60.0f, 60.0f}).label("setpoint_C");
+        ax.line(t, std::vector<float>{25.0f, 40.0f, 61.0f}).label("temp_C");
+        ax.line(t, std::vector<float>{0.0f, 100.0f, 50.0f}).label("duty_pct");
+        if (plots == 2)
+            fig.subplot(2, 1, 2).line(t, t).label("error");
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 1440, 864));
+        ImGuiIntegration::HeadlessFrameInput fi{};
+        fi.display_w     = 1440.0f;
+        fi.display_h     = 864.0f;
+        const auto frame = [&]
+        {
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            const ImGuiID under_mouse = ImGui::GetCurrentContext()->HoveredId;
+            ImGui::EndFrame();
+            return under_mouse;
+        };
+
+        struct Places
+        {
+            float targets = 0.0f, output = 0.0f, name = 0.0f, functions = 0.0f;
+        };
+        // Where each field begins: the mouse goes down over the dialog.  The bottom of it
+        // for a field that is not there.
+        const auto places = [&](const char* formula)
+        {
+            Places out;
+            ui.close_transform_dialog();
+            frame();
+            ui.open_transform_dialog();
+            for (int i = 0; i < 4; ++i)
+                frame();
+            ImGui::GetIO().AddInputCharactersUTF8(formula);
+            for (int i = 0; i < 4; ++i)
+                frame();
+            ImGuiWindow* body = nullptr;
+            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+            {
+                // Not the windows inside it, which have its name in theirs.
+                const std::string_view title = w->Name;
+                const size_t           at    = title.find("/##xform_body");
+                if (w->Active && at != title.npos && title.find('/', at + 1) == title.npos)
+                    body = w;
+            }
+            EXPECT_NE(body, nullptr) << "dialog not opened";
+            if (!body)
+                return out;
+            EXPECT_EQ(body->ScrollMax.y, 0.0f) << "not all of it is in view";
+            const ImGuiID targets   = body->GetID("##xform_targets");
+            const ImGuiID name      = body->GetID("##xform_name");
+            const ImGuiID functions = body->GetID("Functions and variables");
+            const ImGuiID output    = ImHashStr("Same plot", 0, body->GetID("Same plot"));
+            fi.mouse_x              = body->Pos.x + 40.0f;
+            const auto is_at        = [&](ImGuiID id, float y)
+            {
+                fi.mouse_y = y;
+                return frame() == id;
+            };
+            float y = body->Pos.y;
+            for (const auto& [id, place] : {std::pair{targets, &out.targets},
+                                            std::pair{output, &out.output},
+                                            std::pair{name, &out.name},
+                                            std::pair{functions, &out.functions}})
+            {
+                while (y < body->Pos.y + body->Size.y && !is_at(id, y))
+                    y += 8.0f;
+                float top = y;
+                while (top > body->Pos.y && is_at(id, top - 1.0f))
+                    top -= 1.0f;
+                *place = top;
+            }
+            fi.mouse_x = fi.mouse_y = -FLT_MAX;
+            return out;
+        };
+
+        const Places empty = places("");
+        EXPECT_GT(empty.targets, 0.0f);
+        EXPECT_GT(empty.output, empty.targets);
+        EXPECT_GT(empty.name, empty.output);
+        EXPECT_GT(empty.functions, empty.name);
+        for (const char* formula : {"y *",                   // no formula yet
+                                    "setpoi",                // a name begun: a long message
+                                    "y * 2",                 // on each series
+                                    "setpoint_C - temp_C",   // one result: no choice of series
+                                    "deriv(y)",              // asks for the unit of x
+                                    "deriv(temp_C) * 1.5",   // the same for one result
+                                    "sqrt(temp_C - 50)"})    // the preview tells of gaps
+        {
+            SCOPED_TRACE(formula);
+            const Places now = places(formula);
+            EXPECT_EQ(now.targets, empty.targets);
+            EXPECT_EQ(now.output, empty.output);
+            EXPECT_EQ(now.name, empty.name);
+            EXPECT_EQ(now.functions, empty.functions);
+        }
+    }
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// Custom Formula... is above the long list of transforms, not below it.
+TEST(UiShellWelcomeGpu, TransformsMenuHasTheCustomFormulaAboveTheTransforms)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 1, 1);
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        ImGuiIntegration::HeadlessFrameInput fi{};
+        ui.new_frame_headless(fi);
+        ui.build_ui(fig);
+        ImGui::EndFrame();
+
+        std::vector<std::string> labels;
+        for (const auto& item : ui.transforms_menu_items())
+            labels.push_back(item.label);
+        const auto formula = std::find(labels.begin(), labels.end(), "Custom Formula...");
+        ASSERT_NE(formula, labels.end());
+        ASSERT_GE(formula - labels.begin(), 2);
+        ASSERT_GE(labels.end() - formula, 3);
+        EXPECT_EQ(*(formula - 2), "Replace Source");
+        EXPECT_EQ(*(formula - 1), "") << "a separator";
+        EXPECT_EQ(*(formula + 1), "Combine Selected Series");
+        EXPECT_EQ(*(formula + 2), "Math");
+        EXPECT_EQ(std::count(labels.begin(), labels.end(), "Custom Formula..."), 1);
+        EXPECT_FALSE(labels.back().empty()) << "a separator with nothing below";
+    }
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
 }
@@ -2043,6 +2684,157 @@ TEST(UiShellWelcomeGpu, ASpectrumOfSeveralSelectedCurvesSaysWhichOneItIsOf)
         ui_ctx.reset();
     }
 
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// Two plots of heater.csv are two tabs of their own name, which follow the file that takes
+// its place.  Ctrl+click on a legend entry selects the curve, with Shift one more.
+TEST(UiShellWelcomeGpu, TabsOfOneFileHaveANumberAndLegendEntriesSelect)
+{
+    namespace fs = std::filesystem;
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+    const fs::path dir = fs::temp_directory_path() / "spectra_test_numbered_tabs";
+    fs::create_directories(dir);
+    const std::string heater = (dir / "heater.csv").string();
+    const std::string run2   = (dir / "run2.csv").string();
+    std::ofstream(heater) << "t,v,w\n0,1,5\n1,2,6\n2,4,7\n";
+    std::ofstream(run2) << "t,v,w\n0,3,5\n1,2,4\n2,1,3\n";
+
+    {
+        FigureRegistry registry;
+        const FigureId id = registry.register_figure(
+            std::make_unique<Figure>(FigureConfig{.width = 800, .height = 600}));
+        registry.get(id)->subplot(1, 1, 1);
+
+        Renderer       renderer(backend, tm);
+        SessionRuntime session(backend, renderer, registry);
+        Figure*        active_figure    = registry.get(id);
+        FigureId       active_figure_id = id;
+
+        WindowUIContextBuildOptions options;
+        options.registry                 = &registry;
+        options.theme_mgr                = &tm;
+        options.initial_figure_id        = id;
+        options.active_figure            = &active_figure;
+        options.active_figure_id         = &active_figure_id;
+        options.session                  = &session;
+        options.create_imgui_integration = true;
+        auto ui_ctx                      = build_window_ui_context(options);
+        ASSERT_NE(ui_ctx, nullptr);
+        ASSERT_NE(ui_ctx->imgui_ui, nullptr);
+        auto& ui  = *ui_ctx->imgui_ui;
+        auto& mgr = *ui_ctx->fig_mgr;
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        ImGui::GetIO().ConfigMacOSXBehaviors = false;   // Ctrl is Ctrl
+        ImGuiIntegration::HeadlessFrameInput in{};
+        in.display_w     = 800.0f;
+        in.display_h     = 600.0f;
+        const auto frame = [&]()
+        {
+            Figure& shown = *mgr.active_figure();
+            ui.new_frame_headless(in);
+            ui.build_ui(shown);
+            const Rect canvas = ui.get_layout_manager().canvas_rect();
+            for (const auto& axes : shown.axes())
+                axes->set_viewport(canvas);
+            ImGui::EndFrame();
+            ui_ctx->dock_system.update_layout(canvas);   // as the window does
+        };
+
+        CsvPlotRequest request;
+        request.path   = heater;
+        request.data   = std::make_shared<const CsvData>(parse_csv(heater));
+        request.y_cols = {1, 2};
+        request.layout = CsvPlotLayout::NewFigure;
+        for (int i = 0; i < 3; ++i)
+            ui.csv_plot_callback()(request);
+        const auto titles = [&]()
+        {
+            std::vector<std::string> out;
+            for (const FigureId f : mgr.figure_ids())
+                out.push_back(mgr.get_title(f));
+            return out;
+        };
+        using Titles = std::vector<std::string>;
+        ASSERT_EQ(titles(), (Titles{"heater", "heater (2)", "heater (3)"}));
+        mgr.set_title(mgr.figure_ids()[1], "heater cold");   // typed
+
+        ui.replace_csv_file(heater, run2);
+        for (int i = 0; i < 500 && titles()[0] == "heater"; ++i)
+        {
+            frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        const Titles replaced{"run2", "heater cold", "run2 (2)"};
+        EXPECT_EQ(titles(), replaced);
+        ASSERT_TRUE(ui_ctx->undo_mgr.undo());
+        EXPECT_EQ(titles(), (Titles{"heater", "heater cold", "heater (3)"}));
+        ASSERT_TRUE(ui_ctx->undo_mgr.redo());
+        EXPECT_EQ(titles(), replaced);
+
+        // The legend of the tab in front.
+        Figure& shown           = *mgr.active_figure();
+        shown.legend().visible  = true;
+        shown.legend().position = LegendPosition::TopLeft;
+        const auto& series      = shown.axes()[0]->series();
+        ASSERT_EQ(series.size(), 2u);
+        for (int i = 0; i < 4; ++i)
+            frame();
+        const std::string legend =
+            ui_ctx->data_interaction->legend().window_name(reinterpret_cast<uintptr_t>(&shown), 0);
+        const ImGuiWindow* box = ImGui::FindWindowByName(legend.c_str());
+        ASSERT_NE(box, nullptr);
+        constexpr int SHIFT = 1;
+        constexpr int CTRL  = 2;
+        const auto    click = [&](int row, int mods)
+        {
+            in.mouse_x = box->Pos.x + box->Size.x * 0.5f;
+            in.mouse_y = box->Pos.y + box->Size.y * (row == 0 ? 0.3f : 0.7f);
+            ui.add_headless_key_event(static_cast<int>(ImGuiKey_None), false, mods);
+            frame();
+            in.mouse_down[0] = true;
+            frame();
+            in.mouse_down[0] = false;
+            frame();
+            frame();
+        };
+        const auto selected = [&]()
+        {
+            std::vector<const Series*> out;
+            for (const auto& entry : ui.selection_context().selected_series)
+                out.push_back(entry.series);
+            return out;
+        };
+        using Selected  = std::vector<const Series*>;
+        const Series* a = series[0].get();
+        const Series* b = series[1].get();
+        click(0, CTRL);
+        EXPECT_EQ(selected(), Selected{a});
+        click(1, CTRL);
+        EXPECT_EQ(selected(), Selected{b}) << "only the one clicked";
+        EXPECT_EQ(ui.selection_context().series_index, 1);
+        click(0, CTRL | SHIFT);
+        EXPECT_EQ(selected(), (Selected{b, a}));
+        click(0, CTRL | SHIFT);
+        EXPECT_EQ(selected(), Selected{b});
+        click(1, CTRL);   // as on the curve: once more takes it back
+        EXPECT_TRUE(selected().empty());
+        EXPECT_TRUE(a->visible());
+        EXPECT_TRUE(b->visible());
+
+        ui_ctx.reset();
+    }
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
 }

@@ -23,6 +23,8 @@
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
     #include <imgui_internal.h>
+    #include "ui/imgui/dialog.hpp"
+    #include "ui/imgui/widgets.hpp"
     #include "ui/theme/theme_imgui.hpp"
 #endif
 
@@ -2522,7 +2524,8 @@ void ParamEditorPanel::draw_preset_confirmation()
         ImGui::OpenPopup("Apply preset");
         show_preset_confirmation_ = false;
     }
-    if (!ImGui::BeginPopupModal("Apply preset", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    bool closed = false;
+    if (!spectra::ui::begin_modal_dialog("Apply preset", closed))
         return;
 
     const PresetPlan& plan = preset_plan_;
@@ -2555,18 +2558,12 @@ void ParamEditorPanel::draw_preset_confirmation()
         ImGui::EndChild();
     }
 
-    if (!plan.values.empty())
-    {
-        if (ImGui::Button("Apply"))
-        {
-            apply_preset(plan);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-    }
-    if (ImGui::Button(plan.values.empty() ? "Close" : "Cancel"))
+    const auto hit = spectra::ui::widgets::dialog_buttons("Apply", !plan.values.empty());
+    if (hit == spectra::ui::widgets::DialogButton::Main)
+        apply_preset(plan);
+    if (hit != spectra::ui::widgets::DialogButton::None)
         ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
+    spectra::ui::end_modal_dialog();
 }
 
 #else   // !SPECTRA_USE_IMGUI

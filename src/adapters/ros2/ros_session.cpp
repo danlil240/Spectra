@@ -3,14 +3,17 @@
 #include "ros_session.hpp"
 
 #include "core/config_paths.hpp"
+#include "core/json_read.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <sstream>
+#include <string_view>
 
 namespace spectra::adapters::ros2
 {
@@ -658,153 +661,6 @@ std::string RosSessionManager::default_autosave_path()
 }
 
 // ---------------------------------------------------------------------------
-// json_get_* — extract scalar values from a flat JSON object string
-// ---------------------------------------------------------------------------
-
-std::string RosSessionManager::json_get_string(const std::string& json, const std::string& key)
-{
-    // Look for "key":"value" pattern.
-    std::string pattern = "\"" + key + "\"";
-    auto        pos     = json.find(pattern);
-    if (pos == std::string::npos)
-        return {};
-
-    pos += pattern.size();
-    // Skip whitespace and ':'
-    while (pos < json.size()
-           && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == ':'))
-    {
-        ++pos;
-    }
-    if (pos >= json.size() || json[pos] != '"')
-        return {};
-    ++pos;   // skip opening quote
-
-    std::string result;
-    while (pos < json.size() && json[pos] != '"')
-    {
-        if (json[pos] == '\\' && pos + 1 < json.size())
-        {
-            ++pos;
-            switch (json[pos])
-            {
-                case '"':
-                    result += '"';
-                    break;
-                case '\\':
-                    result += '\\';
-                    break;
-                case 'n':
-                    result += '\n';
-                    break;
-                case 'r':
-                    result += '\r';
-                    break;
-                case 't':
-                    result += '\t';
-                    break;
-                default:
-                    result += json[pos];
-                    break;
-            }
-        }
-        else
-        {
-            result += json[pos];
-        }
-        ++pos;
-    }
-    return result;
-}
-
-int RosSessionManager::json_get_int(const std::string& json,
-                                    const std::string& key,
-                                    int                default_val)
-{
-    std::string pattern = "\"" + key + "\"";
-    auto        pos     = json.find(pattern);
-    if (pos == std::string::npos)
-        return default_val;
-
-    pos += pattern.size();
-    while (pos < json.size()
-           && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == ':'))
-    {
-        ++pos;
-    }
-    if (pos >= json.size())
-        return default_val;
-
-    try
-    {
-        size_t consumed = 0;
-        int    val      = std::stoi(json.substr(pos), &consumed);
-        (void)consumed;
-        return val;
-    }
-    catch (...)
-    {
-        return default_val;
-    }
-}
-
-double RosSessionManager::json_get_double(const std::string& json,
-                                          const std::string& key,
-                                          double             default_val)
-{
-    std::string pattern = "\"" + key + "\"";
-    auto        pos     = json.find(pattern);
-    if (pos == std::string::npos)
-        return default_val;
-
-    pos += pattern.size();
-    while (pos < json.size()
-           && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == ':'))
-    {
-        ++pos;
-    }
-    if (pos >= json.size())
-        return default_val;
-
-    try
-    {
-        size_t consumed = 0;
-        double val      = std::stod(json.substr(pos), &consumed);
-        (void)consumed;
-        return val;
-    }
-    catch (...)
-    {
-        return default_val;
-    }
-}
-
-bool RosSessionManager::json_get_bool(const std::string& json,
-                                      const std::string& key,
-                                      bool               default_val)
-{
-    std::string pattern = "\"" + key + "\"";
-    auto        pos     = json.find(pattern);
-    if (pos == std::string::npos)
-        return default_val;
-
-    pos += pattern.size();
-    while (pos < json.size()
-           && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == ':'))
-    {
-        ++pos;
-    }
-    if (pos >= json.size())
-        return default_val;
-
-    if (json.compare(pos, 4, "true") == 0)
-        return true;
-    if (json.compare(pos, 5, "false") == 0)
-        return false;
-    return default_val;
-}
-
-// ---------------------------------------------------------------------------
 // serialize (full session)
 // ---------------------------------------------------------------------------
 
@@ -816,389 +672,106 @@ std::string RosSessionManager::serialize(const RosSession& session)
 }
 
 // ---------------------------------------------------------------------------
-// extract_array — pull the JSON array body for a given key
+// Version 1 files: flat, written by hand-made code, so damaged ones are read too
 // ---------------------------------------------------------------------------
 
-std::string RosSessionManager::extract_array(const std::string& json, const std::string& key)
+static int read_int(const JsonValue& json, std::string_view key, int fallback)
 {
-    std::string pattern = "\"" + key + "\"";
-    auto        pos     = json.find(pattern);
-    if (pos == std::string::npos)
-        return {};
-
-    pos += pattern.size();
-    // Skip whitespace and ':'
-    while (pos < json.size()
-           && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == ':'))
-    {
-        ++pos;
-    }
-    if (pos >= json.size() || json[pos] != '[')
-        return {};
-
-    // Collect until matching ']'
-    int    depth = 0;
-    size_t start = pos;
-    while (pos < json.size())
-    {
-        char c = json[pos];
-        if (c == '[')
-            ++depth;
-        else if (c == ']')
-        {
-            --depth;
-            if (depth == 0)
-            {
-                ++pos;
-                break;
-            }
-        }
-        else if (c == '"')
-        {
-            ++pos;
-            while (pos < json.size() && json[pos] != '"')
-            {
-                if (json[pos] == '\\')
-                    ++pos;
-                ++pos;
-            }
-        }
-        ++pos;
-    }
-    return json.substr(start, pos - start);
+    return static_cast<int>(std::clamp(json.number(key, fallback),
+                                       static_cast<double>(std::numeric_limits<int>::min()),
+                                       static_cast<double>(std::numeric_limits<int>::max())));
 }
 
-// ---------------------------------------------------------------------------
-// split_objects — split a "[{...},{...}]" string into object strings
-// ---------------------------------------------------------------------------
-
-std::vector<std::string> RosSessionManager::split_objects(const std::string& array_body)
-{
-    std::vector<std::string> result;
-    size_t                   pos = 0;
-    // Skip leading '['
-    while (pos < array_body.size() && array_body[pos] != '{')
-        ++pos;
-
-    while (pos < array_body.size())
-    {
-        if (array_body[pos] != '{')
-        {
-            ++pos;
-            continue;
-        }
-        int    depth = 0;
-        size_t start = pos;
-        while (pos < array_body.size())
-        {
-            char c = array_body[pos];
-            if (c == '{')
-                ++depth;
-            else if (c == '}')
-            {
-                --depth;
-                if (depth == 0)
-                {
-                    ++pos;
-                    break;
-                }
-            }
-            else if (c == '"')
-            {
-                ++pos;
-                while (pos < array_body.size() && array_body[pos] != '"')
-                {
-                    if (array_body[pos] == '\\')
-                        ++pos;
-                    ++pos;
-                }
-            }
-            ++pos;
-        }
-        result.push_back(array_body.substr(start, pos - start));
-    }
-    return result;
-}
-
-// ---------------------------------------------------------------------------
-// extract_nested_object — find the value object for a given key
-// ---------------------------------------------------------------------------
-static std::string extract_nested_object(const std::string& json, const std::string& key)
-{
-    std::string pattern = "\"" + key + "\"";
-    auto        pos     = json.find(pattern);
-    if (pos == std::string::npos)
-        return {};
-
-    pos += pattern.size();
-    while (pos < json.size()
-           && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == ':'))
-    {
-        ++pos;
-    }
-    if (pos >= json.size() || json[pos] != '{')
-        return {};
-
-    int    depth = 0;
-    size_t start = pos;
-    while (pos < json.size())
-    {
-        char c = json[pos];
-        if (c == '{')
-            ++depth;
-        else if (c == '}')
-        {
-            --depth;
-            if (depth == 0)
-            {
-                ++pos;
-                break;
-            }
-        }
-        else if (c == '"')
-        {
-            ++pos;
-            while (pos < json.size() && json[pos] != '"')
-            {
-                if (json[pos] == '\\')
-                    ++pos;
-                ++pos;
-            }
-        }
-        ++pos;
-    }
-    return json.substr(start, pos - start);
-}
-
-// ---------------------------------------------------------------------------
-// extract_string_array — pull ["a","b",...] for a given key
-// ---------------------------------------------------------------------------
-static std::vector<std::string> extract_string_array(const std::string& json,
-                                                     const std::string& key)
-{
-    // Inline the array body extraction (avoids calling private static member).
-    std::string body;
-    {
-        std::string pattern = "\"" + key + "\"";
-        auto        pos     = json.find(pattern);
-        if (pos != std::string::npos)
-        {
-            pos += pattern.size();
-            while (
-                pos < json.size()
-                && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == ':'))
-            {
-                ++pos;
-            }
-            if (pos < json.size() && json[pos] == '[')
-            {
-                int    depth = 0;
-                size_t start = pos;
-                while (pos < json.size())
-                {
-                    char c = json[pos];
-                    if (c == '[')
-                        ++depth;
-                    else if (c == ']')
-                    {
-                        --depth;
-                        if (depth == 0)
-                        {
-                            ++pos;
-                            break;
-                        }
-                    }
-                    else if (c == '"')
-                    {
-                        ++pos;
-                        while (pos < json.size() && json[pos] != '"')
-                        {
-                            if (json[pos] == '\\')
-                                ++pos;
-                            ++pos;
-                        }
-                    }
-                    ++pos;
-                }
-                body = json.substr(start, pos - start);
-            }
-        }
-    }
-    if (body.empty())
-        return {};
-
-    std::vector<std::string> result;
-    size_t                   pos = 0;
-    while (pos < body.size())
-    {
-        if (body[pos] != '"')
-        {
-            ++pos;
-            continue;
-        }
-        ++pos;
-        std::string val;
-        while (pos < body.size() && body[pos] != '"')
-        {
-            if (body[pos] == '\\' && pos + 1 < body.size())
-            {
-                ++pos;
-                switch (body[pos])
-                {
-                    case '"':
-                        val += '"';
-                        break;
-                    case '\\':
-                        val += '\\';
-                        break;
-                    case 'n':
-                        val += '\n';
-                        break;
-                    case 't':
-                        val += '\t';
-                        break;
-                    default:
-                        val += body[pos];
-                        break;
-                }
-            }
-            else
-            {
-                val += body[pos];
-            }
-            ++pos;
-        }
-        ++pos;   // closing quote
-        result.push_back(std::move(val));
-    }
-    return result;
-}
-
-// ---------------------------------------------------------------------------
-// deserialize_subscription
-// ---------------------------------------------------------------------------
-
-SubscriptionEntry RosSessionManager::deserialize_subscription(const std::string& json)
-{
-    SubscriptionEntry e;
-    e.topic         = json_get_string(json, "topic");
-    e.field_path    = json_get_string(json, "field_path");
-    e.type_name     = json_get_string(json, "type_name");
-    e.subplot_slot  = json_get_int(json, "subplot_slot", 0);
-    e.time_window_s = json_get_double(json, "time_window_s", 0.0);
-    e.scroll_paused = json_get_bool(json, "scroll_paused", false);
-    return e;
-}
-
-// ---------------------------------------------------------------------------
-// deserialize_expression
-// ---------------------------------------------------------------------------
-
-ExpressionEntry RosSessionManager::deserialize_expression(const std::string& json)
+static ExpressionEntry read_v1_expression(const JsonValue& json)
 {
     ExpressionEntry e;
-    e.expression   = json_get_string(json, "expression");
-    e.label        = json_get_string(json, "label");
-    e.subplot_slot = json_get_int(json, "subplot_slot", 0);
-
-    std::string bindings_body = extract_array(json, "bindings");
-    for (const auto& obj : split_objects(bindings_body))
+    e.expression   = json.text("expression");
+    e.label        = json.text("label");
+    e.subplot_slot = read_int(json, "subplot_slot", 0);
+    for (const JsonValue& binding : json.objects("bindings"))
     {
         ExpressionEntry::VarBinding b;
-        b.variable   = json_get_string(obj, "variable");
-        b.topic      = json_get_string(obj, "topic");
-        b.field_path = json_get_string(obj, "field_path");
+        b.variable   = binding.text("variable");
+        b.topic      = binding.text("topic");
+        b.field_path = binding.text("field_path");
         if (!b.variable.empty())
-        {
             e.bindings.push_back(std::move(b));
-        }
     }
     return e;
 }
 
-// ---------------------------------------------------------------------------
-// deserialize_preset
-// ---------------------------------------------------------------------------
-
-ExpressionPresetEntry RosSessionManager::deserialize_preset(const std::string& json)
+static RosSession read_v1_session(const JsonValue& json)
 {
-    ExpressionPresetEntry e;
-    e.name       = json_get_string(json, "name");
-    e.expression = json_get_string(json, "expression");
-    e.variables  = extract_string_array(json, "variables");
-    return e;
-}
+    RosSession out;
+    out.version   = 1;
+    out.node_name = json.text("node_name");
+    out.node_ns   = json.text("node_ns");
+    out.layout    = json.text("layout");
+    if (out.layout.empty())
+        out.layout = "default";
+    out.subplot_rows      = read_int(json, "subplot_rows", 1);
+    out.subplot_cols      = read_int(json, "subplot_cols", 1);
+    out.time_window_s     = json.number("time_window_s", 30.0);
+    out.pruning_enabled   = json.flag("pruning_enabled", true);
+    out.prune_buffer_s    = json.number("prune_buffer_s", 20.0);
+    out.nav_rail_expanded = json.flag("nav_rail_expanded", false);
+    out.nav_rail_width    = json.number("nav_rail_width", 220.0);
+    out.fixed_frame       = json.text("fixed_frame");
+    out.saved_at          = json.text("saved_at");
+    out.description       = json.text("description");
 
-// ---------------------------------------------------------------------------
-// deserialize_display
-// ---------------------------------------------------------------------------
-
-DisplaySessionEntry RosSessionManager::deserialize_display(const std::string& json)
-{
-    DisplaySessionEntry e;
-    e.type_id     = json_get_string(json, "type_id");
-    e.topic       = json_get_string(json, "topic");
-    e.enabled     = json_get_bool(json, "enabled", true);
-    e.config_blob = json_get_string(json, "config_blob");
-    return e;
-}
-
-// ---------------------------------------------------------------------------
-// deserialize_panels
-// ---------------------------------------------------------------------------
-
-PanelVisibility RosSessionManager::deserialize_panels(const std::string& json)
-{
-    PanelVisibility p = default_panel_visibility();
-    if (json.empty())
-        return p;
-
-    try
+    for (const JsonValue& item : json.objects("subscriptions"))
     {
-        return panel_visibility_from_json(nlohmann::json::parse(json));
+        SubscriptionEntry e;
+        e.topic         = item.text("topic");
+        e.field_path    = item.text("field_path");
+        e.type_name     = item.text("type_name");
+        e.subplot_slot  = read_int(item, "subplot_slot", 0);
+        e.time_window_s = item.number("time_window_s", 0.0);
+        e.scroll_paused = item.flag("scroll_paused", false);
+        if (!e.topic.empty())
+            out.subscriptions.push_back(std::move(e));
     }
-    catch (...)
+    for (const JsonValue& item : json.objects("expressions"))
     {
-        // Fall back to legacy flat-object parsing for hand-rolled v1 sessions.
+        if (ExpressionEntry e = read_v1_expression(item); !e.expression.empty())
+            out.expressions.push_back(std::move(e));
+    }
+    for (const JsonValue& item : json.objects("expression_presets"))
+    {
+        ExpressionPresetEntry e;
+        e.name       = item.text("name");
+        e.expression = item.text("expression");
+        e.variables  = item.texts("variables");
+        if (!e.name.empty())
+            out.expression_presets.push_back(std::move(e));
+    }
+    for (const JsonValue& item : json.objects("displays"))
+    {
+        DisplaySessionEntry e;
+        e.type_id     = item.text("type_id");
+        e.topic       = item.text("topic");
+        e.enabled     = item.flag("enabled", true);
+        e.config_blob = item.text("config_blob");
+        if (!e.type_id.empty())
+            out.displays.push_back(std::move(e));
     }
 
-    static const std::pair<const char*, bool> kLegacyDefaults[] = {
-        {"topic_list", true},
-        {"topic_echo", false},
-        {"topic_stats", true},
-        {"plot_area", true},
-        {"expression_editor", false},
-        {"bag_info", false},
-        {"bag_playback", false},
-        {"log_viewer", false},
-        {"diagnostics", false},
-        {"node_graph", false},
-        {"displays_panel", false},
-        {"scene_viewport", false},
-        {"inspector_panel", false},
-        {"tf_tree", false},
-        {"param_editor", false},
-        {"service_caller", false},
-    };
-
-    for (const auto& [key, default_val] : kLegacyDefaults)
-        p.by_id[panel_legacy_key_to_id_impl(key)] = json_get_bool(json, key, default_val);
-
-    p.nav_rail = json_get_bool(json, "nav_rail", true);
-    return p;
-}
-
-static TopicMonitorState deserialize_topic_monitor(const std::string& json)
-{
-    TopicMonitorState state;
-    state.show_type   = RosSessionManager::json_get_bool(json, "show_type", true);
-    state.show_hz     = RosSessionManager::json_get_bool(json, "show_hz", true);
-    state.show_pubs   = RosSessionManager::json_get_bool(json, "show_pubs", true);
-    state.show_subs   = RosSessionManager::json_get_bool(json, "show_subs", true);
-    state.show_bw     = RosSessionManager::json_get_bool(json, "show_bw", true);
-    state.show_age    = RosSessionManager::json_get_bool(json, "show_age", true);
-    state.show_hidden = RosSessionManager::json_get_bool(json, "show_hidden", false);
-    return state;
+    out.panels = panel_visibility_from_json(
+        nlohmann::json::parse(json.find("panels").dump(), nullptr, false));
+    if (const JsonValue monitor = json.find("topic_monitor"); monitor.is_object())
+    {
+        TopicMonitorState& state = out.topic_monitor;
+        state.show_type          = monitor.flag("show_type", true);
+        state.show_hz            = monitor.flag("show_hz", true);
+        state.show_pubs          = monitor.flag("show_pubs", true);
+        state.show_subs          = monitor.flag("show_subs", true);
+        state.show_bw            = monitor.flag("show_bw", true);
+        state.show_age           = monitor.flag("show_age", true);
+        state.show_hidden        = monitor.flag("show_hidden", false);
+    }
+    out.imgui_ini_data = json.text("imgui_layout");
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -1215,7 +788,8 @@ bool RosSessionManager::deserialize(const std::string& text,
         return false;
     }
 
-    int ver = json_get_int(text, "version", 1);
+    const JsonValue saved = read_json(text);
+    const int       ver   = read_int(saved, "version", 1);
     if (ver > SESSION_FORMAT_VERSION)
     {
         error_out = "session format version " + std::to_string(ver) + " is newer than supported ("
@@ -1225,74 +799,7 @@ bool RosSessionManager::deserialize(const std::string& text,
 
     if (ver <= 1)
     {
-        out           = RosSession{};
-        out.version   = 1;
-        out.node_name = json_get_string(text, "node_name");
-        out.node_ns   = json_get_string(text, "node_ns");
-        out.layout    = json_get_string(text, "layout");
-        if (out.layout.empty())
-            out.layout = "default";
-        out.subplot_rows      = json_get_int(text, "subplot_rows", 1);
-        out.subplot_cols      = json_get_int(text, "subplot_cols", 1);
-        out.time_window_s     = json_get_double(text, "time_window_s", 30.0);
-        out.pruning_enabled   = json_get_bool(text, "pruning_enabled", true);
-        out.prune_buffer_s    = json_get_double(text, "prune_buffer_s", 20.0);
-        out.nav_rail_expanded = json_get_bool(text, "nav_rail_expanded", false);
-        out.nav_rail_width    = json_get_double(text, "nav_rail_width", 220.0);
-        out.fixed_frame       = json_get_string(text, "fixed_frame");
-        out.saved_at          = json_get_string(text, "saved_at");
-        out.description       = json_get_string(text, "description");
-
-        std::string subs_body = extract_array(text, "subscriptions");
-        for (const auto& obj : split_objects(subs_body))
-        {
-            auto e = deserialize_subscription(obj);
-            if (!e.topic.empty())
-            {
-                out.subscriptions.push_back(std::move(e));
-            }
-        }
-
-        std::string expr_body = extract_array(text, "expressions");
-        for (const auto& obj : split_objects(expr_body))
-        {
-            auto e = deserialize_expression(obj);
-            if (!e.expression.empty())
-            {
-                out.expressions.push_back(std::move(e));
-            }
-        }
-
-        std::string presets_body = extract_array(text, "expression_presets");
-        for (const auto& obj : split_objects(presets_body))
-        {
-            auto e = deserialize_preset(obj);
-            if (!e.name.empty())
-            {
-                out.expression_presets.push_back(std::move(e));
-            }
-        }
-
-        std::string displays_body = extract_array(text, "displays");
-        for (const auto& obj : split_objects(displays_body))
-        {
-            auto e = deserialize_display(obj);
-            if (!e.type_id.empty())
-            {
-                out.displays.push_back(std::move(e));
-            }
-        }
-
-        std::string panels_obj = extract_nested_object(text, "panels");
-        out.panels             = deserialize_panels(panels_obj.empty() ? "{}" : panels_obj);
-
-        std::string topic_monitor_obj = extract_nested_object(text, "topic_monitor");
-        if (!topic_monitor_obj.empty())
-        {
-            out.topic_monitor = deserialize_topic_monitor(topic_monitor_obj);
-        }
-
-        out.imgui_ini_data = json_get_string(text, "imgui_layout");
+        out = read_v1_session(saved);
         return true;
     }
 

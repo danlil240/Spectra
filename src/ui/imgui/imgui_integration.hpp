@@ -48,6 +48,7 @@
     #include "ui/layout/layout_manager.hpp"
     #include "ui/input/selection_context.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/commands/palette_field.hpp"
     #include "ui/commands/plot_kind.hpp"
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/shell/fps_badge.hpp"
@@ -968,6 +969,10 @@ class ImGuiIntegration
     // Select @p series and show its properties in the inspector's Series tab
     // (opens the inspector when hidden).
     void show_series_in_inspector(Figure& figure, Series* series);
+    // The command palette's Inspector fields (ui/overlay/inspector_fields.hpp), and the way to
+    // one: its tab, axes or series, and then the field with the keyboard.
+    std::vector<PaletteField> inspector_palette_fields(Figure& figure) const;
+    void                      show_inspector_field(Figure& figure, const PaletteField& field);
     // Move @p target to the left or right Y axis (with the rest of the series
     // selection when it is part of it), as one undo step.
     void move_series_y_axis(const series_ops::SeriesRef& target, bool right);

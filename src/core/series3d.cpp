@@ -7,6 +7,7 @@
 #include <spectra/series3d.hpp>
 
 #include "contour.hpp"
+#include "core/surface_mesh.hpp"
 
 namespace spectra
 {
@@ -395,103 +396,13 @@ void SurfaceSeries::data_changed()
 
 void SurfaceSeries::generate_mesh()
 {
-    if (cols_ < 2 || rows_ < 2)
-    {
-        mesh_generated_ = false;
+    mesh_generated_ = has_surface(*this);
+    if (!mesh_generated_)
         return;
-    }
-
-    mesh_.vertices.clear();
-    mesh_.indices.clear();
-
-    size_t expected_z_count = static_cast<size_t>(rows_) * static_cast<size_t>(cols_);
-    if (z_values_.size() != expected_z_count)
-    {
-        mesh_generated_ = false;
-        return;
-    }
-
-    mesh_.vertex_count = rows_ * cols_;
-    mesh_.vertices.reserve(mesh_.vertex_count * 6);
-
-    // The slopes are differences of samples: of the doubles, where there are any.
-    const auto add_vertices =
-        [&]<typename Real>(const auto& xs, const auto& ys, const auto& zs, Real)
-    {
-        for (int i = 0; i < rows_; ++i)
-        {
-            for (int j = 0; j < cols_; ++j)
-            {
-                const auto x = static_cast<float>(xs[j]);
-                const auto y = static_cast<float>(ys[i]);
-                const auto z = static_cast<float>(zs[i * cols_ + j]);
-
-                // Central differences in the interior, one-sided differences on the
-                // grid border (neighbour indices clamped), so every vertex gets a
-                // normal that follows the surface slope.
-                const int j0 = (j > 0) ? j - 1 : j;
-                const int j1 = (j < cols_ - 1) ? j + 1 : j;
-                const int i0 = (i > 0) ? i - 1 : i;
-                const int i1 = (i < rows_ - 1) ? i + 1 : i;
-
-                const Real span_x = xs[j1] - xs[j0];
-                const Real span_y = ys[i1] - ys[i0];
-
-                Real dz_dx = 0;
-                Real dz_dy = 0;
-                if (span_x != 0)
-                    dz_dx = (zs[i * cols_ + j1] - zs[i * cols_ + j0]) / span_x;
-                if (span_y != 0)
-                    dz_dy = (zs[i1 * cols_ + j] - zs[i0 * cols_ + j]) / span_y;
-                if (!std::isfinite(dz_dx))
-                    dz_dx = 0;
-                if (!std::isfinite(dz_dy))
-                    dz_dy = 0;
-
-                vec3 tangent_x{1.0, 0.0, dz_dx};
-                vec3 tangent_y{0.0, 1.0, dz_dy};
-                vec3 normal = vec3_normalize(vec3_cross(tangent_x, tangent_y));
-
-                mesh_.vertices.push_back(x);
-                mesh_.vertices.push_back(y);
-                mesh_.vertices.push_back(z);
-                mesh_.vertices.push_back(normal.x);
-                mesh_.vertices.push_back(normal.y);
-                mesh_.vertices.push_back(normal.z);
-            }
-        }
-    };
-    const SampleChunk xs = x_grid_.samples();
-    const SampleChunk ys = y_grid_.samples();
-    const SampleChunk zs = z_values_.samples();
-    if (xs.doubles().empty() && ys.doubles().empty() && zs.doubles().empty())
-        add_vertices(xs.floats(), ys.floats(), zs.floats(), 0.0f);
-    else
-        add_vertices(xs, ys, zs, 0.0);
-
-    mesh_.triangle_count = (rows_ - 1) * (cols_ - 1) * 2;
-    mesh_.indices.reserve(mesh_.triangle_count * 3);
-
-    for (int i = 0; i < rows_ - 1; ++i)
-    {
-        for (int j = 0; j < cols_ - 1; ++j)
-        {
-            uint32_t idx0 = i * cols_ + j;
-            uint32_t idx1 = i * cols_ + (j + 1);
-            uint32_t idx2 = (i + 1) * cols_ + j;
-            uint32_t idx3 = (i + 1) * cols_ + (j + 1);
-
-            mesh_.indices.push_back(idx0);
-            mesh_.indices.push_back(idx2);
-            mesh_.indices.push_back(idx1);
-
-            mesh_.indices.push_back(idx1);
-            mesh_.indices.push_back(idx2);
-            mesh_.indices.push_back(idx3);
-        }
-    }
-
-    mesh_generated_ = true;
+    mesh_.vertices       = surface_vertices(*this, {}, /*slopes=*/true);
+    mesh_.indices        = surface_triangles(*this);
+    mesh_.vertex_count   = mesh_.vertices.size() / 6;
+    mesh_.triangle_count = mesh_.indices.size() / 3;
 }
 
 std::vector<float> SurfaceSeries::contour_segments(const vec3& origin) const
@@ -558,65 +469,13 @@ std::vector<float> SurfaceSeries::contour_segments(const vec3& origin) const
 
 void SurfaceSeries::generate_wireframe_mesh()
 {
-    if (cols_ < 2 || rows_ < 2)
-    {
-        wireframe_mesh_generated_ = false;
+    wireframe_mesh_generated_ = has_surface(*this);
+    if (!wireframe_mesh_generated_)
         return;
-    }
-
-    size_t expected_z_count = static_cast<size_t>(rows_) * static_cast<size_t>(cols_);
-    if (z_values_.size() != expected_z_count)
-    {
-        wireframe_mesh_generated_ = false;
-        return;
-    }
-
-    wireframe_mesh_.vertices.clear();
-    wireframe_mesh_.indices.clear();
-
-    // Reuse the same vertex layout as the solid mesh (position + normal)
-    wireframe_mesh_.vertex_count = rows_ * cols_;
-    wireframe_mesh_.vertices.reserve(wireframe_mesh_.vertex_count * 6);
-
-    for (int i = 0; i < rows_; ++i)
-    {
-        for (int j = 0; j < cols_; ++j)
-        {
-            const float x = x_grid_.floats()[j];
-            const float y = y_grid_.floats()[i];
-            const float z = z_values_.floats()[i * cols_ + j];
-
-            // Normal pointing up for wireframe (not used for lighting but needed for vertex layout)
-            wireframe_mesh_.vertices.push_back(x);
-            wireframe_mesh_.vertices.push_back(y);
-            wireframe_mesh_.vertices.push_back(z);
-            wireframe_mesh_.vertices.push_back(0.0f);
-            wireframe_mesh_.vertices.push_back(0.0f);
-            wireframe_mesh_.vertices.push_back(1.0f);
-        }
-    }
-
-    // Generate line indices: horizontal lines + vertical lines
-    // Each line segment = 2 indices
-    for (int i = 0; i < rows_; ++i)
-    {
-        for (int j = 0; j < cols_ - 1; ++j)
-        {
-            wireframe_mesh_.indices.push_back(static_cast<uint32_t>(i * cols_ + j));
-            wireframe_mesh_.indices.push_back(static_cast<uint32_t>(i * cols_ + j + 1));
-        }
-    }
-    for (int j = 0; j < cols_; ++j)
-    {
-        for (int i = 0; i < rows_ - 1; ++i)
-        {
-            wireframe_mesh_.indices.push_back(static_cast<uint32_t>(i * cols_ + j));
-            wireframe_mesh_.indices.push_back(static_cast<uint32_t>((i + 1) * cols_ + j));
-        }
-    }
-
+    wireframe_mesh_.vertices       = surface_vertices(*this, {}, /*slopes=*/false);
+    wireframe_mesh_.indices        = surface_edges(*this);
+    wireframe_mesh_.vertex_count   = wireframe_mesh_.vertices.size() / 6;
     wireframe_mesh_.triangle_count = 0;   // Not triangles — line segments
-    wireframe_mesh_generated_      = true;
 }
 
 vec3 SurfaceSeries::compute_centroid() const

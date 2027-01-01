@@ -30,6 +30,7 @@
     #include "core/time_zone.hpp"
     #include "ipc/figure_document.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
+    #include "ui/imgui/field_focus.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/doc_edit.hpp"
@@ -128,6 +129,7 @@ void Inspector::draw(Figure& figure)
     ctx_.prune();
     drawn_figure_     = &figure;
     drawn_this_frame_ = true;
+    const FieldPanelScope fields(FieldPanel::Inspector);
     // An edit of the previous frames ends once its widget was released.
     commit_pending_edits(figure);
 

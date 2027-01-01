@@ -368,24 +368,6 @@ class RosSessionManager
                             RosSession&        session_out,
                             std::string&       error_out);
 
-    // Parse a string value from a flat JSON object for a given key.
-    // Returns empty string if key not found.
-    static std::string json_get_string(const std::string& json, const std::string& key);
-
-    // Parse an int value from a flat JSON object.
-    // Returns default_val if key not found or not parseable.
-    static int json_get_int(const std::string& json, const std::string& key, int default_val = 0);
-
-    // Parse a double value from a flat JSON object.
-    static double json_get_double(const std::string& json,
-                                  const std::string& key,
-                                  double             default_val = 0.0);
-
-    // Parse a bool value from a flat JSON object.
-    static bool json_get_bool(const std::string& json,
-                              const std::string& key,
-                              bool               default_val = false);
-
    private:
     // ------------------------------------------------------------------
     // Helpers
@@ -400,20 +382,6 @@ class RosSessionManager
 
     // Read entire file into string. Returns false on error.
     static bool read_file(const std::string& path, std::string& content_out);
-
-    // Read the nested structs of a version 1 file.
-    static SubscriptionEntry     deserialize_subscription(const std::string& json);
-    static ExpressionEntry       deserialize_expression(const std::string& json);
-    static ExpressionPresetEntry deserialize_preset(const std::string& json);
-    static DisplaySessionEntry   deserialize_display(const std::string& json);
-    static PanelVisibility       deserialize_panels(const std::string& json);
-
-    // Extract a JSON array body (the content between the first '[' and last ']').
-    // Returns empty string if not found.
-    static std::string extract_array(const std::string& json, const std::string& key);
-
-    // Split a JSON array body into individual object strings (balanced-brace).
-    static std::vector<std::string> split_objects(const std::string& array_body);
 };
 
 }   // namespace spectra::adapters::ros2

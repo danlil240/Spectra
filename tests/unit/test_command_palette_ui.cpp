@@ -291,6 +291,44 @@ TEST_F(CommandPaletteUi, AModifierPressedRightAfterEnterDoesNotCount)
     EXPECT_EQ(plotted_[0].second, PaletteSignalPlace::ActivePlot);
 }
 
+TEST_F(CommandPaletteUi, FindsFieldsAndOpensTheOneChosen)
+{
+    PaletteField width;
+    width.name     = "Line Width";
+    width.where    = "Inspector, speed";
+    width.keywords = "thickness";
+    PaletteField scale;
+    scale.name  = "UI Scale";
+    scale.where = "Settings, Appearance";
+    std::vector<std::string> opened;
+    bool                     open_then = true;
+    palette_.set_field_source([&] { return std::vector{width, scale}; });
+    palette_.set_field_opener(
+        [&](const PaletteField& f)
+        {
+            opened.push_back(f.name);
+            open_then = palette_.is_open();
+        });
+    add_signals();
+    show(1280, 800);
+    for (size_t i = 0; i < palette_.result_count(); ++i)
+        EXPECT_FALSE(palette_.result_id(i).starts_with("field:")) << "listed before a search";
+
+    // By its other words.
+    type("thickness");
+    ASSERT_EQ(palette_.result_count(), 1u);
+    EXPECT_EQ(palette_.result_id(0), "field:Inspector, speed/Line Width");
+    enter();
+    EXPECT_FALSE(palette_.is_open());
+    EXPECT_EQ(opened, std::vector<std::string>{"Line Width"});
+    EXPECT_FALSE(open_then) << "the palette would keep the keyboard";
+    EXPECT_TRUE(plotted_.empty());
+
+    show(1280, 800);
+    type("@scale");
+    EXPECT_EQ(palette_.result_count(), 0u) << "signals only";
+}
+
 TEST_F(CommandPaletteUi, AtSignListsSignalsOnly)
 {
     add_signals();

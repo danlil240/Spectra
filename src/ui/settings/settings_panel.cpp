@@ -10,6 +10,7 @@
     #include <unordered_map>
 
     #include <imgui.h>
+    #include <imgui_internal.h>
 
     #include "core/config_paths.hpp"
     #include "core/time_zone.hpp"
@@ -21,7 +22,8 @@
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_config.hpp"
     #include "ui/commands/shortcut_manager.hpp"
-    #include "ui/imgui/popup_keys.hpp"
+    #include "ui/imgui/dialog.hpp"
+    #include "ui/imgui/field_focus.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/overlay_scale.hpp"
     #include "ui/theme/theme.hpp"
@@ -351,6 +353,15 @@ void SettingsPanel::sync_shortcuts()
         shortcut_cfg_->apply_overrides();
 }
 
+void SettingsPanel::show_field(int tab, const char* section, const char* label)
+{
+    // A search shows its results in place of the tabs.
+    search_.clear();
+    select_tab(tab);
+    open();
+    request_field_focus({FieldPanel::Settings, section, label});
+}
+
 void SettingsPanel::draw()
 {
     sync_shortcuts();
@@ -408,35 +419,20 @@ void SettingsPanel::draw()
     ImGui::SetNextWindowSizeConstraints(ImVec2(lim.min_size.x, lim.min_size.y),
                                         ImVec2(lim.max_size.x, lim.max_size.y));
 
-    // Opaque background: the glass panel transparency would let the plot show
-    // through behind the dialog's text.  (Modals draw with ImGuiCol_PopupBg.)
-    const auto& colors = ui::theme();
-    ImGui::PushStyleColor(
-        ImGuiCol_PopupBg,
-        ImVec4(colors.bg_secondary.r, colors.bg_secondary.g, colors.bg_secondary.b, 1.0f));
-
-    const bool open =
-        ImGui::BeginPopupModal(k_popup_id,
-                               &visible_,
-                               ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
-    ImGui::PopStyleColor();
-    if (!open)
+    // Esc closes Settings, unless it belongs to something inside: a shortcut
+    // being captured, or a text field being edited.
+    bool closed = false;
+    if (!begin_modal_dialog(k_popup_id,
+                            closed,
+                            {.escape_closes = !capturing_shortcut_ && !ImGui::IsAnyItemActive()}))
+    {
+        visible_ = visible_ && !closed;
         return;
+    }
     if (!visible_)
     {
         // Hidden programmatically (command, automation) while open.
         cancel_shortcut_capture();
-        ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-        return;
-    }
-
-    use_keyboard_in_dialog();
-    // Esc closes Settings, unless it belongs to something inside: a shortcut
-    // being captured, a text field being edited, or a popup opened from here.
-    if (!capturing_shortcut_ && !ImGui::IsAnyItemActive() && dialog_escape_pressed())
-    {
-        visible_ = false;
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return;
@@ -548,6 +544,7 @@ void SettingsPanel::draw()
                           ImVec2(body_w, used_h),
                           ImGuiChildFlags_NavFlattened))
     {
+        const FieldPanelScope fields(FieldPanel::Settings);
         body_origin_y_ = ImGui::GetCursorPosY();
         switch (body_slot)
         {
@@ -662,6 +659,7 @@ const SettingsPanel::Section* SettingsPanel::sections(size_t& count)
 
 void SettingsPanel::draw_section_heading(const char* title)
 {
+    begin_field_section(title);
     // SemiBold at FONT_XL: headings read above the 16px body labels.
     const auto& c = ui::theme();
     if (font_section_)
@@ -905,12 +903,14 @@ void SettingsPanel::draw_theme_section()
             ImGui::SameLine(0.0f, gap);
 
         ImGui::PushID(id.c_str());
-        const ImVec2 p0      = ImGui::GetCursorScreenPos();
-        const bool   clicked = ImGui::InvisibleButton("##theme_card",
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        if (state.active_theme == id)
+            offer_field_focus("Theme");
+        const bool clicked = ImGui::InvisibleButton("##theme_card",
                                                     ImVec2(card_w, card_h),
                                                     ImGuiButtonFlags_EnableNav);
-        const bool   hovered = ImGui::IsItemHovered();
-        const bool   active  = state.active_theme == id;
+        const bool hovered = ImGui::IsItemHovered();
+        const bool active  = state.active_theme == id;
         if (clicked)
             select_theme(*theme_mgr_, *store_, id);
         if (hovered)
@@ -998,6 +998,8 @@ void SettingsPanel::draw_palette_section()
         const bool   selected = state.active_data_palette == id;
         const ImVec2 p0       = ImGui::GetCursorScreenPos();
         ImGui::PushStyleColor(ImGuiCol_Header, to_imvec4(colors.accent_muted));
+        if (selected)
+            offer_field_focus("Data Palette");
         if (ImGui::Selectable("##palette_row",
                               selected,
                               ImGuiSelectableFlags_None,
@@ -1084,6 +1086,7 @@ void SettingsPanel::draw_cvd_section()
                                               ui::CVDType::Achromatopsia};
     const ui::CVDType            current   = theme_mgr_->cvd_preview();
     ImGui::SetNextItemWidth(260.0f * ImGui::GetFontSize() / 16.0f);
+    offer_field_focus("Color Vision Preview");
     if (ImGui::BeginCombo(
             "##cvd_preview",
             current == ui::CVDType::None ? "Off (normal vision)" : ui::cvd_type_label(current)))
@@ -1143,6 +1146,7 @@ void SettingsPanel::draw_scale_section()
     static constexpr int k_scales[] = {75, 90, 100, 110, 125, 150, 175, 200};
     const int         current = static_cast<int>(std::lround(theme_mgr_->user_ui_scale() * 100.0f));
     const std::string preview = std::to_string(current) + "%";
+    offer_field_focus("UI Scale");
     if (ImGui::BeginCombo("##ui_scale", preview.c_str()))
     {
         for (int pct : k_scales)
@@ -1173,6 +1177,7 @@ void SettingsPanel::draw_motion_section()
     static constexpr const char* k_labels[] = {"As the system asks", "Full", "Reduced"};
     int                          current    = static_cast<int>(d.motion);
     ImGui::SetNextItemWidth(200.0f * ImGui::GetFontSize() / 16.0f);
+    offer_field_focus("Motion");
     if (ImGui::Combo("##motion", &current, k_labels, IM_ARRAYSIZE(k_labels)))
     {
         d.motion = static_cast<Motion>(current);
@@ -1318,6 +1323,7 @@ void SettingsPanel::draw_glass_section()
         ImGui::PushID(label);
         ImGui::TextUnformatted(label);
         ImGui::SetNextItemWidth(-1.0f);
+        offer_field_focus(label);
         if (ImGui::SliderFloat("##v", value, 0.0f, 1.0f, "%.2f"))
             glass_changed = true;
         glass_settled |= ImGui::IsItemDeactivatedAfterEdit();
@@ -1354,16 +1360,16 @@ void SettingsPanel::draw_appearance_footer()
     if (ImGui::Button("Reset all settings..."))
         ImGui::OpenPopup(k_confirm_id);
     bool do_reset = false;
-    if (ImGui::BeginPopupModal(k_confirm_id, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (bool closed = false; begin_modal_dialog(k_confirm_id, closed))
     {
         ImGui::TextUnformatted("Theme, palette, UI scale, motion, glass, startup panels and plot\n"
                                "defaults return to their built-in values. Shortcuts are kept.");
         ImGui::Spacing();
         const widgets::DialogButton hit = widgets::dialog_buttons("Reset");
         do_reset                        = hit == widgets::DialogButton::Main;
-        if (hit != widgets::DialogButton::None || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        if (hit != widgets::DialogButton::None)
             ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        end_modal_dialog();
     }
     if (do_reset)
         reset_all_settings();
@@ -1411,6 +1417,7 @@ void SettingsPanel::draw_shortcuts_tab()
     {
         ImGui::Spacing();
         ImGui::SetNextItemWidth(300.0f * overlay_scale());
+        offer_field_focus("Filter");
         ImGui::InputTextWithHint("##sc_filter",
                                  "Filter by command, group or key...",
                                  filter_buf_,
@@ -1722,16 +1729,16 @@ void SettingsPanel::draw_shortcuts_footer()
     static constexpr const char* k_confirm_id = "Reset all shortcuts?##spectra";
     if (ImGui::Button("Reset all shortcuts..."))
         ImGui::OpenPopup(k_confirm_id);
-    if (ImGui::BeginPopupModal(k_confirm_id, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (bool closed = false; begin_modal_dialog(k_confirm_id, closed))
     {
         ImGui::TextUnformatted("Every command gets its built-in keys again.");
         ImGui::Spacing();
         const widgets::DialogButton hit = widgets::dialog_buttons("Reset");
         if (hit == widgets::DialogButton::Main)
             edit_shortcuts([](ShortcutConfig& c) { c.reset_all(); });
-        if (hit != widgets::DialogButton::None || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        if (hit != widgets::DialogButton::None)
             ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        end_modal_dialog();
     }
 }
 
@@ -1771,6 +1778,7 @@ void SettingsPanel::draw_plot_defaults_section()
     auto         number  = [&](const char* label, float& v, float lo, float hi, float step)
     {
         ImGui::SetNextItemWidth(field_w);
+        offer_field_focus(label);
         if (ImGui::InputFloat(label, &v, step, step * 4.0f, "%.3g px"))
         {
             v       = std::clamp(v, lo, hi);
@@ -1792,6 +1800,7 @@ void SettingsPanel::draw_plot_defaults_section()
         if (k_pos_values[i] == p.legend_position)
             pos_idx = i;
     ImGui::SetNextItemWidth(field_w);
+    offer_field_focus("Legend position");
     if (ImGui::Combo("Legend position", &pos_idx, k_pos_names, 6))
     {
         p.legend_position = k_pos_values[pos_idx];
@@ -1799,6 +1808,7 @@ void SettingsPanel::draw_plot_defaults_section()
     }
     const widgets::NamedChoice zones[] = {{"UTC", "UTC"}, widgets::local_time_choice("local")};
     ImGui::SetNextItemWidth(field_w);
+    offer_field_focus("Time zone of dates");
     if (widgets::search_combo("Time zone of dates", p.time_zone, zones, TimeZone::names()))
         changed = true;
     if (ImGui::IsItemHovered())
@@ -1815,11 +1825,13 @@ void SettingsPanel::draw_plot_defaults_section()
                                                        "Plain (no exponent)",
                                                        "Scientific (exponent)"};
     ImGui::SetNextItemWidth(field_w);
+    offer_field_focus("Tick number format");
     if (ImGui::Combo("Tick number format", &p.tick_number_format, k_number_formats, 3))
         changed = true;
     static constexpr const char* k_separators[] = {"Point  1.5", "Comma  1,5"};
     int                          sep_idx        = p.decimal_comma ? 1 : 0;
     ImGui::SetNextItemWidth(field_w);
+    offer_field_focus("Decimal separator");
     if (ImGui::Combo("Decimal separator", &sep_idx, k_separators, 2))
     {
         p.decimal_comma = sep_idx == 1;

@@ -19,7 +19,6 @@ from ._errors import (
     BackendError,
     TimeoutError,
 )
-from ._blob import BlobStore
 from ._log import log
 
 if TYPE_CHECKING:
@@ -112,7 +111,6 @@ class Session:
         self._lock = threading.Lock()
         self._figures: List["Figure"] = []
         self._animators: List = []  # BackendAnimator instances
-        self._blob_store = BlobStore()
         self._closed = False
         self._live_thread_count = 0  # number of active live threads using the socket
         # time.monotonic() at which the backend should be done with the data
@@ -431,10 +429,6 @@ class Session:
                 if fig._id == figure_id:
                     fig._visible = False
                     break
-        elif hdr["type"] == P.BLOB_RELEASE:
-            blob_name = codec.decode_blob_release(msg["payload"])
-            if blob_name:
-                self._blob_store.release_blob(blob_name)
 
     def figure(
         self, title: str = "", width: int = P.DEFAULT_WINDOW_WIDTH, height: int = P.DEFAULT_WINDOW_HEIGHT
@@ -604,11 +598,6 @@ class Session:
         self._read_waiting_events()
         return self._transport is None or not self._transport.is_open
 
-    @property
-    def blob_store(self) -> BlobStore:
-        """Access the blob store for shared memory management."""
-        return self._blob_store
-
     def close(self) -> None:
         """Gracefully disconnect from the backend."""
         if self._closed:
@@ -619,9 +608,6 @@ class Session:
         for anim in list(self._animators):
             anim._running = False
         self._animators.clear()
-
-        # Cleanup blob store
-        self._blob_store.cleanup_all()
 
         if self._transport is not None and self._transport.is_open:
             try:

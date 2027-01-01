@@ -26,7 +26,7 @@
     #include "ui/overlay/formula_series.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_store.hpp"
-    #include "ui/imgui/popup_keys.hpp"
+    #include "ui/imgui/dialog.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/glass_draw.hpp"
@@ -306,11 +306,10 @@ void CustomTransformDialog::close()
     figure_ = nullptr;
 }
 
-void CustomTransformDialog::set_fonts(ImFont* body, ImFont* heading, ImFont* title)
+void CustomTransformDialog::set_fonts(ImFont* body, ImFont* heading)
 {
     font_body_    = body;
     font_heading_ = heading;
-    font_title_   = title;
 }
 
 void CustomTransformDialog::refresh_series_info()
@@ -459,137 +458,21 @@ void CustomTransformDialog::draw()
         formula_changed_ = false;
     }
 
-    const auto& colors = ui::theme();
-
-    ImGuiIO& io       = ImGui::GetIO();
-    float    dialog_w = 620.0f;
     // Everything but the function list in sight, when the window is tall enough.
-    float dialog_h = std::clamp(io.DisplaySize.y - 60.0f, 400.0f, 740.0f);
-
-    // ── Modal dim backdrop — focuses attention on the floating card ──
-    {
-        ImDrawList* bd = ImGui::GetBackgroundDrawList();
-        bd->AddRectFilled(
-            ImVec2(0.0f, 0.0f),
-            io.DisplaySize,
-            ImGui::ColorConvertFloat4ToU32(
-                ImVec4(colors.bg_overlay.r, colors.bg_overlay.g, colors.bg_overlay.b, 0.55f)));
-    }
-
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
-                            ImGuiCond_Appearing,
-                            ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(dialog_w, dialog_h), ImGuiCond_Appearing);
+    const float height = std::clamp(ImGui::GetIO().DisplaySize.y - 60.0f, 400.0f, 740.0f);
+    ImGui::SetNextWindowSize(ImVec2(620.0f, height), ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints(ImVec2(500.0f, 400.0f), ImVec2(900.0f, 860.0f));
 
-    // Refined floating card: elevated surface, large radius.
-    ImGui::PushStyleColor(
-        ImGuiCol_WindowBg,
-        ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f));
-    // Also the edge of the fields, so not a tint of the accent.
-    ImGui::PushStyleColor(ImGuiCol_Border,
-                          ImVec4(colors.border_default.r,
-                                 colors.border_default.g,
-                                 colors.border_default.b,
-                                 colors.border_default.a));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, tokens::MODAL_RADIUS);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-
-    bool             still_open = open_;
-    ImGuiWindowFlags flags      = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar
-                             | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-    if (ImGui::Begin("##custom_xform", nullptr, flags))
+    bool closed = false;
+    if (ui::begin_dialog(
+            "Custom Formula###custom_xform",
+            closed,
+            {.flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse}))
     {
-        ui::use_keyboard_in_dialog();
-        ImVec2      win_min = ImGui::GetWindowPos();
-        ImVec2      win_sz  = ImGui::GetWindowSize();
-        ImDrawList* dl      = ImGui::GetWindowDrawList();
-
-        // ── Integrated header strip ──
-        float  header_h   = tokens::MODAL_HEADER_H;
-        ImVec2 header_max = ImVec2(win_min.x + win_sz.x, win_min.y + header_h);
-        glass_draw::add_gradient_rect(
-            dl,
-            win_min,
-            header_max,
-            ImGui::ColorConvertFloat4ToU32(
-                ImVec4(colors.bg_secondary.r, colors.bg_secondary.g, colors.bg_secondary.b, 1.0f)),
-            ImGui::ColorConvertFloat4ToU32(
-                ImVec4(colors.bg_secondary.r, colors.bg_secondary.g, colors.bg_secondary.b, 1.0f)),
-            ImGui::ColorConvertFloat4ToU32(
-                ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f)),
-            ImGui::ColorConvertFloat4ToU32(
-                ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f)),
-            tokens::MODAL_RADIUS,
-            ImDrawFlags_RoundCornersTop);
-        // Accent top edge + bottom hairline ground the header.
-        // Clipped, because a rectangle this low cannot have the window's round corners.
-        dl->PushClipRect(win_min, ImVec2(header_max.x, win_min.y + 2.0f), true);
-        dl->AddRectFilled(win_min,
-                          header_max,
-                          ImGui::ColorConvertFloat4ToU32(
-                              ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.7f)),
-                          tokens::MODAL_RADIUS,
-                          ImDrawFlags_RoundCornersTop);
-        dl->PopClipRect();
-        dl->AddLine(ImVec2(win_min.x, header_max.y),
-                    ImVec2(header_max.x, header_max.y),
-                    ImGui::ColorConvertFloat4ToU32(ImVec4(colors.border_subtle.r,
-                                                          colors.border_subtle.g,
-                                                          colors.border_subtle.b,
-                                                          0.6f)),
-                    1.0f);
-
-        // Title
-        if (font_title_)
-            ImGui::PushFont(font_title_);
-        ImVec2 title_sz = ImGui::CalcTextSize("Custom Formula");
-        dl->AddText(
-            ImVec2(win_min.x + tokens::MODAL_PADDING, win_min.y + (header_h - title_sz.y) * 0.5f),
-            ImGui::ColorConvertFloat4ToU32(
-                ImVec4(colors.text_primary.r, colors.text_primary.g, colors.text_primary.b, 1.0f)),
-            "Custom Formula");
-        if (font_title_)
-            ImGui::PopFont();
-
-        // Close button (top-right)
-        {
-            float  cb = 28.0f;
-            ImVec2 cb_min(header_max.x - cb - tokens::SPACE_3, win_min.y + (header_h - cb) * 0.5f);
-            ImGui::SetCursorScreenPos(cb_min);
-            if (ImGui::InvisibleButton("##xform_close", ImVec2(cb, cb)))
-                still_open = false;
-            bool ch = ImGui::IsItemHovered();
-            if (ch)
-                dl->AddRectFilled(
-                    cb_min,
-                    ImVec2(cb_min.x + cb, cb_min.y + cb),
-                    ImGui::ColorConvertFloat4ToU32(
-                        ImVec4(colors.error.r, colors.error.g, colors.error.b, 0.20f)),
-                    tokens::RADIUS_SM);
-            ImVec4 xc = ch ? ImVec4(colors.error.r, colors.error.g, colors.error.b, 1.0f)
-                           : ImVec4(colors.text_secondary.r,
-                                    colors.text_secondary.g,
-                                    colors.text_secondary.b,
-                                    0.8f);
-            ImVec2 xs = ImGui::CalcTextSize("\xC3\x97");
-            dl->AddText(ImVec2(cb_min.x + (cb - xs.x) * 0.5f, cb_min.y + (cb - xs.y) * 0.5f),
-                        ImGui::ColorConvertFloat4ToU32(xc),
-                        "\xC3\x97");
-        }
-
-        // ── Scrollable padded body ──
-        ImGui::SetCursorScreenPos(ImVec2(win_min.x, header_max.y));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                            ImVec2(tokens::MODAL_PADDING, tokens::SPACE_4));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(tokens::SPACE_2, tokens::SPACE_2));
-        // The buttons sit in a fixed footer below the scrolling body, so
-        // they are always visible and clear of the window's resize grip.
-        const float footer_h = ImGui::GetFrameHeight() + 2.0f * tokens::SPACE_4;
-        ImGui::BeginChild("##xform_body",
-                          ImVec2(0, -footer_h),
-                          ImGuiChildFlags_AlwaysUseWindowPadding);
+        // The buttons are below the part that scrolls, so they are always visible.
+        const float footer_h = ImGui::GetFrameHeight() + 2.0f * tokens::SPACE_2 + 1.0f;
+        ImGui::BeginChild("##xform_body", ImVec2(0, -footer_h), ImGuiChildFlags_NavFlattened);
         if (reset_scroll_)
         {
             ImGui::SetScrollY(0.0f);
@@ -606,38 +489,13 @@ void CustomTransformDialog::draw()
 
         ImGui::EndChild();
 
-        // Footer: hairline, then the buttons, right-aligned short of the grip.
-        {
-            const ImVec2 fp = ImGui::GetCursorScreenPos();
-            dl->AddLine(ImVec2(win_min.x, fp.y),
-                        ImVec2(win_min.x + win_sz.x, fp.y),
-                        ImGui::ColorConvertFloat4ToU32(ImVec4(colors.border_subtle.r,
-                                                              colors.border_subtle.g,
-                                                              colors.border_subtle.b,
-                                                              0.6f)),
-                        1.0f);
-            ImGui::SetCursorScreenPos(ImVec2(win_min.x + tokens::MODAL_PADDING,
-                                             fp.y + (footer_h - ImGui::GetFrameHeight()) * 0.5f));
-            const float grip = ImGui::GetFontSize() * 1.35f;
-            ImGui::BeginGroup();
-            ImGui::PushItemWidth(win_sz.x - 2.0f * tokens::MODAL_PADDING - grip);
-            draw_action_buttons(win_sz.x - 2.0f * tokens::MODAL_PADDING - grip);
-            ImGui::PopItemWidth();
-            ImGui::EndGroup();
-        }
-        ImGui::PopStyleVar(2);
-
-        // Preserve ESC-to-dismiss now that the native title bar is gone.
-        if (ui::dialog_escape_pressed())
-        {
-            still_open = false;
-        }
+        ImGui::Separator();
+        // Short of the grip in the corner.
+        draw_action_buttons(ImGui::GetContentRegionAvail().x - ImGui::GetFontSize());
+        ImGui::PopStyleVar();
+        ui::end_dialog();
     }
-    ImGui::End();
-    ImGui::PopStyleVar(3);
-    ImGui::PopStyleColor(2);
-
-    if (!still_open)
+    if (closed)
         close();
 }
 

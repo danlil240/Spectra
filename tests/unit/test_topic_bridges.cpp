@@ -508,6 +508,56 @@ TEST(TopicDatagram, NotANumberIsNoSample)
     EXPECT_EQ(decode_text_datagram(R"({"a": -Inf})", msgs), 1u);
 }
 
+// Firmware prints fixed-width numbers: printf("%03d").
+TEST(TopicTextDatagram, ZerosInFrontOfANumber)
+{
+    std::vector<std::vector<FlatField>> msgs;
+    EXPECT_EQ(decode_text_datagram(R"({"a": 007, "b": [-0012.50, 00, -0, 0.5, 01e2], "c0": "007"})",
+                                   msgs),
+              0u);
+    ASSERT_EQ(msgs.size(), 1u);
+    std::vector<double> values;
+    for (const FlatField& f : msgs[0])
+        values.push_back(f.value);
+    EXPECT_EQ(values, (std::vector<double>{7.0, -12.5, 0.0, 0.0, 0.5, 100.0}));
+}
+
+// What senders write beyond plain JSON, and where one value of a datagram ends.
+TEST(TopicTextDatagram, OddTextsAndSeveralValues)
+{
+    std::vector<std::vector<FlatField>> msgs;
+    const std::string                   latin = "{\"temp \xB0"
+                                                "C\": 21.5}";
+    EXPECT_EQ(decode_text_datagram(latin, msgs), 0u);
+    ASSERT_EQ(msgs.size(), 1u);
+    EXPECT_EQ(msgs[0][0].path,
+              "temp \xB0"
+              "C");
+
+    msgs.clear();
+    const std::string half = R"({"s": "\ud800", "NaN \"NaN": "-Infinity", "k\ud83d\ude00": 1})";
+    EXPECT_EQ(decode_text_datagram(half, msgs), 0u);
+    ASSERT_EQ(msgs.size(), 1u);
+    ASSERT_EQ(msgs[0].size(), 1u);
+    EXPECT_EQ(msgs[0][0].path, "k\xF0\x9F\x98\x80");
+
+    msgs.clear();
+    EXPECT_EQ(decode_text_datagram("[1,2]7 8{\"a\":-1e999,\"b\":1e-999}9", msgs), 0u);
+    ASSERT_EQ(msgs.size(), 5u);
+    EXPECT_DOUBLE_EQ(msgs[1][0].value, 7.0);
+    EXPECT_DOUBLE_EQ(msgs[2][0].value, 8.0);
+    ASSERT_EQ(msgs[3].size(), 1u);
+    EXPECT_EQ(msgs[3][0].path, "b");
+    EXPECT_DOUBLE_EQ(msgs[4][0].value, 9.0);
+
+    // The same key twice: two samples.
+    msgs.clear();
+    EXPECT_EQ(decode_text_datagram(R"({"a": 1, "a": 2, "": {"": 3}})", msgs), 0u);
+    ASSERT_EQ(msgs.size(), 1u);
+    ASSERT_EQ(msgs[0].size(), 3u);
+    EXPECT_EQ(msgs[0][2].path, "_/_");
+}
+
 TEST(UdpJsonBridge, LoopbackJsonReachesTopicStore)
 {
     TopicIngestQueue queue;

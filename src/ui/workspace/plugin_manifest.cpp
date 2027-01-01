@@ -7,12 +7,14 @@
 #include <fstream>
 #include <locale>
 #include <sstream>
+#include <string_view>
 #include <system_error>
 
 #ifdef __linux__
     #include <link.h>
 #endif
 
+#include "core/json_read.hpp"
 #include "spectra/logger.hpp"
 
 namespace spectra
@@ -67,92 +69,6 @@ bool PluginManifest::needs_newer_spectra(const std::string& host_version) const
     return numbers(min_spectra_version) > numbers(host_version);
 }
 
-// ─── Minimal JSON parser helpers ─────────────────────────────────────────────
-// Parse simple flat JSON objects (no nesting beyond string arrays).
-
-namespace
-{
-
-void skip_ws(const std::string& s, size_t& pos)
-{
-    while (pos < s.size() && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\n' || s[pos] == '\r'))
-        ++pos;
-}
-
-// Parse a quoted JSON string. pos should be AT the opening '"'.
-// Returns the string value. pos is advanced past the closing '"'.
-std::string parse_json_string(const std::string& s, size_t& pos)
-{
-    if (pos >= s.size() || s[pos] != '"')
-        return {};
-    ++pos;
-    std::string result;
-    while (pos < s.size() && s[pos] != '"')
-    {
-        if (s[pos] == '\\' && pos + 1 < s.size())
-        {
-            ++pos;
-            switch (s[pos])
-            {
-                case '"':
-                    result += '"';
-                    break;
-                case '\\':
-                    result += '\\';
-                    break;
-                case '/':
-                    result += '/';
-                    break;
-                case 'n':
-                    result += '\n';
-                    break;
-                case 't':
-                    result += '\t';
-                    break;
-                case 'r':
-                    result += '\r';
-                    break;
-                default:
-                    result += s[pos];
-                    break;
-            }
-        }
-        else
-        {
-            result += s[pos];
-        }
-        ++pos;
-    }
-    if (pos < s.size())
-        ++pos;
-    return result;
-}
-
-// Parse a JSON array of strings ["a", "b", ...]. pos should be AT '['.
-std::vector<std::string> parse_json_string_array(const std::string& s, size_t& pos)
-{
-    std::vector<std::string> result;
-    if (pos >= s.size() || s[pos] != '[')
-        return result;
-    ++pos;
-    skip_ws(s, pos);
-    while (pos < s.size() && s[pos] != ']')
-    {
-        skip_ws(s, pos);
-        if (pos < s.size() && s[pos] == '"')
-            result.push_back(parse_json_string(s, pos));
-        skip_ws(s, pos);
-        if (pos < s.size() && s[pos] == ',')
-            ++pos;
-        skip_ws(s, pos);
-    }
-    if (pos < s.size())
-        ++pos;
-    return result;
-}
-
-}   // namespace
-
 // ─── load_plugin_manifest ────────────────────────────────────────────────────
 
 PluginManifest load_plugin_manifest(const std::string& json_path)
@@ -168,71 +84,23 @@ PluginManifest load_plugin_manifest(const std::string& json_path)
 
     std::ostringstream ss;
     ss << file.rdbuf();
-    const std::string json = ss.str();
-
-    size_t pos = 0;
-    skip_ws(json, pos);
-    if (pos >= json.size() || json[pos] != '{')
+    const JsonValue json = read_json(ss.str());
+    if (!json.is_object())
     {
         SPECTRA_LOG_WARN("plugin", "Invalid plugin manifest (expected object): {}", json_path);
         return manifest;
     }
-    ++pos;
 
-    while (pos < json.size())
-    {
-        skip_ws(json, pos);
-        if (pos >= json.size() || json[pos] == '}')
-            break;
-
-        if (json[pos] != '"')
-        {
-            ++pos;
-            continue;
-        }
-
-        std::string key = parse_json_string(json, pos);
-        skip_ws(json, pos);
-        if (pos >= json.size() || json[pos] != ':')
-            continue;
-        ++pos;
-        skip_ws(json, pos);
-
-        if (key == "capabilities" || key == "dependencies")
-        {
-            auto arr = parse_json_string_array(json, pos);
-            if (key == "capabilities")
-                manifest.capabilities = std::move(arr);
-            else
-                manifest.dependencies = std::move(arr);
-        }
-        else if (json[pos] == '"')
-        {
-            std::string val = parse_json_string(json, pos);
-            if (key == "name")
-                manifest.name = val;
-            else if (key == "version")
-                manifest.version = val;
-            else if (key == "api_version")
-                manifest.api_version = val;
-            else if (key == "author")
-                manifest.author = val;
-            else if (key == "description")
-                manifest.description = val;
-            else if (key == "min_spectra_version")
-                manifest.min_spectra_version = val;
-        }
-        else
-        {
-            // Skip unknown value (number, bool, null, nested object)
-            while (pos < json.size() && json[pos] != ',' && json[pos] != '}')
-                ++pos;
-        }
-
-        skip_ws(json, pos);
-        if (pos < json.size() && json[pos] == ',')
-            ++pos;
-    }
+    const auto text = [&json](std::string_view key)
+    { return json.member(key).string().value_or(std::string{}); };
+    manifest.name                = text("name");
+    manifest.version             = text("version");
+    manifest.api_version         = text("api_version");
+    manifest.author              = text("author");
+    manifest.description         = text("description");
+    manifest.min_spectra_version = text("min_spectra_version");
+    manifest.capabilities        = json.texts("capabilities");
+    manifest.dependencies        = json.texts("dependencies");
 
     if (!manifest.is_valid())
     {

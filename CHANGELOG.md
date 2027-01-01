@@ -23,12 +23,36 @@ summarise the main changes rather than listing every commit.
   plot with the right button, then drop z on it. Plots over time go on stacking what you drop.
 - **Install or update the app with one line** on Linux and macOS: `curl -fsSL https://danlil240.github.io/Spectra/install.sh | sh`.
   On Ubuntu it sets up the APT repository; elsewhere the app goes into `~/.local`, without `sudo`.
+- **Ctrl+K** finds the fields of the Inspector and of Settings too: type "line width", "x range" or "ui scale" and press
+  **Enter**. The panel opens, scrolls to the field and the field has the keyboard.
+
+### Changed
+
+- All dialogs have the same title bar with a close button, and **Esc** closes each of them as **Cancel** does. The list
+  of shortcuts closes with **Esc** too, renaming a tab is a dialog like the others, and questions ("Unsaved changes")
+  can be moved away from what they are about.
+- A 3D surface needs a twelfth of the memory once it is drawn: 4 bytes for each point of the grid instead of 52, and
+  4 instead of 94 with its edges shown. For 2000 x 2000 points that makes 17 MB instead of 208 MB. What it takes on
+  the graphics card is the same. Translucent surfaces go from 148 to 124 bytes, because they are sorted for each view.
 
 ### Fixed
 
 - An animation goes on when its tab is dragged out into a new window or into another one, from where it was. It stood
   still until you pressed play. A paused one stays paused, and loop and speed go along.
 - C++ programs that open several windows at once: the animation in front plays in each of them, not only in the first.
+- A bracket in a text no longer breaks the reading of a file: `{`, `}`, `[` or `]` in the name of a formula, of a linked
+  axes group or in a shortcut made Spectra skip what came after it.
+- A plugin manifest with a number in a list no longer hangs Spectra at the start, and a damaged automation request no
+  longer hangs the automation server.
+- Native Wayland (`SPECTRA_WAYLAND_NATIVE=1`, or a system without XWayland): Spectra no longer crashes when the only
+  mouse is unplugged, or a remote desktop session ends, while the mouse is over the window. The bug is in GLFW, which
+  Spectra's own packages now build with a small patch. Packages that use the GLFW of the system (AUR, Homebrew) get
+  the fix when GLFW has it.
+
+### Removed
+
+- Python: `Session.blob_store`. It belonged to a transfer of arrays through shared memory that was never used: every
+  array goes through the socket, as before. The protocol and its message numbers are unchanged.
 
 ## [0.10.0] - 2026-12-30
 

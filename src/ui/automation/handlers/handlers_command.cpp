@@ -64,7 +64,7 @@ std::vector<AutomationHandlerEntry> make_command_handlers()
         {{.name = "command_id", .kind = ParamKind::String, .required = true}},
         [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
         {
-            std::string cmd_id = json_get_string(req.params_json, "command_id");
+            std::string cmd_id = json_get_string(req.params, "command_id");
             bool        ok     = ui_ctx->cmd_registry.execute(cmd_id);
             if (ok)
             {

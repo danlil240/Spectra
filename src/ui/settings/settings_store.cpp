@@ -1,11 +1,10 @@
 #include "settings_store.hpp"
 #include "core/config_paths.hpp"
-#include "core/json_key.hpp"
+#include "core/json_read.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <spectra/figure.hpp>
@@ -56,104 +55,18 @@ std::string escape_json(const std::string& s)
     return out;
 }
 
-// A string value with its JSON escapes resolved.
-std::string read_json_string(const std::string& json, const std::string& key)
-{
-    auto pos = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return {};
-    pos = json.find(':', pos + key.size() + 2);
-    if (pos == std::string::npos)
-        return {};
-    pos = json.find_first_not_of(" \t\r\n", pos + 1);
-    if (pos == std::string::npos || json[pos] != '"')
-        return {};
-    std::string value;
-    for (++pos; pos < json.size() && json[pos] != '"'; ++pos)
-    {
-        char c = json[pos];
-        if (c == '\\' && pos + 1 < json.size())
-        {
-            const char e = json[++pos];
-            c            = e == 'n' ? '\n' : e == 'r' ? '\r' : e == 't' ? '\t' : e;
-        }
-        value += c;
-    }
-    return value;
-}
-
-bool read_json_bool(const std::string& json, const std::string& key, bool def)
-{
-    std::string search = "\"" + key + "\"";
-    auto        pos    = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return def;
-    pos = json.find(':', pos + search.size());
-    if (pos == std::string::npos)
-        return def;
-    auto   rest  = json.substr(pos + 1, 10);
-    size_t start = rest.find_first_not_of(" \t\n\r");
-    if (start == std::string::npos)
-        return def;
-    if (rest.substr(start, 4) == "true")
-        return true;
-    if (rest.substr(start, 5) == "false")
-        return false;
-    return def;
-}
-
-// Reads a JSON array of strings ("key": ["a", "b"]), unescaping \\ \" \n \r \t.
-std::vector<std::string> read_json_string_array(const std::string& json, const std::string& key)
+// The strings at the start of a list.  Some lists belong together by position.
+std::vector<std::string> read_texts(const JsonValue& json, std::string_view key)
 {
     std::vector<std::string> out;
-    auto                     pos = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return out;
-    pos = json.find(':', pos + key.size() + 2);
-    if (pos == std::string::npos)
-        return out;
-    pos = json.find_first_not_of(" \t\r\n", pos + 1);
-    if (pos == std::string::npos || json[pos] != '[')
-        return out;
-    ++pos;
-    while (pos < json.size())
+    for (const JsonValue& item : json.find(key).items())
     {
-        pos = json.find_first_not_of(" \t\r\n,", pos);
-        if (pos == std::string::npos || json[pos] == ']')
+        std::optional<std::string> text = item.string();
+        if (!text)
             break;
-        if (json[pos] != '"')
-            break;   // not a string array
-        std::string value;
-        ++pos;
-        while (pos < json.size() && json[pos] != '"')
-        {
-            char c = json[pos];
-            if (c == '\\' && pos + 1 < json.size())
-            {
-                const char e = json[++pos];
-                c            = e == 'n' ? '\n' : e == 'r' ? '\r' : e == 't' ? '\t' : e;
-            }
-            value += c;
-            ++pos;
-        }
-        ++pos;   // closing quote
-        out.push_back(std::move(value));
+        out.push_back(std::move(*text));
     }
     return out;
-}
-
-double read_json_number(const std::string& json, const std::string& key, double def)
-{
-    auto pos = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return def;
-    pos = json.find(':', pos + key.size() + 2);
-    if (pos == std::string::npos)
-        return def;
-    const char*  begin = json.c_str() + pos + 1;
-    char*        end   = nullptr;
-    const double v     = std::strtod(begin, &end);
-    return (end == begin || !std::isfinite(v)) ? def : v;
 }
 
 const char* transform_output_key(SeriesTransformMode mode)
@@ -179,15 +92,19 @@ SeriesTransformMode transform_output_from_key(const std::string& key)
     return SeriesTransformMode::Copy;
 }
 
+std::string lower_case(std::string text)
+{
+    std::ranges::transform(text,
+                           text.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
 // The key of an add-on in the settings: its name in lower case, escaped as in the
-// file, where the keys are looked up as they are written.
+// file.
 std::string addon_key(std::string_view addon)
 {
-    std::string key = escape_json(std::string(addon));
-    std::ranges::transform(key,
-                           key.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return key;
+    return lower_case(escape_json(std::string(addon)));
 }
 
 // The keys start with @p prefix: they are looked up in the whole file.
@@ -216,34 +133,33 @@ void write_window(std::ostringstream& os, const RememberedWindow& w, const std::
     os << "  },\n";
 }
 
-RememberedWindow read_window(const std::string& json, const std::string& prefix = "")
+RememberedWindow read_window(const JsonValue& json, const std::string& prefix = "")
 {
     RememberedWindow w;
     // No screen is further away than this.
     const auto pixels = [&](const std::string& key)
-    { return static_cast<int>(std::clamp(read_json_number(json, key, 0.0), -1e6, 1e6)); };
+    { return static_cast<int>(std::clamp(json.number(key, 0.0), -1e6, 1e6)); };
     const auto width = [&](const std::string& key)
-    { return static_cast<float>(std::clamp(read_json_number(json, key, 0.0), 0.0, 1e4)); };
+    { return static_cast<float>(std::clamp(json.number(key, 0.0), 0.0, 1e4)); };
     const auto factor = [&](const std::string& key)
     {
-        const double v = read_json_number(json, key, 1.0);
+        const double v = json.number(key, 1.0);
         return v >= 0.1 && v <= 20.0 ? static_cast<float>(v) : 1.0f;
     };
-    w.at.rect       = {pixels(prefix + "window_x"),
-                       pixels(prefix + "window_y"),
-                       std::max(0, pixels(prefix + "window_width")),
-                       std::max(0, pixels(prefix + "window_height"))};
-    w.at.scale      = factor(prefix + "window_scale");
-    w.at.positioned = read_json_bool(json, prefix + "window_positioned", w.at.positioned);
-    w.at.maximized  = read_json_bool(json, prefix + "window_maximized", w.at.maximized);
-    w.nav_rail      = read_json_bool(json, prefix + "window_nav_rail", w.nav_rail);
-    w.nav_rail_expanded =
-        read_json_bool(json, prefix + "window_nav_rail_expanded", w.nav_rail_expanded);
-    w.panels          = read_json_string_array(json, prefix + "window_panels");
-    w.data_width      = width(prefix + "window_data_width");
-    w.inspector_width = width(prefix + "window_inspector_width");
-    w.docking         = read_json_string(json, prefix + "window_docking");
-    w.docking_scale   = factor(prefix + "window_docking_scale");
+    w.at.rect           = {pixels(prefix + "window_x"),
+                           pixels(prefix + "window_y"),
+                           std::max(0, pixels(prefix + "window_width")),
+                           std::max(0, pixels(prefix + "window_height"))};
+    w.at.scale          = factor(prefix + "window_scale");
+    w.at.positioned     = json.flag(prefix + "window_positioned", w.at.positioned);
+    w.at.maximized      = json.flag(prefix + "window_maximized", w.at.maximized);
+    w.nav_rail          = json.flag(prefix + "window_nav_rail", w.nav_rail);
+    w.nav_rail_expanded = json.flag(prefix + "window_nav_rail_expanded", w.nav_rail_expanded);
+    w.panels            = read_texts(json, prefix + "window_panels");
+    w.data_width        = width(prefix + "window_data_width");
+    w.inspector_width   = width(prefix + "window_inspector_width");
+    w.docking           = json.text(prefix + "window_docking");
+    w.docking_scale     = factor(prefix + "window_docking_scale");
     return w;
 }
 
@@ -511,114 +427,112 @@ bool SettingsStore::load(const std::string& path)
     std::ifstream f(path);
     if (!f.is_open())
         return false;
-    std::string json(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>{});
+    const std::string text(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>{});
+    const JsonValue   json = read_json(text);
 
-    const std::string theme = read_json_string(json, "default_theme");
+    const std::string theme = json.text("default_theme");
     if (!theme.empty())
         data_.default_theme = theme;
 
-    const std::string palette = read_json_string(json, "default_data_palette");
+    const std::string palette = json.text("default_data_palette");
     if (!palette.empty())
         data_.default_data_palette = palette;
 
-    const std::string last_dark = read_json_string(json, "last_dark_theme");
+    const std::string last_dark = json.text("last_dark_theme");
     if (!last_dark.empty())
         data_.last_dark_theme = last_dark;
-    const std::string last_light = read_json_string(json, "last_light_theme");
+    const std::string last_light = json.text("last_light_theme");
     if (!last_light.empty())
         data_.last_light_theme = last_light;
 
     // Not the legacy "inspector_visible" key (see SettingsData).
-    data_.inspector_visible =
-        read_json_bool(json, "startup_inspector_visible", data_.inspector_visible);
-    data_.nav_rail_visible = read_json_bool(json, "nav_rail_visible", data_.nav_rail_visible);
-    data_.timeline_visible = read_json_bool(json, "timeline_visible", data_.timeline_visible);
-    data_.remember_window  = read_json_bool(json, "remember_window", data_.remember_window);
-    data_.window           = read_window(json);
+    data_.inspector_visible = json.flag("startup_inspector_visible", data_.inspector_visible);
+    data_.nav_rail_visible  = json.flag("nav_rail_visible", data_.nav_rail_visible);
+    data_.timeline_visible  = json.flag("timeline_visible", data_.timeline_visible);
+    data_.remember_window   = json.flag("remember_window", data_.remember_window);
+    data_.window            = read_window(json);
     data_.addon_windows.clear();
-    for (const std::string& name : read_json_string_array(json, "addon_windows"))
+    for (const std::string& name : read_texts(json, "addon_windows"))
         if (const std::string addon = addon_key(name); !addon.empty())
-            data_.addon_windows[addon] = read_window(json, addon + ".");
-    data_.check_for_updates  = read_json_bool(json, "check_for_updates", data_.check_for_updates);
-    data_.updates_checked_at = static_cast<int64_t>(
-        std::clamp(read_json_number(json, "updates_checked_at", 0.0), 0.0, 1e15));
+            data_.addon_windows[addon] = read_window(json, lower_case(name) + ".");
+    data_.check_for_updates = json.flag("check_for_updates", data_.check_for_updates);
+    data_.updates_checked_at =
+        static_cast<int64_t>(std::clamp(json.number("updates_checked_at", 0.0), 0.0, 1e15));
     data_.ui_scale = ui::ThemeManager::clamp_ui_scale(
-        static_cast<float>(read_json_number(json, "ui_scale", data_.ui_scale)));
-    data_.motion = motion_from_key(read_json_string(json, "motion"));
-    if (const std::string output = read_json_string(json, "transform_output"); !output.empty())
+        static_cast<float>(json.number("ui_scale", data_.ui_scale)));
+    data_.motion = motion_from_key(json.text("motion"));
+    if (const std::string output = json.text("transform_output"); !output.empty())
         data_.transform_output = transform_output_from_key(output);
-    else if (read_json_bool(json, "transform_overwrite", false))
+    else if (json.flag("transform_overwrite", false))
         data_.transform_output = SeriesTransformMode::Overwrite;
     {
         PlotDefaults p;
-        p.line_width = static_cast<float>(read_json_number(json, "plot_line_width", p.line_width));
-        p.marker_size =
-            static_cast<float>(read_json_number(json, "plot_marker_size", p.marker_size));
-        p.text_size = static_cast<float>(read_json_number(json, "plot_text_size", p.text_size));
-        p.grid      = read_json_bool(json, "plot_grid", p.grid);
+        p.line_width  = static_cast<float>(json.number("plot_line_width", p.line_width));
+        p.marker_size = static_cast<float>(json.number("plot_marker_size", p.marker_size));
+        p.text_size   = static_cast<float>(json.number("plot_text_size", p.text_size));
+        p.grid        = json.flag("plot_grid", p.grid);
         p.legend_position =
-            static_cast<int>(read_json_number(json, "plot_legend_position", p.legend_position));
-        p.tick_number_format = static_cast<int>(
-            read_json_number(json, "plot_tick_number_format", p.tick_number_format));
-        p.decimal_comma = read_json_bool(json, "plot_decimal_comma", p.decimal_comma);
-        p.time_zone     = read_json_string(json, "plot_time_zone");
+            static_cast<int>(json.number("plot_legend_position", p.legend_position));
+        p.tick_number_format =
+            static_cast<int>(json.number("plot_tick_number_format", p.tick_number_format));
+        p.decimal_comma = json.flag("plot_decimal_comma", p.decimal_comma);
+        p.time_zone     = json.text("plot_time_zone");
         data_.plot      = sanitize_plot_defaults(p);
     }
 
     {
         ExportDialogSettings& e   = data_.export_dialog;
-        const std::string     fmt = read_json_string(json, "export_format");
+        const std::string     fmt = json.text("export_format");
         if (!fmt.empty())
             e.format = export_format_from_string(fmt);
-        const std::string theme = read_json_string(json, "export_theme");
+        const std::string theme = json.text("export_theme");
         if (!theme.empty())
             e.theme = theme;
-        e.style       = read_json_string(json, "export_style");
-        e.unit        = read_json_string(json, "export_unit") == "in" ? ExportSizeUnit::Inches
-                                                                      : ExportSizeUnit::Pixels;
+        e.style = json.text("export_style");
+        e.unit = json.text("export_unit") == "in" ? ExportSizeUnit::Inches : ExportSizeUnit::Pixels;
         auto read_u32 = [&](const char* key, uint32_t def)
         {
-            const double v = read_json_number(json, key, def);
+            const double v = json.number(key, def);
             return (v >= 0.0 && v <= MAX_EXPORT_PIXELS) ? static_cast<uint32_t>(v) : def;
         };
-        e.width_px    = read_u32("export_width_px", e.width_px);
-        e.height_px   = read_u32("export_height_px", e.height_px);
-        e.width_in    = static_cast<float>(read_json_number(json, "export_width_in", e.width_in));
-        e.height_in   = static_cast<float>(read_json_number(json, "export_height_in", e.height_in));
-        e.dpi         = static_cast<float>(read_json_number(json, "export_dpi", e.dpi));
-        e.scale       = static_cast<float>(read_json_number(json, "export_scale", e.scale));
-        e.transparent = read_json_bool(json, "export_transparent", e.transparent);
-        e.vectors_only = read_json_bool(json, "export_vectors_only", e.vectors_only);
-        e.notes        = read_json_bool(json, "export_notes", e.notes);
+        e.width_px     = read_u32("export_width_px", e.width_px);
+        e.height_px    = read_u32("export_height_px", e.height_px);
+        e.width_in     = static_cast<float>(json.number("export_width_in", e.width_in));
+        e.height_in    = static_cast<float>(json.number("export_height_in", e.height_in));
+        e.dpi          = static_cast<float>(json.number("export_dpi", e.dpi));
+        e.scale        = static_cast<float>(json.number("export_scale", e.scale));
+        e.transparent  = json.flag("export_transparent", e.transparent);
+        e.vectors_only = json.flag("export_vectors_only", e.vectors_only);
+        e.notes        = json.flag("export_notes", e.notes);
         e              = sanitized(e);
     }
-    has_saved_glass_ = json_has_key_token(json, "glass_custom");
+    has_saved_glass_ = static_cast<bool>(json.find("glass_custom"));
     data_.glass.reset();
     data_.glass_theme.clear();
-    if (read_json_bool(json, "glass_custom", false))
+    if (json.flag("glass_custom", false))
     {
-        const std::string glass_theme = read_json_string(json, "glass_theme");
+        const std::string glass_theme = json.text("glass_theme");
         if (!glass_theme.empty())
         {
             ui::ThemeGlassSettings g;
             auto                   read_f = [&](const char* key, float def)
-            { return static_cast<float>(read_json_number(json, key, def)); };
+            { return static_cast<float>(json.number(key, def)); };
             g.master_intensity = read_f("glass_master_intensity", g.master_intensity);
             g.panel_alpha      = read_f("glass_panel_alpha", g.panel_alpha);
             g.plot_alpha       = read_f("glass_plot_alpha", g.plot_alpha);
             g.toolbar_alpha    = read_f("glass_toolbar_alpha", g.toolbar_alpha);
             g.glow_strength    = read_f("glass_glow_strength", g.glow_strength);
-            g.blur_enabled     = read_json_bool(json, "glass_blur_enabled", g.blur_enabled);
+            g.blur_enabled     = json.flag("glass_blur_enabled", g.blur_enabled);
             g.clamp();
             data_.glass       = g;
             data_.glass_theme = glass_theme;
         }
     }
 
-    data_.last_export_dir = read_json_string(json, "last_export_dir");
+    data_.last_export_dir = json.text("last_export_dir");
 
     data_.recent_files.clear();
-    for (const std::string& f : read_json_string_array(json, "recent_files"))
+    for (const std::string& f : read_texts(json, "recent_files"))
     {
         if (!f.empty()
             && std::find(data_.recent_files.begin(), data_.recent_files.end(), f)
@@ -630,10 +544,10 @@ bool SettingsStore::load(const std::string& path)
     for (auto* names : {&data_.disabled_native_plugins, &data_.enabled_native_plugins})
     {
         names->clear();
-        for (const std::string& name : read_json_string_array(
-                 json,
-                 names == &data_.disabled_native_plugins ? "disabled_native_plugins"
-                                                         : "enabled_native_plugins"))
+        for (const std::string& name :
+             read_texts(json,
+                        names == &data_.disabled_native_plugins ? "disabled_native_plugins"
+                                                                : "enabled_native_plugins"))
         {
             if (!name.empty() && std::ranges::find(*names, name) == names->end())
                 names->push_back(name);
@@ -641,7 +555,7 @@ bool SettingsStore::load(const std::string& path)
     }
 
     data_.plugin_scan_dirs.clear();
-    for (const std::string& dir : read_json_string_array(json, "plugin_scan_dirs"))
+    for (const std::string& dir : read_texts(json, "plugin_scan_dirs"))
     {
         if (!dir.empty()
             && std::find(data_.plugin_scan_dirs.begin(), data_.plugin_scan_dirs.end(), dir)
@@ -650,7 +564,7 @@ bool SettingsStore::load(const std::string& path)
     }
 
     data_.disabled_plugins.clear();
-    for (const std::string& path : read_json_string_array(json, "disabled_plugins"))
+    for (const std::string& path : read_texts(json, "disabled_plugins"))
     {
         if (!path.empty()
             && std::find(data_.disabled_plugins.begin(), data_.disabled_plugins.end(), path)
@@ -660,9 +574,9 @@ bool SettingsStore::load(const std::string& path)
 
     data_.formula_presets.clear();
     {
-        const auto names    = read_json_string_array(json, "formula_preset_names");
-        const auto formulas = read_json_string_array(json, "formula_preset_formulas");
-        const auto targets  = read_json_string_array(json, "formula_preset_targets");
+        const auto names    = read_texts(json, "formula_preset_names");
+        const auto formulas = read_texts(json, "formula_preset_formulas");
+        const auto targets  = read_texts(json, "formula_preset_targets");
         for (size_t i = 0; i < names.size() && i < formulas.size(); ++i)
         {
             if (names[i].empty() || formulas[i].empty())

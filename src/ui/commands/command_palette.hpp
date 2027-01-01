@@ -10,6 +10,7 @@
     #include <utility>
     #include <vector>
 
+    #include "ui/commands/palette_field.hpp"
     #include "ui/commands/palette_signal.hpp"
 
 struct ImFont;
@@ -31,6 +32,9 @@ struct CommandListingOptions;
 // first character lists signals only.  Enter plots one into the active plot,
 // Shift+Enter into a new subplot, and with Ctrl the palette stays open for the
 // next one; a click does the same with the same keys held.
+//
+// Typing also finds the fields of the Inspector and of Settings (set_field_source()); Enter
+// goes to one.
 class CommandPalette
 {
    public:
@@ -53,8 +57,8 @@ class CommandPalette
     // Read-only state for automation / QA assertions.
     const char* query() const { return search_buf_; }
     size_t      result_count() const { return results_.size(); }
-    // Of the i-th listed result: the command id, or "signal:<source>/<name>";
-    // "" past the end.
+    // Of the i-th listed result: the command id, "signal:<source>/<name>" or
+    // "field:<where>/<name>"; "" past the end.
     std::string result_id(size_t i) const;
     int         selected_index() const { return selected_index_; }
     float       scroll_offset() const { return scroll_offset_; }
@@ -94,14 +98,26 @@ class CommandPalette
         signal_plotter_ = std::move(fn);
     }
 
+    // Lists the fields of the Inspector and of Settings; asked by open().
+    void set_field_source(std::function<std::vector<PaletteField>()> fn)
+    {
+        field_source_ = std::move(fn);
+    }
+    // Opens the field's panel and gives the field the keyboard.
+    void set_field_opener(std::function<void(const PaletteField&)> fn)
+    {
+        field_opener_ = std::move(fn);
+    }
+
    private:
-    // One line of the list: a command or a signal.
+    // One line of the list: a command, a signal or a field.
     struct Result
     {
-        const Command*   command = nullptr;
-        size_t           signal  = 0;   // index into signals_, when command is null
-        int              score   = 0;
-        std::string_view section{};
+        const Command*      command = nullptr;
+        const PaletteField* field   = nullptr;   // in fields_
+        size_t              signal  = 0;         // index into signals_, when the others are null
+        int                 score   = 0;
+        std::string_view    section{};
     };
 
     void update_search();
@@ -118,6 +134,13 @@ class CommandPalette
                          float                right,
                          float                top,
                          float                height) const;
+    // A text and, in the room that is left, where it comes from.
+    void draw_name_and_place(const std::string& name,
+                             const std::string& place,
+                             float              left,
+                             float              right,
+                             float              text_y,
+                             bool               usable) const;
     bool lists_signals() const;
     // What Enter does with a signal, below the list.
     void draw_signal_footer() const;
@@ -129,6 +152,8 @@ class CommandPalette
     std::function<void()>                                         before_open_;
     std::function<std::vector<PaletteSignal>()>                   signal_source_;
     std::function<void(const PaletteSignal&, PaletteSignalPlace)> signal_plotter_;
+    std::function<std::vector<PaletteField>()>                    field_source_;
+    std::function<void(const PaletteField&)>                      field_opener_;
 
     bool        open_            = false;
     bool        focus_input_     = false;   // Focus the input field next frame
@@ -138,6 +163,7 @@ class CommandPalette
     // Cached search results
     std::vector<Result>        results_;
     std::vector<PaletteSignal> signals_;                  // as listed when the palette opened
+    std::vector<PaletteField>  fields_;                   // likewise
     size_t                     signals_found_      = 0;   // may be more than are listed
     size_t                     signals_listed_     = 0;
     int                        selected_index_     = 0;

@@ -6394,13 +6394,13 @@ class QAAgent
                     [&](DesignCheck& c)
                     {
                         c.expect(ui->imgui_ui->is_transform_dialog_open()
-                                     && imgui_window_drawn(design_imgui(), "##custom_xform"),
+                                     && imgui_window_drawn(design_imgui(), "###custom_xform"),
                                  "transform dialog drawn");
-                        expect_text_contrast(c, "##custom_xform", 4.5f, 3);
+                        expect_text_contrast(c, "###custom_xform", 4.5f, 3);
                         // "Save Preset" / "Apply" (BeginDisabled).
                         // Disabled controls are exempt from WCAG
                         // 1.4.3; they must still read as text.
-                        expect_text_contrast(c, "##custom_xform", 3.0f, 2, true);
+                        expect_text_contrast(c, "###custom_xform", 3.0f, 2, true);
                     });
                 ui->imgui_ui->close_transform_dialog();
                 pump_frames(5);

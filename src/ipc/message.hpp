@@ -106,6 +106,7 @@ enum class MessageType : uint16_t
     // Backend → Python: events
     EVT_WINDOW_CLOSED    = 0x0550,
     EVT_FIGURE_DESTROYED = 0x0552,
+    // 0x0570 is reserved: BLOB_RELEASE of the clients, never sent.
 
     // ─── Topics (pub/sub) ───────────────────────────────────────────────────
     REQ_DECLARE_TOPIC         = 0x0600,

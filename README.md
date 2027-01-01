@@ -93,17 +93,17 @@ y data before each redraw, as live data does.
 
 | Points | Spectra | matplotlib | pyqtgraph | Spectra, stream | matplotlib, stream | pyqtgraph, stream |
 |---:|---:|---:|---:|---:|---:|---:|
-| 10k | **1.2 ms** | 12.3 ms | 1.9 ms | **1.2 ms** | 12.1 ms | 3.3 ms |
-| 100k | **1.1 ms** | 21.7 ms | 4.9 ms | **1.3 ms** | 18.4 ms | 7.0 ms |
-| 1M | **1.2 ms** | 43.7 ms | 27.3 ms | **1.9 ms** | 44.3 ms | 39.3 ms |
-| 10M | **1.2 ms** | 221.4 ms | 207.0 ms | **6.1 ms** | 262.3 ms | 316.2 ms |
+| 10k | **1.2 ms** | 13.9 ms | 1.9 ms | **1.2 ms** | 13.9 ms | 3.3 ms |
+| 100k | **1.1 ms** | 24.4 ms | 5.1 ms | **1.4 ms** | 20.8 ms | 7.1 ms |
+| 1M | **1.1 ms** | 45.5 ms | 27.9 ms | **2.0 ms** | 47.8 ms | 39.5 ms |
+| 10M | **1.1 ms** | 238.1 ms | 216.2 ms | **7.0 ms** | 273.6 ms | 323.1 ms |
 
 Dense lines are reduced to what the screen can show (the first, last, lowest and highest point in
 each pixel column), so a redraw costs about the same at 10k and 10M points without losing a
 single spike. The stream columns include that pass on every update.
 
 One machine: NVIDIA RTX 5080 (driver 621.47), Ryzen 9 9950X3D, Windows 11, Python 3.12, Spectra
-0.5.1, matplotlib 3.11, pyqtgraph 0.14 with PySide6 6.12, average of two runs; matplotlib on Agg and
+0.10.0, matplotlib 3.11, pyqtgraph 0.14 with PySide6 6.12, average of five runs; matplotlib on Agg and
 pyqtgraph on Qt's raster engine. Run it on your
 own hardware with [`tools/bench_compare/bench_compare.py`](https://github.com/danlil240/Spectra/blob/main/tools/bench_compare/bench_compare.py);
 results from other GPUs are very welcome in an issue.

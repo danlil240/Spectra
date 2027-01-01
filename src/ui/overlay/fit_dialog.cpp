@@ -17,6 +17,7 @@
 
     #include "core/axis_scale.hpp"
     #include "core/value_limits.hpp"
+    #include "ui/imgui/dialog.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/overlay_scale.hpp"
@@ -439,29 +440,20 @@ void FitDialog::draw()
 {
     if (!open_)
         return;
-    const auto& c = ui::theme();
     const float s = ui::overlay_scale();
     update(ImGui::GetTime());
 
     const ImVec2 display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f),
-                            ImGuiCond_Appearing,
-                            ImVec2(0.5f, 0.5f));
     if (std::exchange(focus_, false))
         ImGui::SetNextWindowFocus();
     // As high as what is in it.
     ImGui::SetNextWindowSize(ImVec2(470.0f * s, 0.0f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(display.x, display.y * 0.96f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(c.bg_elevated));
-    ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_default));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * s, 14.0f * s));
-    bool keep_open = true;
-    if (ImGui::Begin("Fit###spectra_fit",
-                     &keep_open,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize
-                         | ImGuiWindowFlags_NoSavedSettings))
+    bool closed = false;
+    if (ui::begin_dialog("Fit###spectra_fit",
+                         closed,
+                         {.flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings}))
     {
-        ui::use_keyboard_in_dialog();
         const bool  enter   = ui::dialog_enter_pressed();
         const float label_w = 72.0f * s;
 
@@ -524,14 +516,12 @@ void FitDialog::draw()
             result() && result()->ok() && !(settings_.model == FitModel::Formula && names_.empty());
         const auto hit = ui::widgets::dialog_buttons("Add Curve", can_add);
         if (((hit == ui::widgets::DialogButton::Main) || (enter && can_add)) && apply())
-            keep_open = false;
-        if (hit == ui::widgets::DialogButton::Cancel || ui::dialog_escape_pressed())
-            keep_open = false;
+            closed = true;
+        if (hit == ui::widgets::DialogButton::Cancel)
+            closed = true;
+        ui::end_dialog();
     }
-    ImGui::End();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
-    if (!keep_open)
+    if (closed)
         close();
 }
 

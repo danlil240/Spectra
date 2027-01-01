@@ -473,6 +473,13 @@ Every fetched dependency is pinned to a release tag (the commit is noted next to
 the system package) or `OFF` (always fetch). With `SPECTRA_PYTHON_WHEEL=ON` the `AUTO`
 defaults become `OFF`, so wheels stay self-contained.
 
+On Linux the fetched GLFW gets one patch,
+[`glfw-3.4-wayland-pointer-lost.patch`](third_party/patches/glfw-3.4-wayland-pointer-lost.patch): without it,
+Spectra crashes in native Wayland (`SPECTRA_WAYLAND_NATIVE=1`, or a system without XWayland) when the only
+mouse is unplugged while it is over the window. A system GLFW, and one given with
+`FETCHCONTENT_SOURCE_DIR_GLFW`, does not have the patch: there the crash stays until GLFW itself fixes it
+(glfw/glfw issue 2902). Packages that use the system GLFW are those of the AUR and Homebrew.
+
 **Self-contained release packages** (`.deb`/`.rpm`/AppImage/wheels) should configure with
 `-DSPECTRA_USE_SYSTEM_GLFW=OFF`. The bundled GLFW is then installed as
 `lib/spectra/libglfw3.a` and exported as `spectra::glfw`, so consumers of the package do not

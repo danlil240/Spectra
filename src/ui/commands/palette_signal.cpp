@@ -44,11 +44,11 @@ bool starts_word(std::string_view text, std::string_view word)
 }
 
 // `query` is lower case and trimmed.
-int score_lower(const PaletteSignal& signal, std::string_view query)
+int score_lower(std::string_view shown, std::string_view context, std::string_view query)
 {
     if (query.empty())
         return 1;
-    const std::string name = lower_copy(signal.name);
+    const std::string name = lower_copy(shown);
     // The last part is what people call it: "roll" of "attitude/roll".
     const size_t           slash = name.rfind('/');
     const std::string_view leaf  = slash == std::string::npos
@@ -64,7 +64,7 @@ int score_lower(const PaletteSignal& signal, std::string_view query)
     if (name.find(query) != std::string::npos)
         return 90;
 
-    const std::string whole = lower_copy(signal.source) + "/" + name;
+    const std::string whole = lower_copy(context) + "/" + name;
     bool              words = true;
     for (size_t i = 0; i < query.size();)
     {
@@ -86,8 +86,13 @@ int score_lower(const PaletteSignal& signal, std::string_view query)
 
 int palette_signal_score(const PaletteSignal& signal, std::string_view query)
 {
+    return palette_text_score(signal.name, signal.source, query);
+}
+
+int palette_text_score(std::string_view name, std::string_view context, std::string_view query)
+{
     const std::string lower = lower_copy(query);
-    return score_lower(signal, trimmed(lower));
+    return score_lower(name, context, trimmed(lower));
 }
 
 std::vector<size_t> search_palette_signals(const std::vector<PaletteSignal>& signals,
@@ -106,7 +111,7 @@ std::vector<size_t> search_palette_signals(const std::vector<PaletteSignal>& sig
     std::vector<int> scores(signals.size());
     for (size_t i = 0; i < signals.size(); ++i)
     {
-        scores[i] = score_lower(signals[i], q);
+        scores[i] = score_lower(signals[i].name, signals[i].source, q);
         if (scores[i] > 0)
             found.push_back(i);
     }

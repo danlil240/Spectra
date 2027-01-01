@@ -112,8 +112,8 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
         {coordinate("x"), coordinate("y")},
         [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
         {
-            double x = json_get_number(req.params_json, "x");
-            double y = json_get_number(req.params_json, "y");
+            double x = json_get_number(req.params, "x");
+            double y = json_get_number(req.params, "y");
 #ifdef SPECTRA_USE_IMGUI
             if (ui_ctx->imgui_ui)
             {
@@ -138,10 +138,10 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
                            {coordinate("x"), coordinate("y"), kButton, kModifiers},
                            [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
                            {
-                               double x   = json_get_number(req.params_json, "x");
-                               double y   = json_get_number(req.params_json, "y");
-                               int    btn = json_get_int(req.params_json, "button", 0);
-                               int    mod = json_get_int(req.params_json, "modifiers", 0);
+                               double x   = json_get_number(req.params, "x");
+                               double y   = json_get_number(req.params, "y");
+                               int    btn = json_get_int(req.params, "button", 0);
+                               int    mod = json_get_int(req.params, "modifiers", 0);
 #ifdef SPECTRA_USE_GLFW
                                if (auto* win = static_cast<GLFWwindow*>(ui_ctx->glfw_window))
                                    glfwSetCursorPos(win, x, y);
@@ -182,13 +182,13 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
                             kSteps},
                            [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
                            {
-                               double x1    = json_get_number(req.params_json, "x1");
-                               double y1    = json_get_number(req.params_json, "y1");
-                               double x2    = json_get_number(req.params_json, "x2");
-                               double y2    = json_get_number(req.params_json, "y2");
-                               int    btn   = json_get_int(req.params_json, "button", 0);
-                               int    mod   = json_get_int(req.params_json, "modifiers", 0);
-                               int    steps = json_get_int(req.params_json, "steps", 10);
+                               double x1    = json_get_number(req.params, "x1");
+                               double y1    = json_get_number(req.params, "y1");
+                               double x2    = json_get_number(req.params, "x2");
+                               double y2    = json_get_number(req.params, "y2");
+                               int    btn   = json_get_int(req.params, "button", 0);
+                               int    mod   = json_get_int(req.params, "modifiers", 0);
+                               int    steps = json_get_int(req.params, "steps", 10);
                                if (steps < 2)
                                    steps = 2;
 
@@ -215,10 +215,10 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
                            {coordinate("x"), coordinate("y"), kScrollX, kScrollY},
                            [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
                            {
-                               double x  = json_get_number(req.params_json, "x");
-                               double y  = json_get_number(req.params_json, "y");
-                               double dx = json_get_number(req.params_json, "dx", 0.0);
-                               double dy = json_get_number(req.params_json, "dy", 1.0);
+                               double x  = json_get_number(req.params, "x");
+                               double y  = json_get_number(req.params, "y");
+                               double dx = json_get_number(req.params, "dx", 0.0);
+                               double dy = json_get_number(req.params, "dy", 1.0);
                                // Like a real wheel: over a menu or panel it
                                // goes to the UI only, not also to the plot.
                                const bool ui_scroll = ui_owns_click(ui_ctx, x, y);
@@ -238,8 +238,8 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
                            {{.name = "key", .kind = ParamKind::Int, .required = true}, kModifiers},
                            [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
                            {
-                               int key = json_get_int(req.params_json, "key");
-                               int mod = json_get_int(req.params_json, "modifiers", 0);
+                               int key = json_get_int(req.params, "key");
+                               int mod = json_get_int(req.params, "modifiers", 0);
 #ifdef SPECTRA_USE_IMGUI
                                automation::inject_key(ui_ctx, key, mod);
 #endif
@@ -257,7 +257,7 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
         [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
         {
 #ifdef SPECTRA_USE_IMGUI
-            std::string text = json_get_string(req.params_json, "text");
+            std::string text = json_get_string(req.params, "text");
             // Into the window's own ImGui context, like mouse_move.
             ImGuiContext* prev_ctx = ImGui::GetCurrentContext();
             ImGuiContext* win_ctx =
@@ -289,10 +289,10 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
                            {coordinate("x"), coordinate("y"), kButton, kModifiers},
                            [](AutomationRequest& req, App* app, WindowUIContext* ui_ctx)
                            {
-                               double x   = json_get_number(req.params_json, "x");
-                               double y   = json_get_number(req.params_json, "y");
-                               int    btn = json_get_int(req.params_json, "button", 0);
-                               int    mod = json_get_int(req.params_json, "modifiers", 0);
+                               double x   = json_get_number(req.params, "x");
+                               double y   = json_get_number(req.params, "y");
+                               int    btn = json_get_int(req.params, "button", 0);
+                               int    mod = json_get_int(req.params, "modifiers", 0);
                                if (!ui_owns_click(ui_ctx, x, y))
                                {
                                    ui_ctx->input_handler.on_mouse_button(btn, 1, mod, x, y);

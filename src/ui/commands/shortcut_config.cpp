@@ -1,8 +1,7 @@
 #include "shortcut_config.hpp"
 #include "core/config_paths.hpp"
-#include "core/json_key.hpp"
+#include "core/json_read.hpp"
 
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -175,148 +174,25 @@ std::string ShortcutConfig::serialize() const
     return os.str();
 }
 
-// Minimal JSON parser for our specific format
-static std::string read_json_string(const std::string& json, const std::string& key)
-{
-    std::string search = "\"" + key + "\"";
-    auto        pos    = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return "";
-    pos = json.find(':', pos + search.size());
-    if (pos == std::string::npos)
-        return "";
-    pos = json.find('"', pos + 1);
-    if (pos == std::string::npos)
-        return "";
-    std::string out;
-    size_t      i = pos + 1;
-    while (i < json.size())
-    {
-        char c = json[i];
-        if (c == '\\' && i + 1 < json.size())
-        {
-            char next = json[i + 1];
-            switch (next)
-            {
-                case '"':
-                    out += '"';
-                    break;
-                case '\\':
-                    out += '\\';
-                    break;
-                case 'n':
-                    out += '\n';
-                    break;
-                case 'r':
-                    out += '\r';
-                    break;
-                case 't':
-                    out += '\t';
-                    break;
-                default:
-                    out += next;
-                    break;
-            }
-            i += 2;
-            continue;
-        }
-        if (c == '"')
-            break;
-        out += c;
-        ++i;
-    }
-    return out;
-}
-
-static bool read_json_bool(const std::string& json, const std::string& key, bool def)
-{
-    std::string search = "\"" + key + "\"";
-    auto        pos    = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return def;
-    pos = json.find(':', pos + search.size());
-    if (pos == std::string::npos)
-        return def;
-    auto   rest  = json.substr(pos + 1, 10);
-    size_t start = rest.find_first_not_of(" \t\n\r");
-    if (start == std::string::npos)
-        return def;
-    if (rest.substr(start, 4) == "true")
-        return true;
-    if (rest.substr(start, 5) == "false")
-        return false;
-    return def;
-}
-
-static std::vector<std::string> parse_binding_objects(const std::string& json)
-{
-    std::vector<std::string> objects;
-    std::string              search = "\"bindings\"";
-    auto                     pos    = json_find_key(json, "bindings");
-    if (pos == std::string::npos)
-        return objects;
-    pos = json.find('[', pos);
-    if (pos == std::string::npos)
-        return objects;
-
-    int    depth     = 0;
-    size_t obj_start = 0;
-    for (size_t i = pos + 1; i < json.size(); ++i)
-    {
-        if (json[i] == '{')
-        {
-            if (depth == 0)
-                obj_start = i;
-            ++depth;
-        }
-        else if (json[i] == '}')
-        {
-            --depth;
-            if (depth == 0)
-            {
-                objects.push_back(json.substr(obj_start, i - obj_start + 1));
-            }
-        }
-        else if (json[i] == ']' && depth == 0)
-        {
-            break;
-        }
-    }
-    return objects;
-}
-
 bool ShortcutConfig::deserialize(const std::string& json)
 {
     if (json.empty())
         return false;
 
-    // Check version
-    std::string search = "\"version\"";
-    auto        vpos   = json_find_key(json, "version");
-    if (vpos != std::string::npos)
-    {
-        auto cpos = json.find(':', vpos + search.size());
-        if (cpos != std::string::npos)
-        {
-            int ver = std::atoi(json.c_str() + cpos + 1);
-            if (ver > 1)
-                return false;   // Future version
-        }
-    }
+    const JsonValue root = read_json(json);
+    if (root.number("version", 1.0) >= 2.0)
+        return false;   // Future version
 
     std::lock_guard lock(mutex_);
     overrides_.clear();
-    auto objects = parse_binding_objects(json);
-    for (const auto& obj : objects)
+    for (const JsonValue& obj : root.objects("bindings"))
     {
         BindingOverride bo;
-        bo.command_id   = read_json_string(obj, "command");
-        bo.shortcut_str = read_json_string(obj, "shortcut");
-        bo.removed      = read_json_bool(obj, "removed", false);
+        bo.command_id   = obj.text("command");
+        bo.shortcut_str = obj.text("shortcut");
+        bo.removed      = obj.flag("removed", false);
         if (!bo.command_id.empty())
-        {
             overrides_.push_back(std::move(bo));
-        }
     }
     return true;
 }

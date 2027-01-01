@@ -686,6 +686,7 @@ target_include_directories(spectra PRIVATE
 target_include_directories(spectra SYSTEM PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/vma
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party   # nlohmann/json (JSON datagrams)
     ${SPECTRA_FLATBUFFERS_INCLUDE_DIRS}
 )
 
@@ -778,11 +779,20 @@ elseif(SPECTRA_USE_GLFW)
     else()
         message(STATUS "GLFW: building bundled GLFW 3.4 (FetchContent)")
         include(FetchContent)
+        # Only the code for Wayland is changed.  A system GLFW and a folder given with
+        # FETCHCONTENT_SOURCE_DIR_GLFW are used as they are.
+        set(_spectra_glfw_patch "")
+        if(UNIX AND NOT APPLE)
+            set(_spectra_glfw_patch PATCH_COMMAND ${CMAKE_COMMAND}
+                -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/third_party/patches/glfw-3.4-wayland-pointer-lost.patch
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PatchSource.cmake)
+        endif()
         FetchContent_Declare(
             glfw
             GIT_REPOSITORY https://github.com/glfw/glfw.git
             GIT_TAG        3.4  # 7b6aead9fb88b3623e3b3725ebb42670cbe4c579
             GIT_SHALLOW    TRUE
+            ${_spectra_glfw_patch}
         )
         set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
         set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -968,8 +978,11 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/theme/theme.cpp
         src/ui/theme/theme_api.cpp
         src/ui/theme/icons.cpp
+        src/ui/imgui/dialog.cpp
+        src/ui/imgui/field_focus.cpp
         src/ui/imgui/widgets.cpp
         src/ui/overlay/inspector.cpp
+        src/ui/overlay/inspector_fields.cpp
         src/ui/overlay/statistics_panel.cpp
         src/ui/overlay/tooltip.cpp
         src/ui/overlay/crosshair.cpp
@@ -996,6 +1009,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/submenu_placement.cpp
         src/ui/commands/command_palette.cpp
         src/ui/commands/command_registry.cpp
+        src/ui/commands/palette_field.cpp
         src/ui/commands/palette_signal.cpp
         src/ui/imgui/axes_context_menu_model.cpp
         src/ui/commands/welcome_actions.cpp
@@ -1063,6 +1077,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/data_sidebar/palette_signals.cpp
         src/ui/data_sidebar/data_sidebar.cpp
         src/ui/settings/settings_store.cpp
+        src/ui/settings/settings_fields.cpp
         src/ui/settings/settings_panel.cpp
     )
         if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${_imgui_src})

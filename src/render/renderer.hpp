@@ -706,6 +706,7 @@ class Renderer
         uint64_t              geometry_serial = 0;
         TriangleSorter        sorter;
         uint64_t              sorter_geometry = 0;   // geometry_serial it was given
+        std::vector<uint32_t> sort_triangles;        // what it sorts, if nobody else keeps them
         std::vector<uint32_t> sorted_indices;
         std::vector<double>   sort_key;
         std::vector<double>   sort_view;      // key of the last frame, sorted or not

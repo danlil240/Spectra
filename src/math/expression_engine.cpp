@@ -5,6 +5,7 @@
 
 #include "math/expression_engine.hpp"
 
+#include "core/json_read.hpp"
 #include "math/expression_memory.hpp"
 
 #include <algorithm>
@@ -194,125 +195,6 @@ static std::string json_escape(const std::string& s)
     return out;
 }
 
-static std::string json_unescape(const std::string& s)
-{
-    std::string out;
-    out.reserve(s.size());
-    for (size_t i = 0; i < s.size(); ++i)
-    {
-        if (s[i] == '\\' && i + 1 < s.size())
-        {
-            ++i;
-            switch (s[i])
-            {
-                case '"':
-                    out += '"';
-                    break;
-                case '\\':
-                    out += '\\';
-                    break;
-                case 'n':
-                    out += '\n';
-                    break;
-                case 'r':
-                    out += '\r';
-                    break;
-                case 't':
-                    out += '\t';
-                    break;
-                default:
-                    out += s[i];
-                    break;
-            }
-        }
-        else
-        {
-            out += s[i];
-        }
-    }
-    return out;
-}
-
-// Extract the value of a JSON string field named `key` from a flat JSON object string.
-static std::string json_get_string(const std::string& json, const std::string& key)
-{
-    std::string search = "\"" + key + "\"";
-    size_t      pos    = json.find(search);
-    if (pos == std::string::npos)
-        return {};
-    pos += search.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == ':'))
-        ++pos;
-    if (pos >= json.size() || json[pos] != '"')
-        return {};
-    ++pos;   // skip opening quote
-    std::string val;
-    while (pos < json.size() && json[pos] != '"')
-    {
-        if (json[pos] == '\\' && pos + 1 < json.size())
-        {
-            val += '\\';
-            val += json[pos + 1];
-            pos += 2;
-        }
-        else
-        {
-            val += json[pos++];
-        }
-    }
-    return json_unescape(val);
-}
-
-// Extract a JSON array of strings for a field named `key`.
-static std::vector<std::string> json_get_string_array(const std::string& json,
-                                                      const std::string& key)
-{
-    std::vector<std::string> out;
-    std::string              search = "\"" + key + "\"";
-    size_t                   pos    = json.find(search);
-    if (pos == std::string::npos)
-        return out;
-    pos += search.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == ':'))
-        ++pos;
-    if (pos >= json.size() || json[pos] != '[')
-        return out;
-    ++pos;   // skip '['
-    while (pos < json.size() && json[pos] != ']')
-    {
-        while (pos < json.size() && (json[pos] == ' ' || json[pos] == ','))
-            ++pos;
-        if (pos >= json.size() || json[pos] == ']')
-            break;
-        if (json[pos] == '"')
-        {
-            ++pos;
-            std::string s;
-            while (pos < json.size() && json[pos] != '"')
-            {
-                if (json[pos] == '\\' && pos + 1 < json.size())
-                {
-                    s += '\\';
-                    s += json[pos + 1];
-                    pos += 2;
-                }
-                else
-                {
-                    s += json[pos++];
-                }
-            }
-            if (pos < json.size())
-                ++pos;   // skip closing quote
-            out.push_back(json_unescape(s));
-        }
-        else
-        {
-            ++pos;
-        }
-    }
-    return out;
-}
-
 std::string ExpressionPreset::serialize() const
 {
     std::string j = R"({"name":")" + json_escape(name) + R"(","expression":")"
@@ -329,13 +211,21 @@ std::string ExpressionPreset::serialize() const
     return j;
 }
 
-ExpressionPreset ExpressionPreset::deserialize(const std::string& json)
+namespace
+{
+ExpressionPreset read_preset(const JsonValue& json)
 {
     ExpressionPreset p;
-    p.name       = json_get_string(json, "name");
-    p.expression = json_get_string(json, "expression");
-    p.variables  = json_get_string_array(json, "variables");
+    p.name       = json.text("name");
+    p.expression = json.text("expression");
+    p.variables  = json.texts("variables");
     return p;
+}
+}   // namespace
+
+ExpressionPreset ExpressionPreset::deserialize(const std::string& json)
+{
+    return read_preset(read_json(json));
 }
 
 // ---------------------------------------------------------------------------
@@ -1063,43 +953,9 @@ std::string ExpressionEngine::serialize_presets() const
 void ExpressionEngine::deserialize_presets(const std::string& json)
 {
     presets_.clear();
-    // Find array bounds.
-    size_t start = json.find('[');
-    if (start == std::string::npos)
-        return;
-    ++start;
-
-    // Walk through top-level objects.
-    size_t pos = start;
-    while (pos < json.size())
+    for (const JsonValue& item : read_json(json).items())
     {
-        while (pos < json.size() && json[pos] != '{' && json[pos] != ']')
-            ++pos;
-        if (pos >= json.size() || json[pos] == ']')
-            break;
-        // Find matching '}'
-        int    depth     = 0;
-        size_t obj_start = pos;
-        size_t obj_end   = pos;
-        while (pos < json.size())
-        {
-            if (json[pos] == '{')
-                ++depth;
-            else if (json[pos] == '}')
-            {
-                --depth;
-                if (depth == 0)
-                {
-                    obj_end = pos;
-                    ++pos;
-                    break;
-                }
-            }
-            ++pos;
-        }
-        std::string      obj = json.substr(obj_start, obj_end - obj_start + 1);
-        ExpressionPreset p   = ExpressionPreset::deserialize(obj);
-        if (!p.name.empty())
+        if (ExpressionPreset p = read_preset(item); !p.name.empty())
             presets_.push_back(std::move(p));
     }
 }

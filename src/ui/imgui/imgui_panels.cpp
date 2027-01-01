@@ -22,6 +22,7 @@
     #include "ui/figures/empty_axes_hint.hpp"
     #include "ui/figures/subplot_ops.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/imgui/field_focus.hpp"
     #include "ui/input/axes_selection.hpp"
     #include "ui/input/tool_hints.hpp"
     #include "ui/overlay/axis_readout.hpp"
@@ -779,6 +780,10 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
 
                 // Read back context (inspector may change selection, e.g. clicking a series)
                 selection_ctx_ = inspector_.context();
+
+                // The palette brought the keyboard here: as with F6, the keys are the panel's.
+                if (ui::take_field_focused(ui::FieldPanel::Inspector))
+                    panel_keys_ = ImGui::GetCurrentWindow()->RootWindow->ID;
             }
 
             ImGui::PopStyleVar();

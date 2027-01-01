@@ -70,7 +70,7 @@ bool capture_file(const AutomationRequest& req,
                   std::string&             path,
                   std::string&             error)
 {
-    std::string name = json_get_string(req.params_json, "path");
+    std::string name = json_get_string(req.params, "path");
     std::string ext  = std::filesystem::path(name).extension().string();
     std::transform(ext.begin(),
                    ext.end(),

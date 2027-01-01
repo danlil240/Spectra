@@ -98,7 +98,7 @@ RESP_DOCUMENT = 0x0545          # protocol 2.0
 EVT_WINDOW_CLOSED = 0x0550
 EVT_FIGURE_DESTROYED = 0x0552
 ANIM_TICK = 0x0560
-BLOB_RELEASE = 0x0570
+BLOB_RELEASE = 0x0570           # reserved: never sent, do not reuse the number
 
 # ─── Topics (pub/sub) ─────────────────────────────────────────────────────────
 REQ_DECLARE_TOPIC = 0x0600
@@ -180,7 +180,7 @@ TAG_SESSION_TOKEN = 0xA5
 TAG_IS_3D = 0xA6
 TAG_BLOB_INLINE = 0xB0
 TAG_BATCH_ITEM = 0xB1
-TAG_BLOB_SHM = 0xB2
+TAG_BLOB_SHM = 0xB2             # reserved, as BLOB_RELEASE
 TAG_CHUNK_INDEX = 0xB3
 TAG_CHUNK_COUNT = 0xB4
 TAG_TOTAL_COUNT = 0xB5

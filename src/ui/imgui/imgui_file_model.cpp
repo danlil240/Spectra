@@ -15,6 +15,7 @@
     #include "render/vulkan/vk_backend.hpp"
     #include "ui/app/update_check.hpp"
     #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/imgui/dialog.hpp"
     #include "ui/imgui/popup_keys.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -39,24 +40,16 @@ struct ModalStyle
     explicit ModalStyle(const ui::ThemeColors& c)
     {
         const float s = ui::overlay_scale();
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                            ImVec2(ui::tokens::SPACE_6 * s, ui::tokens::SPACE_5 * s));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_LG * s);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.5f);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_MD * s);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                             ImVec2(ui::tokens::SPACE_4 * s, ui::tokens::SPACE_2 * s));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ui::tokens::SPACE_2 * s, 6.0f * s));
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, ui::to_imvec4(c.bg_elevated, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_subtle, 0.3f));
-        ImGui::PushStyleColor(ImGuiCol_TitleBg, ui::to_imvec4(c.bg_elevated, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ui::to_imvec4(c.bg_elevated, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_primary, 1.0f));
     }
     ~ModalStyle()
     {
-        ImGui::PopStyleColor(5);
-        ImGui::PopStyleVar(6);
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(3);
     }
     ModalStyle(const ModalStyle&)            = delete;
     ModalStyle& operator=(const ModalStyle&) = delete;
@@ -428,27 +421,24 @@ ImGuiIntegration::DocumentAnswer ImGuiIntegration::draw_document_modal(const cha
 
     const auto& c  = theme_colors();
     ImGuiIO&    io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
-                            ImGuiCond_Appearing,
-                            ImVec2(0.5f, 0.5f));
-    const float s = ui::overlay_scale();
+    const float s  = ui::overlay_scale();
     ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(420.0f * s, io.DisplaySize.x), 0.0f),
                                         ImVec2(560.0f * s, 600.0f * s));
 
-    ModalStyle             style(c);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse
-                                   | ImGuiWindowFlags_AlwaysAutoResize
-                                   | ImGuiWindowFlags_NoTitleBar;
-    if (!ImGui::BeginPopupModal(popup_id, nullptr, flags))
-        return DocumentAnswer::None;
+    const ModalStyle style(c);
+    bool             closed = false;
+    if (!ui::begin_modal_dialog(
+            popup_id,
+            closed,
+            {.flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize}))
+        return closed && open ? DocumentAnswer::Cancel : DocumentAnswer::None;
     if (!open)
     {
         ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        ui::end_modal_dialog();
         return DocumentAnswer::None;
     }
 
-    ui::use_keyboard_in_dialog();
     if (font_icon_)
     {
         ImGui::PushFont(font_icon_);
@@ -493,16 +483,12 @@ ImGuiIntegration::DocumentAnswer ImGuiIntegration::draw_document_modal(const cha
     ImGui::PopStyleColor();
 
     if (answer == DocumentAnswer::None
-        && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
-    {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-            answer = DocumentAnswer::Cancel;
-        else if (ui::default_button_key_pressed())
-            answer = DocumentAnswer::Keep;
-    }
+        && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
+        && ui::default_button_key_pressed())
+        answer = DocumentAnswer::Keep;
     if (answer != DocumentAnswer::None)
         ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
+    ui::end_modal_dialog();
     return answer;
 }
 
@@ -650,25 +636,27 @@ void ImGuiIntegration::draw_recovery_prompt()
     if (!ImGui::IsPopupOpen(k_popup_id))
         return;
 
-    const auto& c  = theme_colors();
-    ImGuiIO&    io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
-                            ImGuiCond_Appearing,
-                            ImVec2(0.5f, 0.5f));
-    ModalStyle             style(c);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse
-                                   | ImGuiWindowFlags_AlwaysAutoResize
-                                   | ImGuiWindowFlags_NoTitleBar;
-    if (!ImGui::BeginPopupModal(k_popup_id, nullptr, flags))
+    const auto&      c = theme_colors();
+    const ModalStyle style(c);
+    bool             closed = false;
+    if (!ui::begin_modal_dialog(
+            k_popup_id,
+            closed,
+            {.flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize}))
+    {
+        // Closing never throws the autosave away: the question moves to a
+        // notification with a Restore button, and the copy is kept.
+        if (closed && document_->recovery_pending())
+            offer_as_toast();
         return;
+    }
     if (!document_->recovery_pending())
     {
         ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        ui::end_modal_dialog();
         return;
     }
 
-    ui::use_keyboard_in_dialog();
     const float s = ui::overlay_scale();
     ImGui::PushFont(font_title_ ? font_title_ : ImGui::GetFont());
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f * s);
@@ -690,7 +678,6 @@ void ImGuiIntegration::draw_recovery_prompt()
 
     bool restore = false;
     bool discard = false;
-    bool later   = false;
     if (modal_button(c, "Discard", ButtonRole::Danger, modal_button_width("Discard")))
         discard = true;
     ImGui::SameLine();
@@ -702,24 +689,14 @@ void ImGuiIntegration::draw_recovery_prompt()
     ImGui::PopStyleColor();
     if (ui::default_button_key_pressed())
         restore = true;
-    // Esc never throws the autosave away: the question moves to a
-    // notification with a Restore button, and the copy is kept.
-    else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-        later = true;
 
-    if (restore || discard || later)
-    {
+    if (restore || discard)
         ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-        if (restore)
-            document_->restore_recovery();
-        else if (discard)
-            document_->discard_recovery();
-        else
-            offer_as_toast();
-        return;
-    }
-    ImGui::EndPopup();
+    ui::end_modal_dialog();
+    if (restore)
+        document_->restore_recovery();
+    else if (discard)
+        document_->discard_recovery();
 }
 
 }   // namespace spectra

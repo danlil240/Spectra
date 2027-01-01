@@ -1,6 +1,6 @@
 #include "workspace.hpp"
 #include "core/config_paths.hpp"
-#include "core/json_key.hpp"
+#include "core/json_read.hpp"
 
 #include <algorithm>
 #include <array>
@@ -530,375 +530,86 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
     return os.str();
 }
 
-// ─── Simple JSON reader ──────────────────────────────────────────────────────
+// ─── JSON reader ─────────────────────────────────────────────────────────────
 
-// Minimal JSON parser — handles the specific format we write.
-// Not a general-purpose JSON parser.
-
-static std::string trim(const std::string& s)
-{
-    size_t start = s.find_first_not_of(" \t\n\r");
-    if (start == std::string::npos)
-        return "";
-    size_t end = s.find_last_not_of(" \t\n\r");
-    return s.substr(start, end - start + 1);
-}
-
-static std::string unescape_json(const std::string& s)
-{
-    std::string out;
-    out.reserve(s.size());
-    for (size_t i = 0; i < s.size(); ++i)
-    {
-        if (s[i] == '\\' && i + 1 < s.size())
-        {
-            switch (s[i + 1])
-            {
-                case '"':
-                    out += '"';
-                    ++i;
-                    break;
-                case '\\':
-                    out += '\\';
-                    ++i;
-                    break;
-                case 'n':
-                    out += '\n';
-                    ++i;
-                    break;
-                case 'r':
-                    out += '\r';
-                    ++i;
-                    break;
-                case 't':
-                    out += '\t';
-                    ++i;
-                    break;
-                case 'u':
-                {
-                    // \uXXXX (BMP code point) -> UTF-8
-                    unsigned cp = 0;
-                    bool     ok = i + 5 < s.size();
-                    for (size_t k = 0; ok && k < 4; ++k)
-                    {
-                        const char h = s[i + 2 + k];
-                        cp <<= 4;
-                        if (h >= '0' && h <= '9')
-                            cp |= static_cast<unsigned>(h - '0');
-                        else if (h >= 'a' && h <= 'f')
-                            cp |= static_cast<unsigned>(h - 'a' + 10);
-                        else if (h >= 'A' && h <= 'F')
-                            cp |= static_cast<unsigned>(h - 'A' + 10);
-                        else
-                            ok = false;
-                    }
-                    if (!ok)
-                    {
-                        out += s[i];
-                        break;
-                    }
-                    if (cp < 0x80)
-                        out += static_cast<char>(cp);
-                    else if (cp < 0x800)
-                    {
-                        out += static_cast<char>(0xC0 | (cp >> 6));
-                        out += static_cast<char>(0x80 | (cp & 0x3F));
-                    }
-                    else
-                    {
-                        out += static_cast<char>(0xE0 | (cp >> 12));
-                        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-                        out += static_cast<char>(0x80 | (cp & 0x3F));
-                    }
-                    i += 5;
-                    break;
-                }
-                default:
-                    out += s[i];
-                    break;
-            }
-        }
-        else
-        {
-            out += s[i];
-        }
-    }
-    return out;
-}
-
-std::string Workspace::read_string_value(const std::string& json, const std::string& key)
-{
-    std::string search = "\"" + key + "\"";
-    auto        pos    = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return "";
-
-    pos = json.find(':', pos + search.size());
-    if (pos == std::string::npos)
-        return "";
-
-    pos = json.find('"', pos + 1);
-    if (pos == std::string::npos)
-        return "";
-
-    const size_t end = json_string_end(json, pos);
-    return unescape_json(json.substr(pos + 1, end - pos - 1));
-}
-
-double Workspace::read_number_value(const std::string& json,
-                                    const std::string& key,
-                                    double             default_val)
-{
-    std::string search = "\"" + key + "\"";
-    auto        pos    = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return default_val;
-
-    pos = json.find(':', pos + search.size());
-    if (pos == std::string::npos)
-        return default_val;
-
-    // Skip whitespace
-    ++pos;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t'))
-        ++pos;
-
-    // Read number
-    size_t end = pos;
-    while (end < json.size()
-           && (json[end] == '-' || json[end] == '.' || json[end] == '+' || json[end] == 'e'
-               || json[end] == 'E' || (json[end] >= '0' && json[end] <= '9')))
-        ++end;
-
-    if (end == pos)
-        return default_val;
-    try
-    {
-        return std::stod(json.substr(pos, end - pos));
-    }
-    catch (...)
-    {
-        return default_val;
-    }
-}
-
-bool Workspace::read_bool_value(const std::string& json, const std::string& key, bool default_val)
-{
-    std::string search = "\"" + key + "\"";
-    auto        pos    = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return default_val;
-
-    pos = json.find(':', pos + search.size());
-    if (pos == std::string::npos)
-        return default_val;
-
-    auto rest = trim(json.substr(pos + 1, 10));
-    if (rest.substr(0, 4) == "true")
-        return true;
-    if (rest.substr(0, 5) == "false")
-        return false;
-    return default_val;
-}
-
-// The object that starts at `brace`; "" when it does not end.
-static std::string object_at(const std::string& json, size_t brace)
-{
-    const size_t end = json_object_end(json, brace);
-    return end == std::string::npos ? std::string{} : json.substr(brace, end - brace + 1);
-}
-
-// Parse array of objects from JSON (finds [...] after key)
-static std::vector<std::string> parse_json_array(const std::string& json, const std::string& key)
-{
-    std::vector<std::string> objects;
-    std::string              search = "\"" + key + "\"";
-    auto                     pos    = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return objects;
-
-    pos = json.find('[', pos);
-    if (pos == std::string::npos)
-        return objects;
-
-    for (size_t i = pos + 1; i < json.size() && json[i] != ']'; ++i)
-    {
-        if (json[i] == '"')
-        {
-            i = json_string_end(json, i);
-        }
-        else if (json[i] == '{')
-        {
-            const size_t end = json_object_end(json, i);
-            if (end == std::string::npos)
-                break;
-            objects.push_back(json.substr(i, end - i + 1));
-            i = end;
-        }
-    }
-    return objects;
-}
-
-// Parse an array of strings (finds [...] after key).  Empty when absent.
-// Numbers of a flat numeric array value ("key": [1, 2.5, ...]); empty when absent.
-static std::vector<float> parse_json_number_array(const std::string& json, const std::string& key)
+// The numbers of a list, up to the first item that is none.
+static std::vector<float> read_floats(const JsonValue& json, std::string_view key)
 {
     std::vector<float> out;
-    auto               pos = json_find_key(json, key);
-    if (pos == std::string::npos)
-        return out;
-    auto open  = json.find('[', pos);
-    auto close = open == std::string::npos ? open : json.find(']', open);
-    if (open == std::string::npos || close == std::string::npos)
-        return out;
-    const std::string body = json.substr(open + 1, close - open - 1);
-    size_t            p    = 0;
-    while (p < body.size())
+    for (const JsonValue& item : json.find(key).items())
     {
-        while (p < body.size() && (body[p] == ' ' || body[p] == ',' || body[p] == '\n'))
-            ++p;
-        if (p >= body.size())
+        const std::optional<double> v = item.number();
+        if (!v)
             break;
-        char*       endp = nullptr;
-        const float v    = std::strtof(body.c_str() + p, &endp);
-        if (endp == body.c_str() + p)
-            break;
-        out.push_back(v);
-        p = static_cast<size_t>(endp - body.c_str());
+        out.push_back(static_cast<float>(*v));
     }
     return out;
 }
 
-static std::vector<std::string> parse_json_string_array(const std::string& json,
-                                                        const std::string& key)
+bool Workspace::deserialize_json(const std::string& text, WorkspaceData& data)
 {
-    std::vector<std::string> out;
-    const std::string        search = "\"" + key + "\"";
-    auto                     pos    = json.find(search);
-    if (pos == std::string::npos)
-        return out;
-    pos = json.find('[', pos + search.size());
-    if (pos == std::string::npos)
-        return out;
-    for (size_t i = pos + 1; i < json.size(); ++i)
-    {
-        if (json[i] == ']')
-            break;
-        if (json[i] != '"')
-            continue;
-        const size_t end = json_string_end(json, i);
-        if (end >= json.size())
-            break;
-        out.push_back(unescape_json(json.substr(i + 1, end - i - 1)));
-        i = end;
-    }
-    return out;
-}
-
-// Every bracket has its partner and nothing follows the last one: false for a
-// file that was cut off.
-static bool json_is_complete(const std::string& json)
-{
-    std::string open;
-    for (size_t i = 0; i < json.size(); ++i)
-    {
-        const char c = json[i];
-        if (c == '"')
-        {
-            for (++i; i < json.size() && json[i] != '"'; ++i)
-                if (json[i] == '\\')
-                    ++i;
-            if (i >= json.size() || open.empty())
-                return false;
-        }
-        else if (c == '{' || c == '[')
-        {
-            open += c;
-        }
-        else if (c == '}' || c == ']')
-        {
-            if (open.empty() || open.back() != (c == '}' ? '{' : '['))
-                return false;
-            open.pop_back();
-            if (open.empty())
-                return std::all_of(json.begin() + static_cast<std::ptrdiff_t>(i) + 1,
-                                   json.end(),
-                                   [](char r)
-                                   { return r == ' ' || r == '\t' || r == '\r' || r == '\n'; });
-        }
-    }
-    return false;
-}
-
-bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
-{
-    if (!json_is_complete(json))
+    // A file that was cut off is refused.
+    bool            complete = false;
+    const JsonValue json     = read_json(text, {.keep_unknown_escapes = true}, &complete);
+    if (!json || !complete)
         return false;
-    data.version = static_cast<uint32_t>(read_number_value(json, "version", 1));
+    data.version = static_cast<uint32_t>(json.number("version", 1));
     if (data.version > WorkspaceData::FORMAT_VERSION)
         return false;
     // Layout extension (optional keys, written right after "version").
-    data.layout_only = read_bool_value(json, "layout_only", false);
+    data.layout_only = json.flag("layout_only", false);
     data.layout_version =
-        data.layout_only ? static_cast<uint32_t>(read_number_value(json, "layout_version", 1)) : 0;
+        data.layout_only ? static_cast<uint32_t>(json.number("layout_version", 1)) : 0;
     if (data.layout_only)
     {
-        data.data_dirs     = parse_json_string_array(json, "data_dirs");
-        data.data_dirs_rel = parse_json_string_array(json, "data_dirs_rel");
-        data.data_logs     = parse_json_string_array(json, "data_logs");
+        data.data_dirs     = json.texts("data_dirs");
+        data.data_dirs_rel = json.texts("data_dirs_rel");
+        data.data_logs     = json.texts("data_logs");
     }
     else
     {
-        data.source_files = parse_json_string_array(json, "source_files");
+        data.source_files = json.texts("source_files");
     }
-    data.followed_files = parse_json_string_array(json, "followed_files");
+    data.followed_files = json.texts("followed_files");
 
-    data.theme_name = read_string_value(json, "theme_name");
+    data.theme_name = json.text("theme_name");
     if (data.theme_name.empty())
         data.theme_name = "night";
-    data.active_figure_index =
-        static_cast<size_t>(read_number_value(json, "active_figure_index", 0));
+    data.active_figure_index = static_cast<size_t>(json.number("active_figure_index", 0));
 
     // Panels
-    const auto read_panel = [&json](const char* key) -> std::optional<bool>
-    {
-        // Both defaults give the same value only when the file has one.
-        const bool on = read_bool_value(json, key, false);
-        return on == read_bool_value(json, key, true) ? std::optional(on) : std::nullopt;
-    };
-    data.panels.inspector_visible = read_panel("inspector_visible");
-    data.panels.nav_rail_expanded = read_panel("nav_rail_expanded");
-    data.panels.inspector_width =
-        static_cast<float>(read_number_value(json, "inspector_width", 320.0));
+    data.panels.inspector_visible = json.find("inspector_visible").boolean();
+    data.panels.nav_rail_expanded = json.find("nav_rail_expanded").boolean();
+    data.panels.inspector_width   = static_cast<float>(json.number("inspector_width", 320.0));
 
     // Figures
-    auto fig_objects = parse_json_array(json, "figures");
+    auto fig_objects = json.objects("figures");
     for (const auto& fig_json : fig_objects)
     {
         WorkspaceData::FigureState fig;
-        fig.title     = read_string_value(fig_json, "title");
-        fig.width     = static_cast<uint32_t>(read_number_value(fig_json, "width", 1280));
-        fig.height    = static_cast<uint32_t>(read_number_value(fig_json, "height", 720));
-        fig.grid_rows = static_cast<int>(read_number_value(fig_json, "grid_rows", 1));
-        fig.grid_cols = static_cast<int>(read_number_value(fig_json, "grid_cols", 1));
+        fig.title     = fig_json.text("title");
+        fig.width     = static_cast<uint32_t>(fig_json.number("width", 1280));
+        fig.height    = static_cast<uint32_t>(fig_json.number("height", 720));
+        fig.grid_rows = static_cast<int>(fig_json.number("grid_rows", 1));
+        fig.grid_cols = static_cast<int>(fig_json.number("grid_cols", 1));
 
         // v2 fields (graceful defaults for v1 files)
         if (data.version >= 2)
         {
-            fig.is_modified      = read_bool_value(fig_json, "is_modified", false);
-            fig.custom_tab_title = read_string_value(fig_json, "custom_tab_title");
+            fig.is_modified      = fig_json.flag("is_modified", false);
+            fig.custom_tab_title = fig_json.text("custom_tab_title");
         }
 
         // Optional key (any version); -1 = absent
-        fig.legend_position = static_cast<int>(read_number_value(fig_json, "legend_position", -1));
-        fig.plot_style      = read_string_value(fig_json, "plot_style");
-        fig.time_zone       = read_string_value(fig_json, "time_zone");
+        fig.legend_position = static_cast<int>(fig_json.number("legend_position", -1));
+        fig.plot_style      = fig_json.text("plot_style");
+        fig.time_zone       = fig_json.text("time_zone");
 
         // Optional figure layout keys (any version)
-        if (read_number_value(fig_json, "subplot_hgap", -1.0) >= 0.0)
+        if (fig_json.number("subplot_hgap", -1.0) >= 0.0)
         {
             auto num = [&](const char* key, float def)
-            { return static_cast<float>(read_number_value(fig_json, key, def)); };
+            { return static_cast<float>(fig_json.number(key, def)); };
             fig.has_layout         = true;
             fig.margin_top         = num("margin_top", fig.margin_top);
             fig.margin_bottom      = num("margin_bottom", fig.margin_bottom);
@@ -907,117 +618,89 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
             fig.subplot_hgap       = num("subplot_hgap", fig.subplot_hgap);
             fig.subplot_vgap       = num("subplot_vgap", fig.subplot_vgap);
             fig.min_subplot_height = num("min_subplot_height", fig.min_subplot_height);
-            fig.constrained_layout = read_bool_value(fig_json, "constrained_layout", true);
-            fig.share_x            = static_cast<int>(read_number_value(fig_json, "share_x", 0));
-            fig.share_y            = static_cast<int>(read_number_value(fig_json, "share_y", 0));
-            fig.suptitle           = read_string_value(fig_json, "suptitle");
+            fig.constrained_layout = fig_json.flag("constrained_layout", true);
+            fig.share_x            = static_cast<int>(fig_json.number("share_x", 0));
+            fig.share_y            = static_cast<int>(fig_json.number("share_y", 0));
+            fig.suptitle           = fig_json.text("suptitle");
         }
 
         // Axes
-        auto ax_objects = parse_json_array(fig_json, "axes");
+        auto ax_objects = fig_json.objects("axes");
         for (const auto& ax_json : ax_objects)
         {
             WorkspaceData::AxisState ax;
-            ax.x_min        = read_number_value(ax_json, "x_min", 0);
-            ax.x_max        = read_number_value(ax_json, "x_max", 1);
-            ax.y_min        = read_number_value(ax_json, "y_min", 0);
-            ax.y_max        = read_number_value(ax_json, "y_max", 1);
-            ax.auto_fit     = read_bool_value(ax_json, "auto_fit", true);
-            ax.grid_visible = read_bool_value(ax_json, "grid_visible", true);
-            ax.x_label      = read_string_value(ax_json, "x_label");
-            ax.y_label      = read_string_value(ax_json, "y_label");
-            ax.title        = read_string_value(ax_json, "title");
+            ax.x_min        = ax_json.number("x_min", 0);
+            ax.x_max        = ax_json.number("x_max", 1);
+            ax.y_min        = ax_json.number("y_min", 0);
+            ax.y_max        = ax_json.number("y_max", 1);
+            ax.auto_fit     = ax_json.flag("auto_fit", true);
+            ax.grid_visible = ax_json.flag("grid_visible", true);
+            ax.x_label      = ax_json.text("x_label");
+            ax.y_label      = ax_json.text("y_label");
+            ax.title        = ax_json.text("title");
             // v4 field
             if (data.version >= 4)
             {
-                ax.is_3d = read_bool_value(ax_json, "is_3d", false);
+                ax.is_3d = ax_json.flag("is_3d", false);
             }
             // Optional keys (any version)
-            ax.x_scale     = static_cast<int>(read_number_value(ax_json, "x_scale", 0));
-            ax.y_scale     = static_cast<int>(read_number_value(ax_json, "y_scale", 0));
-            ax.x_datetime  = read_bool_value(ax_json, "x_datetime", false);
-            ax.y_datetime  = read_bool_value(ax_json, "y_datetime", false);
-            ax.keep_y      = read_bool_value(ax_json, "keep_y_fitted", false);
-            ax.minor_grid  = read_bool_value(ax_json, "minor_grid", true);
-            ax.minor_ticks = read_bool_value(ax_json, "minor_ticks", false);
-            ax.despine     = read_bool_value(ax_json, "despine", false);
-            ax.axes_shown  = read_bool_value(ax_json, "axes_shown", true);
-            ax.ticks_in    = read_bool_value(ax_json, "ticks_in", false);
-            ax.bar_mode    = static_cast<int>(read_number_value(ax_json, "bar_mode", 0));
+            ax.x_scale     = static_cast<int>(ax_json.number("x_scale", 0));
+            ax.y_scale     = static_cast<int>(ax_json.number("y_scale", 0));
+            ax.x_datetime  = ax_json.flag("x_datetime", false);
+            ax.y_datetime  = ax_json.flag("y_datetime", false);
+            ax.keep_y      = ax_json.flag("keep_y_fitted", false);
+            ax.minor_grid  = ax_json.flag("minor_grid", true);
+            ax.minor_ticks = ax_json.flag("minor_ticks", false);
+            ax.despine     = ax_json.flag("despine", false);
+            ax.axes_shown  = ax_json.flag("axes_shown", true);
+            ax.ticks_in    = ax_json.flag("ticks_in", false);
+            ax.bar_mode    = static_cast<int>(ax_json.number("bar_mode", 0));
             fig.axes.push_back(std::move(ax));
         }
 
         // Series
-        auto ser_objects = parse_json_array(fig_json, "series");
+        auto ser_objects = fig_json.objects("series");
         for (const auto& ser_json : ser_objects)
         {
             WorkspaceData::SeriesState s;
-            s.name         = read_string_value(ser_json, "name");
-            s.type         = read_string_value(ser_json, "type");
-            s.color_r      = static_cast<float>(read_number_value(ser_json, "color_r", 1));
-            s.color_g      = static_cast<float>(read_number_value(ser_json, "color_g", 1));
-            s.color_b      = static_cast<float>(read_number_value(ser_json, "color_b", 1));
-            s.color_a      = static_cast<float>(read_number_value(ser_json, "color_a", 1));
-            s.color_source = read_string_value(ser_json, "color_source");
-            s.color_index  = static_cast<int>(read_number_value(ser_json, "color_index", -1));
-            s.color_letter = read_string_value(ser_json, "color_letter");
-            s.line_width   = static_cast<float>(read_number_value(ser_json, "line_width", 2));
-            s.marker_size  = static_cast<float>(read_number_value(ser_json, "marker_size", 6));
-            s.visible      = read_bool_value(ser_json, "visible", true);
-            s.point_count  = static_cast<size_t>(read_number_value(ser_json, "point_count", 0));
-            s.categories   = parse_json_string_array(ser_json, "categories");
-            s.axes_index   = static_cast<int>(read_number_value(ser_json, "axes_index", -1));
-            s.binding      = read_string_value(ser_json, "binding");
-            s.draw_style   = static_cast<int>(read_number_value(ser_json, "draw_style", 0));
-            s.dense_mode   = static_cast<int>(read_number_value(ser_json, "dense_mode", 0));
+            s.name         = ser_json.text("name");
+            s.type         = ser_json.text("type");
+            s.color_r      = static_cast<float>(ser_json.number("color_r", 1));
+            s.color_g      = static_cast<float>(ser_json.number("color_g", 1));
+            s.color_b      = static_cast<float>(ser_json.number("color_b", 1));
+            s.color_a      = static_cast<float>(ser_json.number("color_a", 1));
+            s.color_source = ser_json.text("color_source");
+            s.color_index  = static_cast<int>(ser_json.number("color_index", -1));
+            s.color_letter = ser_json.text("color_letter");
+            s.line_width   = static_cast<float>(ser_json.number("line_width", 2));
+            s.marker_size  = static_cast<float>(ser_json.number("marker_size", 6));
+            s.visible      = ser_json.flag("visible", true);
+            s.point_count  = static_cast<size_t>(ser_json.number("point_count", 0));
+            s.categories   = ser_json.texts("categories");
+            s.axes_index   = static_cast<int>(ser_json.number("axes_index", -1));
+            s.binding      = ser_json.text("binding");
+            s.draw_style   = static_cast<int>(ser_json.number("draw_style", 0));
+            s.dense_mode   = static_cast<int>(ser_json.number("dense_mode", 0));
             for (const auto& [key, level] : limit_keys(s.limits))
-                if (const double v = read_number_value(ser_json, key, NAN); std::isfinite(v))
+                if (const double v = ser_json.number(key, NAN); std::isfinite(v))
                     *level = v;
-            s.time_shift = read_number_value(ser_json, "time_shift", 0.0);
+            s.time_shift = ser_json.number("time_shift", 0.0);
             // v2 field
-            s.opacity = static_cast<float>(read_number_value(ser_json, "opacity", 1.0));
+            s.opacity = static_cast<float>(ser_json.number("opacity", 1.0));
             // v3 fields
             if (data.version >= 3)
             {
-                s.line_style   = static_cast<int>(read_number_value(ser_json, "line_style", 1));
-                s.marker_style = static_cast<int>(read_number_value(ser_json, "marker_style", 0));
-                // Parse dash_pattern array
-                auto dp_pos = json_find_key(ser_json, "dash_pattern");
-                if (dp_pos != std::string::npos)
-                {
-                    auto bracket     = ser_json.find('[', dp_pos);
-                    auto end_bracket = ser_json.find(']', bracket);
-                    if (bracket != std::string::npos && end_bracket != std::string::npos)
-                    {
-                        std::string dp_str =
-                            ser_json.substr(bracket + 1, end_bracket - bracket - 1);
-                        size_t p = 0;
-                        while (p < dp_str.size())
-                        {
-                            while (p < dp_str.size() && (dp_str[p] == ' ' || dp_str[p] == ','))
-                                ++p;
-                            if (p >= dp_str.size())
-                                break;
-                            char* endp = nullptr;
-                            float v    = std::strtof(dp_str.c_str() + p, &endp);
-                            if (endp != dp_str.c_str() + p)
-                            {
-                                s.dash_pattern.push_back(v);
-                                p = static_cast<size_t>(endp - dp_str.c_str());
-                            }
-                            else
-                                break;
-                        }
-                    }
-                }
+                s.line_style   = static_cast<int>(ser_json.number("line_style", 1));
+                s.marker_style = static_cast<int>(ser_json.number("marker_style", 0));
+                s.dash_pattern = read_floats(ser_json, "dash_pattern");
             }
             // v4: 3D series fields
             if (data.version >= 4)
             {
-                s.colormap_type = static_cast<int>(read_number_value(ser_json, "colormap_type", 0));
-                s.ambient       = static_cast<float>(read_number_value(ser_json, "ambient", 0));
-                s.specular      = static_cast<float>(read_number_value(ser_json, "specular", 0));
-                s.shininess     = static_cast<float>(read_number_value(ser_json, "shininess", 0));
+                s.colormap_type = static_cast<int>(ser_json.number("colormap_type", 0));
+                s.ambient       = static_cast<float>(ser_json.number("ambient", 0));
+                s.specular      = static_cast<float>(ser_json.number("specular", 0));
+                s.shininess     = static_cast<float>(ser_json.number("shininess", 0));
             }
             fig.series.push_back(std::move(s));
         }
@@ -1025,65 +708,65 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
         // v4: 3D axes state
         if (data.version >= 4)
         {
-            auto a3_objects = parse_json_array(fig_json, "axes_3d");
+            auto a3_objects = fig_json.objects("axes_3d");
             for (const auto& a3_json : a3_objects)
             {
                 WorkspaceData::Axes3DState a3;
-                a3.axes_index   = static_cast<size_t>(read_number_value(a3_json, "axes_index", 0));
-                a3.z_min        = static_cast<float>(read_number_value(a3_json, "z_min", 0));
-                a3.z_max        = static_cast<float>(read_number_value(a3_json, "z_max", 1));
-                a3.z_label      = read_string_value(a3_json, "z_label");
-                a3.camera_state = read_string_value(a3_json, "camera_state");
-                a3.grid_planes  = static_cast<int>(read_number_value(a3_json, "grid_planes", 1));
-                a3.show_bounding_box = read_bool_value(a3_json, "show_bounding_box", true);
-                a3.lighting_enabled  = read_bool_value(a3_json, "lighting_enabled", true);
-                a3.equal_aspect      = read_bool_value(a3_json, "equal_aspect", false);
-                a3.light_dir_x = static_cast<float>(read_number_value(a3_json, "light_dir_x", 1));
-                a3.light_dir_y = static_cast<float>(read_number_value(a3_json, "light_dir_y", 1));
-                a3.light_dir_z = static_cast<float>(read_number_value(a3_json, "light_dir_z", 1));
-                a3.light_mode  = static_cast<int>(read_number_value(a3_json, "light_mode", 0));
-                a3.fog         = static_cast<float>(read_number_value(a3_json, "fog", 0));
+                a3.axes_index        = static_cast<size_t>(a3_json.number("axes_index", 0));
+                a3.z_min             = static_cast<float>(a3_json.number("z_min", 0));
+                a3.z_max             = static_cast<float>(a3_json.number("z_max", 1));
+                a3.z_label           = a3_json.text("z_label");
+                a3.camera_state      = a3_json.text("camera_state");
+                a3.grid_planes       = static_cast<int>(a3_json.number("grid_planes", 1));
+                a3.show_bounding_box = a3_json.flag("show_bounding_box", true);
+                a3.lighting_enabled  = a3_json.flag("lighting_enabled", true);
+                a3.equal_aspect      = a3_json.flag("equal_aspect", false);
+                a3.light_dir_x       = static_cast<float>(a3_json.number("light_dir_x", 1));
+                a3.light_dir_y       = static_cast<float>(a3_json.number("light_dir_y", 1));
+                a3.light_dir_z       = static_cast<float>(a3_json.number("light_dir_z", 1));
+                a3.light_mode        = static_cast<int>(a3_json.number("light_mode", 0));
+                a3.fog               = static_cast<float>(a3_json.number("fog", 0));
                 fig.axes_3d.push_back(std::move(a3));
             }
         }
 
         // 2D text annotations (optional key, any version)
-        fig.has_text_annotations = json_find_key(fig_json, "text_annotations") != std::string::npos;
-        for (const auto& t_json : parse_json_array(fig_json, "text_annotations"))
+        fig.has_text_annotations = static_cast<bool>(fig_json.find("text_annotations"));
+        for (const auto& t_json : fig_json.objects("text_annotations"))
         {
             WorkspaceData::TextAnnotationState t;
-            t.axes_index = static_cast<size_t>(read_number_value(t_json, "axes_index", 0));
-            t.x          = read_number_value(t_json, "x", 0);
-            t.y          = read_number_value(t_json, "y", 0);
-            t.text       = read_string_value(t_json, "text");
-            t.has_color  = read_bool_value(t_json, "has_color", false);
-            t.color_r    = static_cast<float>(read_number_value(t_json, "color_r", 0));
-            t.color_g    = static_cast<float>(read_number_value(t_json, "color_g", 0));
-            t.color_b    = static_cast<float>(read_number_value(t_json, "color_b", 0));
-            t.color_a    = static_cast<float>(read_number_value(t_json, "color_a", 1));
-            t.font_size  = static_cast<float>(read_number_value(t_json, "font_size", 0));
-            t.halign     = static_cast<int>(read_number_value(t_json, "halign", 0));
-            t.valign     = static_cast<int>(read_number_value(t_json, "valign", 2));
-            t.has_arrow  = read_bool_value(t_json, "has_arrow", false);
-            t.arrow_x    = read_number_value(t_json, "arrow_x", 0);
-            t.arrow_y    = read_number_value(t_json, "arrow_y", 0);
-            t.visible    = read_bool_value(t_json, "visible", true);
-            t.style      = parse_json_number_array(t_json, "style");
+            t.axes_index = static_cast<size_t>(t_json.number("axes_index", 0));
+            t.x          = t_json.number("x", 0);
+            t.y          = t_json.number("y", 0);
+            t.text       = t_json.text("text");
+            t.has_color  = t_json.flag("has_color", false);
+            t.color_r    = static_cast<float>(t_json.number("color_r", 0));
+            t.color_g    = static_cast<float>(t_json.number("color_g", 0));
+            t.color_b    = static_cast<float>(t_json.number("color_b", 0));
+            t.color_a    = static_cast<float>(t_json.number("color_a", 1));
+            t.font_size  = static_cast<float>(t_json.number("font_size", 0));
+            t.halign     = static_cast<int>(t_json.number("halign", 0));
+            t.valign     = static_cast<int>(t_json.number("valign", 2));
+            t.has_arrow  = t_json.flag("has_arrow", false);
+            t.arrow_x    = t_json.number("arrow_x", 0);
+            t.arrow_y    = t_json.number("arrow_y", 0);
+            t.visible    = t_json.flag("visible", true);
+            t.style      = read_floats(t_json, "style");
             fig.text_annotations.push_back(std::move(t));
         }
 
         // Marked ranges (optional key)
-        fig.has_marked_ranges = json_find_key(fig_json, "marked_ranges") != std::string::npos;
-        for (const auto& r_json : parse_json_array(fig_json, "marked_ranges"))
+        fig.has_marked_ranges = static_cast<bool>(fig_json.find("marked_ranges"));
+        for (const auto& r_json : fig_json.objects("marked_ranges"))
         {
             WorkspaceData::MarkedRangeState r;
-            r.axes_index  = static_cast<size_t>(read_number_value(r_json, "axes_index", 0));
-            r.range.id    = static_cast<uint32_t>(read_number_value(r_json, "id", 0));
-            r.range.start = read_number_value(r_json, "start", 0);
-            r.range.end   = read_number_value(r_json, "end", 0);
-            r.range.name  = read_string_value(r_json, "name");
-            r.range.note  = read_string_value(r_json, "note");
-            if (const auto c = parse_json_number_array(r_json, "color"); c.size() == 4)
+            r.axes_index  = static_cast<size_t>(r_json.number("axes_index", 0));
+            r.range.id    = static_cast<uint32_t>(r_json.number("id", 0));
+            r.range.start = r_json.number("start", 0);
+            r.range.end   = r_json.number("end", 0);
+            r.range.name  = r_json.text("name");
+            r.range.note  = r_json.text("note");
+            if (const auto c = read_floats(r_json, "color"); c.size() == 4)
                 r.range.color = Color{static_cast<float>(c[0]),
                                       static_cast<float>(c[1]),
                                       static_cast<float>(c[2]),
@@ -1097,138 +780,113 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
     // v2: Interaction state
     if (data.version >= 2)
     {
-        data.interaction.crosshair_enabled = read_bool_value(json, "crosshair_enabled", false);
-        data.interaction.tooltip_enabled   = read_bool_value(json, "tooltip_enabled", true);
-        data.interaction.spikes3d_enabled  = read_bool_value(json, "spikes3d_enabled", true);
+        data.interaction.crosshair_enabled = json.flag("crosshair_enabled", false);
+        data.interaction.tooltip_enabled   = json.flag("tooltip_enabled", true);
+        data.interaction.spikes3d_enabled  = json.flag("spikes3d_enabled", true);
 
-        // Parse markers array from interaction object
-        auto interaction_pos = json_find_key(json, "interaction");
-        if (interaction_pos != std::string::npos)
+        const JsonValue interaction = json.find("interaction");
+        for (const auto& m_json : interaction.objects("markers"))
         {
-            // Extract the interaction object substring
-            auto brace = json.find('{', interaction_pos);
-            if (brace != std::string::npos)
-            {
-                const std::string interaction_json = object_at(json, brace);
-                auto              marker_objects   = parse_json_array(interaction_json, "markers");
-                for (const auto& m_json : marker_objects)
-                {
-                    OverlaySnapshot::MarkerEntry m;
-                    m.data_x       = read_number_value(m_json, "data_x", 0);
-                    m.data_y       = read_number_value(m_json, "data_y", 0);
-                    m.series_label = read_string_value(m_json, "series_label");
-                    m.point_index =
-                        static_cast<size_t>(read_number_value(m_json, "point_index", 0));
-                    m.axes_index = static_cast<size_t>(read_number_value(m_json, "axes_index", 0));
-                    data.interaction.markers.push_back(std::move(m));
-                }
-
-                // Parse annotations array
-                auto annotation_objects = parse_json_array(interaction_json, "annotations");
-                for (const auto& a_json : annotation_objects)
-                {
-                    OverlaySnapshot::AnnotationEntry a;
-                    a.data_x     = static_cast<float>(read_number_value(a_json, "data_x", 0));
-                    a.data_y     = static_cast<float>(read_number_value(a_json, "data_y", 0));
-                    a.text       = read_string_value(a_json, "text");
-                    a.color.r    = static_cast<float>(read_number_value(a_json, "color_r", 1));
-                    a.color.g    = static_cast<float>(read_number_value(a_json, "color_g", 1));
-                    a.color.b    = static_cast<float>(read_number_value(a_json, "color_b", 1));
-                    a.color.a    = static_cast<float>(read_number_value(a_json, "color_a", 1));
-                    a.offset_x   = static_cast<float>(read_number_value(a_json, "offset_x", 0));
-                    a.offset_y   = static_cast<float>(read_number_value(a_json, "offset_y", -40));
-                    a.axes_index = static_cast<size_t>(read_number_value(a_json, "axes_index", 0));
-                    data.interaction.annotations.push_back(std::move(a));
-                }
-            }
+            OverlaySnapshot::MarkerEntry m;
+            m.data_x       = m_json.number("data_x", 0);
+            m.data_y       = m_json.number("data_y", 0);
+            m.series_label = m_json.text("series_label");
+            m.point_index  = static_cast<size_t>(m_json.number("point_index", 0));
+            m.axes_index   = static_cast<size_t>(m_json.number("axes_index", 0));
+            data.interaction.markers.push_back(std::move(m));
         }
 
-        data.undo_count = static_cast<size_t>(read_number_value(json, "undo_count", 0));
-        data.redo_count = static_cast<size_t>(read_number_value(json, "redo_count", 0));
+        for (const auto& a_json : interaction.objects("annotations"))
+        {
+            OverlaySnapshot::AnnotationEntry a;
+            a.data_x     = static_cast<float>(a_json.number("data_x", 0));
+            a.data_y     = static_cast<float>(a_json.number("data_y", 0));
+            a.text       = a_json.text("text");
+            a.color.r    = static_cast<float>(a_json.number("color_r", 1));
+            a.color.g    = static_cast<float>(a_json.number("color_g", 1));
+            a.color.b    = static_cast<float>(a_json.number("color_b", 1));
+            a.color.a    = static_cast<float>(a_json.number("color_a", 1));
+            a.offset_x   = static_cast<float>(a_json.number("offset_x", 0));
+            a.offset_y   = static_cast<float>(a_json.number("offset_y", -40));
+            a.axes_index = static_cast<size_t>(a_json.number("axes_index", 0));
+            data.interaction.annotations.push_back(std::move(a));
+        }
+
+        data.undo_count = static_cast<size_t>(json.number("undo_count", 0));
+        data.redo_count = static_cast<size_t>(json.number("redo_count", 0));
     }
 
     // v3 fields
     if (data.version >= 3)
     {
-        data.axis_link_state   = read_string_value(json, "axis_link_state");
-        data.data_palette_name = read_string_value(json, "data_palette_name");
-        data.plugin_state      = read_string_value(json, "plugin_state");
+        data.axis_link_state   = json.text("axis_link_state");
+        data.data_palette_name = json.text("data_palette_name");
+        data.plugin_state      = json.text("plugin_state");
 
         // Parse transforms array
-        auto transform_objects = parse_json_array(json, "transforms");
+        auto transform_objects = json.objects("transforms");
         for (const auto& t_json : transform_objects)
         {
             WorkspaceData::TransformState ts;
-            ts.figure_index   = static_cast<size_t>(read_number_value(t_json, "figure_index", 0));
-            ts.axes_index     = static_cast<size_t>(read_number_value(t_json, "axes_index", 0));
-            auto step_objects = parse_json_array(t_json, "steps");
+            ts.figure_index   = static_cast<size_t>(t_json.number("figure_index", 0));
+            ts.axes_index     = static_cast<size_t>(t_json.number("axes_index", 0));
+            auto step_objects = t_json.objects("steps");
             for (const auto& s_json : step_objects)
             {
                 WorkspaceData::TransformState::Step step;
-                step.type    = static_cast<int>(read_number_value(s_json, "type", 0));
-                step.param   = read_number_value(s_json, "param", 0);
-                step.enabled = read_bool_value(s_json, "enabled", true);
+                step.type    = static_cast<int>(s_json.number("type", 0));
+                step.param   = s_json.number("param", 0);
+                step.enabled = s_json.flag("enabled", true);
                 ts.steps.push_back(step);
             }
             data.transforms.push_back(std::move(ts));
         }
 
         // Parse shortcut overrides
-        auto override_objects = parse_json_array(json, "shortcut_overrides");
+        auto override_objects = json.objects("shortcut_overrides");
         for (const auto& o_json : override_objects)
         {
             WorkspaceData::ShortcutOverride so;
-            so.command_id   = read_string_value(o_json, "command");
-            so.shortcut_str = read_string_value(o_json, "shortcut");
-            so.removed      = read_bool_value(o_json, "removed", false);
+            so.command_id   = o_json.text("command");
+            so.shortcut_str = o_json.text("shortcut");
+            so.removed      = o_json.flag("removed", false);
             if (!so.command_id.empty())
             {
                 data.shortcut_overrides.push_back(std::move(so));
             }
         }
 
-        // Parse timeline state
-        auto tl_pos = json_find_key(json, "timeline");
-        if (tl_pos != std::string::npos)
+        if (const JsonValue timeline = json.find("timeline"); timeline.is_object())
         {
-            auto brace = json.find('{', tl_pos);
-            if (brace != std::string::npos)
-            {
-                const std::string tl_json = object_at(json, brace);
-                data.timeline.playhead =
-                    static_cast<float>(read_number_value(tl_json, "playhead", 0));
-                data.timeline.duration =
-                    static_cast<float>(read_number_value(tl_json, "duration", 10));
-                data.timeline.fps = static_cast<float>(read_number_value(tl_json, "fps", 30));
-                data.timeline.loop_mode =
-                    static_cast<int>(read_number_value(tl_json, "loop_mode", 0));
-                data.timeline.loop_start =
-                    static_cast<float>(read_number_value(tl_json, "loop_start", 0));
-                data.timeline.loop_end =
-                    static_cast<float>(read_number_value(tl_json, "loop_end", 0));
-                data.timeline.playing = read_bool_value(tl_json, "playing", false);
-            }
+            auto& tl      = data.timeline;
+            tl.playhead   = static_cast<float>(timeline.number("playhead", 0));
+            tl.duration   = static_cast<float>(timeline.number("duration", 10));
+            tl.fps        = static_cast<float>(timeline.number("fps", 30));
+            tl.loop_mode  = static_cast<int>(timeline.number("loop_mode", 0));
+            tl.loop_start = static_cast<float>(timeline.number("loop_start", 0));
+            tl.loop_end   = static_cast<float>(timeline.number("loop_end", 0));
+            tl.playing    = timeline.flag("playing", false);
         }
     }
 
     // v4 fields
     if (data.version >= 4)
     {
-        data.mode_transition_state = read_string_value(json, "mode_transition_state");
+        data.mode_transition_state = json.text("mode_transition_state");
     }
 
     // Dock arrangement (absent in files written before workspaces stored it)
-    data.dock_state = read_string_value(json, "dock_state");
+    data.dock_state = json.text("dock_state");
 
     data.addon_settings.clear();
-    for (const auto& entry : parse_json_array(json, "addon_settings"))
+    for (const auto& entry : json.objects("addon_settings"))
     {
-        if (std::string addon = read_string_value(entry, "addon"); !addon.empty())
-            data.addon_settings[std::move(addon)] = read_string_value(entry, "text");
+        if (std::string addon = entry.text("addon"); !addon.empty())
+            data.addon_settings[std::move(addon)] = entry.text("text");
     }
 
     // Last export directory (versionless — graceful default for old files)
-    data.last_export_dir = read_string_value(json, "last_export_dir");
+    data.last_export_dir = json.text("last_export_dir");
 
     return true;
 }

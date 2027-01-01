@@ -240,12 +240,12 @@ void AutomationServer::stop()
 }
 
 std::string AutomationServer::invoke(const std::string&        method,
-                                     const std::string&        params_json,
+                                     JsonValue                 params,
                                      std::chrono::milliseconds timeout)
 {
 #ifdef _WIN32
     (void)method;
-    (void)params_json;
+    (void)params;
     (void)timeout;
     return json_error(0, "Automation is not supported on this platform");
 #else
@@ -255,7 +255,7 @@ std::string AutomationServer::invoke(const std::string&        method,
     AutomationRequest req;
     req.id                = next_request_id_.fetch_add(1, std::memory_order_relaxed);
     req.method            = method;
-    req.params_json       = params_json.empty() ? "{}" : params_json;
+    req.params            = std::move(params);
     const uint64_t req_id = req.id;
 
     {
@@ -457,9 +457,10 @@ void AutomationServer::handle_client(int client_fd)
 
 bool AutomationServer::parse_request(const std::string& json_str, AutomationRequest& req)
 {
-    req.id          = next_request_id_.fetch_add(1, std::memory_order_relaxed);
-    req.method      = json_get_string(json_str, "method");
-    req.params_json = json_get_object(json_str, "params");
+    req.id                  = next_request_id_.fetch_add(1, std::memory_order_relaxed);
+    const JsonValue request = read_request(json_str);
+    req.method              = json_get_string(request, "method");
+    req.params              = request.find("params");
     return !req.method.empty();
 }
 

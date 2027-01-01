@@ -33,6 +33,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include "ui/imgui/field_focus.hpp"
     #include "ui/imgui/nav_request.hpp"
     #include "ui/imgui/platform_windows.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -1213,7 +1214,7 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             // A focus request (a dialog focusing its text field as it
             // appears) is applied in the next frame: render it now, not in
             // the frame of the next click, which it would swallow.
-            if (ui::nav_request_pending(*ImGui::GetCurrentContext()))
+            if (ui::nav_request_pending(*ImGui::GetCurrentContext()) || ui::field_focus_pending())
                 redraw_tracker_.mark_dirty("imgui_focus_request", wctx->id);
 
             // Nothing of a minimised window is drawn, so its panels wait too.

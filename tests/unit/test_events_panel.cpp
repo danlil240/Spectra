@@ -9,11 +9,13 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ui/commands/undo_manager.hpp"
 #include "ui/imgui/widgets.hpp"
 #include "ui/overlay/events_panel.hpp"
+#include "ui/overlay/limits_panel.hpp"
 #include "ui/theme/theme.hpp"
 
 using namespace spectra;
@@ -353,3 +355,101 @@ TEST_F(EventsPanelTest, AFigureWithoutCurvesHasNothingToFind)
     EXPECT_FALSE(frame(4).has_value());
     EXPECT_FALSE(panel_.can_step(nullptr));
 }
+
+// ─── The list of hits below the options ─────────────────────────────────────
+
+class EventsPanelRoom : public EventsPanelTest
+{
+   protected:
+    void SetUp() override
+    {
+        EventsPanelTest::SetUp();
+        panel_.open(EventsPanel::Tab::Find);
+        frame(4);
+        type("current_a > 8");
+    }
+
+    static ImGuiWindow& window() { return *ImGui::FindWindowByName(EventsPanel::TITLE); }
+
+    void set_height(float height)
+    {
+        ImGui::SetWindowSize(EventsPanel::TITLE, ImVec2(520.0f, height));
+        frame(3);
+    }
+
+    static float row_height()
+    {
+        return ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y;
+    }
+
+    // As high as it takes for a few more than four rows while the options are closed.
+    float set_height_of_four_rows()
+    {
+        set_height(600.0f);
+        const float height = 600.0f - (list_rows().first - 4.2f) * row_height();
+        set_height(height);
+        return height;
+    }
+
+    // Opens or closes the options, as the keyboard does.
+    void toggle_options()
+    {
+        const ImGuiID tabs     = window().GetID("##events_tabs");
+        ImGuiContext& g        = *ImGui::GetCurrentContext();
+        g.NavNextActivateId    = ImHashStr("Options", 0, ImHashStr("Find", 0, tabs));
+        g.NavNextActivateFlags = ImGuiActivateFlags_None;
+        frame(4);
+    }
+
+    // Of the list with the hits, and its part that the window shows.
+    static std::pair<float, float> list_rows()
+    {
+        auto& tables = ImGui::GetCurrentContext()->Tables;
+        for (int i = 0; i < tables.GetMapSize(); ++i)
+            if (const ImGuiTable* t = tables.TryGetMapData(i); t && t->ColumnsCount == 4)
+            {
+                const float row  = row_height();
+                const float seen = std::min(t->OuterRect.Max.y, window().InnerRect.Max.y)
+                                   - std::max(t->OuterRect.Min.y, window().InnerRect.Min.y);
+                // Without the header.
+                return {t->OuterRect.GetHeight() / row - 1.0f, seen / row - 1.0f};
+            }
+        return {0.0f, 0.0f};
+    }
+};
+
+TEST_F(EventsPanelRoom, OpeningTheOptionsMakesTheWindowHigher)
+{
+    const float height = set_height_of_four_rows();
+    ASSERT_GE(list_rows().second, 4.0f);
+    toggle_options();
+    EXPECT_GT(window().Size.y, height);
+    EXPECT_GE(list_rows().second, 4.0f);
+    EXPECT_EQ(window().ScrollMax.y, 0.0f);
+
+    // Enough room: it stays as it is.
+    toggle_options();
+    set_height(600.0f);
+    toggle_options();
+    EXPECT_EQ(window().Size.y, 600.0f);
+    EXPECT_GE(list_rows().second, 4.0f);
+}
+
+TEST_F(EventsPanelRoom, ALowWindowScrollsAndKeepsFourRows)
+{
+    toggle_options();
+    set_height(170.0f);
+    EXPECT_EQ(window().Size.y, 170.0f);   // not higher again
+    EXPECT_GE(list_rows().first, 4.0f);
+    EXPECT_GT(window().ScrollMax.y, 0.0f);
+
+    // At the lower edge of the screen there is no room to grow.
+    toggle_options();
+    const float height = set_height_of_four_rows();
+    ImGui::SetWindowPos(EventsPanel::TITLE, ImVec2(20.0f, 890.0f - height));
+    frame(2);
+    toggle_options();
+    EXPECT_LE(window().Pos.y + window().Size.y, 900.0f);
+    EXPECT_GE(list_rows().first, 4.0f);
+}
+

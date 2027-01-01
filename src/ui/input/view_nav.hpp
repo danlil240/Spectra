@@ -120,19 +120,22 @@ inline bool hit_test_right_y_gutter(const Rect& vp,
 enum class BoxZoomKind : uint8_t
 {
     None,   // too small: an accidental click, ignored
-    X,      // thin, nearly horizontal band: zoom X only
-    Y,      // thin, nearly vertical band: zoom Y only
+    X,      // thin, nearly horizontal band, or a thin slice as high as the plot: zoom X only
+    Y,      // thin, nearly vertical band, or a thin slice as wide as the plot: zoom Y only
     XY,     // a real rectangle: zoom both axes
 };
 
 inline constexpr double BOX_ZOOM_MIN_PIXELS  = 5.0;    // shorter drags are clicks
 inline constexpr double BOX_ZOOM_THIN_PIXELS = 12.0;   // a band thinner than this...
 inline constexpr double BOX_ZOOM_THIN_RATIO  = 4.0;    // ...and this many times longer
+inline constexpr double BOX_ZOOM_SLICE_PART  = 0.8;    // of the plot: as high or wide as it
 
 // A drag whose short side is at most BOX_ZOOM_MIN_PIXELS, or is under
 // BOX_ZOOM_THIN_PIXELS while the long side is BOX_ZOOM_THIN_RATIO times
 // longer, zooms only the axis along its long side (it used to be dropped).
-inline BoxZoomKind classify_box_zoom(double dx, double dy)
+// But a band that has a width to zoom to, and is BOX_ZOOM_SLICE_PART of the plot
+// (@p plot_w x @p plot_h, 0: unknown) long, is a slice: it zooms the other axis.
+inline BoxZoomKind classify_box_zoom(double dx, double dy, double plot_w = 0.0, double plot_h = 0.0)
 {
     const double ax = std::abs(dx);
     const double ay = std::abs(dy);
@@ -144,7 +147,10 @@ inline BoxZoomKind classify_box_zoom(double dx, double dy)
         lo <= BOX_ZOOM_MIN_PIXELS || (lo < BOX_ZOOM_THIN_PIXELS && hi >= BOX_ZOOM_THIN_RATIO * lo);
     if (!thin)
         return BoxZoomKind::XY;
-    return ax >= ay ? BoxZoomKind::X : BoxZoomKind::Y;
+    const bool   along_x = ax >= ay;
+    const double plot    = along_x ? plot_w : plot_h;
+    const bool   slice = lo > BOX_ZOOM_MIN_PIXELS && plot > 0.0 && hi >= BOX_ZOOM_SLICE_PART * plot;
+    return along_x != slice ? BoxZoomKind::X : BoxZoomKind::Y;
 }
 
 // Narrowest zoomed range, in ulps of its magnitude (about 1e-12 of it).

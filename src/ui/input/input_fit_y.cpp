@@ -86,9 +86,10 @@ InputHandler::~InputHandler()
 
 BoxZoomKind InputHandler::box_zoom_kind() const
 {
+    const Axes*       ax   = active_axes_;
+    const Rect        plot = ax ? viewport_for_axes(ax) : Rect{};
     const BoxZoomKind kind =
-        classify_box_zoom(box_zoom_.x1 - box_zoom_.x0, box_zoom_.y1 - box_zoom_.y0);
-    const Axes* ax = active_axes_;
+        classify_box_zoom(box_zoom_.x1 - box_zoom_.x0, box_zoom_.y1 - box_zoom_.y0, plot.w, plot.h);
     return kind == BoxZoomKind::XY && ax && ax->keep_y_fitted() ? BoxZoomKind::X : kind;
 }
 

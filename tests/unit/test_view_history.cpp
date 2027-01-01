@@ -313,6 +313,22 @@ TEST(ViewNav, ThinBoxZoomKeepsOneAxis)
     EXPECT_EQ(classify_box_zoom(30, 20), BoxZoomKind::XY);
 }
 
+// A narrow box as high as the plot is a slice of x, one as wide as the plot a slice of y.
+TEST(ViewNav, AThinBoxAcrossThePlotZoomsTheOtherAxis)
+{
+    const auto kind = [](double dx, double dy) { return classify_box_zoom(dx, dy, 800, 400); };
+    EXPECT_EQ(kind(8, 400), BoxZoomKind::X);
+    EXPECT_EQ(kind(-8, -320), BoxZoomKind::X);   // 80 % of the height
+    EXPECT_EQ(kind(8, 316), BoxZoomKind::Y);
+    EXPECT_EQ(kind(800, 8), BoxZoomKind::Y);
+    EXPECT_EQ(kind(640, -8), BoxZoomKind::Y);
+    EXPECT_EQ(kind(632, 8), BoxZoomKind::X);
+    // A line has no width to zoom to.
+    EXPECT_EQ(kind(5, 400), BoxZoomKind::Y);
+    EXPECT_EQ(kind(800, 5), BoxZoomKind::X);
+    EXPECT_EQ(kind(13, 400), BoxZoomKind::XY);   // not thin
+}
+
 TEST(ViewNav, ClampMinSpanKeepsARepresentableRange)
 {
     const AxisLimits l = clamp_min_span({1e9, 1e9});
@@ -1043,6 +1059,17 @@ TEST_F(ViewInputFixture, ThinBoxZoomZoomsOneAxis)
     EXPECT_NEAR(axes().y_limits().max, 9.0, 1e-3);
     EXPECT_NEAR(axes().x_limits().min, 2.0, 1e-3);
     EXPECT_EQ(history()->back_label(), "Zoom Y");
+}
+
+TEST_F(ViewInputFixture, ANarrowBoxOverTheWholeHeightZoomsXOnly)
+{
+    handler_.set_tool_mode(ToolMode::BoxZoom);
+    drag(kLeft, px(0.5), py(0.02), px(0.5) + 8.0, py(0.98));
+    EXPECT_NEAR(axes().x_limits().min, 5.0, 1e-3);
+    EXPECT_NEAR(axes().x_limits().max, 5.0 + 80.0 / vp().w, 1e-3);
+    EXPECT_DOUBLE_EQ(axes().y_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, 10.0);
+    EXPECT_EQ(history()->back_label(), "Zoom X");
 }
 
 // The box is drawn from any corner; an axis from high to low keeps its direction.

@@ -9,8 +9,11 @@
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include <algorithm>
     #include <spectra/figure.hpp>
 
+    #include "ui/input/box_zoom_overlay.hpp"
+    #include "ui/input/input.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/overlay/legend_interaction.hpp"
     #include "ui/theme/theme.hpp"
@@ -191,6 +194,64 @@ TEST_F(CanvasOverlayLayerTest, RaisedPlotPopupDrawsAboveTheOverlaysBelowPanels)
         EXPECT_GT(popup, draw_list_index(layer)) << "frame " << frame;
         EXPECT_LT(popup, draw_list_index("Floating panel")) << "frame " << frame;
     }
+}
+
+// A box of 8 pixels over most of the height zooms x only: it is drawn over the whole height
+// and says so.
+TEST_F(CanvasOverlayLayerTest, ANarrowZoomBoxShowsThatItZoomsXOnly)
+{
+    spectra::ui::ThemeManager themes;
+    spectra::ui::ThemeManager::set_current(&themes);
+    themes.ensure_initialized();
+    spectra::Figure figure({.width = 1000, .height = 700});
+    auto&           ax = figure.subplot(1, 1, 1);
+    ax.xlim(0.0, 10.0);
+    ax.ylim(0.0, 10.0);
+    figure.compute_layout();
+    const spectra::Rect vp = ax.viewport();
+
+    spectra::InputHandler input;
+    input.set_figure(&figure);
+    input.set_active_axes(&ax);
+    input.set_viewport(vp.x, vp.y, vp.w, vp.h);
+    input.set_tool_mode(spectra::ToolMode::BoxZoom);
+    const float x = vp.x + 0.5f * vp.w;
+    input.on_mouse_button(0, 1, 0, x, vp.y + 0.05 * vp.h);
+    input.on_mouse_move(x + 8.0, vp.y + 0.95 * vp.h);
+
+    spectra::BoxZoomOverlay overlay;
+    overlay.set_input_handler(&input);
+    overlay.set_show_crosshair(false);
+    overlay.update(1.0f);
+    ImVec2     low;
+    ImVec2     high;
+    const auto vertices = [&](bool label)
+    {
+        overlay.set_show_dimensions(label);
+        ImGui::NewFrame();
+        ImDrawList* dl    = spectra::ui::canvas_overlay_draw_list();
+        const int   first = dl->VtxBuffer.Size;
+        overlay.draw(1000.0f, 700.0f);
+        low  = ImVec2(1e9f, 1e9f);
+        high = ImVec2(-1e9f, -1e9f);
+        for (int i = first; i < dl->VtxBuffer.Size; ++i)
+        {
+            const ImVec2 p = dl->VtxBuffer[i].pos;
+            low            = ImVec2(std::min(low.x, p.x), std::min(low.y, p.y));
+            high           = ImVec2(std::max(high.x, p.x), std::max(high.y, p.y));
+        }
+        const int count = dl->VtxBuffer.Size - first;
+        ImGui::Render();
+        return count;
+    };
+    const int box = vertices(false);
+    ASSERT_GT(box, 0);
+    EXPECT_NEAR(low.x, x, 8.0f);
+    EXPECT_NEAR(high.x, x + 8.0f, 8.0f);
+    EXPECT_NEAR(low.y, vp.y, 8.0f);
+    EXPECT_NEAR(high.y, vp.y + vp.h, 8.0f);
+    EXPECT_GT(vertices(true), box) << "does not say what it zooms";
+    spectra::ui::ThemeManager::set_current(nullptr);
 }
 
 // A page of plots that scrolls: the legend of a plot below the pane is not drawn,

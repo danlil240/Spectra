@@ -20,6 +20,8 @@
 #include "ui/data/time_align.hpp"
 #include "ui/overlay/time_shift_finder.hpp"
 
+struct ImVec2;
+
 namespace spectra
 {
 class UndoManager;
@@ -32,6 +34,7 @@ class TimeShiftPanel
 {
    public:
     static constexpr const char* TITLE = "Shift in Time";
+    static ImVec2                first_size();
 
     struct Context
     {

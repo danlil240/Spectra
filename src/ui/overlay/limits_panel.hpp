@@ -13,6 +13,8 @@
 #include "core/live_objects.hpp"
 #include "ui/overlay/limit_monitor.hpp"
 
+struct ImVec2;
+
 namespace spectra
 {
 class UndoManager;
@@ -25,6 +27,7 @@ class LimitsPanel
 {
    public:
     static constexpr const char* TITLE = "Limits";
+    static ImVec2                first_size();
 
     /// A violation to show in its plot.
     struct GoTo

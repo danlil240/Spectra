@@ -874,3 +874,25 @@ TEST(FloatingPanel, StaysOnTheScreen)
     EXPECT_EQ(at({100, 150}, {600, 500}), std::pair(100.0f, 100.0f));
     EXPECT_EQ(at({-20, 150}, {600, 800}), std::pair(0.0f, 0.0f));
 }
+
+TEST(FloatingPanel, AToolWindowOpensAtTheRightClearOfTheLegend)
+{
+    const Rect area{84.0f, 86.0f, 1344.0f, 732.0f};
+    const auto at = [&](ImVec2 size, std::vector<Rect> taken)
+    {
+        const ImVec2 p = ui::shell::tool_window_pos(area, size, taken);
+        return std::pair(p.x, p.y);
+    };
+    const Rect legend{1182.0f, 126.0f, 214.0f, 126.0f};
+    const Rect cursors{868.0f, 576.0f, 560.0f, 242.0f};
+    EXPECT_EQ(at({560, 400}, {}), std::pair(868.0f, 86.0f));
+    EXPECT_EQ(at({560, 400}, {cursors}), std::pair(868.0f, 86.0f));
+    // Beside what is in the way, whatever the order.
+    EXPECT_EQ(at({560, 400}, {legend, cursors}), std::pair(610.0f, 86.0f));
+    const Rect middle{700.0f, 100.0f, 100.0f, 50.0f};
+    EXPECT_EQ(at({560, 400}, {middle, legend}), std::pair(128.0f, 86.0f));
+    EXPECT_EQ(at({560, 600}, {cursors}), std::pair(296.0f, 86.0f));
+    // No room beside it: the corner.  Wider than the area: its left edge.
+    EXPECT_EQ(at({1200, 400}, {legend}), std::pair(228.0f, 86.0f));
+    EXPECT_EQ(at({1500, 400}, {}), std::pair(84.0f, 86.0f));
+}

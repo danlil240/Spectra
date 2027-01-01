@@ -19,6 +19,7 @@
 #include "ui/overlay/marked_events.hpp"
 
 struct ImDrawList;
+struct ImVec2;
 
 namespace spectra
 {
@@ -36,6 +37,7 @@ class EventsPanel
 {
    public:
     static constexpr const char* TITLE = "Events";
+    static ImVec2                first_size();
 
     enum class Tab : std::uint8_t
     {

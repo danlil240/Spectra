@@ -140,6 +140,11 @@ bool StatisticsPanel::refresh(const Figure*                  fig,
     return true;
 }
 
+ImVec2 StatisticsPanel::first_size()
+{
+    return {900.0f, 260.0f};
+}
+
 bool StatisticsPanel::draw(const Figure*                  fig,
                            std::span<const Series* const> selection,
                            const CursorRange*             between)
@@ -148,7 +153,7 @@ bool StatisticsPanel::draw(const Figure*                  fig,
         return false;
     refresh(fig, selection, Clock::now(), between);
 
-    ImGui::SetNextWindowSize(ImVec2(900.0f, 260.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(first_size(), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(TITLE, &open_))
     {
         ImGui::End();

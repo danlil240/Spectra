@@ -546,6 +546,13 @@ void LayoutSession::draw_log_row()
 #endif
 }
 
+#ifdef SPECTRA_USE_IMGUI
+ImVec2 LayoutSession::first_size()
+{
+    return {680.0f * ui::overlay_scale(), 420.0f * ui::overlay_scale()};
+}
+#endif
+
 void LayoutSession::draw()
 {
 #ifdef SPECTRA_USE_IMGUI
@@ -553,8 +560,7 @@ void LayoutSession::draw()
         return;
     follow_figures();
 
-    ImGui::SetNextWindowSize(ImVec2(680.0f * ui::overlay_scale(), 420.0f * ui::overlay_scale()),
-                             ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(first_size(), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(TITLE, &visible_))
     {
         ImGui::End();

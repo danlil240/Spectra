@@ -200,6 +200,13 @@ constexpr ImGuiTableFlags LIST_FLAGS = ImGuiTableFlags_Borders | ImGuiTableFlags
 
 }   // namespace
 
+ImVec2 EventsPanel::first_size()
+{
+    const ImVec2 room = ImGui::GetMainViewport()->WorkSize;
+    return {std::min(520.0f * overlay_scale(), room.x * 0.7f),
+            std::min(420.0f * overlay_scale(), room.y * 0.75f)};
+}
+
 void EventsPanel::open(Tab tab)
 {
     open_       = true;
@@ -1064,10 +1071,7 @@ std::optional<EventsPanel::Action> EventsPanel::draw_window(Figure&             
 {
     if (to_front_ || step_ != 0)
         ImGui::SetNextWindowCollapsed(false);
-    const ImVec2 room = ImGui::GetMainViewport()->WorkSize;
-    ImGui::SetNextWindowSize(ImVec2(std::min(520.0f * overlay_scale(), room.x * 0.7f),
-                                    std::min(420.0f * overlay_scale(), room.y * 0.75f)),
-                             ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(first_size(), ImGuiCond_FirstUseEver);
     if (std::exchange(to_front_, false))
         ImGui::SetNextWindowFocus();
     std::optional<Action> action;

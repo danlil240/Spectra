@@ -61,6 +61,11 @@ std::string with_unit(std::string text, const std::string& unit)
 
 }   // namespace
 
+ImVec2 LimitsPanel::first_size()
+{
+    return {560.0f * overlay_scale(), 400.0f * overlay_scale()};
+}
+
 void LimitsPanel::open(Series* series)
 {
     open_   = true;
@@ -198,8 +203,7 @@ std::optional<LimitsPanel::GoTo> LimitsPanel::draw(Figure*                figure
     if (!open_ || !figure)
         return std::nullopt;
 
-    ImGui::SetNextWindowSize(ImVec2(560.0f * overlay_scale(), 480.0f * overlay_scale()),
-                             ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(first_size(), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(TITLE, &open_))
     {
         ImGui::End();

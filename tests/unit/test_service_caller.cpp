@@ -17,6 +17,7 @@
     #include <imgui_internal.h>
 
     #include "ui/input_text_string.hpp"
+    #include "ui/theme/theme.hpp"
 #endif
 
 using namespace spectra::adapters::ros2;
@@ -604,6 +605,8 @@ TEST_F(PanelTest, TheHistoryShowsServiceNamesInANarrowPanel)
     caller_.history_from_json(
         R"([{"service": "/map_server/load_map", "state": "Done", "response": {}}])");
     panel_.set_caller(&caller_);
+    spectra::ui::ThemeManager theme;   // the panel takes its colours from the theme
+    spectra::ui::ThemeManager::set_current(&theme);
     ImGui::CreateContext();
     ImGuiIO& io    = ImGui::GetIO();
     io.IniFilename = nullptr;
@@ -634,6 +637,7 @@ TEST_F(PanelTest, TheHistoryShowsServiceNamesInANarrowPanel)
         EXPECT_GE(history->Columns[1].WidthGiven, ImGui::CalcTextSize("/map_server/load_map").x);
     }
     ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
 }
 #endif
 

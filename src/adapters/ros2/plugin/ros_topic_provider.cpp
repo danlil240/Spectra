@@ -1,6 +1,7 @@
 #include "ros_topic_provider.hpp"
 
 #include <algorithm>
+#include <spectra/axes.hpp>
 
 #include "message_introspector.hpp"
 #include "ros_bag_plots.hpp"

@@ -278,33 +278,36 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     add_time_zone("axes.time_zone_local", "Times in Local Time", TimeZone::local_name);
 
     // ─── Add subplot ─────────────────────────────────────────────────────
+    const auto add_plot = [&, command_axes](bool right)
+    {
+        if (Axes* made = add_subplot(*active_figure, command_axes(), right))
+            join_x_link(axis_link_mgr, *active_figure, *made);
+    };
     cmds.push_back({"figure.add_subplot_below",
                     "Add Subplot Below",
                     "",
                     "Figure",
                     static_cast<uint16_t>(ui::Icon::Plus),
-                    [&, command_axes]()
+                    [&, add_plot]()
                     {
                         if (active_figure)
                             edit_structure(&undo_mgr,
                                            *active_figure,
                                            "Add subplot below",
-                                           [&](StructureChange&)
-                                           { add_subplot(*active_figure, command_axes(), false); });
+                                           [&](StructureChange&) { add_plot(false); });
                     }});
     cmds.push_back({"figure.add_subplot_right",
                     "Add Subplot Right",
                     "",
                     "Figure",
                     static_cast<uint16_t>(ui::Icon::Plus),
-                    [&, command_axes]()
+                    [&, add_plot]()
                     {
                         if (active_figure)
                             edit_structure(&undo_mgr,
                                            *active_figure,
                                            "Add subplot right",
-                                           [&](StructureChange&)
-                                           { add_subplot(*active_figure, command_axes(), true); });
+                                           [&](StructureChange&) { add_plot(true); });
                     }});
 
     // ─── Toggle Grid ─────────────────────────────────────────────────────
@@ -1119,11 +1122,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         for (auto& ax : active_figure->axes_mut())
                             if (ax && ax->has_presented_buffer())
                                 ui::resume_live_follow(*ax);
+                        if (ui::live_status(*active_figure).live)
+                            ui::start_live_source(*active_figure, &ui_ctx.timeline_editor);
                     }});
 
     // ─── Split commands ──────────────────────────────────────────────────
-                        if (ui::live_status(*active_figure).live)
-                            ui::start_live_source(*active_figure, &ui_ctx.timeline_editor);
     // Every command below is one undo step: the whole pane tree (tabs of each
     // pane, sizes, active pane) is captured before and after, and a figure
     // the command created for a new pane is closed again by undo.

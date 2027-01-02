@@ -276,6 +276,10 @@ size_t link_axes_synced(AxisLinkManager&          mgr,
                         LinkAxis                  axis,
                         Axes*                     anchor = nullptr);
 
+// The new plot `made` joins the X link of the others of `fig`, when those (two or more)
+// are all linked, and shows the range they show.  Returns whether it joined.
+bool join_x_link(AxisLinkManager& mgr, Figure& fig, Axes& made);
+
 // Remove the `axis` link between the given axes.  A group that also links
 // another dimension keeps that one (a Both group unlinked on X stays linked
 // on Y).  Returns the number of axes that were unlinked.

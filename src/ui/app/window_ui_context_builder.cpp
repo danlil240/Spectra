@@ -776,6 +776,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                  imgui = ui->imgui_ui.get(),
                  undo  = &ui->undo_mgr,
                  logs  = &ui->log_browser_panel,
+                 links = &ui->axis_link_mgr,
                  model = &ui->data_sidebar.model()](
                     ui::data_sidebar::DataSidebarModel::PlotPlace     place,
                     const ui::data_sidebar::DataSidebarModel::PlotFn& plot)
@@ -829,7 +830,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                                                                  static_cast<uint32_t>(i);
                                                      result = plot(t);
                                                      // Only when the series is in it.
-                                                     return result.ok && !made.series().empty();
+                                                     if (!result.ok || made.series().empty())
+                                                         return false;
+                                                     join_x_link(*links, *fig, made);
+                                                     return true;
                                                  });
                     if (result.ok)
                         ui::logs::push_before_undo(*undo,

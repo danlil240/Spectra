@@ -819,6 +819,33 @@ size_t link_axes_synced(AxisLinkManager&          mgr,
     return list.size();
 }
 
+bool join_x_link(AxisLinkManager& mgr, Figure& fig, Axes& made)
+{
+    std::vector<Axes*> others;
+    for (const auto& ax : fig.axes_mut())
+        if (ax && ax.get() != &made)
+            others.push_back(ax.get());
+    if (!axes_all_linked(mgr, others, LinkAxis::X))
+        return false;
+    for (const auto& [id, group] : mgr.groups())   // a copy
+        if (has_flag(group.axis, LinkAxis::X)
+            && std::ranges::all_of(others, [&](const Axes* a) { return group.contains(a); }))
+        {
+            mgr.add_to_group(id, &made);
+            break;
+        }
+    // Live plots move on with their own data.
+    const Axes& peer = *others.front();
+    const bool  moves =
+        peer.is_presented_buffer_following() && peer.presented_buffer_seconds() > 0.0f;
+    if (!moves && (made.series().empty() || peer.explicit_xlim()))
+    {
+        const AxisLimits x = peer.x_limits();
+        made.xlim(x.min, x.max);
+    }
+    return true;
+}
+
 size_t unlink_axes(AxisLinkManager& mgr, const std::vector<Axes*>& axes, LinkAxis axis)
 {
     size_t     removed = 0;

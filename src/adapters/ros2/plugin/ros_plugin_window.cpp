@@ -297,6 +297,12 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host, const RosS
     {
         provider_ = static_cast<RosTopicProvider*>(host_.data_sidebar().add_provider(
             std::make_unique<RosTopicProvider>(plugin_.core(), *plots_, bag_plots_.get())));
+        provider_->set_on_first_plot(
+            [this](const ui::data_sidebar::PlotTarget& target)
+            {
+                if (Figure* fig = host_.figures().get_figure(target.figure_id))
+                    link_second_plot(*fig);
+            });
         if (RosPluginBag* bag = plugin_.bag())
             bag->add_window(*panels_);
         register_panels();

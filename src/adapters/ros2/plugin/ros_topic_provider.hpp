@@ -15,6 +15,7 @@
 // Threading: app thread.
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -62,6 +63,10 @@ class RosTopicProvider final : public ui::data_sidebar::DataProvider
                                                   const std::string&                  field,
                                                   const ui::data_sidebar::PlotTarget& target);
 
+    // Called after a field was plotted in axes that had no curve.
+    using FirstPlotFn = std::function<void(const ui::data_sidebar::PlotTarget& target)>;
+    void set_on_first_plot(FirstPlotFn fn) { on_first_plot_ = std::move(fn); }
+
     // The numeric fields of `topic`'s type (empty when unknown).
     const std::vector<std::string>& fields(const std::string& topic);
 
@@ -91,6 +96,7 @@ class RosTopicProvider final : public ui::data_sidebar::DataProvider
     RosCore&      core_;
     RosLivePlots& plots_;
     RosBagPlots*  bag_plots_ = nullptr;
+    FirstPlotFn   on_first_plot_;
     Topics        topics_;       // of the live graph
     Topics        bag_topics_;   // of the open bag
     uint64_t      bag_generation_ = 0;

@@ -209,6 +209,7 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                     ui_ctx.toasts.error("Spectrum not redrawn", error);
                     return false;
                 }
+                it->second.drawn = spectrum_revisions(*fig);
                 return true;
             },
             [&ui_ctx]()
@@ -358,7 +359,8 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                  ui_ctx.toasts.error("Spectrum not refreshed", error);
                  return;
              }
-             it->second = std::move(fresh);
+             fresh.drawn = spectrum_revisions(*fig);
+             it->second  = std::move(fresh);
          }});
 
     cmds.push_back({"data.spectrum_options",

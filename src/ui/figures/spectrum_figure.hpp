@@ -105,7 +105,13 @@ struct SpectrumSource
     std::string taken;
     // The samples outside it are left out (Refresh Spectrum too).
     std::optional<SpectrumRange> range{};
+    // The data revisions of the figure that was drawn from it (spectrum_revisions()).
+    std::vector<std::uint64_t> drawn{};
 };
+
+// The data revisions of the series of `figure`: other ones than when it was drawn mean that
+// it shows something else, as after an undo.
+std::vector<std::uint64_t> spectrum_revisions(const Figure& figure);
 
 // What `axes` shows of `series` when that is not all of it.  Nothing for a live plot,
 // whose view moves on.
@@ -176,8 +182,8 @@ FigureId open_spectrum_figure(FigureManager&          figures,
                               SpectrumSource*         source_out = nullptr);
 
 // Shows the spectrum of `source`: in the tab of `open` that has it already, which is
-// drawn again (one undo step) when the samples have changed, else in a new one, added to
-// `open`.  INVALID_FIGURE_ID with `error` set when it cannot be made.
+// drawn again (one undo step) when the samples have changed or it does not show them, else
+// in a new one, added to `open`.  INVALID_FIGURE_ID with `error` set when it cannot be made.
 FigureId show_spectrum(FigureManager&                      figures,
                        std::map<FigureId, SpectrumSource>& open,
                        SpectrumSource                      source,

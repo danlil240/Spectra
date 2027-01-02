@@ -806,6 +806,16 @@ TEST(SpectrumFigure, ShownAgainGoesToItsTab)
     EXPECT_NEAR(peak_hz(*figures.get_figure(whole)), 25.0, 1.0);
     EXPECT_TRUE(undo.can_undo());
 
+    // After an undo the tab shows the old samples: drawn again, but not after a redo.
+    ASSERT_TRUE(undo.undo());
+    EXPECT_GT(std::abs(peak_hz(*figures.get_figure(whole)) - 25.0), 5.0);
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(show(), whole);
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(show(), whole);
+    EXPECT_NEAR(peak_hz(*figures.get_figure(whole)), 25.0, 1.0);
+
     // A closed one opens again.
     figures.close_figure(whole);
     const FigureId again = show();

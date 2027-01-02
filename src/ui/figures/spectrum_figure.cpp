@@ -522,8 +522,24 @@ FigureId open_spectrum_figure(FigureManager&          figures,
     figures.set_numbered_title(id, figure->tab_title());
     figures.switch_to(id);
     if (source_out)
-        *source_out = std::move(source);
+    {
+        *source_out       = std::move(source);
+        source_out->drawn = spectrum_revisions(*figure);
+    }
     return id;
+}
+
+std::vector<std::uint64_t> spectrum_revisions(const Figure& figure)
+{
+    std::vector<std::uint64_t> out;
+    figure.for_each_axes(
+        [&](const AxesBase* ax)
+        {
+            for (const auto& s : ax->series())
+                if (s)
+                    out.push_back(s->data_revision());
+        });
+    return out;
 }
 
 std::optional<SpectrumRange> spectrum_range(const Axes* axes, const Series& series)
@@ -572,11 +588,13 @@ FigureId show_spectrum(FigureManager&                      figures,
             || shown.unit != source.unit || !same_range || !figure->spectrum()
             || !(spectrum_settings_of(*figure->spectrum()) == settings))
             continue;
-        if (shown.t != source.t || shown.v != source.v || shown.name != source.name)
+        if (shown.t != source.t || shown.v != source.v || shown.name != source.name
+            || shown.drawn != spectrum_revisions(*figure))
         {
             if (!redraw_spectrum(undo, *figure, source, settings, "Refresh spectrum", error))
                 return INVALID_FIGURE_ID;
-            shown = std::move(source);
+            shown       = std::move(source);
+            shown.drawn = spectrum_revisions(*figure);
         }
         figures.switch_to(id);
         return id;

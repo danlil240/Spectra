@@ -892,6 +892,98 @@ def test_savefig_writes_png_and_svg(session, tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["out.png", "out.svg", "rel.png"]
 
 
+def _video_frames(path, width, height):
+    """The frames of a video, each as rows of grey values."""
+    from spectra import _record
+
+    raw = subprocess.run(
+        [_record.find_ffmpeg(), "-v", "error", "-i", path, "-f", "rawvideo", "-pix_fmt", "gray",
+         "-"], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE).stdout
+    size = width * height
+    return [[raw[at + y * width:at + (y + 1) * width] for y in range(height)]
+            for at in range(0, len(raw), size)]
+
+
+def _needs_video(fig, tmp_path):
+    from spectra import _record
+
+    try:
+        _record.find_ffmpeg()
+    except RuntimeError:
+        pytest.skip("ffmpeg not installed")
+    try:
+        fig.savefig(tmp_path / "probe.png", width=64, height=48)
+    except BackendError as e:
+        if e.code == 503:
+            pytest.skip(f"no Vulkan device in the backend: {e}")
+        raise
+
+
+def test_record_saves_the_figure_as_it_changes(session, tmp_path):
+    fig = session.figure()
+    ax = fig.subplot(1, 1, 1)
+    line = ax.line([0.0, 1.0], [0.0, 0.0])
+    line.set_color(0.0, 0.0, 0.0)
+    line.set_line_width(8.0)
+    ax.grid(False)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(-1.0, 6.0)
+    _needs_video(fig, tmp_path)
+
+    out = fig.record(tmp_path / "up.mp4", lambda t: line.set_data([0.0, 1.0], [10 * t] * 2),
+                     duration=0.6, fps=10, width=320, height=240)
+
+    frames = _video_frames(out, 320, 240)
+    assert len(frames) == 6
+    # The darkest row in the middle of the plot is the line: it moves up by one step a frame.
+    rows = [min(range(30, 190), key=lambda y: rows[y][160]) for rows in frames]
+    steps = [a - b for a, b in zip(rows, rows[1:])]
+    assert min(steps) > 10 and max(steps) - min(steps) <= 2, rows
+
+
+def test_the_easy_api_records_without_a_window(monkeypatch, tmp_path):
+    if _embed_library() is None:
+        pytest.skip("libspectra_embed not built")
+    import spectra as sp
+    from spectra import _easy
+
+    monkeypatch.setenv("SPECTRA_TRANSPORT", "local")
+    monkeypatch.setenv("SPECTRA_DISPLAY", "inline")
+    _easy._state.shutdown()
+    try:
+        sp.ylim(-1.5, 1.5)
+        _needs_video(sp.gcf(), tmp_path)
+        size = {"width": 320, "height": 240}
+        # A returned number is appended at the time of the frame, and the view follows it.
+        out = sp.record(tmp_path / "sine.mp4", lambda t: math.sin(t), duration=2.0, fps=5, **size)
+        figure = sp.gcf()
+        points = _xy(_doc(figure._session, figure.id)["data"][0])
+        assert len(points) == 10
+        assert _close([c for p in points for c in p],
+                      [c for i in range(10) for c in (i / 5, math.sin(i / 5))])
+        frames = _video_frames(out, **size)
+        assert len(frames) == 10 and frames[0] != frames[-1]
+
+        # The callback gets the axes, also those of a 3D plot.
+        sp.figure()
+        ball = sp.scatter3([0.0, 1.0], [0.0, 1.0], [0.0, 1.0])
+        seen = []
+
+        def turn(t, dt, ax):
+            seen.append((t, dt))
+            ax.set(camera_azimuth=90.0 * t)
+
+        out = sp.record(tmp_path / "turn.gif", turn, duration=0.5, fps=10, **size)
+        assert seen == [(pytest.approx(i / 10), pytest.approx(0.1)) for i in range(5)]
+        frames = _video_frames(out, **size)
+        assert len(frames) == 5 and frames[0] != frames[-1]
+        with pytest.raises(TypeError, match="3D"):
+            sp.record(tmp_path / "no.mp4", lambda t: t, duration=0.5)
+        assert ball is not None
+    finally:
+        _easy._state.shutdown()
+
+
 def test_line_and_marker_style_round_trip(session):
     fig = session.figure()
     ax = fig.subplot(1, 1, 1)

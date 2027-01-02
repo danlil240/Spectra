@@ -92,6 +92,7 @@ exports); set `SPECTRA_IPC_TIMEOUT=<seconds>` to raise the base. A timeout raise
 |---|---|
 | [`easy_live_dashboard.py`](easy_live_dashboard.py) | `sp.live()` callback-driven live dashboard. |
 | [`easy_multi_live.py`](easy_multi_live.py) | Several series updating in real time. |
+| [`easy_record.py`](easy_record.py) | `sp.record()`: save an animation as a video (needs ffmpeg or `spectra-plot[video]`). |
 | [`streaming_update.py`](streaming_update.py) | `Series.append()` and `FramePacer` at 60 FPS. |
 | [`topic_publisher.py`](topic_publisher.py) | Publish a named topic; drag it onto an axes from the Topics panel. |
 | [`topic_subscriber.py`](topic_subscriber.py) | Subscribe to a topic and plot it live. |

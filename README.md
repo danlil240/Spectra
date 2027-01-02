@@ -337,7 +337,7 @@ target_link_libraries(my_app PRIVATE spectra::spectra)
 | **Statistics** | Histograms, box plots, violins, bars (grouped, stacked, horizontal), stems |
 | **3D** | Surface, mesh, scatter and line plots with lighting, transparency, wireframe, colormaps, depth cues, view cube and ortho/perspective camera |
 | **Easy API** | `plot()`, `scatter()`, `subplot()`, `plot3()`, `surf()` and friends in one header, `spectra/easy.hpp` |
-| **Python** | One-liners, a `spectra.pyplot` module for matplotlib-style code, `savefig()`, pandas DataFrames and Series, NumPy fast path, inline plots and a live canvas in Jupyter |
+| **Python** | One-liners, a `spectra.pyplot` module for matplotlib-style code, `savefig()`, `record()` for videos, pandas DataFrames and Series, NumPy fast path, inline plots and a live canvas in Jupyter |
 | **Rust** | The `spectra-plot` crate: the same figures, series, streaming, topics and export as the Python client, in pure Rust |
 | **Live data** | Cheap appends, frame callbacks, named topics from any process, UDP JSON/CSV bridge, knobs (sliders your code reads) |
 | **Files and layouts** | CSV, Excel, NumPy, MATLAB, PX4 ULog and MCAP (JSON and ROS 2 CDR, no ROS install needed) by drag and drop; layout files that save a dashboard without its data |

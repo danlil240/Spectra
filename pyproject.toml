@@ -56,11 +56,13 @@ Issues = "https://github.com/danlil240/Spectra/issues"
 [project.optional-dependencies]
 # numpy: zero-copy array input; Pillow: EmbedSurface.render_pil(); Qt: backends.backend_qtagg
 numpy = ["numpy>=1.20"]
+# An ffmpeg program for record(), which takes one on the PATH first
+video = ["imageio-ffmpeg>=0.4.9"]
 embed = ["Pillow>=10.0"]
 # Interactive Jupyter canvas (spectra.notebook, EmbedSurface.widget())
 notebook = ["anywidget>=0.9", "Pillow>=10.0"]
 qt = ["PyQt6>=6.4"]
-dev = ["pytest>=7.0", "numpy>=1.20", "tomli>=1.1; python_version < '3.11'"]
+dev = ["pytest>=7.0", "numpy>=1.20", "imageio-ffmpeg>=0.4.9", "tomli>=1.1; python_version < '3.11'"]
 
 [project.scripts]
 spectra = "spectra._cli:app_main"

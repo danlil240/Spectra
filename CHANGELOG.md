@@ -25,6 +25,10 @@ summarise the main changes rather than listing every commit.
   On Ubuntu it sets up the APT repository; elsewhere the app goes into `~/.local`, without `sudo`.
 - **The same on Windows**, in PowerShell: `irm https://danlil240.github.io/Spectra/install.ps1 | iex`. The app goes into the
   folder, the Start menu and the `PATH` of your user, without administrator rights, and is listed in Settings > Apps.
+- **Python: save an animation as a video** with `sp.record("wave.mp4", update, duration=10)`, or `fig.record(...)` for a
+  figure of a session. `update(t)` changes the plot before each frame, like the callback of `sp.live`. It writes `.mp4`,
+  `.mov`, `.mkv`, `.webm` and `.gif` without a window, and no frame is lost when drawing is slow. It needs ffmpeg:
+  `pip install "spectra-plot[video]"` brings one.
 - **Ctrl+K** finds the fields of the Inspector and of Settings too: type "line width", "x range" or "ui scale" and press
   **Enter**. The panel opens, scrolls to the field and the field has the keyboard.
 

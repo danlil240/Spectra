@@ -302,7 +302,7 @@ class TestAPISurface:
             "plot3", "scatter3", "surf", "plotn", "subplots",
             "figure", "subplot", "gcf", "gca",
             "title", "xlabel", "ylabel", "xlim", "ylim", "grid", "legend",
-            "live", "stop_live", "append", "show", "close", "close_all", "clear",
+            "live", "stop_live", "record", "append", "show", "close", "close_all", "clear",
             "line",
             "Session", "Figure", "Axes", "Series",
             "SpectraError", "ConnectionError", "ProtocolError",

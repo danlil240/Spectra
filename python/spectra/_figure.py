@@ -358,6 +358,42 @@ class Figure:
         self._session._request(P.REQ_EXPORT_FIGURE, payload)
         return target
 
+    def record(
+        self,
+        path,
+        callback,
+        duration: float = 5.0,
+        fps: float = 30.0,
+        width: int = 0,
+        height: int = 0,
+        theme: Optional[str] = None,
+    ) -> str:
+        """Save a video of this figure while ``callback`` changes it; returns the absolute path.
+
+        ``callback(t)`` or ``callback(t, dt)`` is called before each frame and
+        updates the figure, for example with ``series.set_data(x, y)``.  ``t``
+        is the time in the video: 0, 1/fps, 2/fps, ..., whatever a frame takes
+        to draw.  The video has ``duration * fps`` frames.
+
+        The ending of ``path`` picks the format: .mp4, .mov, .mkv, .webm or
+        .gif.  ``width`` / ``height`` and ``theme`` are as in :meth:`savefig`;
+        frames are drawn offscreen, so no window has to be open.
+
+        Needs the ffmpeg program on the ``PATH``, or the one that
+        ``pip install "spectra-plot[video]"`` brings.  An error in the callback
+        ends the recording and is raised; the file is written only when the
+        video is complete.
+
+        Usage::
+
+            fig.record("wave.mp4", lambda t: line.set_data(x, np.sin(x + t)), duration=10)
+        """
+        from . import _record
+
+        call = _record.frame_callback(callback)
+        return _record.record(self, path, lambda t, dt: call(t, dt, None), duration, fps,
+                              int(width), int(height), theme)
+
     def close_window(self) -> None:
         """Close this figure's window but keep the figure in the model.
 

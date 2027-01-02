@@ -3155,6 +3155,40 @@ class _LiveLine:
             self._other_x = -math.inf
 
 
+def _check_window(name: str, window: Optional[float]) -> None:
+    if window is not None and not (window > 0 and math.isfinite(window)):
+        raise ValueError(f"{name}(): window must be greater than 0 seconds or None, got {window!r}")
+
+
+def _frame_step(callback: Callable, ax, is_3d: bool, line: _LiveLine) -> Callable:
+    """A function (t, dt) that calls @p callback and appends what it returns to @p line."""
+    from ._record import frame_callback
+
+    call = frame_callback(callback)
+
+    def is_real(val) -> bool:
+        return isinstance(val, numbers.Real) and not isinstance(val, bool)
+
+    def step(t: float, dt: float) -> None:
+        result = call(t, dt, ax)
+        if result is None or not (is_real(result) or isinstance(result, (tuple, list))):
+            return
+        if is_3d:
+            raise TypeError(
+                "returned values are appended to a 2D line; on a 3D plot update "
+                "the series in the callback (series.set_data_xyz) and return None")
+        if is_real(result):   # it belongs to the time t
+            line.append([t], [float(result)])
+        elif len(result) == 2:
+            xv, yv = result
+            if is_real(xv) and is_real(yv):
+                line.append([float(xv)], [float(yv)])
+            else:
+                line.append(_to_list(xv), _to_list(yv))
+
+    return step
+
+
 def live(
     callback: Callable,
     fps: float = 30.0,
@@ -3193,14 +3227,11 @@ def live(
     this live plot stops.  Returns a ``threading.Event``; ``set()`` it (or call
     :func:`stop_live`) to stop.
     """
-    import inspect
-
     from . import _inline
 
     if not (fps > 0 and math.isfinite(fps)):
         raise ValueError(f"live(): fps must be greater than 0, got {fps!r}")
-    if window is not None and not (window > 0 and math.isfinite(window)):
-        raise ValueError(f"live(): window must be greater than 0 seconds or None, got {window!r}")
+    _check_window("live", window)
     if _inline.is_inline():
         import warnings
 
@@ -3230,11 +3261,7 @@ def live(
     except Exception:
         pass  # Best-effort; Python-side pacing still works as fallback
 
-    # Detect callback signature
-    sig = inspect.signature(callback)
-    nparams = len(sig.parameters)
-
-    line = _LiveLine(ax, label, window, fps)
+    step = _frame_step(callback, ax, is_3d, _LiveLine(ax, label, window, fps))
 
     stop_event = threading.Event()
     _state._live_stop_events.append(stop_event)
@@ -3251,9 +3278,6 @@ def live(
         log.info("live thread running (count=%d, fps=%.0f)",
                  session._live_thread_count, fps)
 
-        def _is_real_number(val) -> bool:
-            return isinstance(val, numbers.Real) and not isinstance(val, bool)
-
         try:
             while not stop_event.is_set():
                 if _state._shutting_down:
@@ -3268,31 +3292,7 @@ def live(
                     break
 
                 try:
-                    # Call with appropriate number of args
-                    if nparams >= 3:
-                        result = callback(t, dt, ax)
-                    elif nparams >= 2:
-                        result = callback(t, dt)
-                    else:
-                        result = callback(t)
-
-                    if result is not None and is_3d and (
-                        _is_real_number(result) or isinstance(result, (tuple, list))
-                    ):
-                        raise TypeError(
-                            "returned values are appended to a 2D line; on a 3D plot update "
-                            "the series in the callback (series.set_data_xyz) and return None")
-
-                    # A returned number belongs to the time t.
-                    if result is not None and _is_real_number(result):
-                        line.append([t], [float(result)])
-                    elif isinstance(result, (tuple, list)) and len(result) == 2:
-                        xv, yv = result
-                        if _is_real_number(xv) and _is_real_number(yv):
-                            line.append([float(xv)], [float(yv)])
-                        else:
-                            line.append(_to_list(xv), _to_list(yv))
-
+                    step(t, dt)
                 except Exception:
                     # Report once and stop: a broken callback would otherwise
                     # fail again on every frame.
@@ -3328,6 +3328,60 @@ def live(
     thread.start()
     _state._live_threads.append(thread)
     return stop_event
+
+
+def record(
+    path,
+    callback: Callable,
+    duration: float = 5.0,
+    fps: float = 30.0,
+    width: int = 0,
+    height: int = 0,
+    theme: Optional[str] = None,
+    title: str = "",
+    label: str = "",
+    window: Optional[float] = 10.0,
+) -> str:
+    """Save a video of the current figure while ``callback`` changes it; returns the absolute path.
+
+    The callback is that of :func:`live`: ``callback(t)``, ``callback(t, dt)`` or
+    ``callback(t, dt, ax)``, which updates series itself or returns a number, or
+    ``(x, y)``, to append to a line (``title``, ``label`` and ``window`` are for
+    that line).  Here ``t`` is the time in the video, 0, 1/fps, 2/fps, ...: no
+    frame is lost, however long it takes to draw.
+
+    The ending of ``path`` picks the format: .mp4, .mov, .mkv, .webm or .gif.
+    ``width`` / ``height`` and ``theme`` are as in :func:`savefig`: files are
+    light unless you pass ``theme="dark"``.
+
+    Usage::
+
+        line = sp.plot(x, np.sin(x))
+        sp.record("wave.mp4", lambda t: line.set_data(x, np.sin(x + t)), duration=10)
+
+        # A camera that goes once around a 3D plot
+        sp.surf(x, y, z)
+        sp.record("turn.gif", lambda t, dt, ax: ax.set(camera_azimuth=72 * t), duration=5)
+
+    Frames are drawn offscreen.  A plot call before it opens a window as usual;
+    ``sp.use_inline()`` first, or ``SPECTRA_DISPLAY=inline``, opens none.
+
+    Needs the ffmpeg program on the ``PATH``, or the one that
+    ``pip install "spectra-plot[video]"`` brings.  An error in the callback ends
+    the recording and is raised; the file is written only when the video is complete.
+    """
+    from . import _record
+
+    _check_window("record", window)
+    _record.check_arguments(path, duration, fps, width, height)
+    fig = _state._ensure_figure()
+    ax = _current_axes_any()
+    is_3d = ax is _state._current_axes3d
+    if title:
+        ax.set_title(str(title))
+    _state._flush_pending_knobs()
+    step = _frame_step(callback, ax, is_3d, _LiveLine(ax, label, window, fps))
+    return _record.record(fig, path, step, duration, fps, int(width), int(height), theme)
 
 
 def stop_live():

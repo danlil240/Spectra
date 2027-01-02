@@ -232,6 +232,44 @@ TEST(SpectrumFigure, NamedByTheCsvFileItCameFrom)
 
 TEST(SpectrumFigure, TooFewSamplesIsAnError)
 {
+// QA S5-13: so are spectra of the same field of two open logs.
+TEST(SpectrumFigure, NamedByTheLogItCameFrom)
+{
+    Figure             source;
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);
+    const auto bind = [](BindingScheme scheme, const char* file)
+    {
+        DataBinding b;
+        b.scheme = scheme;
+        b.file   = file;
+        b.source = "sensor_gyro";
+        b.field  = "x";
+        return format_data_binding(b);
+    };
+    auto& ulog = source.subplot(1, 1, 1).line(x, y);
+    ulog.label("sensor_gyro.x");
+    ulog.set_data_binding(bind(BindingScheme::Ulog, "logs/flight1.ulg"));
+    auto& mcap = source.subplot(1, 1, 1).line(x, y);
+    mcap.label("sensor_gyro.x");
+    mcap.set_data_binding(bind(BindingScheme::Log, "logs/run2.mcap"));
+    // Without a file named (one log open) there is nothing to tell apart.
+    auto& plain = source.subplot(1, 1, 1).line(x, y);
+    plain.label("sensor_gyro.x");
+    plain.set_data_binding(bind(BindingScheme::Ulog, ""));
+
+    const auto tab = [](const Series& s)
+    {
+        Figure      out;
+        std::string error;
+        EXPECT_TRUE(build_spectrum_figure(out, s, SpectrumView::Spectrum, error)) << error;
+        return out.tab_title();
+    };
+    EXPECT_EQ(tab(ulog), "Spectrum: sensor_gyro.x (flight1)");
+    EXPECT_EQ(tab(mcap), "Spectrum: sensor_gyro.x (run2)");
+    EXPECT_EQ(tab(plain), "Spectrum: sensor_gyro.x");
+}
+
     Figure             source;
     std::vector<float> x, y;
     sine(x, y, 20, 100.0, 5.0);

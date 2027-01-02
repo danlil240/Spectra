@@ -105,23 +105,24 @@ void keep_figure_samples(Figure& fig)
         keep(ax.get());
 }
 
-// The series label, with the stem of the CSV file it was read from when the
+// The series label, with the stem of the file it was read from when the
 // label does not name it yet: spectra of "sig" from two files are told apart
 // by their tab and legend, "sig (logA_200hz)" and "sig (logB_50hz)" (S5-13).
 std::string series_name(const Series& series)
 {
     std::string name = series.label().empty() ? std::string("series") : series.label();
     const auto  b    = parse_data_binding(series.data_binding());
-    if (!b || b->scheme != BindingScheme::Csv || b->source.empty())
+    if (!b || binding_file(*b).empty())
         return name;
     // Named already: "sig (logA)", or "sig (run1/log.csv)".
-    if (name.ends_with(std::string(csv_file_name(b->source)) + ")"))
+    if (name.ends_with(std::string(csv_file_name(file)) + ")"))
         return name;
-    const std::string tag = " (" + std::string(csv_file_stem(b->source)) + ")";
+    const std::string tag = " (" + std::string(csv_file_stem(file)) + ")";
     if (name.find(tag) == std::string::npos)
         name += tag;
     return name;
 }
+    const std::string& file = binding_file(*b);
 
 }   // namespace
 

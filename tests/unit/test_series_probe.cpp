@@ -617,6 +617,21 @@ TEST(DatetimeReadout, StatusBarDigitsFollowPixelResolution)
               "X: 5.74  Y: 260");
 }
 
+// QA S3-15: on a sample the status bar reads it with the digits of the tooltip.
+TEST(DatetimeReadout, StatusBarOnASampleReadsLikeTheTooltip)
+{
+    Figure fig({.width = 1000, .height = 500});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.xlim(0.0, 600.0);
+    ax.ylim(0.0, 50.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 1000.0f, 500.0f});
+    EXPECT_EQ(ui::format_cursor_status(&ax, true, 300.36, 18.038, 500.6, 319.6, true),
+              "X: " + ui::format_axis_value(&ax, ui::ReadoutAxis::X, 300.36)
+                  + "  Y: " + ui::format_axis_value(&ax, ui::ReadoutAxis::Y, 18.038));
+    EXPECT_EQ(ui::format_cursor_status(&ax, true, 300.36, 18.038, 500.6, 319.6, true),
+              "X: 300.36  Y: 18.038");
+}
+
 // ─── Hover hit tests through DataInteraction ────────────────────────────────
 
 #ifdef SPECTRA_TEST_HOVER

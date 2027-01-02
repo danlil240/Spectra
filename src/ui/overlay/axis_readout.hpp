@@ -96,16 +96,21 @@ inline std::string zone_label(const Axes* axes, double lo, double hi)
 }
 
 /// Status-bar cursor readout: "X: …  Y: …" (date-time aware, pixel-resolution
-/// digits) or "X: —  Y: —" when the cursor is not over a 2D plot.
+/// digits) or "X: —  Y: —" when the cursor is not over a 2D plot.  @p snapped: the
+/// cursor is on a sample, which reads as in the tooltip.
 inline std::string format_cursor_status(const Axes* axes,
                                         bool        valid,
                                         double      data_x,
                                         double      data_y,
                                         double      screen_x,
-                                        double      screen_y)
+                                        double      screen_y,
+                                        bool        snapped = false)
 {
     if (!valid)
         return "X: \xE2\x80\x94  Y: \xE2\x80\x94";
+    if (snapped)
+        return "X: " + format_axis_value(axes, ReadoutAxis::X, data_x)
+               + "  Y: " + format_axis_value(axes, ReadoutAxis::Y, data_y);
     double x_res = 0.0;
     double y_res = 0.0;
     if (axes && axes->viewport().w > 0.0f && axes->viewport().h > 0.0f)

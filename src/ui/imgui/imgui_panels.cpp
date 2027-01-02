@@ -1100,7 +1100,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                                                     cursor_data_x_,
                                                     cursor_data_y_,
                                                     cur ? cur->screen_x : 0.0,
-                                                    cur ? cur->screen_y : 0.0);
+                                                    cur ? cur->screen_y : 0.0,
+                                                    cur && cur->snapped);
                  draw_pill(cursor_buf.c_str(),
                            colors.text_secondary,
                            colors.bg_tertiary,

@@ -415,6 +415,27 @@ TEST_F(ViewInputFixture, WheelZoomStopsBeforeTicksBreakUp)
 #endif
 }
 
+// QA S3-09: a box zoom stops at the same narrowest view as the wheel.
+TEST_F(ViewInputFixture, BoxZoomStopsBeforeTicksBreakUp)
+{
+    const double c      = 249.580224302;
+    const double narrow = c * std::numeric_limits<double>::epsilon() * 4096.0;
+    axes().xlim(c - narrow * 2.0, c + narrow * 2.0);
+#ifdef SPECTRA_USE_IMGUI
+    ui::ToastQueue toasts;
+    handler_.set_toast_queue(&toasts);
+#endif
+    handler_.set_tool_mode(ToolMode::BoxZoom);
+    drag(kLeft, px(0.48), py(0.3), px(0.52), py(0.7));
+    const auto x = axes().x_limits();
+    EXPECT_GE(x.max - x.min, narrow * 0.99);
+    EXPECT_NEAR(axes().y_limits().max - axes().y_limits().min, 4.0, 0.1);
+#ifdef SPECTRA_USE_IMGUI
+    ASSERT_EQ(toasts.size(), 1u);
+    EXPECT_EQ(toasts.toasts().front().title, "Maximum zoom");
+#endif
+}
+
 TEST_F(ViewInputFixture, ShiftWheelZoomsXOnly)
 {
     handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kShift);
@@ -2390,6 +2411,20 @@ TEST_F(ViewUiFixture, AltArrowsWalkTheViewHistory)
     // Plain arrows still pan.
     ASSERT_TRUE(press(kKeyLeft, 0));
     EXPECT_LT(ax()->x_limits().min, zoomed.min);
+}
+
+// QA S3-09: the = key and Zoom In stop where the wheel does, and say so.
+TEST_F(ViewUiFixture, ZoomInStopsBeforeTicksBreakUp)
+{
+    const double c = 249.580224302;
+    ax()->xlim(c - 125.0, c + 125.0);
+    for (int i = 0; i < 250; ++i)
+        ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_in"));
+    const auto x = ax()->x_limits();
+    EXPECT_GE(x.max - x.min, c * std::numeric_limits<double>::epsilon() * 2000.0);
+    EXPECT_LT(x.max - x.min, 1e-6);
+    ASSERT_FALSE(ui_->toasts.empty());
+    EXPECT_EQ(ui_->toasts.toasts().back().title, "Maximum zoom");
 }
 
 TEST_F(ViewUiFixture, PaletteCommandsAndCtrlZUndoViewChangesInOrder)

@@ -1310,9 +1310,7 @@ void InputHandler::handle_scroll_2d(double   x_offset,
         // Zooming further would only blur the numbers: say so (S3-09).
 #ifdef SPECTRA_USE_IMGUI
         if (at_limit && toasts_)
-            toasts_->info_replacing("view.max_zoom",
-                                    "Maximum zoom",
-                                    "The view cannot get narrower at these values");
+            ui::say_max_zoom(*toasts_);
         if (at_widest && toasts_)
             toasts_->info_replacing("view.min_zoom", "Minimum zoom", "The view cannot get wider");
 #else
@@ -1907,6 +1905,21 @@ void InputHandler::zoom_view(Axes* ax, AxisLimits x, AxisLimits y, const char* l
         else
             y = now;
     }
+    // No narrower than the wheel goes (S3-09); an axis that stays is left alone.
+    bool       at_limit = false;
+    const auto limited  = [&at_limit](AxisLimits to, const AxisLimits& now)
+    {
+        bool             clamped = false;
+        const AxisLimits out     = same_limits(to, now) ? to : clamp_min_span(to, &clamped);
+        at_limit                 = at_limit || clamped;
+        return out;
+    };
+    x = limited(x, ax->x_limits());
+    y = limited(y, ax->y_limits());
+#ifdef SPECTRA_USE_IMGUI
+    if (at_limit && toasts_)
+        ui::say_max_zoom(*toasts_);
+#endif
     const bool kept = ax->keep_y_fitted();
     if (ax->twin() && !kept && !ax->twin()->keep_y_fitted())
         set_axes_view(after, twin_at(*ax, y));

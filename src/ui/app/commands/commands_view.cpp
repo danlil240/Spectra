@@ -739,7 +739,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     constexpr double KEY_ZOOM_IN  = 0.8;
     constexpr double KEY_ZOOM_OUT = 1.0 / KEY_ZOOM_IN;
     auto             zoom_about_data_center =
-        [&data_interaction](Axes& ax, double factor) -> std::pair<AxisLimits, AxisLimits>
+        [&data_interaction, &ui_ctx](Axes& ax, double factor) -> std::pair<AxisLimits, AxisLimits>
     {
         // No data: NaN centre keeps the current view centre.
         double cx = std::numeric_limits<double>::quiet_NaN();
@@ -748,9 +748,16 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
             detail::data_center(ax, cx, cy);
         const AxisLimits x = ax.x_limits();
         const AxisLimits y = ax.y_limits();
-        return {
-            clamp_max_span(ax, ViewAxes::X, x, zoom_limits_centered(ax.xscale(), x, cx, factor)),
-            clamp_max_span(ax, ViewAxes::Y, y, zoom_limits_centered(ax.yscale(), y, cy, factor))};
+        // No narrower than the wheel goes (S3-09).
+        bool             x_end = false;
+        bool             y_end = false;
+        const AxisLimits zx =
+            clamp_min_span(zoom_limits_centered(ax.xscale(), x, cx, factor), &x_end);
+        const AxisLimits zy =
+            clamp_min_span(zoom_limits_centered(ax.yscale(), y, cy, factor), &y_end);
+        if (factor < 1.0 && (x_end || y_end))
+            ui::say_max_zoom(ui_ctx.toasts);
+        return {clamp_max_span(ax, ViewAxes::X, x, zx), clamp_max_span(ax, ViewAxes::Y, y, zy)};
     };
 
     // ─── Keyboard view change ────────────────────────────────────────────

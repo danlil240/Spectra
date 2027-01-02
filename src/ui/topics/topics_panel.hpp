@@ -30,6 +30,11 @@
 #include "core/value_limits.hpp"
 #include "topic_window.hpp"
 
+namespace spectra
+{
+class TimelineEditor;
+}
+
 namespace spectra::ui::topics
 {
 
@@ -115,6 +120,9 @@ class TopicsPanel
     // while drawing.
     void set_level_callback(LevelFn cb) { level_cb_ = std::move(cb); }
 
+    // The clock of the figures that a frame callback fills (may be null).
+    void set_timeline(TimelineEditor* timeline) { timeline_ = timeline; }
+
     // Start / stop a data source as the Start/Stop button does.  Returns
     // false if no toggle callback is wired.
     bool submit_data_source_toggle(const std::string& name, bool start);
@@ -191,6 +199,7 @@ class TopicsPanel
     bool submit_subscribe(const std::string& topic_name, uint64_t figure_id, uint32_t axes_index);
 
    private:
+    TimelineEditor*                  timeline_ = nullptr;
     mutable std::mutex               mutex_;
     std::vector<ipc::TopicInfoEntry> topics_;
     bool                             visible_          = false;

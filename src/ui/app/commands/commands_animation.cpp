@@ -51,10 +51,10 @@ std::vector<CommandDescriptor> make_animation_commands(CommandContext& ctx)
                         // End also resumes).  This comes first: the clock of a
                         // figure fed by on_update() keeps the timeline playing,
                         // and pausing that clock froze the data with the pill
-                        // still saying "Following" (and the next Space only
-                        // toggled the follow, never the clock).
+                        // still saying "Following".  A clock that the user
+                        // stopped in the Timeline runs again with the follow.
                         Figure* fig = active_figure;
-                        if (fig && ui::toggle_live_follow(*fig))
+                        if (fig && ui::toggle_live_follow(*fig, &timeline_editor))
                             return;
                         // Always allow pausing/stopping if already playing.
                         if (timeline_editor.is_playing())

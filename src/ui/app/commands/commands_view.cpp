@@ -1122,6 +1122,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     }});
 
     // ─── Split commands ──────────────────────────────────────────────────
+                        if (ui::live_status(*active_figure).live)
+                            ui::start_live_source(*active_figure, &ui_ctx.timeline_editor);
     // Every command below is one undo step: the whole pane tree (tabs of each
     // pane, sizes, active pane) is captured before and after, and a figure
     // the command created for a new pane is closed again by undo.

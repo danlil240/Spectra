@@ -13,6 +13,8 @@
 #include <format>
 #include <string>
 
+#include "ui/animation/timeline_editor.hpp"
+
 namespace spectra::ui
 {
 
@@ -130,11 +132,46 @@ inline LiveAxesStatus live_status(const Figure& figure)
     return all;
 }
 
-// Pause every live axes of @p figure, or resume them all when one is paused.
-// False when the figure has none.
-inline bool toggle_live_follow(Figure& figure)
+// Whether the samples of @p figure come from its frame callback and the timeline,
+// whose clock that runs on, is paused or stopped.
+inline bool live_source_stopped(const Figure& figure, const TimelineEditor* timeline)
 {
-    const LiveAxesStatus st = live_status(figure);
+    if (!figure.anim_.on_frame || !timeline)
+        return false;
+    const PlaybackState state = timeline->playback_state();
+    return state != PlaybackState::Playing && state != PlaybackState::Recording;
+}
+
+// The state to show: following a source that the user has stopped is "Paused" (S3-29).
+inline LiveAxesStatus live_status(const Figure&         figure,
+                                  const Axes&           axes,
+                                  const TimelineEditor* timeline)
+{
+    LiveAxesStatus st = live_status(axes);
+    if (st.following && live_source_stopped(figure, timeline))
+        st = {.live = true};
+    return st;
+}
+inline LiveAxesStatus live_status(const Figure& figure, const TimelineEditor* timeline)
+{
+    LiveAxesStatus st = live_status(figure);
+    if (st.following && live_source_stopped(figure, timeline))
+        st = {.live = true};
+    return st;
+}
+
+// Starts the timeline again when it is what holds the samples of @p figure.
+inline void start_live_source(const Figure& figure, TimelineEditor* timeline)
+{
+    if (live_source_stopped(figure, timeline))
+        timeline->play();
+}
+
+// Pause every live axes of @p figure, or resume them all, with the timeline their
+// samples need, when one is paused.  False when the figure has none.
+inline bool toggle_live_follow(Figure& figure, TimelineEditor* timeline = nullptr)
+{
+    const LiveAxesStatus st = live_status(figure, timeline);
     for (auto& ax : figure.axes_mut())
     {
         if (!ax || !ax->has_presented_buffer())
@@ -144,6 +181,8 @@ inline bool toggle_live_follow(Figure& figure)
         else
             resume_live_follow(*ax);
     }
+    if (st.live && !st.following)
+        start_live_source(figure, timeline);
     return st.live;
 }
 

@@ -233,14 +233,14 @@ void TopicsPanel::draw_time_window(Figure* figure)
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("How much of the newest data topic plots show");
 
-    const LiveAxesStatus live = figure ? live_status(*figure) : LiveAxesStatus{};
+    const LiveAxesStatus live = figure ? live_status(*figure, timeline_) : LiveAxesStatus{};
     ImGui::SameLine();
     ImGui::BeginDisabled(!live.live);
     // One width for both labels, so the button does not move under the pointer.
     const float width = ImGui::CalcTextSize("Resume").x + 2.0f * ImGui::GetStyle().FramePadding.x;
     if (ImGui::Button(live.live && !live.following ? "Resume###topic_pause" : "Pause###topic_pause",
                       ImVec2(width, 0.0f)))
-        toggle_live_follow(*figure);
+        toggle_live_follow(*figure, timeline_);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s",

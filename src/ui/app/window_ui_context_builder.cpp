@@ -665,6 +665,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         // Duplicate, Move to / Copy to, Colour, Width, Style..., Remove.
         ui->imgui_ui->set_series_context_menu();
         ui->imgui_ui->set_topics_panel(&ui->topics_panel);
+        ui->topics_panel.set_timeline(&ui->timeline_editor);
         ui->imgui_ui->set_layout_session(&ui->layout_session);
         ui->imgui_ui->set_document_session(&ui->document);
         ui->imgui_ui->set_toast_queue(&ui->toasts);

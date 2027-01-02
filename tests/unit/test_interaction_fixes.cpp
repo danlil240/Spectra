@@ -30,6 +30,7 @@
     #include "ui/data/axis_link.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/overlay/annotation.hpp"
+    #include "ui/overlay/live_status.hpp"
     #include "ui/theme/theme.hpp"
 #endif
 
@@ -673,6 +674,42 @@ TEST_F(WindowUiFixture, SpacePausesAndResumesLiveFollowWhileTheClockRuns)
     EXPECT_TRUE(top()->is_presented_buffer_following());
     EXPECT_TRUE(ui_->timeline_editor.is_playing());
     EXPECT_DOUBLE_EQ(top()->x_limits().max, 25.0);
+}
+
+// QA S3-29: Pause and Stop in the Timeline panel stop the clock that makes the
+// data, so the plot is not "Following" then, and Space starts it again.
+TEST_F(WindowUiFixture, LiveDataOfAStoppedClockIsPaused)
+{
+    auto& line = top()->line();
+    for (int i = 0; i <= 20; ++i)
+        line.append(static_cast<float>(i), 0.0f);
+    top()->presented_buffer(5.0f);
+    figure_->anim_.on_frame = [](Frame&) {};
+    ui_->timeline_editor.play();
+    EXPECT_EQ(ui::live_pill_label(ui::live_status(*figure_, &ui_->timeline_editor)), "Following");
+    EXPECT_TRUE(ui::live_status(*figure_, &ui_->timeline_editor).ok());
+
+    for (const bool stop : {false, true})
+    {
+        ui_->timeline_editor.play();
+        stop ? ui_->timeline_editor.stop() : ui_->timeline_editor.pause();
+        const auto st = ui::live_status(*figure_, &ui_->timeline_editor);
+        EXPECT_TRUE(st.live);
+        EXPECT_FALSE(st.ok());
+        EXPECT_EQ(ui::live_pill_label(st), "Paused");
+        EXPECT_EQ(ui::live_pill_label(ui::live_status(*figure_, *top(), &ui_->timeline_editor)),
+                  "Paused");
+
+        ASSERT_TRUE(press(kKeySpace));
+        EXPECT_TRUE(ui_->timeline_editor.is_playing());
+        EXPECT_TRUE(top()->is_presented_buffer_following());
+        EXPECT_TRUE(ui::live_status(*figure_, &ui_->timeline_editor).ok());
+    }
+
+    // Data that come from elsewhere do not stop with the timeline.
+    figure_->anim_.on_frame = nullptr;
+    ui_->timeline_editor.pause();
+    EXPECT_EQ(ui::live_pill_label(ui::live_status(*figure_, &ui_->timeline_editor)), "Following");
 }
 
 // ─── Ops undo drops pointers into destroyed nodes ────────────────────────────

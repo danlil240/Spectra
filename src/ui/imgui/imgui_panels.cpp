@@ -1162,7 +1162,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              // "No data for N s" or "Paused · N s behind"; click toggles follow for all of them.
              if (current_figure_)
              {
-                 const ui::LiveAxesStatus st = ui::live_status(*current_figure_);
+                 const ui::LiveAxesStatus st = ui::live_status(*current_figure_, timeline_editor_);
                  if (st.live)
                  {
                      const std::string lbl = st.ok() ? "Live" : ui::live_pill_label(st);
@@ -1171,7 +1171,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                      draw_pill(lbl.c_str(), col, colors.bg_tertiary, 0.20f, col);
                      if (status_pill_clicked(st.following ? "Pause live follow"
                                                           : "Follow live data (End)"))
-                         ui::toggle_live_follow(*current_figure_);
+                         ui::toggle_live_follow(*current_figure_, timeline_editor_);
                  }
              }
 

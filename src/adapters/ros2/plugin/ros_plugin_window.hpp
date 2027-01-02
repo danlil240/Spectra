@@ -179,6 +179,9 @@ class RosPluginWindow final : public RosPanelActions
     const RosPlotSpec* spec_of(const LineSeries& line) const;
     // The plots over time of `fig` pan and zoom together.
     void link_time_axes(Figure& fig);
+    // link_time_axes() when `fig` has just two plots, both of topics.  More plots follow the
+    // link that the others have or have not.
+    void link_second_plot(Figure& fig);
 
     // Plots `field` of `topic` into `ax` from the open bag when it has the
     // topic, else live, waiting for a topic nobody publishes yet.

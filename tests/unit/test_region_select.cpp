@@ -201,6 +201,36 @@ TEST(RegionStatsRows, MinAndMaxWithTheirX)
     EXPECT_TRUE(has("Box X: [1, 2]"));
 }
 
+// QA S3-15: the two ends of a range have the same number of decimals.
+TEST(RegionStatsRows, MinAndMaxHaveTheSameDecimals)
+{
+    spectra::RegionStatistics st;
+    st.point_count  = 3;
+    st.x_min        = 1.0;
+    st.x_max        = 2.5;
+    st.x_at_y_min   = 1.0;
+    st.x_at_y_max   = 2.5;
+    st.y_min        = 18.25;
+    st.y_max        = 22.483;
+    st.y_mean       = 20.0;
+    const auto rows = spectra::region_stats_rows(st, 0.0, 3.0, 0.0, 30.0);
+    ASSERT_EQ(rows.size(), 4u);
+    EXPECT_EQ(rows[2], "Min: 18.250 at X = 1.0   Max: 22.483 at X = 2.5");
+    EXPECT_EQ(rows[3], "X: [1.0, 2.5]");
+
+    // The lowest after the highest: their places keep their digits.
+    st.x_min      = 300.30;
+    st.x_max      = 300.40;
+    st.x_at_y_min = 300.36;
+    st.x_at_y_max = 300.35;
+    EXPECT_EQ(spectra::region_stats_rows(st, 300.0, 301.0, 0.0, 30.0)[2],
+              "Min: 18.250 at X = 300.36   Max: 22.483 at X = 300.35");
+    // Both at one x (two curves): as in the region.
+    st.x_at_y_max = 300.36;
+    EXPECT_EQ(spectra::region_stats_rows(st, 300.0, 301.0, 0.0, 30.0)[2],
+              "Min: 18.250 at X = 300.36   Max: 22.483 at X = 300.36");
+}
+
 // The selector holds weak handles (AxesRef / SeriesRef), never raw pointers
 // across frames: a destroyed target axes or a removed series is never
 // dereferenced, and the region goes inactive with its axes.

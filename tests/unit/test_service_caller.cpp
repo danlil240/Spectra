@@ -14,8 +14,10 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include <imgui_internal.h>
 
     #include "ui/input_text_string.hpp"
+    #include "ui/theme/theme.hpp"
 #endif
 
 using namespace spectra::adapters::ros2;
@@ -595,6 +597,49 @@ TEST_F(PanelTest, RequestRefreshFlag)
     // Just verifies it doesn't crash; actual service list requires ROS2.
     EXPECT_NO_THROW(panel_.request_refresh());
 }
+
+#ifdef SPECTRA_USE_IMGUI
+// QA S7-38: the docked panel cut the header "Service" of the history to "Ser...".
+TEST_F(PanelTest, TheHistoryShowsServiceNamesInANarrowPanel)
+{
+    caller_.history_from_json(
+        R"([{"service": "/map_server/load_map", "state": "Done", "response": {}}])");
+    panel_.set_caller(&caller_);
+    spectra::ui::ThemeManager theme;   // the panel takes its colours from the theme
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1600.0f, 900.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            w = 0, h = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+    for (int i = 0; i < 4; ++i)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize(ImVec2(260.0f, 850.0f));
+        panel_.draw();
+        ImGui::Render();
+    }
+    const ImGuiTable* history = nullptr;
+    ImGuiContext&     g       = *ImGui::GetCurrentContext();
+    for (int i = 0; i < g.Tables.GetMapSize(); ++i)
+        if (const ImGuiTable* t = g.Tables.TryGetMapData(i);
+            t && t->OuterWindow
+            && std::string_view(t->OuterWindow->Name).find("svc_hist_pane")
+                   != std::string_view::npos)
+            history = t;
+    EXPECT_NE(history, nullptr);
+    if (history)
+    {
+        EXPECT_GE(history->Columns[1].WidthGiven, ImGui::CalcTextSize("/map_server/load_map").x);
+    }
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+}
+#endif
 
 // ===========================================================================
 // Suite 10: fields_to_json roundtrip through json_to_fields

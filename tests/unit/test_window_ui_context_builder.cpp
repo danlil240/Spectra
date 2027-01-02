@@ -719,6 +719,54 @@ TEST_F(WindowUIContextBuilderTest, SeveralSidebarFieldsAreOneUndoStep)
     EXPECT_EQ(other.axes().size(), 1u);
 }
 
+// QA S7-33: "Plot in New Subplot" of a figure with linked plots joins their link.
+TEST_F(WindowUIContextBuilderTest, ANewSubplotJoinsTheLinkOfTheOthers)
+{
+    WindowUIContextBuildOptions options;
+    options.registry                 = &registry_;
+    options.theme_mgr                = &theme_mgr_;
+    options.initial_figure_id        = secondary_id_;
+    options.create_imgui_integration = true;
+    auto ui_ctx                      = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    ASSERT_TRUE(ui_ctx->log_browser_panel.open_file(std::string(SPECTRA_SOURCE_DIR)
+                                                    + "/tests/data/ulog/px4_fixture.ulg"));
+    auto&        model = ui_ctx->data_sidebar.model();
+    const size_t row   = first_field_row(model);
+    ASSERT_LT(row, model.rows().size());
+    const auto new_subplot = [&] {
+        return model.plot_row_in(row, ui::data_sidebar::DataSidebarModel::PlotPlace::NewSubplot).ok;
+    };
+    Figure& fig = *registry_.get(secondary_id_);
+    ASSERT_TRUE(model.toggle_row(row).ok) << model.status();
+    ASSERT_TRUE(new_subplot());
+    ASSERT_EQ(fig.axes().size(), 2u);
+    Axes& first  = *fig.axes_mut()[0];
+    Axes& second = *fig.axes_mut()[1];
+    auto& links  = ui_ctx->axis_link_mgr;
+    EXPECT_FALSE(axes_all_linked(links, {&first, &second}, LinkAxis::X));
+
+    link_axes_synced(links, {&first, &second}, LinkAxis::X, &first);
+    const AxisLimits all = first.x_limits();
+    const AxisLimits part{all.min + 0.25 * (all.max - all.min), all.max};
+    first.xlim(part.min, part.max);
+    second.xlim(part.min, part.max);
+    ASSERT_TRUE(new_subplot());
+    ASSERT_EQ(fig.axes().size(), 3u);
+    Axes& made = *fig.axes_mut()[2];
+    EXPECT_TRUE(axes_all_linked(links, {&first, &second, &made}, LinkAxis::X));
+    EXPECT_DOUBLE_EQ(made.x_limits().min, part.min);
+    EXPECT_DOUBLE_EQ(made.x_limits().max, part.max);
+
+    ASSERT_TRUE(ui_ctx->undo_mgr.undo());
+    ASSERT_EQ(fig.axes().size(), 2u);
+    EXPECT_TRUE(axes_all_linked(links, {&first, &second}, LinkAxis::X));
+    ASSERT_TRUE(ui_ctx->undo_mgr.redo());
+    links.join_returned();   // as at the end of a frame
+    ASSERT_EQ(fig.axes().size(), 3u);
+    EXPECT_TRUE(axes_all_linked(links, {&first, &second, fig.axes_mut()[2].get()}, LinkAxis::X));
+}
+
 // Live topics go to new subplots too, where the window draws them itself.
 TEST_F(WindowUIContextBuilderTest, SeveralTopicsGetASubplotEach)
 {

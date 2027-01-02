@@ -420,6 +420,24 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 ui->fig_mgr->remove_figure(id);
         }
     }
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // "Figure 2" is one figure, whatever window it is in.
+    if (options.window_manager)
+        ui->fig_mgr->set_titles_elsewhere(
+            [ctx = ui.get(), wm = options.window_manager]
+            {
+                std::vector<std::string> titles;
+                for (const WindowContext* window : wm->windows())
+                {
+                    const WindowUIContext* other = window ? window->ui_ctx.get() : nullptr;
+                    if (!other || other == ctx || !other->fig_mgr)
+                        continue;
+                    for (FigureId id : other->fig_mgr->figure_ids())
+                        titles.push_back(other->fig_mgr->get_title(id));
+                }
+                return titles;
+            });
+    #endif
 
     if (options.ops_undo)
     {
@@ -647,6 +665,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         // Duplicate, Move to / Copy to, Colour, Width, Style..., Remove.
         ui->imgui_ui->set_series_context_menu();
         ui->imgui_ui->set_topics_panel(&ui->topics_panel);
+        ui->topics_panel.set_timeline(&ui->timeline_editor);
         ui->imgui_ui->set_layout_session(&ui->layout_session);
         ui->imgui_ui->set_document_session(&ui->document);
         ui->imgui_ui->set_toast_queue(&ui->toasts);
@@ -757,6 +776,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                  imgui = ui->imgui_ui.get(),
                  undo  = &ui->undo_mgr,
                  logs  = &ui->log_browser_panel,
+                 links = &ui->axis_link_mgr,
                  model = &ui->data_sidebar.model()](
                     ui::data_sidebar::DataSidebarModel::PlotPlace     place,
                     const ui::data_sidebar::DataSidebarModel::PlotFn& plot)
@@ -793,25 +813,35 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     ui::data_sidebar::PlotResult result{
                         false,
                         "A 3D figure has no subplot grid to add to"};
+                    bool in_link = false;
                     undo->begin_group("Plot in New Subplot");
-                    series_ops::fill_new_subplot(imgui->series_ops_host(),
-                                                 cur.figure_id,
-                                                 last,
-                                                 "Plot in New Subplot",
-                                                 [&](Axes& made)
-                                                 {
-                                                     ui::data_sidebar::PlotTarget t;
-                                                     t.axes      = &made;
-                                                     t.figure_id = cur.figure_id;
-                                                     // A topic is told the plot by its number.
-                                                     for (size_t i = 0; i < fig->axes().size(); ++i)
-                                                         if (fig->axes()[i].get() == &made)
-                                                             t.axes_index =
-                                                                 static_cast<uint32_t>(i);
-                                                     result = plot(t);
-                                                     // Only when the series is in it.
-                                                     return result.ok && !made.series().empty();
-                                                 });
+                    const Axes* filled = series_ops::fill_new_subplot(
+                        imgui->series_ops_host(),
+                        cur.figure_id,
+                        last,
+                        "Plot in New Subplot",
+                        [&](Axes& made)
+                        {
+                            ui::data_sidebar::PlotTarget t;
+                            t.axes      = &made;
+                            t.figure_id = cur.figure_id;
+                            // A topic is told the plot by its number.
+                            for (size_t i = 0; i < fig->axes().size(); ++i)
+                                if (fig->axes()[i].get() == &made)
+                                    t.axes_index = static_cast<uint32_t>(i);
+                            result = plot(t);
+                            // Only when the series is in it.
+                            if (!result.ok || made.series().empty())
+                                return false;
+                            in_link = join_x_link(*links, *fig, made);
+                            return true;
+                        });
+                    if (filled && in_link)
+                        undo->push(about_figure(
+                            cur.figure_id,
+                            links->rejoin_step([reg = &fm->registry(), id = cur.figure_id]
+                                               { return reg->get(id); },
+                                               filled->node_id())));
                     if (result.ok)
                         ui::logs::push_before_undo(*undo,
                                                    *logs,

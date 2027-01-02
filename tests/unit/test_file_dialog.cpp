@@ -5,9 +5,11 @@
 #include "ui/dialogs/file_dialog.hpp"
 
 #include <gtest/gtest.h>
+#include <spectra/logger.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -398,6 +400,46 @@ TEST_F(FileDialogTest, ABlockingDialogDoesNotBlockTheCaller)
     EXPECT_EQ(chosen, (dir_ / "late.png").string());
     set_native_dialogs_enabled(was_enabled);
 }
+
+#ifdef __linux__
+// QA S1-R4: what a helper that cannot start writes (GTK warnings, library
+// paths) is for the log; the toast says it failed and what to do.
+TEST_F(FileDialogTest, TheOutputOfAFailedHelperGoesToTheLogOnly)
+{
+    const fs::path bin = dir_ / "bin";
+    fs::create_directories(bin);
+    std::ofstream(bin / "zenity")
+        << "#!/bin/sh\necho 'Gtk-WARNING **: cannot open display' >&2\nexit 3\n";
+    fs::permissions(bin / "zenity", fs::perms::owner_all);
+    const std::string path = std::getenv("PATH") ? std::getenv("PATH") : "";
+    ::setenv("PATH", bin.c_str(), 1);
+    ::setenv("SPECTRA_FILE_DIALOG", "zenity", 1);
+    const bool was_enabled = native_dialogs_enabled();
+    set_native_dialogs_enabled(true);
+    std::string logged;
+    const auto  sink =
+        Logger::instance().add_sink([&](const Logger::LogEntry& e) { logged += e.message + "\n"; });
+
+    FileDialogService service;
+    service.request(save_request(), [](const std::string&) {});
+    for (int i = 0; i < 400 && !service.prompt_open(); ++i)
+    {
+        service.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    const auto reports = service.take_reports();
+
+    Logger::instance().remove_sink(sink);
+    set_native_dialogs_enabled(was_enabled);
+    ::unsetenv("SPECTRA_FILE_DIALOG");
+    ::setenv("PATH", path.c_str(), 1);
+
+    ASSERT_EQ(reports.size(), 1u);
+    EXPECT_EQ(reports[0].first, "The native file dialog failed");
+    EXPECT_EQ(reports[0].second, "zenity exited with code 3. Type the path instead.");
+    EXPECT_NE(logged.find("cannot open display"), std::string::npos) << logged;
+}
+#endif
 
 #ifdef SPECTRA_USE_IMGUI
 // The callback of a request belongs to the window that made it: it must not

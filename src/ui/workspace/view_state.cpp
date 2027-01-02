@@ -21,6 +21,9 @@ namespace
 constexpr std::string_view k_header = "spectra-view 1";
 constexpr std::string_view k_auto_x = " auto-x";
 constexpr std::string_view k_auto_y = " auto-y";
+// The limits of the right Y axis (twinx), and whether they are the ones of its data.
+constexpr std::string_view k_twin_y      = " twin-y";
+constexpr std::string_view k_twin_auto_y = " twin-auto-y";
 
 // The axes of a figure in the order the view is stored, 2D and 3D ones.
 template <typename Fn>
@@ -75,6 +78,9 @@ struct AxesView
     double      lim[6]{};
     bool        auto_x = false;   // the limits are only the ones the data had
     bool        auto_y = false;
+    bool        twin   = false;
+    double      twin_lim[2]{};
+    bool        twin_auto_y = false;
     std::string camera;
 };
 
@@ -126,6 +132,16 @@ std::string capture_view_state(const std::vector<const Figure*>& figures)
                         out += k_auto_x;
                     if (!a2->explicit_ylim())
                         out += k_auto_y;
+                    if (const Axes* right = a2->twin())
+                    {
+                        out += k_twin_y;
+                        out += ' ';
+                        put(out, right->y_limits().min);
+                        out += ' ';
+                        put(out, right->y_limits().max);
+                        if (!right->explicit_ylim())
+                            out += k_twin_auto_y;
+                    }
                     out += '\n';
                 }
                 else
@@ -192,6 +208,12 @@ bool apply_view_state(std::string_view text, const std::vector<Figure*>& figures
         const std::string_view rest(p, static_cast<size_t>(end - p));
         v.auto_x = rest.find(k_auto_x) != std::string_view::npos;
         v.auto_y = rest.find(k_auto_y) != std::string_view::npos;
+        if (const size_t at = rest.find(k_twin_y); at != std::string_view::npos)
+        {
+            const char* q = rest.data() + at + k_twin_y.size();
+            v.twin        = get(q, end, v.twin_lim[0]) && get(q, end, v.twin_lim[1]);
+            v.twin_auto_y = rest.find(k_twin_auto_y) != std::string_view::npos;
+        }
         if (want == 0)
             v.lim[0] = v.lim[1] = std::nan("");   // placeholder: nothing to apply
         axes.push_back(std::move(v));
@@ -253,6 +275,18 @@ bool apply_view_state(std::string_view text, const std::vector<Figure*>& figures
                                        a2->clear_xlim();
                                    if (v.auto_y)
                                        a2->clear_ylim();
+                                   if (Axes* right = a2->twin(); right && v.twin)
+                                   {
+                                       // The right axis has followed the left one to
+                                       // its new range: what comes now is its own.
+                                       a2->sync_twin_y();
+                                       if (right->keep_y_fitted())
+                                           return;
+                                       if (v.twin_auto_y)
+                                           right->clear_ylim();
+                                       else if (finite_range(v.twin_lim[0], v.twin_lim[1]))
+                                           right->ylim(v.twin_lim[0], v.twin_lim[1]);
+                                   }
                                }
                            });
     }

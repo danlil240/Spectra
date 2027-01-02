@@ -311,6 +311,27 @@ void RosPluginWindow::link_time_axes(Figure& fig)
         host_.axis_links().add_to_group(group, ax);
 }
 
+void RosPluginWindow::link_second_plot(Figure& fig)
+{
+    const auto of_topic = [](const std::unique_ptr<Axes>& ax)
+    {
+        return std::ranges::any_of(
+            ax->series(),
+            [](const auto& s) { return s && parse_plot_binding(s->data_binding()).has_value(); });
+    };
+    size_t plots = 0;
+    for (const auto& ax : fig.axes())
+    {
+        if (!ax)
+            continue;
+        if (!of_topic(ax))
+            return;
+        ++plots;
+    }
+    if (plots == 2)
+        link_time_axes(fig);
+}
+
 bool RosPluginWindow::open_session(const std::string& path, OpenBag open_bag)
 {
     const std::optional<std::string> text = read_text(path);

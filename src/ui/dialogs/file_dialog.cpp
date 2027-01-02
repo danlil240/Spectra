@@ -567,9 +567,11 @@ static ChildOutcome poll_child(FileDialogService::Child& c, std::string& path, s
         detail.resize(200);
     while (!detail.empty() && (detail.back() == '\n' || detail.back() == '\r'))
         detail.pop_back();
+    // What the helper printed (GTK warnings, library paths) is for the log only.
+    if (!detail.empty())
+        SPECTRA_LOG_WARN("dialog", "{}: {}", c.backend, detail);
     why = c.backend
-          + (exited ? " exited with code " + std::to_string(code) : std::string(" crashed"))
-          + (detail.empty() ? std::string() : ": " + detail);
+          + (exited ? " exited with code " + std::to_string(code) : std::string(" crashed"));
     return ChildOutcome::Failed;
 }
 #endif

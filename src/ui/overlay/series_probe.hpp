@@ -169,7 +169,8 @@ struct CompareRow
 };
 
 /// Every visible, non-reference series of @p axes that has a value at
-/// @p abs_x, in the requested order (non-finite values last).
+/// @p abs_x, in the requested order.  One with a gap there has the value of the
+/// gap (NaN, +inf or -inf); these are last when sorted by value.
 std::vector<CompareRow> compare_at_x(const Axes& axes,
                                      double      abs_x,
                                      ProbeMode   mode,

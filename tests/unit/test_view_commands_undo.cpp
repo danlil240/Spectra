@@ -334,6 +334,46 @@ TEST_F(ViewCommandsUndo, AddSubplotIsOneUndoStep)
     EXPECT_EQ(live_axes(), 3u);
 }
 
+// QA S7-33: a subplot added to linked ones stayed out of the link, at 0..1.
+TEST_F(ViewCommandsUndo, AddedSubplotJoinsTheLinkOfTheOthers)
+{
+    auto               f = std::make_unique<Figure>(FigureConfig{900, 700});
+    std::vector<Axes*> plots;
+    for (int i = 1; i <= 2; ++i)
+    {
+        plots.push_back(&f->subplot(2, 1, i));
+        plots.back()->line(std::vector<float>{0.0f, 5.0f}, std::vector<float>{0.0f, 1.0f});
+    }
+    Figure& fig = add(std::move(f));
+    run("figure.add_subplot_below");
+    EXPECT_TRUE(ui_.axis_link_mgr.groups().empty());   // nothing was linked
+
+    ui_.undo_mgr.undo();
+    link_axes_synced(ui_.axis_link_mgr, plots, LinkAxis::X, plots[0]);
+    plots[0]->xlim(1.0, 3.0);
+    plots[1]->xlim(1.0, 3.0);
+    run("figure.add_subplot_below");
+    Axes* made = fig.axes_mut().back().get();
+    ASSERT_NE(made, nullptr);
+    EXPECT_TRUE(axes_all_linked(ui_.axis_link_mgr, {plots[0], plots[1], made}, LinkAxis::X));
+    EXPECT_EQ(ui_.axis_link_mgr.groups().size(), 1u);
+    EXPECT_DOUBLE_EQ(made->x_limits().min, 1.0);
+    EXPECT_DOUBLE_EQ(made->x_limits().max, 3.0);
+    EXPECT_EQ(ui_.undo_mgr.undo_count(), 1u);
+
+    // Redo makes the plot again, and it is linked again.
+    ASSERT_TRUE(ui_.undo_mgr.undo());
+    ui_.axis_link_mgr.join_returned();
+    ASSERT_EQ(fig.axes().size(), 2u);
+    EXPECT_TRUE(axes_all_linked(ui_.axis_link_mgr, {plots[0], plots[1]}, LinkAxis::X));
+    ASSERT_TRUE(ui_.undo_mgr.redo());
+    ui_.axis_link_mgr.join_returned();   // as at the end of a frame
+    ASSERT_EQ(fig.axes().size(), 3u);
+    made = fig.axes_mut().back().get();
+    EXPECT_TRUE(axes_all_linked(ui_.axis_link_mgr, {plots[0], plots[1], made}, LinkAxis::X));
+    EXPECT_DOUBLE_EQ(made->x_limits().min, 1.0);
+}
+
 // Axes > Log Scale is for the plot that was clicked last, as the entries around
 // it are, and its check mark is that plot's: on the menu the pointer hovers none.
 TEST_F(ViewCommandsUndo, LogScaleIsForTheClickedPlot)

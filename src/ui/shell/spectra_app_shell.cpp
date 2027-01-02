@@ -1577,10 +1577,20 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     view.add(command("Fit Y to Visible", "view.fit_y_visible"));
     view.add(command("Keep Y Fitted", "view.keep_y_fitted"));
     view.add(command("Original View", "view.home"));
-    view.add(command("Zoom In", "view.zoom_in"));
-    view.add(command("Zoom Out", "view.zoom_out"));
-    view.add(command("Previous View", "view.back"));
-    view.add(command("Next View", "view.forward"));
+    // What is used less, and more often by its key, is in submenus: the whole menu fits
+    // on a laptop screen (QA S3-20).
+    {
+        MenuAction zoom;
+        zoom.label   = "Zoom and History";
+        zoom.cascade = true;
+        zoom.submenu.push_back(command("Zoom In", "view.zoom_in"));
+        zoom.submenu.push_back(command("Zoom Out", "view.zoom_out"));
+        zoom.submenu.push_back(command("Zoom to Cursors", "view.zoom_to_cursors"));
+        zoom.submenu.push_back({.separator = true});
+        zoom.submenu.push_back(command("Previous View", "view.back"));
+        zoom.submenu.push_back(command("Next View", "view.forward"));
+        view.add(std::move(zoom));
+    }
     view.add(command("Grid", "view.toggle_grid"));
     view.add(command("Legend", "view.toggle_legend"));
     if (window_command("view.fullscreen"))
@@ -1615,22 +1625,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         view3d.submenu.push_back(command("Show XZ in 2D", "view.show_xz"));
         view3d.submenu.push_back(command("Show YZ in 2D", "view.show_yz"));
         view3d.submenu.push_back(command("Show in 3D", "view.show_3d"));
-        view.add(std::move(view3d));
-    }
-    // Crosshair readouts: the compare-at-X tooltip and how it reads the series.
-    view.add(make_toggle_action(
-        "Crosshair",
-        [imgui]()
-        { return imgui->data_interaction_ && imgui->data_interaction_->crosshair_active(); },
-        [imgui]()
-        {
-            // Through the command: undoable, same as the C key.
-            if (imgui->command_registry_)
-                imgui->command_registry_->execute("view.toggle_crosshair");
-        },
-        Icon::Crosshair,
-        "view.toggle_crosshair"));
-    {
+        view3d.submenu.push_back({.separator = true});
         MenuAction spikes = make_toggle_action(
             "3D Spike Lines",
             [imgui]()
@@ -1657,8 +1652,22 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
             return has_3d() && imgui->data_interaction_
                    && imgui->data_interaction_->spikes3d_active();
         };
-        view.add(std::move(spikes));
+        view3d.submenu.push_back(std::move(spikes));
+        view.add(std::move(view3d));
     }
+    // Crosshair readouts: the compare-at-X tooltip and how it reads the series.
+    view.add(make_toggle_action(
+        "Crosshair",
+        [imgui]()
+        { return imgui->data_interaction_ && imgui->data_interaction_->crosshair_active(); },
+        [imgui]()
+        {
+            // Through the command: undoable, same as the C key.
+            if (imgui->command_registry_)
+                imgui->command_registry_->execute("view.toggle_crosshair");
+        },
+        Icon::Crosshair,
+        "view.toggle_crosshair"));
     view.add(make_toggle_action(
         "Compare at X",
         [imgui]()
@@ -1673,8 +1682,11 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         },
         Icon::ChartLine,
         "view.toggle_compare_at_x"));
-    view.add(make_toggle_action(
-        "Compare: Nearest Sample",
+    MenuAction compare;
+    compare.label   = "Compare Options";
+    compare.cascade = true;
+    compare.submenu.push_back(make_toggle_action(
+        "Nearest Sample",
         [imgui]()
         {
             return imgui->data_interaction_
@@ -1687,8 +1699,8 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                 imgui->command_registry_->execute("view.compare_toggle_nearest");
         },
         Icon::LineDotted));
-    view.add(make_toggle_action(
-        "Compare: Sort by Value",
+    compare.submenu.push_back(make_toggle_action(
+        "Sort by Value",
         [imgui]()
         {
             return imgui->data_interaction_
@@ -1701,6 +1713,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                 imgui->command_registry_->execute("view.compare_toggle_sort");
         },
         Icon::List));
+    view.add(std::move(compare));
     // Undoable, like "Clear all" in the nav rail's data-tip popover.
     view.add({.label      = "Remove All Data Tips",
               .command_id = "view.clear_data_tips",
@@ -1719,7 +1732,6 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                                  .empty();
               }});
     view.add(command("Remove Cursors", "view.clear_cursors"));
-    view.add(command("Zoom to Cursors", "view.zoom_to_cursors"));
     {
         // Colour vision deficiency preview: view only, never exported.
         MenuAction cvd;
@@ -1764,7 +1776,6 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         };
         view.add(figure_command("Split Right", "view.split_right"));
         view.add(figure_command("Split Down", "view.split_down"));
-        view.add(split_only(command("Close Pane", "view.close_split")));
         MenuAction arrange;
         arrange.label   = "Arrange Figures";
         arrange.cascade = true;
@@ -1772,10 +1783,15 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         arrange.submenu.push_back(command("Stacked", "view.arrange_stacked"));
         arrange.submenu.push_back(command("Grid", "view.arrange_grid"));
         view.add(std::move(arrange));
+        MenuAction panes;
+        panes.label   = "Panes";
+        panes.cascade = true;
+        panes.submenu.push_back(split_only(command("Close Pane", "view.close_split")));
+        panes.submenu.push_back(split_only(command("Equalize Pane Sizes", "view.equalize_splits")));
+        panes.submenu.push_back(split_only(command("Reset All Splits", "view.reset_splits")));
+        view.add(std::move(panes));
         if (window_command("figure.move_to_window"))
             view.add(figure_command("Move Figure to Window", "figure.move_to_window"));
-        view.add(split_only(command("Equalize Pane Sizes", "view.equalize_splits")));
-        view.add(split_only(command("Reset All Splits", "view.reset_splits")));
     }
     view.add_separator();
     // One checkable item per panel. The registry panels (Inspector, Timeline,

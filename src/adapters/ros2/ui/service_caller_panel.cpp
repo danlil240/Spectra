@@ -680,20 +680,35 @@ void ServiceCallerPanel::draw_history_pane()
     const float avail_h = ImGui::GetContentRegionAvail().y;
     const float table_h = selected_history_ != INVALID_CALL_HANDLE ? avail_h * 0.55f : avail_h;
 
+    // Fixed columns as wide as their header (or widest value), so "Service" keeps the
+    // rest.  A panel too narrow for the names (the docked one) scrolls sideways.
+    const auto fit = [](const char* widest)
+    { return ImGui::CalcTextSize(widest).x + 2.0f * ImGui::GetStyle().CellPadding.x; };
+    const float state_w   = fit("[TIMEOUT]");
+    const float latency_w = fit("Latency");
+    const float replay_w  = fit("Replay");
+    float       service_w = fit("Service");
+    for (const auto& rec : history_snap_)
+        service_w = std::max(service_w, fit(rec->service_name.c_str()));
+    service_w = std::min(service_w, 24.0f * ImGui::GetFontSize());
+    // The lines between the columns and the scroll bar need room too.
+    const float needed = state_w + service_w + latency_w + replay_w
+                         + 8.0f * ImGui::GetStyle().CellPadding.x + ImGui::GetStyle().ScrollbarSize
+                         + 5.0f;
+    const bool narrow = needed > ImGui::GetContentRegionAvail().x;
+
     if (ImGui::BeginTable("##hist_table",
                           4,
                           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY
-                              | ImGuiTableFlags_SizingFixedFit,
-                          ImVec2(-1.0f, table_h)))
+                              | ImGuiTableFlags_SizingFixedFit
+                              | (narrow ? ImGuiTableFlags_ScrollX : ImGuiTableFlags_None),
+                          ImVec2(-1.0f, table_h),
+                          narrow ? needed : 0.0f))
     {
-        // Fixed columns as wide as their header (or widest value), so "Service" keeps the
-        // rest of the narrow history pane.
-        const auto fit = [](const char* widest)
-        { return ImGui::CalcTextSize(widest).x + 2.0f * ImGui::GetStyle().CellPadding.x; };
-        ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, fit("[TIMEOUT]"));
+        ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, state_w);
         ImGui::TableSetupColumn("Service", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Latency", ImGuiTableColumnFlags_WidthFixed, fit("Latency"));
-        ImGui::TableSetupColumn("Replay", ImGuiTableColumnFlags_WidthFixed, fit("Replay"));
+        ImGui::TableSetupColumn("Latency", ImGuiTableColumnFlags_WidthFixed, latency_w);
+        ImGui::TableSetupColumn("Replay", ImGuiTableColumnFlags_WidthFixed, replay_w);
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableHeadersRow();
 

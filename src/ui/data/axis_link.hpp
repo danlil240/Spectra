@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "core/live_objects.hpp"
+#include "ui/commands/undo_manager.hpp"
 
 namespace spectra
 {
@@ -180,6 +182,16 @@ class AxisLinkManager
     // Propagate absolute limits to all axes linked to source.
     void propagate_limits(Axes* source, AxisLimits new_xlim, AxisLimits new_ylim);
 
+    // ── Redo ─────────────────────────────────────────────────────────
+
+    // The undo step, beside the one that added `node` (AxesBase::node_id()) to a figure,
+    // that links the plot again after a redo.  Redo makes plots at the end of a frame, so
+    // it joins in join_returned().  `figure` finds it, nullptr once it is closed.
+    UndoAction rejoin_step(std::function<Figure*()> figure, std::uint64_t node) const;
+
+    // join_x_link() for the plots that a redo brought back.  Call when no undo step waits.
+    void join_returned();
+
     // ── Queries ──────────────────────────────────────────────────────
 
     // Get all groups an axes belongs to.
@@ -245,6 +257,14 @@ class AxisLinkManager
    private:
     void notify();
 
+    struct Returning
+    {
+        std::function<Figure*()> figure;
+        std::uint64_t            node = 0;
+    };
+    // Shared: the steps outlive a window whose figures moved to another one.
+    std::shared_ptr<std::vector<Returning>> returning_ = std::make_shared<std::vector<Returning>>();
+
     mutable std::mutex                           mutex_;
     std::unordered_map<LinkGroupId, LinkGroup>   groups_;
     std::unordered_map<LinkGroupId, Link3DGroup> groups_3d_;
@@ -275,6 +295,10 @@ size_t link_axes_synced(AxisLinkManager&          mgr,
                         const std::vector<Axes*>& axes,
                         LinkAxis                  axis,
                         Axes*                     anchor = nullptr);
+
+// The new plot `made` joins the X link of the others of `fig`, when those (two or more)
+// are all linked, and shows the range they show.  Returns whether it joined.
+bool join_x_link(AxisLinkManager& mgr, Figure& fig, Axes& made);
 
 // Remove the `axis` link between the given axes.  A group that also links
 // another dimension keeps that one (a Both group unlinked on X stays linked

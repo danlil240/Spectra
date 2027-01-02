@@ -10,7 +10,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -228,6 +230,44 @@ TEST(SpectrumFigure, NamedByTheCsvFileItCameFrom)
     EXPECT_EQ(out_a.axes().front()->title(), "Spectrum of sig (logA_200hz)");
     EXPECT_EQ(out_a.axes().front()->series().front()->label(), "sig (logA_200hz)");
     EXPECT_EQ(out_b.tab_title(), "Spectrogram: sig (logB_50hz)");
+}
+
+// QA S5-13: so are spectra of the same field of two open logs.
+TEST(SpectrumFigure, NamedByTheLogItCameFrom)
+{
+    Figure             source;
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);
+    const auto bind = [](BindingScheme scheme, const char* file)
+    {
+        DataBinding b;
+        b.scheme = scheme;
+        b.file   = file;
+        b.source = "sensor_gyro";
+        b.field  = "x";
+        return format_data_binding(b);
+    };
+    auto& ulog = source.subplot(1, 1, 1).line(x, y);
+    ulog.label("sensor_gyro.x");
+    ulog.set_data_binding(bind(BindingScheme::Ulog, "logs/flight1.ulg"));
+    auto& mcap = source.subplot(1, 1, 1).line(x, y);
+    mcap.label("sensor_gyro.x");
+    mcap.set_data_binding(bind(BindingScheme::Log, "logs/run2.mcap"));
+    // Without a file named (one log open) there is nothing to tell apart.
+    auto& plain = source.subplot(1, 1, 1).line(x, y);
+    plain.label("sensor_gyro.x");
+    plain.set_data_binding(bind(BindingScheme::Ulog, ""));
+
+    const auto tab = [](const Series& s)
+    {
+        Figure      out;
+        std::string error;
+        EXPECT_TRUE(build_spectrum_figure(out, s, SpectrumView::Spectrum, error)) << error;
+        return out.tab_title();
+    };
+    EXPECT_EQ(tab(ulog), "Spectrum: sensor_gyro.x (flight1)");
+    EXPECT_EQ(tab(mcap), "Spectrum: sensor_gyro.x (run2)");
+    EXPECT_EQ(tab(plain), "Spectrum: sensor_gyro.x");
 }
 
 TEST(SpectrumFigure, TooFewSamplesIsAnError)
@@ -635,4 +675,150 @@ TEST(SpectrumFigure, LongStreamsKeepTheirSampleRate)
     const auto  peak = std::max_element(db.begin(), db.end()) - db.begin();
     EXPECT_NEAR(line.x_offset() + line.x_data()[static_cast<size_t>(peak)], 50.0, 1.0);
     EXPECT_NEAR(line.x_offset() + line.x_data().back(), 500.0, 1.0);   // Nyquist
+}
+
+namespace
+{
+// 20 s at 200 Hz: a 10 Hz tone, then from 10 s on one of 40 Hz.
+struct TwoTones
+{
+    std::vector<double> x, y;
+    Figure              fig;
+    Axes&               ax = fig.subplot(1, 1, 1);
+    LineSeries*         line;
+
+    TwoTones()
+    {
+        for (int i = 0; i < 4000; ++i)
+        {
+            x.push_back(i * 0.005);
+            y.push_back(std::sin(2.0 * std::numbers::pi * (x[i] < 10.0 ? 10.0 : 40.0) * x[i]));
+        }
+        line = &ax.line(x, y);
+        line->label("gyro");
+    }
+    SpectrumSource source(SpectrumView view = SpectrumView::Spectrum)
+    {
+        SpectrumSource out;
+        std::string    error;
+        EXPECT_TRUE(spectrum_source(*line,
+                                    view,
+                                    SpectrumTimeUnit::Seconds,
+                                    out,
+                                    error,
+                                    spectrum_range(&ax, *line)))
+            << error;
+        return out;
+    }
+};
+
+double peak_hz(const Figure& spectrum)
+{
+    const auto*  s  = dynamic_cast<const LineSeries*>(spectrum.axes()[0]->series()[0].get());
+    const auto   db = s->y_data();
+    const size_t at = std::max_element(db.begin(), db.end()) - db.begin();
+    return s->x_offset() + s->x_data()[at];
+}
+}   // namespace
+
+// QA S7-16: of a plot that is zoomed in, the spectrum is of the samples in view.
+TEST(SpectrumFigure, UsesTheSamplesInView)
+{
+    TwoTones    p;
+    std::string error;
+    p.ax.xlim(-1.0, 21.0);
+    EXPECT_EQ(p.source().t.size(), 4000u);
+    EXPECT_FALSE(p.source().range.has_value());
+
+    p.ax.xlim(18.0, 12.0);   // from high to low shows the same samples
+    SpectrumSource part = p.source();
+    ASSERT_TRUE(part.range.has_value());
+    EXPECT_EQ(part.t.size(), 1201u);
+    Figure out;
+    ASSERT_TRUE(build_spectrum_figure(out, part, error)) << error;
+    EXPECT_NEAR(peak_hz(out), 40.0, 1.0);
+    EXPECT_EQ(out.axes()[0]->title(), "Spectrum of gyro (x 12 to 18)");
+
+    // Refresh reads the same part, wherever the plot is now.
+    p.ax.xlim(0.0, 5.0);
+    ASSERT_TRUE(refresh_spectrum_source(part, "", error)) << error;
+    EXPECT_EQ(part.t.size(), 1201u);
+    EXPECT_EQ(part.range->text, "x 12 to 18");
+
+    // Too few in view says what to do.
+    p.ax.xlim(5.0, 5.1);
+    SpectrumSource few;
+    EXPECT_FALSE(spectrum_source(*p.line,
+                                 SpectrumView::Spectrum,
+                                 SpectrumTimeUnit::Seconds,
+                                 few,
+                                 error,
+                                 spectrum_range(&p.ax, *p.line)));
+    EXPECT_NE(error.find("zoom out"), std::string::npos) << error;
+
+    // The view of a live plot moves on: all of its samples.
+    p.ax.presented_buffer(5.0f);
+    EXPECT_FALSE(spectrum_range(&p.ax, *p.line).has_value());
+
+    // That of a recording in such a plot (a ROS bag), or of a paused one, does not.
+    p.ax.presented_buffer(0.0f);
+    EXPECT_FALSE(spectrum_range(&p.ax, *p.line).has_value());   // all of it is in view
+    p.ax.xlim(12.0, 18.0);
+    const auto in_view = spectrum_range(&p.ax, *p.line);
+    ASSERT_TRUE(in_view.has_value());
+    EXPECT_EQ(in_view->text, "x 12 to 18");
+}
+
+// QA S7-20: the same spectrum again is the tab that is open, not a copy of it.
+TEST(SpectrumFigure, ShownAgainGoesToItsTab)
+{
+    TwoTones                           p;
+    FigureRegistry                     registry;
+    FigureManager                      figures(registry);
+    std::map<FigureId, SpectrumSource> open;
+    UndoManager                        undo;
+    std::string                        error;
+    const auto show = [&](SpectrumView view = SpectrumView::Spectrum, SpectrumSettings with = {})
+    { return show_spectrum(figures, open, p.source(view), with, &undo, error); };
+
+    const size_t   before = figures.count();
+    const FigureId whole  = show();
+    ASSERT_NE(whole, INVALID_FIGURE_ID) << error;
+    const FigureId image = show(SpectrumView::Spectrogram);
+    EXPECT_NE(image, whole);
+    EXPECT_EQ(show(), whole);
+    EXPECT_EQ(figures.active_index(), whole);
+    EXPECT_EQ(figures.count(), before + 2);
+    EXPECT_FALSE(undo.can_undo()) << "nothing was drawn again";
+
+    // Another part, or other settings, is another spectrum.
+    p.ax.xlim(12.0, 18.0);
+    EXPECT_NE(show(), whole);
+    p.ax.clear_xlim();
+    EXPECT_NE(show(SpectrumView::Spectrum, {.linear = true}), whole);
+    EXPECT_EQ(figures.count(), before + 4);
+
+    // New samples are drawn in the open tab.
+    for (size_t i = 0; i < p.y.size(); ++i)
+        p.y[i] = std::sin(2.0 * std::numbers::pi * 25.0 * p.x[i]);
+    p.line->set_y(std::span<const double>(p.y));
+    EXPECT_EQ(show(), whole);
+    EXPECT_NEAR(peak_hz(*figures.get_figure(whole)), 25.0, 1.0);
+    EXPECT_TRUE(undo.can_undo());
+
+    // After an undo the tab shows the old samples: drawn again, but not after a redo.
+    ASSERT_TRUE(undo.undo());
+    EXPECT_GT(std::abs(peak_hz(*figures.get_figure(whole)) - 25.0), 5.0);
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(show(), whole);
+    EXPECT_EQ(undo.undo_count(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(show(), whole);
+    EXPECT_NEAR(peak_hz(*figures.get_figure(whole)), 25.0, 1.0);
+
+    // A closed one opens again.
+    figures.close_figure(whole);
+    const FigureId again = show();
+    EXPECT_NE(again, whole);
+    EXPECT_NE(figures.get_figure(again), nullptr);
 }

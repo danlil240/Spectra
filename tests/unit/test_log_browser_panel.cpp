@@ -870,6 +870,59 @@ TEST(LogBrowserPanel, AFieldOfAnMcapOverAnother)
     std::filesystem::remove(path);
 }
 
+// QA S1-21: beside a log in seconds since boot, the fields of one in Unix time keep
+// the time between them.
+TEST(LogBrowserPanel, FieldsOfAnMcapBesideBootTimeShareTheirStart)
+{
+    const std::string path = temp_path("late.mcap");
+    {
+        mcap::McapWriter        writer;
+        mcap::McapWriterOptions opts("spectra-test");
+        opts.compression = mcap::Compression::None;
+        ASSERT_TRUE(writer.open(path, opts).ok());
+        mcap::Schema schema("Value", "jsonschema", "{}");
+        writer.addSchema(schema);
+        mcap::Channel first("/first", "json", schema.id);
+        mcap::Channel late("/late", "json", schema.id);
+        writer.addChannel(first);
+        writer.addChannel(late);
+        for (uint64_t i = 0; i <= 20; ++i)
+            for (const mcap::Channel* ch : {&first, &late})
+            {
+                if (ch == &late && i < 7)
+                    continue;
+                const std::string json = "{\"v\": 1}";
+                mcap::Message     m;
+                m.channelId   = ch->id;
+                m.logTime     = (1'700'000'000ull + i) * 1'000'000'000ull;
+                m.publishTime = m.logTime;
+                m.data        = reinterpret_cast<const std::byte*>(json.data());
+                m.dataSize    = json.size();
+                ASSERT_TRUE(writer.write(m).ok());
+            }
+        writer.close();
+    }
+    LogBrowserPanel panel;
+    ASSERT_TRUE(panel.open_file(fixture_ulog())) << panel.status();
+    ASSERT_TRUE(panel.open_file(path)) << panel.status();
+    const auto& rec   = panel.files()[1];
+    const auto  first = rec.reader->find_field("/first", "v");
+    const auto  late  = rec.reader->find_field("/late", "v");
+    ASSERT_TRUE(first && late);
+    Figure      fig({.width = 640, .height = 480});
+    Axes&       ax   = fig.subplot(1, 1, 1);
+    LineSeries* boot = panel.plot_field(panel.files()[0].id, 0, &ax);
+    ASSERT_NE(boot, nullptr) << panel.status();
+    const double boot_start = x_at(*boot, 0);
+    LineSeries*  a          = panel.plot_field(rec.id, *first, &ax);
+    LineSeries*  b          = panel.plot_field(rec.id, *late, &ax);
+    ASSERT_TRUE(a && b) << panel.status();
+    EXPECT_NEAR(x_at(*a, 0), 0.0, 1e-6);
+    EXPECT_NEAR(x_at(*b, 0), 7.0, 1e-6);
+    EXPECT_DOUBLE_EQ(x_at(*boot, 0), boot_start);
+    std::filesystem::remove(path);
+}
+
 TEST(LogBrowserPanel, McapEpochTimestampsKeepPrecision)
 {
     const std::string path = temp_path("epoch.mcap");

@@ -242,10 +242,22 @@ double log_time_shift(Axes& ax, double first_time)
 {
     if (ax.xaxis_datetime())
         return 0.0;
+    const bool unix_time = first_time >= EPOCH_SECONDS_MIN;
     // Series of a layout wait for their data without samples.
     if (std::ranges::all_of(ax.series(), [](const auto& s) { return !s || times_of(*s).empty(); }))
-        ax.xaxis_time_origin(first_time >= EPOCH_SECONDS_MIN ? first_time : 0.0);
-    return ax.xaxis_time_origin();
+    {
+        ax.xaxis_time_origin(unix_time ? first_time : 0.0);
+        return ax.xaxis_time_origin();
+    }
+    const double origin = ax.xaxis_time_origin();
+    if (!unix_time)
+        return origin >= EPOCH_SECONDS_MIN ? 0.0 : origin;   // seconds since boot
+    if (origin != 0.0 || min_x(ax) >= EPOCH_SECONDS_MIN)
+        return origin;
+    // Beside seconds since boot: from its own start, which the axes keep for the fields
+    // that follow, as when it comes first.
+    ax.xaxis_time_origin(first_time);
+    return first_time;
 }
 
 }   // namespace spectra

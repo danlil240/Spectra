@@ -439,6 +439,34 @@ TEST(CompareAtX, NonFiniteValuesSortLast)
     EXPECT_EQ(rows[2].series_index, 0);
 }
 
+// QA S3-22: a curve with a gap at X stays in the list and says what is there;
+// one that has not begun or has ended at X is left out, as before.
+TEST(CompareAtX, AGapAtXIsARowWithItsValue)
+{
+    constexpr float    INF = std::numeric_limits<float>::infinity();
+    constexpr float    NaN = std::numeric_limits<float>::quiet_NaN();
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
+    ax.line(x, std::vector<float>{1.0f, 1.0f, 1.0f, 1.0f, 1.0f}).label("whole");
+    ax.line(x, std::vector<float>{0.0f, 1.0f, INF, 3.0f, 4.0f}).label("inf");
+    ax.line(x, std::vector<float>{0.0f, 1.0f, NaN, 3.0f, 4.0f}).label("nan");
+    ax.line(std::vector<float>{3.0f, 4.0f}, std::vector<float>{5.0f, 5.0f}).label("later");
+
+    const auto rows = compare_at_x(ax, 2.1, ProbeMode::Interpolate, CompareSort::Legend);
+    ASSERT_EQ(rows.size(), 3u);
+    EXPECT_DOUBLE_EQ(rows[0].sample.y, 1.0);
+    EXPECT_TRUE(std::isinf(rows[1].sample.y));
+    EXPECT_TRUE(std::isnan(rows[2].sample.y));
+
+    // Nearest reads the sample beside a single gap, and has none in a wider one.
+    ax.line(x, std::vector<float>{0.0f, NaN, NaN, NaN, 4.0f}).label("wide");
+    const auto near = compare_at_x(ax, 2.1, ProbeMode::Nearest, CompareSort::Legend);
+    ASSERT_EQ(near.size(), 4u);
+    EXPECT_DOUBLE_EQ(near[1].sample.y, 3.0);
+    EXPECT_TRUE(std::isnan(near[3].sample.y));
+}
+
 // ─── Geometric hit tests ────────────────────────────────────────────────────
 
 TEST(SeriesProbeHit, ClosestOnSegment)
@@ -587,6 +615,21 @@ TEST(DatetimeReadout, StatusBarDigitsFollowPixelResolution)
     ax.set_viewport(Rect{0.0f, 0.0f, 1000.0f, 500.0f});
     EXPECT_EQ(ui::format_cursor_status(&ax, true, 5.743412, 260.123, 574.0, 370.0),
               "X: 5.74  Y: 260");
+}
+
+// QA S3-15: on a sample the status bar reads it with the digits of the tooltip.
+TEST(DatetimeReadout, StatusBarOnASampleReadsLikeTheTooltip)
+{
+    Figure fig({.width = 1000, .height = 500});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.xlim(0.0, 600.0);
+    ax.ylim(0.0, 50.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 1000.0f, 500.0f});
+    EXPECT_EQ(ui::format_cursor_status(&ax, true, 300.36, 18.038, 500.6, 319.6, true),
+              "X: " + ui::format_axis_value(&ax, ui::ReadoutAxis::X, 300.36)
+                  + "  Y: " + ui::format_axis_value(&ax, ui::ReadoutAxis::Y, 18.038));
+    EXPECT_EQ(ui::format_cursor_status(&ax, true, 300.36, 18.038, 500.6, 319.6, true),
+              "X: 300.36  Y: 18.038");
 }
 
 // ─── Hover hit tests through DataInteraction ────────────────────────────────

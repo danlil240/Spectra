@@ -3,6 +3,7 @@
 // under popups, the light-theme modal scrim, status-bar pills and the
 // contrast of the welcome-screen buttons.
 
+#include <algorithm>
 #include <gtest/gtest.h>
 
 #ifdef SPECTRA_USE_IMGUI
@@ -693,14 +694,32 @@ TEST_F(UiShellFixture, ViewMenuPanelsCascadeAndSpikeLinesNeed3D)
     EXPECT_TRUE(panels->cascade);
     EXPECT_FALSE(panels->submenu.empty());
 
-    const auto* spikes = find_item(bar, "View", "3D Spike Lines");
-    ASSERT_NE(spikes, nullptr);
+    const auto* view3d = find_item(bar, "View", "3D View");
+    ASSERT_NE(view3d, nullptr);
+    const auto spikes =
+        std::ranges::find(view3d->submenu, "3D Spike Lines", &ui::shell::MenuAction::label);
+    ASSERT_NE(spikes, view3d->submenu.end());
     ASSERT_NE(ui.imgui_ui->data_interaction(), nullptr);
     ui.imgui_ui->data_interaction()->set_spikes3d(true);
     ASSERT_TRUE(spikes->enabled);
     ASSERT_TRUE(spikes->checked);
     EXPECT_FALSE(spikes->enabled());
     EXPECT_FALSE(spikes->checked());
+}
+
+// QA S3-20: the View menu is no longer than a laptop screen is high.
+TEST_F(UiShellFixture, TheViewMenuFitsOnALowScreen)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ui.app_shell->ensure_initialized();
+    ui.app_shell->sync_before_frame();
+    auto& view = const_cast<ui::shell::MenuBar&>(ui.app_shell->menu_bar()).menu("View");
+
+    size_t rows = 0;
+    for (const auto& item : view.items())
+        rows += item.separator ? 0 : 1;
+    EXPECT_LE(rows, 27u);   // of 28 px, with the separators under 800 px
 }
 
 // QA S2-20 / S6-21: F hides the side panels and the nav rail (it never opens

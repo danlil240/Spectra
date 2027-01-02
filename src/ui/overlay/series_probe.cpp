@@ -600,6 +600,45 @@ ProbeSample sample_series_at_x(const Series& s,
     return {};
 }
 
+namespace
+{
+// The sample without a finite value that breaks the line at lx: the nearer of the
+// two around it.  Invalid when there is none there, or lx is past an end.
+template <typename Samples>
+ProbeSample gap_in(const Samples& d, double lx)
+{
+    ProbeSample  out;
+    const size_t n  = d.size();
+    const size_t hi = upper_index(d, lx);
+    if (hi == 0 || (hi == n && d.x(hi - 1) != lx))
+        return out;
+    const size_t lo     = hi - 1;
+    const auto   is_gap = [&](size_t i) { return std::isfinite(d.x(i)) && !std::isfinite(d.y(i)); };
+    size_t       at     = hi < n && d.x(hi) - lx < lx - d.x(lo) ? hi : lo;
+    if (!is_gap(at))
+        at = at == lo && hi < n ? hi : lo;
+    if (!is_gap(at))
+        return out;
+    return {.valid = true, .x = d.x(at), .y = d.y(at), .index = at};
+}
+
+ProbeSample gap_at_x(const Series& s, double abs_x)
+{
+    const double lx = abs_x - s.x_offset();
+    if (!std::isfinite(lx))
+        return {};
+    ProbeSample out;
+    if (const auto* line = dynamic_cast<const LineSeries*>(&s); line && line->x_is_sorted())
+        out = gap_in(ViewSamples{x_samples(*line), y_samples(*line)}, lx);
+    else if (const auto* points = dynamic_cast<const ScatterSeries*>(&s);
+             points && points->x_is_sorted())
+        out = gap_in(ViewSamples{x_samples(*points), y_samples(*points)}, lx);
+    else if (const auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s))
+        out = gap_in(ChunkedSamples{*chunked}, lx);
+    return to_absolute(out, s.x_offset(), s.y_offset());
+}
+}   // namespace
+
 void sort_compare_rows(std::vector<CompareRow>& rows, CompareSort sort)
 {
     if (sort == CompareSort::Legend)
@@ -640,8 +679,11 @@ std::vector<CompareRow> compare_at_x(const Axes& axes,
         ++idx;
         if (!sp || !sp->visible() || sp->is_reference_line())
             continue;
-        const ProbeSample smp =
+        ProbeSample smp =
             sample_series_at_x(*sp, abs_x, mode, axes.xscale(), axes.yscale(), index, tolerance);
+        // A curve with a gap here stays in the list (S3-22).
+        if (!smp.valid)
+            smp = gap_at_x(*sp, abs_x);
         if (!smp.valid)
             continue;
         rows.push_back({sp.get(), idx, smp});

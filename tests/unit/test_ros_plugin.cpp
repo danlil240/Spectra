@@ -43,6 +43,7 @@
 #include "ui/app/window_ui_context.hpp"
 #include "ui/app/window_ui_context_builder.hpp"
 #include "ui/commands/command_registry.hpp"
+#include "ui/data/axis_link.hpp"
 #include "ui/data_sidebar/data_sidebar.hpp"
 #include "ui/data_sidebar/data_sidebar_model.hpp"
 #include "ui/figures/figure_manager.hpp"
@@ -352,6 +353,27 @@ class RosPluginTest : public ::testing::Test
             if (hosts_[i]->data_sidebar().status() == "Opened ROS bag " + bag)
                 return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
+    }
+    // Plots the only field of `topic` in `ax` of window i's active figure, as a click in
+    // the Data sidebar does.
+    bool plot_in(int i, const std::string& topic, Axes& ax)
+    {
+        auto* provider = hosts_[i]->data_sidebar().find_provider("ros_topics");
+        ui::data_sidebar::PlotTarget target;
+        target.axes      = &ax;
+        target.figure_id = ui_[i]->fig_mgr->active_index();
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (provider && std::chrono::steady_clock::now() < until)
+        {
+            pass(i);
+            std::vector<ui::data_sidebar::DataSource> sources;
+            provider->list_sources(sources);
+            for (const auto& s : sources)
+                if (s.name == topic && s.fields.size() == 1)
+                    return provider->plot_field(s.key, s.fields[0].key, target).ok;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         return false;
     }
@@ -1528,6 +1550,45 @@ TEST_F(RosPluginTest, StartBagIsOpenedAndItsTopicsPlotted)
     EXPECT_EQ(line->point_count(), 4u);
     EXPECT_EQ(line->label(), "/b/x/data");
     EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+// QA S7-33: the second plot of a topic was not on the time axis of the first.
+TEST_F(RosPluginTest, PlotsOfTopicsShareTheirTimeAxis)
+{
+    const auto bag = float64_test_bag::write("plugin_link", "/b/x", {1, 2, 3, 4});
+    ASSERT_FALSE(bag.storage.empty());
+    host_.args = std::vector<std::string>{bag.folder, "--topics", "/b/x"};
+    load().attach_window(window(0));
+    ASSERT_TRUE(opens(0, bag.folder));
+    ASSERT_EQ(ui_[0]->fig_mgr->count(), 1u);
+    Figure& fig   = *ui_[0]->fig_mgr->active_figure();
+    Axes&   first = *fig.axes_mut()[0];
+    auto&   links = ui_[0]->axis_link_mgr;
+
+    Axes& second = fig.subplot(2, 1, 2);
+    ASSERT_TRUE(plot_in(0, "/b/x", second));
+    EXPECT_TRUE(axes_all_linked(links, {&first, &second}, LinkAxis::X));
+
+    // Once they are unlinked they stay so.
+    unlink_axes(links, {&first, &second}, LinkAxis::X);
+    Axes& third = fig.subplot(3, 1, 3);
+    ASSERT_TRUE(plot_in(0, "/b/x", third));
+    EXPECT_TRUE(links.groups().empty());
+}
+
+// A plot of something else has its own x axis.
+TEST_F(RosPluginTest, ATopicIsNotLinkedToOtherData)
+{
+    const auto bag = float64_test_bag::write("plugin_no_link", "/b/x", {1, 2, 3, 4});
+    ASSERT_FALSE(bag.storage.empty());
+    host_.args = std::vector<std::string>{bag.folder};
+    load().attach_window(window(0));
+    ASSERT_TRUE(opens(0, bag.folder));
+    ui_[0]->fig_mgr->create_figure();
+    Figure& fig = *ui_[0]->fig_mgr->active_figure();
+    fig.subplot(2, 1, 1).line(std::vector<float>{0.0f, 900.0f}, std::vector<float>{0.0f, 1.0f});
+    ASSERT_TRUE(plot_in(0, "/b/x", fig.subplot(2, 1, 2)));
+    EXPECT_TRUE(ui_[0]->axis_link_mgr.groups().empty());
 }
 
 // A session opened by the user shows its own bag, not the one that happens to be open.

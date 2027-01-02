@@ -2709,7 +2709,7 @@ TEST(UiShellWelcomeGpu, ASpectrumOfSeveralSelectedCurvesSaysWhichOneItIsOf)
             selection.add_series(fig, &ax, &ax, 0, &speed, 0);
             const size_t figures = registry.all_ids().size();
             ASSERT_TRUE(ui_ctx->cmd_registry.execute(command));
-            EXPECT_EQ(registry.all_ids().size(), figures + 1);
+            EXPECT_EQ(registry.all_ids().size(), figures);   // the tab it has already
             ASSERT_EQ(toasts.size(), 1u);
             const ui::Toast& toast = toasts.toasts().front();
             EXPECT_EQ(toast.kind, ui::ToastKind::Info);

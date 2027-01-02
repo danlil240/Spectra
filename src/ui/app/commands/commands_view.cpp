@@ -278,34 +278,45 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     add_time_zone("axes.time_zone_local", "Times in Local Time", TimeZone::local_name);
 
     // ─── Add subplot ─────────────────────────────────────────────────────
+    // One step, with the x link that the new plot joins.
+    const auto add_plot = [&, command_axes, registry](const char* label, bool right)
+    {
+        if (!active_figure)
+            return;
+        Axes* joined = nullptr;
+        undo_mgr.begin_group(label);
+        const bool pushed =
+            edit_structure(&undo_mgr,
+                           *active_figure,
+                           label,
+                           [&](StructureChange&)
+                           {
+                               Axes* made = add_subplot(*active_figure, command_axes(), right);
+                               if (made && join_x_link(axis_link_mgr, *active_figure, *made))
+                                   joined = made;
+                           });
+        if (pushed && joined)
+        {
+            const FigureId id = registry->find_id(active_figure);
+            undo_mgr.push(about_figure(
+                id,
+                axis_link_mgr.rejoin_step([reg = registry, id] { return reg->get(id); },
+                                          joined->node_id())));
+        }
+        undo_mgr.end_group();
+    };
     cmds.push_back({"figure.add_subplot_below",
                     "Add Subplot Below",
                     "",
                     "Figure",
                     static_cast<uint16_t>(ui::Icon::Plus),
-                    [&, command_axes]()
-                    {
-                        if (active_figure)
-                            edit_structure(&undo_mgr,
-                                           *active_figure,
-                                           "Add subplot below",
-                                           [&](StructureChange&)
-                                           { add_subplot(*active_figure, command_axes(), false); });
-                    }});
+                    [add_plot]() { add_plot("Add subplot below", false); }});
     cmds.push_back({"figure.add_subplot_right",
                     "Add Subplot Right",
                     "",
                     "Figure",
                     static_cast<uint16_t>(ui::Icon::Plus),
-                    [&, command_axes]()
-                    {
-                        if (active_figure)
-                            edit_structure(&undo_mgr,
-                                           *active_figure,
-                                           "Add subplot right",
-                                           [&](StructureChange&)
-                                           { add_subplot(*active_figure, command_axes(), true); });
-                    }});
+                    [add_plot]() { add_plot("Add subplot right", true); }});
 
     // ─── Toggle Grid ─────────────────────────────────────────────────────
     cmds.push_back({"view.toggle_grid",
@@ -739,7 +750,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     constexpr double KEY_ZOOM_IN  = 0.8;
     constexpr double KEY_ZOOM_OUT = 1.0 / KEY_ZOOM_IN;
     auto             zoom_about_data_center =
-        [&data_interaction](Axes& ax, double factor) -> std::pair<AxisLimits, AxisLimits>
+        [&data_interaction, &ui_ctx](Axes& ax, double factor) -> std::pair<AxisLimits, AxisLimits>
     {
         // No data: NaN centre keeps the current view centre.
         double cx = std::numeric_limits<double>::quiet_NaN();
@@ -748,9 +759,16 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
             detail::data_center(ax, cx, cy);
         const AxisLimits x = ax.x_limits();
         const AxisLimits y = ax.y_limits();
-        return {
-            clamp_max_span(ax, ViewAxes::X, x, zoom_limits_centered(ax.xscale(), x, cx, factor)),
-            clamp_max_span(ax, ViewAxes::Y, y, zoom_limits_centered(ax.yscale(), y, cy, factor))};
+        // No narrower than the wheel goes (S3-09).
+        bool             x_end = false;
+        bool             y_end = false;
+        const AxisLimits zx =
+            clamp_min_span(zoom_limits_centered(ax.xscale(), x, cx, factor), &x_end);
+        const AxisLimits zy =
+            clamp_min_span(zoom_limits_centered(ax.yscale(), y, cy, factor), &y_end);
+        if (factor < 1.0 && (x_end || y_end))
+            ui::say_max_zoom(ui_ctx.toasts);
+        return {clamp_max_span(ax, ViewAxes::X, x, zx), clamp_max_span(ax, ViewAxes::Y, y, zy)};
     };
 
     // ─── Keyboard view change ────────────────────────────────────────────
@@ -1112,6 +1130,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         for (auto& ax : active_figure->axes_mut())
                             if (ax && ax->has_presented_buffer())
                                 ui::resume_live_follow(*ax);
+                        if (ui::live_status(*active_figure).live)
+                            ui::start_live_source(*active_figure, &ui_ctx.timeline_editor);
                     }});
 
     // ─── Split commands ──────────────────────────────────────────────────

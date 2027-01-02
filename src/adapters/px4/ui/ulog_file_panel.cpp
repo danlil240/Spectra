@@ -371,13 +371,15 @@ const std::string& ULogFilePanel::field_hover_text(const ULogReader&     reader,
         return field_hover_.text;
     std::vector<double> times;
     std::vector<double> values;
-    const std::string   type = log_field_type(reader, topic, path);
-    field_hover_.generation  = reader.generation();
-    field_hover_.log_id      = log_id;
-    field_hover_.key         = std::move(key);
-    field_hover_.text        = mgr.field_samples(topic, multi_id, path, times, values)
-                                   ? log_field_summary(type, times, values)
-                                   : (type.empty() ? std::string("derived") : type);
+    const std::string   type    = log_field_type(reader, topic, path);
+    const auto*         derived = type.empty() ? find_derived_signal(topic, path) : nullptr;
+    const std::string   unit    = derived ? derived->unit : "";
+    field_hover_.generation     = reader.generation();
+    field_hover_.log_id         = log_id;
+    field_hover_.key            = std::move(key);
+    field_hover_.text           = mgr.field_samples(topic, multi_id, path, times, values)
+                                      ? log_field_summary(type, times, values, unit)
+                                      : (type.empty() ? std::string("derived") : type);
     if (topic == "vehicle_attitude" && type.empty() && find_derived_signal(topic, path)
         && mgr.field_samples("vehicle_status", 0, "is_vtol_tailsitter", times, values)
         && std::find(values.begin(), values.end(), 1.0) != values.end())

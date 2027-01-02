@@ -9,6 +9,8 @@
 #include <spectra/figure.hpp>
 #include <cstdint>
 #include <cstddef>
+#include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -77,6 +79,13 @@ const char* spectral_window_name(SpectralWindow window);
 // "Mean", "Linear trend", "Nothing".
 const char* spectral_detrend_name(SpectralDetrend detrend);
 
+// A part of the x axis, as its plot shows it, and what the title says of it: "x 12 to 18".
+struct SpectrumRange
+{
+    AxisLimits  x;
+    std::string text;
+};
+
 // The samples a spectrum is made from: time in seconds and values.
 struct SpectrumSource
 {
@@ -94,19 +103,33 @@ struct SpectrumSource
     // clock time such as "12:01:03", set by the caller).
     bool        live{false};
     std::string taken;
+    // The samples outside it are left out (Refresh Spectrum too).
+    std::optional<SpectrumRange> range{};
+    // The data revisions of the figure that was drawn from it (spectrum_revisions()).
+    std::vector<std::uint64_t> drawn{};
 };
+
+// The data revisions of the series of `figure`: other ones than when it was drawn mean that
+// it shows something else, as after an undo.
+std::vector<std::uint64_t> spectrum_revisions(const Figure& figure);
+
+// What `axes` shows of `series` when that is not all of it.  Nothing for a live plot,
+// whose view moves on.
+std::optional<SpectrumRange> spectrum_range(const Axes* axes, const Series& series);
 
 // " (snapshot: 40.0 s of data, taken 12:01:03)" for a live source, else "".
 std::string spectrum_snapshot_note(const SpectrumSource& source);
 
 // The samples of `series` (a line or scatter series) with x read in `unit`.
 // False with `error` set for another series type, or when x goes back in time
-// somewhere: a spectrum needs samples in time order (S5-09).
-bool spectrum_source(const Series&    series,
-                     SpectrumView     view,
-                     SpectrumTimeUnit unit,
-                     SpectrumSource&  out,
-                     std::string&     error);
+// somewhere: a spectrum needs samples in time order (S5-09).  With `range` only of the
+// samples in it, and false when those are too few.
+bool spectrum_source(const Series&                series,
+                     SpectrumView                 view,
+                     SpectrumTimeUnit             unit,
+                     SpectrumSource&              out,
+                     std::string&                 error,
+                     std::optional<SpectrumRange> range = {});
 
 // The figure's record of how `source` was drawn with `settings` (what
 // build_spectrum_figure() stores in the figure): the view, unit, source name,
@@ -157,6 +180,16 @@ FigureId open_spectrum_figure(FigureManager&          figures,
                               std::string&            error,
                               const SpectrumSettings& settings   = {},
                               SpectrumSource*         source_out = nullptr);
+
+// Shows the spectrum of `source`: in the tab of `open` that has it already, which is
+// drawn again (one undo step) when the samples have changed or it does not show them, else
+// in a new one, added to `open`.  INVALID_FIGURE_ID with `error` set when it cannot be made.
+FigureId show_spectrum(FigureManager&                      figures,
+                       std::map<FigureId, SpectrumSource>& open,
+                       SpectrumSource                      source,
+                       const SpectrumSettings&             settings,
+                       UndoManager*                        undo,
+                       std::string&                        error);
 
 // Reads the source series again (Refresh Spectrum: a live series has new
 // samples), keeping the view, time unit and live flag; `taken` becomes

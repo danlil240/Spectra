@@ -61,6 +61,10 @@ summarise the main changes rather than listing every commit.
   4 instead of 94 with its edges shown. For 2000 x 2000 points that makes 17 MB instead of 208 MB. What it takes on
   the graphics card is the same. Translucent surfaces go from 148 to 124 bytes, because they are sorted for each view.
 - The web site has a sitemap, page titles that say what each page is about, and a picture when you share a link to it.
+- **Show Spectrum** and **Show Spectrogram** use the samples in view when the plot is zoomed in, and the title says which:
+  "Spectrum of gyro (x 12 to 18)". Asked again for the same curve, they go to the tab that has it instead of opening
+  another one.
+- The **View** menu fits on a low screen: zoom steps, pane commands and the options of Compare are in submenus.
 
 ### Fixed
 
@@ -106,6 +110,25 @@ summarise the main changes rather than listing every commit.
   the fix when GLFW has it.
 - `tools/bench_compare/bench_compare.py` runs with the `spectra-plot` package from PyPI. It stopped with
   "Cannot find libspectra_embed" unless you had built Spectra yourself. It also says which Spectra it measured.
+- Zooming in with a box, the keyboard or the menu stops where the numbers on the axis would no longer differ, as the
+  mouse wheel does, and a message says so.
+- A log with times of day plotted beside one that counts from the start of the system, or the other way round, no longer
+  lands decades away from it: both start at their own beginning.
+- The limits of a right-hand y axis are kept in saved files.
+- **Pause** in the Timeline panel, or a clock that stands still, shows as "Paused" for plots that are fed by it. The label
+  and the status bar said "Following" and "Live". **Space** and the label start the clock again.
+- **Compare at X** lists a curve that has a gap there, as "NaN", instead of leaving it out.
+- On a sample the status bar shows the same digits as the tooltip, and the lowest and highest value of a selected region
+  have the same number of decimals.
+- The spectrum of a field from a log is named after its file, as it is for a CSV file.
+- New figures in two windows of the app no longer get the same name, such as "Figure 2".
+- When the file dialog of the system fails, the message no longer shows the raw output of its helper program. That goes to
+  the log.
+- **Custom Formula** shows the result of **Save Preset** above its buttons, where it can be seen without scrolling.
+- A new subplot joins the x link of the others when they are all linked, and an empty one shows their range.
+- ROS 2: the second plot of a topic in a figure is linked to the time axis of the first one.
+- ROS 2: the history in **Service Caller** shows the names of the services in a narrow panel too, and scrolls sideways.
+- PX4: the preview of a derived signal in the log panel shows its unit.
 
 ### Removed
 

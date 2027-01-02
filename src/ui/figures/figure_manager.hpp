@@ -134,6 +134,11 @@ class FigureManager
     void name_after_file(FigureId index, const std::string& path, size_t more = 0);
     // Whether the title is still the one it was made with ("Figure 3").
     bool has_default_title(FigureId index) const;
+    // The titles of the figures in the other windows: a new "Figure N" here is none of them.
+    void set_titles_elsewhere(std::function<std::vector<std::string>()> titles)
+    {
+        titles_elsewhere_ = std::move(titles);
+    }
     // The title as the name of a file to save (without an extension), "" while
     // it is the default one.
     std::string file_name_for(FigureId index) const;
@@ -255,6 +260,8 @@ class FigureManager
     void   sync_tab_bar();
     void   ensure_states();
     size_t next_figure_number() const;
+
+    std::function<std::vector<std::string>()> titles_elsewhere_;
 };
 
 }   // namespace spectra

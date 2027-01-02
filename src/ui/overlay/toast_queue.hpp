@@ -156,4 +156,12 @@ class ToastQueue
     uint64_t          next_id_ = 1;
 };
 
+// A zoom in that stopped at the narrowest useful view (clamp_min_span()).
+inline void say_max_zoom(ToastQueue& toasts)
+{
+    toasts.info_replacing("view.max_zoom",
+                          "Maximum zoom",
+                          "The view cannot get narrower at these values");
+}
+
 }   // namespace spectra::ui

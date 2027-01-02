@@ -424,7 +424,16 @@ void CustomTransformDialog::draw()
     {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(tokens::SPACE_2, tokens::SPACE_2));
         // The buttons are below the part that scrolls, so they are always visible.
-        const float footer_h = ImGui::GetFrameHeight() + 2.0f * tokens::SPACE_2 + 1.0f;
+        float footer_h = ImGui::GetFrameHeight() + 2.0f * tokens::SPACE_2 + 1.0f;
+        // What Save Preset / Delete did, above them: the name may be scrolled out.
+        const std::string status = preset_status_;
+        if (!status.empty())
+            footer_h += ImGui::CalcTextSize(status.c_str(),
+                                            nullptr,
+                                            false,
+                                            ImGui::GetContentRegionAvail().x)
+                            .y
+                        + tokens::SPACE_2;
         ImGui::BeginChild("##xform_body", ImVec2(0, -footer_h), ImGuiChildFlags_NavFlattened);
         if (reset_scroll_)
         {
@@ -443,6 +452,15 @@ void CustomTransformDialog::draw()
         ImGui::EndChild();
 
         ImGui::Separator();
+        if (!status.empty())
+        {
+            const auto& colors = ui::theme();
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(opaque(preset_status_is_warn_ ? colors.warning : colors.success),
+                               "%s",
+                               status.c_str());
+            ImGui::PopTextWrapPos();
+        }
         // Short of the grip in the corner.
         draw_action_buttons(ImGui::GetContentRegionAvail().x - ImGui::GetFontSize());
         ImGui::PopStyleVar();
@@ -893,22 +911,12 @@ void CustomTransformDialog::draw_plot_choice(bool enabled)
 
 void CustomTransformDialog::draw_name()
 {
-    const auto& colors = ui::theme();
     section_label("NAME  (optional; needed for a preset)");
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint("##xform_name",
                              "The formula is the name",
                              name_buf_,
                              sizeof(name_buf_));
-    // What Save Preset / Delete did, in the body so the footer keeps its height.
-    if (!preset_status_.empty())
-    {
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextColored(opaque(preset_status_is_warn_ ? colors.warning : colors.success),
-                           "%s",
-                           preset_status_.c_str());
-        ImGui::PopTextWrapPos();
-    }
 }
 
 void CustomTransformDialog::draw_reference()

@@ -295,6 +295,28 @@ TEST_F(FigureManagerTest, DuplicateTitleUsesNextAvailableName)
     EXPECT_EQ(dup_title, "Figure 2");
 }
 
+// QA S2-R4: a new figure is not called like one in another window.
+TEST_F(FigureManagerTest, NewFiguresSkipTheNumbersOfOtherWindows)
+{
+    FigureRegistry registry;
+    FigureManager  other(registry);
+    FigureManager  mgr(registry);
+    const auto     titles = [](const FigureManager& m)
+    {
+        std::vector<std::string> out;
+        for (FigureId id : m.figure_ids())
+            out.push_back(m.get_title(id));
+        return out;
+    };
+    mgr.set_titles_elsewhere([&] { return titles(other); });
+    other.set_titles_elsewhere([&] { return titles(mgr); });
+
+    EXPECT_EQ(other.get_title(other.create_figure()), "Figure 1");
+    EXPECT_EQ(mgr.get_title(mgr.create_figure()), "Figure 2");
+    EXPECT_EQ(other.get_title(other.create_figure()), "Figure 3");
+    EXPECT_EQ(mgr.get_title(mgr.duplicate_figure(mgr.active_index())), "Figure 4");
+}
+
 namespace
 {
 

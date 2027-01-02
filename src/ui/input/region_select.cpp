@@ -65,6 +65,39 @@ std::string format_region_value(double value, double spread)
     return std::format("{:.{}g}", value, std::clamp(digits, 4, 15));
 }
 
+namespace
+{
+// Both ends of a range, with the same number of decimals: "18.250" and "22.483".  With the
+// digits that tell them apart, or values `spread` apart when they are the same.
+std::pair<std::string, std::string> format_region_range(double lo, double hi, double spread = 0.0)
+{
+    if (lo != hi)
+        spread = std::abs(hi - lo);
+    std::string a        = format_region_value(lo, spread);
+    std::string b        = format_region_value(hi, spread);
+    const auto  is_fixed = [](const std::string& s)
+    { return s.find_first_not_of("-0123456789.") == std::string::npos; };
+    if (!is_fixed(a) || !is_fixed(b))
+        return {a, b};
+    const auto decimals = [](const std::string& s)
+    {
+        const size_t dot = s.find('.');
+        return dot == std::string::npos ? size_t{0} : s.size() - dot - 1;
+    };
+    const size_t n   = std::max(decimals(a), decimals(b));
+    const auto   pad = [&](std::string& s)
+    {
+        const size_t have = decimals(s);
+        if (have == 0 && n > 0)
+            s += '.';
+        s.append(n - have, '0');
+    };
+    pad(a);
+    pad(b);
+    return {a, b};
+}
+}   // namespace
+
 std::vector<std::string> region_stats_rows(const RegionStatistics& stats,
                                            double                  box_x0,
                                            double                  box_x1,
@@ -74,27 +107,21 @@ std::vector<std::string> region_stats_rows(const RegionStatistics& stats,
     std::vector<std::string> rows;
     if (stats.point_count == 0)
     {
-        const double xs = box_x1 - box_x0;
-        const double ys = box_y1 - box_y0;
+        const auto [x0, x1] = format_region_range(box_x0, box_x1);
+        const auto [y0, y1] = format_region_range(box_y0, box_y1);
         rows.push_back("0 points in region");
-        rows.push_back(std::format("Box X: [{}, {}]  Y: [{}, {}]",
-                                   format_region_value(box_x0, xs),
-                                   format_region_value(box_x1, xs),
-                                   format_region_value(box_y0, ys),
-                                   format_region_value(box_y1, ys)));
+        rows.push_back(std::format("Box X: [{}, {}]  Y: [{}, {}]", x0, x1, y0, y1));
         return rows;
     }
 
-    const double xs = stats.x_max - stats.x_min;
+    const auto [x_lo, x_hi] = format_region_range(stats.x_min, stats.x_max);
     // "Min: v at X = x   Max: v at X = x": the value and where it is.
-    auto extremes = [xs](double y_min, double x_min, double y_max, double x_max)
+    const double x_span   = stats.x_max - stats.x_min;
+    auto         extremes = [x_span](double y_min, double x_min, double y_max, double x_max)
     {
-        const double ys = y_max - y_min;
-        return std::format("Min: {} at X = {}   Max: {} at X = {}",
-                           format_region_value(y_min, ys),
-                           format_region_value(x_min, xs),
-                           format_region_value(y_max, ys),
-                           format_region_value(x_max, xs));
+        const auto [lo, hi]       = format_region_range(y_min, y_max);
+        const auto [lo_at, hi_at] = format_region_range(x_min, x_max, x_span);
+        return std::format("Min: {} at X = {}   Max: {} at X = {}", lo, lo_at, hi, hi_at);
     };
 
     if (stats.per_series.size() <= 1)
@@ -107,17 +134,15 @@ std::vector<std::string> region_stats_rows(const RegionStatistics& stats,
                                    stats.y_std,
                                    stats.y_rms));
         rows.push_back(extremes(stats.y_min, stats.x_at_y_min, stats.y_max, stats.x_at_y_max));
-        rows.push_back(std::format("X: [{}, {}]",
-                                   format_region_value(stats.x_min, xs),
-                                   format_region_value(stats.x_max, xs)));
+        rows.push_back(std::format("X: [{}, {}]", x_lo, x_hi));
         return rows;
     }
 
     rows.push_back(std::format("{} points ({} series)   X: [{}, {}]",
                                stats.point_count,
                                stats.per_series.size(),
-                               format_region_value(stats.x_min, xs),
-                               format_region_value(stats.x_max, xs)));
+                               x_lo,
+                               x_hi));
     const size_t max_show = std::min<size_t>(stats.per_series.size(), 6);
     for (size_t i = 0; i < max_show; ++i)
     {

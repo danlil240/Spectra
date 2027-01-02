@@ -1390,7 +1390,7 @@ void ImGuiIntegration::move_tab_to_pane(FigureId figure, uint32_t pane_id, size_
 void ImGuiIntegration::draw_live_pill(Figure& figure, Axes& axes, size_t live_index)
 {
     const auto&              colors = theme_mgr_->colors();
-    const ui::LiveAxesStatus st     = ui::live_status(axes);
+    const ui::LiveAxesStatus st     = ui::live_status(figure, axes, timeline_editor_);
     const std::string        label  = ui::live_pill_label(st);
 
     Rect anchor = axes.viewport();
@@ -1435,9 +1435,14 @@ void ImGuiIntegration::draw_live_pill(Figure& figure, Axes& axes, size_t live_in
         if (clicked)
         {
             if (st.following)
+            {
                 ui::pause_live_follow(axes);
+            }
             else
+            {
                 ui::resume_live_follow(axes);
+                ui::start_live_source(figure, timeline_editor_);
+            }
         }
 
         ImDrawList*      dl    = ImGui::GetWindowDrawList();

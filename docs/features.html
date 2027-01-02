@@ -209,7 +209,7 @@
               <ul>
                 <li><strong>PNG sequences</strong> — Frame-by-frame headless rendering</li>
                 <li><strong>GIF recording</strong> — In spectra-ros: custom GIF89a writer with median-cut quantization, LZW encoding</li>
-                <li><strong>MP4 recording</strong> — From code (<code>animate().record("out.mp4")</code>; <code>.webm</code> and <code>.gif</code> too) and in spectra-ros: frame piping to ffmpeg (behind <code>SPECTRA_USE_FFMPEG</code> flag)</li>
+                <li><strong>MP4 recording</strong> — From C++ (<code>animate().record("out.mp4")</code>) and Python (<code>sp.record("out.mp4", update)</code>), <code>.webm</code> and <code>.gif</code> too, and in spectra-ros: frame piping to ffmpeg (behind <code>SPECTRA_USE_FFMPEG</code> flag)</li>
                 <li><strong>Headless mode</strong> — Offscreen rendering without a window (ideal for CI, servers, batch export)</li>
               </ul>
             </article>
@@ -304,6 +304,7 @@
                 <li><strong>Easy API</strong> — <code>spectra.plot()</code>, <code>spectra.scatter()</code>, <code>spectra.show()</code> one-liners with auto-session</li>
                 <li><strong>3D support</strong> — <code>spectra.plot3()</code>, <code>spectra.scatter3()</code>, <code>spectra.surf()</code>, <code>spectra.mesh()</code></li>
                 <li><strong>Live streaming</strong> — Thread-safe <code>spectra.live()</code> with concurrent socket access protection</li>
+                <li><strong>Video</strong> — <code>spectra.record("out.mp4", update)</code> saves an animation as <code>.mp4</code>, <code>.webm</code> or <code>.gif</code>, without a window</li>
                 <li><strong>Figure / Axes / Series proxies</strong> — <code>figure()</code>, <code>subplot()</code>, <code>line()</code>, <code>scatter()</code>, <code>set_data()</code>, <code>show()</code></li>
                 <li><strong>matplotlib-style module</strong> — <code>import spectra.pyplot as plt</code>: <code>subplots</code>, <code>plot</code>, <code>errorbar</code>, <code>imshow</code>, <code>contourf</code>, <code>twinx</code>, <code>colorbar</code>, <code>savefig</code></li>
                 <li><strong>Jupyter</strong> — figures appear inline under each cell; <code>spectra.notebook</code> gives a live, pannable canvas</li>
@@ -367,7 +368,7 @@ plt.savefig("flight.pdf")</code></pre>
             <li><strong>Headless mode</strong> — Offscreen rendering without a window (CI, servers, batch export)</li>
             <li><strong>PNG, SVG and PDF export</strong> — vector output for papers; an export dialog sets format, size in pixels or inches, DPI, theme and transparent background; a series of more than 100,000 shapes is embedded as a picture unless <code>vectors_only</code> is set</li>
             <li><strong>GIF recording</strong> — In spectra-ros: custom GIF89a writer with LZW encoding and median-cut quantization</li>
-            <li><strong>MP4 recording</strong> — From code (<code>animate().record("out.mp4")</code>; <code>.webm</code> and <code>.gif</code> too) and in spectra-ros: frame piping to ffmpeg (behind <code>SPECTRA_USE_FFMPEG</code> flag)</li>
+            <li><strong>MP4 recording</strong> — From C++ (<code>animate().record("out.mp4")</code>) and Python (<code>sp.record("out.mp4", update)</code>), <code>.webm</code> and <code>.gif</code> too, and in spectra-ros: frame piping to ffmpeg (behind <code>SPECTRA_USE_FFMPEG</code> flag)</li>
             <li><strong>Subplot layouts</strong> — Grid-based multi-axes figures with automatic margin / tick layout</li>
             <li><strong>Zero-copy data</strong> — <code>std::span&lt;const float&gt;</code> interfaces avoid unnecessary copies</li>
             <li><strong>CMake find_package</strong> — <code>find_package(spectra)</code> + <code>target_link_libraries</code></li>

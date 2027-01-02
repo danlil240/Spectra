@@ -545,6 +545,8 @@ The callback may also take `(t, dt)` or `(t, dt, ax)`, return an `(x, y)` pair, 
 series itself with `set_data` / `append`. `sp.stop_live()` stops all live plots. If the
 callback raises, the error is printed once and that live plot stops.
 
+To save an animation as a video, see [Record a Video](#record-a-video).
+
 A stream that runs for hours needs a limit: `line.set_max_points(100_000)` keeps the newest
 100,000 points of what `append` adds. The values of an image, heatmap or contour plot change in
 place with `image.set_data(z)`.
@@ -587,6 +589,32 @@ session.close()
 ```
 
 `pacer.pace()` without an argument uses the session of the easy API (`sp.plot` ...).
+
+### Record a Video
+
+`sp.record` takes the same callback as `sp.live` and writes a video instead of playing it. The ending of the name picks
+the format: `.mp4`, `.mov`, `.mkv`, `.webm` or `.gif`.
+
+```python
+import numpy as np
+import spectra as sp
+
+x = np.linspace(0, 10, 500)
+line = sp.plot(x, np.sin(x))
+sp.ylim(-1.2, 1.2)
+
+def update(t):                            # t: seconds since the start of the video
+    line.set_data(x, np.sin(x + 2 * t))
+
+sp.record("wave.mp4", update, duration=3, fps=30, width=1280, height=720)
+```
+
+`t` counts frames, not real time, so the video runs smoothly however long a frame takes to draw. The call returns when
+the file is complete; an error in the callback ends it and leaves no file. Files use the light theme unless you pass
+`theme="dark"`. `fig.record(...)` does the same for a figure of a session.
+
+It needs the `ffmpeg` program: install it so that it is on the `PATH`, or run `pip install "spectra-plot[video]"`, which
+brings one. Frames are drawn offscreen, so it also works on a server (`SPECTRA_DISPLAY=inline`).
 
 ### Fixed-Rate Callbacks
 

@@ -150,7 +150,7 @@ that adds a new line each time.
 | A 2D plot with the Easy API | `sp.live(update, fps=30)`, then `sp.show()` |
 | A 3D plot, or a loop you control | your own loop with `sp.FramePacer` (below) |
 | A `Session` figure with a fixed-rate callback | `sp.BackendAnimator` |
-| A video file | C++ `record("out.mp4")`, or PNG frames from Python (below) |
+| A video file | `sp.record("out.mp4", update, duration=10)` (newer than 0.10.0; needs ffmpeg or `spectra-plot[video]`), C++ `record("out.mp4")`, or PNG frames from Python (below) |
 
 **2D:**
 

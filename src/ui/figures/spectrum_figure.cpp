@@ -20,6 +20,8 @@
 #include "math/spectrum_view.hpp"
 #include "ui/commands/doc_edit.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/input/region_select.hpp"
+#include "ui/overlay/axis_readout.hpp"
 #include "core/data_binding.hpp"
 
 namespace spectra
@@ -30,9 +32,10 @@ namespace
 
 // The series' samples: time = x (with its data origin, so large timestamps
 // keep their precision) in seconds, value = y.  A y data origin only moves the
-// 0 Hz bin, so the values are taken relative to it.
+// 0 Hz bin, so the values are taken relative to it.  With `range` only those in it.
 bool series_samples(const Series&        series,
                     double               seconds_per_x,
+                    const AxisLimits*    range,
                     std::vector<double>& t,
                     std::vector<float>&  v,
                     std::string&         error)
@@ -46,12 +49,17 @@ bool series_samples(const Series&        series,
     const auto   ys     = detail::stored_y(series);
     const size_t n      = std::min(xs.size(), ys.size());
     const double origin = series.x_offset();
-    t.resize(n);
-    v.resize(n);
+    t.clear();
+    v.clear();
+    t.reserve(range ? 0 : n);
+    v.reserve(range ? 0 : n);
     for (size_t i = 0; i < n; ++i)
     {
-        t[i] = (origin + xs[i]) * seconds_per_x;
-        v[i] = static_cast<float>(ys[i]);
+        const double x = origin + xs[i];
+        if (range && !(x >= range->min && x <= range->max))
+            continue;
+        t.push_back(x * seconds_per_x);
+        v.push_back(static_cast<float>(ys[i]));
     }
     return true;
 }
@@ -114,6 +122,7 @@ std::string series_name(const Series& series)
     const auto  b    = parse_data_binding(series.data_binding());
     if (!b || binding_file(*b).empty())
         return name;
+    const std::string& file = binding_file(*b);
     // Named already: "sig (logA)", or "sig (run1/log.csv)".
     if (name.ends_with(std::string(csv_file_name(file)) + ")"))
         return name;
@@ -122,7 +131,6 @@ std::string series_name(const Series& series)
         name += tag;
     return name;
 }
-    const std::string& file = binding_file(*b);
 
 }   // namespace
 
@@ -266,16 +274,31 @@ const char* spectral_detrend_name(SpectralDetrend detrend)
     return "Mean";
 }
 
-bool spectrum_source(const Series&    series,
-                     SpectrumView     view,
-                     SpectrumTimeUnit unit,
-                     SpectrumSource&  out,
-                     std::string&     error)
+bool spectrum_source(const Series&                series,
+                     SpectrumView                 view,
+                     SpectrumTimeUnit             unit,
+                     SpectrumSource&              out,
+                     std::string&                 error,
+                     std::optional<SpectrumRange> range)
 {
     error.clear();
     out = SpectrumSource{};
-    if (!series_samples(series, spectrum_seconds_per_unit(unit), out.t, out.v, error))
+    if (!series_samples(series,
+                        spectrum_seconds_per_unit(unit),
+                        range ? &range->x : nullptr,
+                        out.t,
+                        out.v,
+                        error))
         return false;
+    constexpr size_t MIN_SAMPLES = 64;   // of a spectrum (math/spectrum_view.hpp)
+    if (range && out.t.size() < MIN_SAMPLES)
+    {
+        error = std::format("it needs at least {} samples, and {} has {}: zoom out",
+                            MIN_SAMPLES,
+                            range->text,
+                            out.t.size());
+        return false;
+    }
     // Values in another order than time (an x-y curve, unsorted rows) have no
     // spectrum: the FFT would read them as a time series.
     for (size_t i = 1; i < out.t.size(); ++i)
@@ -291,6 +314,7 @@ bool spectrum_source(const Series&    series,
     out.view      = view;
     out.unit      = unit;
     out.series_id = series.instance_id();
+    out.range     = std::move(range);
     return true;
 }
 
@@ -369,7 +393,9 @@ bool build_spectrum_figure(Figure&                 figure,
     };
 
     const std::string& name = source.name;
-    Axes&              ax   = figure.subplot(1, 1, 1);
+    // " (x 12 to 18)" when the samples are only those that were in view.
+    const std::string part = in_brackets(source.range ? source.range->text : std::string());
+    Axes&             ax   = figure.subplot(1, 1, 1);
     if (source.view == SpectrumView::Spectrum)
     {
         const SpectrumSeries sp = spectrum_series(source.t, source.v, opts);
@@ -388,7 +414,7 @@ bool build_spectrum_figure(Figure&                 figure,
         else
             line.set_y(std::span<const float>(sp.db));
         line.label(name);
-        ax.title("Spectrum of " + name + unit_note(source.unit) + settings_note(sp.nperseg)
+        ax.title("Spectrum of " + name + part + unit_note(source.unit) + settings_note(sp.nperseg)
                  + in_brackets(sampling_note(sp.sampling)) + spectrum_snapshot_note(source));
         ax.xlabel("Frequency [Hz]");
         ax.ylabel(settings.amplitude ? std::string("Amplitude [unit]")
@@ -424,7 +450,7 @@ bool build_spectrum_figure(Figure&                 figure,
     if (img.segments > img.cols)
         note += (note.empty() ? "" : "; ") + std::to_string(img.segments) + " segments in "
                 + std::to_string(img.cols) + " columns";
-    ax.title("Spectrogram of " + name + unit_note(source.unit) + settings_note(img.nperseg)
+    ax.title("Spectrogram of " + name + part + unit_note(source.unit) + settings_note(img.nperseg)
              + in_brackets(note) + spectrum_snapshot_note(source));
     ax.xlabel("Time [s]");
     ax.ylabel("Frequency [Hz]");
@@ -500,6 +526,67 @@ FigureId open_spectrum_figure(FigureManager&          figures,
     return id;
 }
 
+std::optional<SpectrumRange> spectrum_range(const Axes* axes, const Series& series)
+{
+    if (!axes || axes->has_presented_buffer())
+        return std::nullopt;
+    const AxisLimits at = axes->x_limits();
+    const AxisLimits x{std::min(at.min, at.max), std::max(at.min, at.max)};
+    const auto       stored = detail::stored_x(series);
+    const auto       hidden = [&](double v)
+    {
+        v += series.x_offset();
+        return v < x.min || v > x.max;
+    };
+    bool part = false;
+    for (size_t i = 0; i < stored.size() && !part; ++i)
+        part = hidden(stored[i]);
+    if (!part)
+        return std::nullopt;
+    const double span = x.max - x.min;
+    const auto   text = [&](double v)
+    {
+        return ui::axis_is_datetime(axes, ui::ReadoutAxis::X)
+                   ? format_datetime_readout(v, span / 1000.0, axes->date_zone())
+                   : format_region_value(v, span);
+    };
+    return SpectrumRange{x, "x " + text(x.min) + " to " + text(x.max)};
+}
+
+FigureId show_spectrum(FigureManager&                      figures,
+                       std::map<FigureId, SpectrumSource>& open,
+                       SpectrumSource                      source,
+                       const SpectrumSettings&             settings,
+                       UndoManager*                        undo,
+                       std::string&                        error)
+{
+    std::erase_if(open, [&](const auto& tab) { return !figures.get_figure(tab.first); });
+    for (auto& [id, shown] : open)
+    {
+        Figure*    figure     = figures.get_figure(id);
+        const bool same_range = shown.range.has_value() == source.range.has_value()
+                                && (!shown.range
+                                    || (shown.range->x.min == source.range->x.min
+                                        && shown.range->x.max == source.range->x.max));
+        if (shown.series_id != source.series_id || shown.view != source.view
+            || shown.unit != source.unit || !same_range || !figure->spectrum()
+            || !(spectrum_settings_of(*figure->spectrum()) == settings))
+            continue;
+        if (shown.t != source.t || shown.v != source.v || shown.name != source.name)
+        {
+            if (!redraw_spectrum(undo, *figure, source, settings, "Refresh spectrum", error))
+                return INVALID_FIGURE_ID;
+            shown = std::move(source);
+        }
+        figures.switch_to(id);
+        return id;
+    }
+    const FigureId id = open_spectrum_figure(figures, std::move(source), error, settings, &source);
+    if (id != INVALID_FIGURE_ID)
+        open[id] = std::move(source);
+    return id;
+}
+
 bool refresh_spectrum_source(SpectrumSource&    source,
                              const std::string& taken_now,
                              std::string&       error)
@@ -513,7 +600,7 @@ bool refresh_spectrum_source(SpectrumSource&    source,
         return false;
     }
     SpectrumSource fresh;
-    if (!spectrum_source(*series, source.view, source.unit, fresh, error))
+    if (!spectrum_source(*series, source.view, source.unit, fresh, error, source.range))
         return false;
     fresh.live  = source.live;
     fresh.taken = taken_now;

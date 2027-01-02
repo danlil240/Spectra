@@ -447,7 +447,8 @@ The menu has:
   time between them), Cumulative Sum
 - **Signal:** FFT
 - **Filter:** smooths a curve or takes frequencies out, see below
-- **Show Spectrum** and **Show Spectrogram**, in a new figure
+- **Show Spectrum** and **Show Spectrogram**, in a figure of their own. When the plot is zoomed in they use the samples
+  in view, and the title says which
 
 Where a function has no value, such as the logarithm of 0, the curve gets a gap.
 

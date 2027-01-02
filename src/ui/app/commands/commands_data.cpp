@@ -249,7 +249,7 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
         const SpectrumTimeUnit unit     = x_time_unit(src_axes, imgui->spectrum_time_unit());
         std::string            error;
         SpectrumSource         source;
-        if (!spectrum_source(*series, view, unit, source, error))
+        if (!spectrum_source(*series, view, unit, source, error, spectrum_range(src_axes, *series)))
         {
             ui_ctx.toasts.error(std::string("No ") + what, error);
             return;
@@ -259,19 +259,17 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
         // (Refresh Spectrum reads the series again).  S5-32.
         source.live       = src_axes && src_axes->has_presented_buffer();
         source.taken      = clock_now();
-        const FigureId id = open_spectrum_figure(*ui_ctx.fig_mgr,
-                                                 std::move(source),
-                                                 error,
-                                                 imgui->spectrum_settings(),
-                                                 &source);
+        const FigureId id = show_spectrum(*ui_ctx.fig_mgr,
+                                          *sources,
+                                          std::move(source),
+                                          imgui->spectrum_settings(),
+                                          &ui_ctx.undo_mgr,
+                                          error);
         if (id == INVALID_FIGURE_ID)
         {
             ui_ctx.toasts.error(std::string("No ") + what, error);
             return;
         }
-        std::erase_if(*sources,
-                      [&](const auto& entry) { return !ui_ctx.fig_mgr->get_figure(entry.first); });
-        (*sources)[id] = std::move(source);
         if (targets.targets.size() > 1)
             ui_ctx.toasts.info(
                 (view == SpectrumView::Spectrum ? "Spectrum of " : "Spectrogram of ") + name,

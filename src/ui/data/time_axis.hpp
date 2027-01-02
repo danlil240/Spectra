@@ -51,7 +51,9 @@ bool has_unix_times(const Axes& ax);
 // that is about to be added to `ax`: the amount to subtract from its
 // timestamps so it lands on the axes' time base.  An axes without data showing
 // seconds takes `first_time` as its origin when that is epoch-scale; a
-// date/time axes keeps absolute times (returns 0).
+// date/time axes keeps absolute times (returns 0).  Of a log in Unix time and one
+// in seconds since boot on one axes, the first counts from its start and the second
+// stays as it is, in either order.
 double log_time_shift(Axes& ax, double first_time);
 
 }   // namespace spectra

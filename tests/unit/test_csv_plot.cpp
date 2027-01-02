@@ -622,6 +622,31 @@ TEST(TimeAxis, LogTimeStartsAtZeroAndLaterSeriesShareTheOrigin)
     EXPECT_DOUBLE_EQ(log_time_shift(ax2, 12.5), 0.0);
 }
 
+// QA S1-21: a log in seconds since boot and one in Unix time on the same plot
+// both count from their start, whichever came first.
+TEST(TimeAxis, LogsOfBothTimeBasesShareOnePlot)
+{
+    // Boot time first: the other log starts at 0 too, with all its fields.
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    EXPECT_DOUBLE_EQ(log_time_shift(ax, 12.5), 0.0);
+    ax.line(std::vector<double>{12.5, 60.0}, std::vector<double>{1.0, 2.0});
+    EXPECT_DOUBLE_EQ(log_time_shift(ax, 1.7e9), 1.7e9);
+    auto& unix_time =
+        ax.line(std::vector<double>{1.7e9, 1.7e9 + 50.0}, std::vector<double>{1.0, 2.0});
+    spectra::detail::StoredSamples::source_x_offset(unix_time, -1.7e9);
+    EXPECT_DOUBLE_EQ(log_time_shift(ax, 1.7e9 + 5.0), 1.7e9);
+    EXPECT_DOUBLE_EQ(log_time_shift(ax, 20.0), 0.0);
+
+    // Unix time first: boot time is not moved by its origin.
+    Figure fig2;
+    Axes&  ax2 = fig2.subplot(1, 1, 1);
+    EXPECT_DOUBLE_EQ(log_time_shift(ax2, 1.7e9), 1.7e9);
+    ax2.line(std::vector<double>{0.0, 50.0}, std::vector<double>{1.0, 2.0});
+    EXPECT_DOUBLE_EQ(log_time_shift(ax2, 12.5), 0.0);
+    EXPECT_DOUBLE_EQ(log_time_shift(ax2, 1.7e9 + 5.0), 1.7e9);
+}
+
 // ─── Add subplot ────────────────────────────────────────────────────────────
 
 TEST(SubplotOps, AddBelowAppendsARowAndKeepsContents)

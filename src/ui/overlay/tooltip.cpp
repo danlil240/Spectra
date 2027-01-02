@@ -152,10 +152,7 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
         case HoverHitKind::Gap:
             // S3-22: say what the gap is, so +inf is not taken for missing data.
             rows.push_back({"X", x_str(nearest.data_x)});
-            rows.push_back({"Y",
-                            std::isnan(nearest.data_y) ? std::string("NaN (gap)")
-                            : nearest.data_y > 0.0     ? std::string("+inf")
-                                                       : std::string("-inf")});
+            rows.push_back({"Y", ui::gap_text(nearest.data_y)});
             break;
         case HoverHitKind::Bar:
         {

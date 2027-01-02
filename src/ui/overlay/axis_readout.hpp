@@ -67,6 +67,12 @@ inline std::string format_axis_value(const Axes* axes,
     return format_readout_value(v, sig_digits);
 }
 
+/// A value that is no number, as the tooltip and the compare box say it.
+inline std::string gap_text(double v)
+{
+    return std::isnan(v) ? "NaN (gap)" : v > 0.0 ? "+inf" : "-inf";
+}
+
 /// A cursor coordinate (crosshair label, status bar): as many digits as
 /// @p resolution (data per pixel at the cursor, 0 = unknown) resolves; date-time
 /// on a date-time axis.  Numeric results are at most @p max_chars wide.

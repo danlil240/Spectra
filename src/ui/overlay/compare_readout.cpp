@@ -213,10 +213,12 @@ bool CompareReadout::draw_for_axes(const Axes& axes,
             std::string name = series_display_name(*r.series, r.series_index);
             if (r.right_axis)
                 name += " (R)";   // as the legend (legend_layout::RIGHT_AXIS_SUFFIX)
-            names[i]  = ui::overlay_fit::ellipsize(name, MAX_NAME_W, measure);
-            values[i] = ui::format_axis_value(r.right_axis && twin ? twin : &axes,
-                                              ui::ReadoutAxis::Y,
-                                              r.sample.y);
+            names[i]    = ui::overlay_fit::ellipsize(name, MAX_NAME_W, measure);
+            values[i]   = std::isfinite(r.sample.y)
+                              ? ui::format_axis_value(r.right_axis && twin ? twin : &axes,
+                                                    ui::ReadoutAxis::Y,
+                                                    r.sample.y)
+                              : ui::gap_text(r.sample.y);
             swatches[i] = r.series->color();
         }
         else

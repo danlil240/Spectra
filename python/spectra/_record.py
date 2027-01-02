@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import uuid
 from typing import Callable, List, Optional
 
 # What the encoder holds; the same endings as AnimationBuilder::record() in C++.
@@ -68,9 +69,10 @@ class _VideoWriter:
 
     def __init__(self, path: str, fps: float) -> None:
         self._path = path
-        folder, name = os.path.split(path)
-        stem, ending = os.path.splitext(name)
-        self._part = os.path.join(folder, f".{stem}.{os.getpid()}{ending}")
+        # A name of its own: another recording may write the same video.  ffmpeg
+        # makes the file, so it has the usual permissions, which mkstemp() narrows.
+        self._part = os.path.join(os.path.dirname(path),
+                                  f".spectra-{uuid.uuid4().hex}{os.path.splitext(path)[1]}")
         args = ffmpeg_arguments(find_ffmpeg(), self._part, fps)
         self._errors = tempfile.TemporaryFile()
         try:

@@ -105,6 +105,26 @@ def test_the_size_stays_when_the_window_is_resized(tmp_path):
 
 
 @needs_ffmpeg
+def test_two_recordings_of_one_video_have_their_own_temporary_files(tmp_path):
+    target = str(tmp_path / "a.mp4")
+    first, second = (_record._VideoWriter(target, 10) for _ in range(2))
+    try:
+        assert first._part != second._part
+        for level in (50, 50, 50):
+            second.write(grey_png(64, 48, level))
+            first.write(grey_png(64, 48, 200))
+        second.finish()
+        second.close()
+        assert read_frames(target, 64, 48) == [pytest.approx(50, abs=4)] * 3
+        first.finish()   # the last one to end is the one that stays
+        assert read_frames(target, 64, 48) == [pytest.approx(200, abs=4)] * 3
+    finally:
+        first.close()
+        second.close()
+    assert os.listdir(tmp_path) == ["a.mp4"]
+
+
+@needs_ffmpeg
 def test_an_error_in_the_callback_is_raised_and_leaves_the_old_file(tmp_path):
     (tmp_path / "a.mp4").write_bytes(b"old")
 

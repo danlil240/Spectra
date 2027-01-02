@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cassert>
+#include <charconv>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <spectra/axes3d.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series3d.hpp>
@@ -871,30 +873,25 @@ void FigureManager::ensure_states()
 
 size_t FigureManager::next_figure_number() const
 {
-    // Find the highest figure number used
-    size_t max_num = ordered_ids_.size();
-    for (const auto& [id, st] : states_)
+    // Past the highest "Figure N" in use, here and in the other windows.
+    size_t     next = ordered_ids_.size();
+    const auto skip = [&next](const std::string& title)
     {
-        if (!st.custom_title().empty())
-        {
-            // Try to parse "Figure N" pattern
-            const std::string prefix = "Figure ";
-            if (st.custom_title().substr(0, prefix.size()) == prefix)
-            {
-                try
-                {
-                    size_t num = std::stoul(st.custom_title().substr(prefix.size()));
-                    if (num >= max_num)
-                        max_num = num + 1;
-                }
-                catch (...)
-                {
-                    // Not a number, ignore
-                }
-            }
-        }
-    }
-    return max_num;
+        constexpr std::string_view PREFIX = "Figure ";
+        if (!title.starts_with(PREFIX))
+            return;
+        size_t      num = 0;
+        const char* end = title.data() + title.size();
+        if (std::from_chars(title.data() + PREFIX.size(), end, num).ec == std::errc{} && num >= next
+            && num < std::numeric_limits<size_t>::max())
+            next = num + 1;
+    };
+    for (const auto& [id, st] : states_)
+        skip(st.custom_title());
+    if (titles_elsewhere_)
+        for (const std::string& title : titles_elsewhere_())
+            skip(title);
+    return next;
 }
 
 }   // namespace spectra

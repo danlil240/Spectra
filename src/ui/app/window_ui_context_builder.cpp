@@ -420,6 +420,24 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 ui->fig_mgr->remove_figure(id);
         }
     }
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    // "Figure 2" is one figure, whatever window it is in.
+    if (options.window_manager)
+        ui->fig_mgr->set_titles_elsewhere(
+            [ctx = ui.get(), wm = options.window_manager]
+            {
+                std::vector<std::string> titles;
+                for (const WindowContext* window : wm->windows())
+                {
+                    const WindowUIContext* other = window ? window->ui_ctx.get() : nullptr;
+                    if (!other || other == ctx || !other->fig_mgr)
+                        continue;
+                    for (FigureId id : other->fig_mgr->figure_ids())
+                        titles.push_back(other->fig_mgr->get_title(id));
+                }
+                return titles;
+            });
+    #endif
 
     if (options.ops_undo)
     {

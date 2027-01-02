@@ -254,10 +254,9 @@ double log_time_shift(Axes& ax, double first_time)
         return origin >= EPOCH_SECONDS_MIN ? 0.0 : origin;   // seconds since boot
     if (origin != 0.0 || min_x(ax) >= EPOCH_SECONDS_MIN)
         return origin;
-    // Beside seconds since boot: from its own start, as the fields of it that are there.
-    for (const auto& s : ax.series())
-        if (s && !times_of(*s).empty() && -Stored::source_x_offset(*s) >= EPOCH_SECONDS_MIN)
-            return -Stored::source_x_offset(*s);
+    // Beside seconds since boot: from its own start, which the axes keep for the fields
+    // that follow, as when it comes first.
+    ax.xaxis_time_origin(first_time);
     return first_time;
 }
 

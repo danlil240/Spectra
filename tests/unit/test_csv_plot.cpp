@@ -634,7 +634,9 @@ TEST(TimeAxis, LogsOfBothTimeBasesShareOnePlot)
     EXPECT_DOUBLE_EQ(log_time_shift(ax, 1.7e9), 1.7e9);
     auto& unix_time =
         ax.line(std::vector<double>{1.7e9, 1.7e9 + 50.0}, std::vector<double>{1.0, 2.0});
-    spectra::detail::StoredSamples::source_x_offset(unix_time, -1.7e9);
+    // The samples have an offset of their own, for the digits of a float.
+    using Stored = spectra::detail::StoredSamples;
+    Stored::source_x_offset(unix_time, Stored::source_x_offset(unix_time) - 1.7e9);
     EXPECT_DOUBLE_EQ(log_time_shift(ax, 1.7e9 + 5.0), 1.7e9);
     EXPECT_DOUBLE_EQ(log_time_shift(ax, 20.0), 0.0);
 

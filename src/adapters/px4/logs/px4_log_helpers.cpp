@@ -178,7 +178,8 @@ std::string log_field_type(const ULogReader&  reader,
 
 std::string log_field_summary(std::string_view        type,
                               std::span<const double> times,
-                              std::span<const double> values)
+                              std::span<const double> values,
+                              std::string_view        unit)
 {
     const size_t n    = std::min(times.size(), values.size());
     const double rate = n >= 2 && times[n - 1] > times[0]
@@ -202,8 +203,9 @@ std::string log_field_summary(std::string_view        type,
         hi  = any ? std::max(hi, v) : v;
         any = true;
     }
+    const std::string in = unit.empty() ? std::string() : std::format(" {}", unit);
     if (any)
-        text += std::format("\nmin {:.6g}, max {:.6g}", lo, hi);
+        text += std::format("\nmin {:.6g}{}, max {:.6g}{}", lo, in, hi, in);
     return text;
 }
 

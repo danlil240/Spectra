@@ -449,3 +449,12 @@ TEST(Px4PanelHelpers, LogFieldSummaryGivesTypeCountRateAndRange)
     const std::vector<double> sv{3.0f, 3.0f};
     EXPECT_EQ(log_field_summary("uint8_t", slow, sv), "uint8_t, 2 samples, 0.04 Hz\nmin 3, max 3");
 }
+
+// QA S7-09: a ULog file has no units; what is computed from it has.
+TEST(Px4PanelHelpers, LogFieldSummaryGivesTheUnitWhenKnown)
+{
+    const std::vector<double> t{0.0, 1.0};
+    const std::vector<double> v{-2.5, 4.0};
+    EXPECT_EQ(log_field_summary("", t, v, "deg"),
+              "derived, 2 samples, 1.0 Hz\nmin -2.5 deg, max 4 deg");
+}

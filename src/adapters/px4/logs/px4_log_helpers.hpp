@@ -141,10 +141,12 @@ std::string log_field_type(const ULogReader&  reader,
                            std::string_view   path);
 
 // Hover text of a field row: "float, 33 samples, 1.0 Hz" and "min 0.012, max 0.456" (NaN
-// samples are skipped).  `type` empty is shown as "derived".
+// samples are skipped).  `type` empty is shown as "derived".  `unit` follows the two
+// values: a ULog file names none, a derived signal has one.
 std::string log_field_summary(std::string_view        type,
                               std::span<const double> times,
-                              std::span<const double> values);
+                              std::span<const double> values,
+                              std::string_view        unit = {});
 
 // What the filter text leaves of a topic.
 struct TopicMatch

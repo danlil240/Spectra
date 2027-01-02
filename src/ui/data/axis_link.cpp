@@ -846,6 +846,41 @@ bool join_x_link(AxisLinkManager& mgr, Figure& fig, Axes& made)
     return true;
 }
 
+UndoAction AxisLinkManager::rejoin_step(std::function<Figure*()> figure, std::uint64_t node) const
+{
+    UndoAction step;
+    step.undo_fn = [waiting = std::weak_ptr(returning_), node]
+    {
+        if (const auto list = waiting.lock())
+            std::erase_if(*list, [&](const Returning& r) { return r.node == node; });
+    };
+    step.redo_fn = [waiting = std::weak_ptr(returning_), figure = std::move(figure), node]
+    {
+        if (const auto list = waiting.lock())
+            list->push_back({figure, node});
+    };
+    step.by_ops = true;   // by IDs only
+    return step;
+}
+
+void AxisLinkManager::join_returned()
+{
+    std::erase_if(*returning_,
+                  [this](const Returning& r)
+                  {
+                      Figure* fig = r.figure();
+                      if (!fig)
+                          return true;
+                      for (const auto& ax : fig->axes_mut())
+                          if (ax && ax->node_id() == r.node)
+                          {
+                              join_x_link(*this, *fig, *ax);
+                              return true;
+                          }
+                      return false;   // not there yet
+                  });
+}
+
 size_t unlink_axes(AxisLinkManager& mgr, const std::vector<Axes*>& axes, LinkAxis axis)
 {
     size_t     removed = 0;

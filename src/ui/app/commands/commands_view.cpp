@@ -278,37 +278,45 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     add_time_zone("axes.time_zone_local", "Times in Local Time", TimeZone::local_name);
 
     // ─── Add subplot ─────────────────────────────────────────────────────
-    const auto add_plot = [&, command_axes](bool right)
+    // One step, with the x link that the new plot joins.
+    const auto add_plot = [&, command_axes, registry](const char* label, bool right)
     {
-        if (Axes* made = add_subplot(*active_figure, command_axes(), right))
-            join_x_link(axis_link_mgr, *active_figure, *made);
+        if (!active_figure)
+            return;
+        Axes* joined = nullptr;
+        undo_mgr.begin_group(label);
+        const bool pushed =
+            edit_structure(&undo_mgr,
+                           *active_figure,
+                           label,
+                           [&](StructureChange&)
+                           {
+                               Axes* made = add_subplot(*active_figure, command_axes(), right);
+                               if (made && join_x_link(axis_link_mgr, *active_figure, *made))
+                                   joined = made;
+                           });
+        if (pushed && joined)
+        {
+            const FigureId id = registry->find_id(active_figure);
+            undo_mgr.push(about_figure(
+                id,
+                axis_link_mgr.rejoin_step([reg = registry, id] { return reg->get(id); },
+                                          joined->node_id())));
+        }
+        undo_mgr.end_group();
     };
     cmds.push_back({"figure.add_subplot_below",
                     "Add Subplot Below",
                     "",
                     "Figure",
                     static_cast<uint16_t>(ui::Icon::Plus),
-                    [&, add_plot]()
-                    {
-                        if (active_figure)
-                            edit_structure(&undo_mgr,
-                                           *active_figure,
-                                           "Add subplot below",
-                                           [&](StructureChange&) { add_plot(false); });
-                    }});
+                    [add_plot]() { add_plot("Add subplot below", false); }});
     cmds.push_back({"figure.add_subplot_right",
                     "Add Subplot Right",
                     "",
                     "Figure",
                     static_cast<uint16_t>(ui::Icon::Plus),
-                    [&, add_plot]()
-                    {
-                        if (active_figure)
-                            edit_structure(&undo_mgr,
-                                           *active_figure,
-                                           "Add subplot right",
-                                           [&](StructureChange&) { add_plot(true); });
-                    }});
+                    [add_plot]() { add_plot("Add subplot right", true); }});
 
     // ─── Toggle Grid ─────────────────────────────────────────────────────
     cmds.push_back({"view.toggle_grid",

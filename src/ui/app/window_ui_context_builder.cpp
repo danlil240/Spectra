@@ -813,28 +813,35 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     ui::data_sidebar::PlotResult result{
                         false,
                         "A 3D figure has no subplot grid to add to"};
+                    bool in_link = false;
                     undo->begin_group("Plot in New Subplot");
-                    series_ops::fill_new_subplot(imgui->series_ops_host(),
-                                                 cur.figure_id,
-                                                 last,
-                                                 "Plot in New Subplot",
-                                                 [&](Axes& made)
-                                                 {
-                                                     ui::data_sidebar::PlotTarget t;
-                                                     t.axes      = &made;
-                                                     t.figure_id = cur.figure_id;
-                                                     // A topic is told the plot by its number.
-                                                     for (size_t i = 0; i < fig->axes().size(); ++i)
-                                                         if (fig->axes()[i].get() == &made)
-                                                             t.axes_index =
-                                                                 static_cast<uint32_t>(i);
-                                                     result = plot(t);
-                                                     // Only when the series is in it.
-                                                     if (!result.ok || made.series().empty())
-                                                         return false;
-                                                     join_x_link(*links, *fig, made);
-                                                     return true;
-                                                 });
+                    const Axes* filled = series_ops::fill_new_subplot(
+                        imgui->series_ops_host(),
+                        cur.figure_id,
+                        last,
+                        "Plot in New Subplot",
+                        [&](Axes& made)
+                        {
+                            ui::data_sidebar::PlotTarget t;
+                            t.axes      = &made;
+                            t.figure_id = cur.figure_id;
+                            // A topic is told the plot by its number.
+                            for (size_t i = 0; i < fig->axes().size(); ++i)
+                                if (fig->axes()[i].get() == &made)
+                                    t.axes_index = static_cast<uint32_t>(i);
+                            result = plot(t);
+                            // Only when the series is in it.
+                            if (!result.ok || made.series().empty())
+                                return false;
+                            in_link = join_x_link(*links, *fig, made);
+                            return true;
+                        });
+                    if (filled && in_link)
+                        undo->push(about_figure(
+                            cur.figure_id,
+                            links->rejoin_step([reg = &fm->registry(), id = cur.figure_id]
+                                               { return reg->get(id); },
+                                               filled->node_id())));
                     if (result.ok)
                         ui::logs::push_before_undo(*undo,
                                                    *logs,

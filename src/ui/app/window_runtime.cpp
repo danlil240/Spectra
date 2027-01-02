@@ -853,6 +853,7 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
     // for this point too: nothing reads the figures' series now.
     if (ui_ctx.ops_undo && ui_ctx.ops_undo->apply_deferred())
         ui_ctx.undo_mgr.trim();
+    ui_ctx.axis_link_mgr.join_returned();
 
     // Process queued figure operations (create, close, switch)
     fig_mgr.process_pending();

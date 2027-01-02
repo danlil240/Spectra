@@ -761,6 +761,10 @@ TEST_F(WindowUIContextBuilderTest, ANewSubplotJoinsTheLinkOfTheOthers)
     ASSERT_TRUE(ui_ctx->undo_mgr.undo());
     ASSERT_EQ(fig.axes().size(), 2u);
     EXPECT_TRUE(axes_all_linked(links, {&first, &second}, LinkAxis::X));
+    ASSERT_TRUE(ui_ctx->undo_mgr.redo());
+    links.join_returned();   // as at the end of a frame
+    ASSERT_EQ(fig.axes().size(), 3u);
+    EXPECT_TRUE(axes_all_linked(links, {&first, &second, fig.axes_mut()[2].get()}, LinkAxis::X));
 }
 
 // Live topics go to new subplots too, where the window draws them itself.

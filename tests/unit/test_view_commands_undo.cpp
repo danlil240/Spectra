@@ -360,6 +360,18 @@ TEST_F(ViewCommandsUndo, AddedSubplotJoinsTheLinkOfTheOthers)
     EXPECT_DOUBLE_EQ(made->x_limits().min, 1.0);
     EXPECT_DOUBLE_EQ(made->x_limits().max, 3.0);
     EXPECT_EQ(ui_.undo_mgr.undo_count(), 1u);
+
+    // Redo makes the plot again, and it is linked again.
+    ASSERT_TRUE(ui_.undo_mgr.undo());
+    ui_.axis_link_mgr.join_returned();
+    ASSERT_EQ(fig.axes().size(), 2u);
+    EXPECT_TRUE(axes_all_linked(ui_.axis_link_mgr, {plots[0], plots[1]}, LinkAxis::X));
+    ASSERT_TRUE(ui_.undo_mgr.redo());
+    ui_.axis_link_mgr.join_returned();   // as at the end of a frame
+    ASSERT_EQ(fig.axes().size(), 3u);
+    made = fig.axes_mut().back().get();
+    EXPECT_TRUE(axes_all_linked(ui_.axis_link_mgr, {plots[0], plots[1], made}, LinkAxis::X));
+    EXPECT_DOUBLE_EQ(made->x_limits().min, 1.0);
 }
 
 // Axes > Log Scale is for the plot that was clicked last, as the entries around

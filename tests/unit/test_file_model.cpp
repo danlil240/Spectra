@@ -723,6 +723,48 @@ TEST(DocumentSession, TheViewKeepsAutomaticLimitsAutomatic)
     EXPECT_FALSE(reopened->axes()[0]->explicit_ylim().has_value());
 }
 
+// QA S6-09: the right Y axis has limits of its own, and they come back as well.
+TEST(DocumentSession, TheViewKeepsTheLimitsOfTheRightAxis)
+{
+    const auto make = []
+    {
+        auto  fig = figure_with_line();
+        Axes& ax  = *fig->axes_mut()[0];
+        ax.ylim(0.0, 10.0);
+        Axes& right = ax.twinx();
+        right.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{100.0f, 200.0f});
+        right.ylim(0.0, 1000.0);
+        fig->compute_layout();
+        ax.sync_twin_y();   // as every frame does
+        return fig;
+    };
+    const auto     saved  = make();
+    const uint64_t before = view_fingerprint({saved.get()});
+    saved->axes()[0]->twin()->ylim(50.0, 75.0);
+    EXPECT_NE(view_fingerprint({saved.get()}), before);
+    saved->axes()[0]->ylim(2.0, 4.0);
+    saved->axes()[0]->twin()->ylim(50.0, 75.0);
+    const std::string view = capture_view_state({saved.get()});
+
+    const auto reopened = make();
+    ASSERT_TRUE(apply_view_state(view, {reopened.get()}));
+    reopened->axes_mut()[0]->sync_twin_y();   // the next frame does not scale it again
+    EXPECT_DOUBLE_EQ(reopened->axes()[0]->y_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(reopened->axes()[0]->y_limits().max, 4.0);
+    EXPECT_DOUBLE_EQ(reopened->axes()[0]->twin()->y_limits().min, 50.0);
+    EXPECT_DOUBLE_EQ(reopened->axes()[0]->twin()->y_limits().max, 75.0);
+
+    // A right axis that follows its data still does.
+    saved->axes()[0]->twin()->clear_ylim();
+    ASSERT_TRUE(apply_view_state(capture_view_state({saved.get()}), {reopened.get()}));
+    EXPECT_FALSE(reopened->axes()[0]->twin()->explicit_ylim().has_value());
+
+    // A figure without one takes the rest of the view.
+    const auto plain = figure_with_line();
+    ASSERT_TRUE(apply_view_state(view, {plain.get()}));
+    EXPECT_DOUBLE_EQ(plain->axes()[0]->y_limits().max, 4.0);
+}
+
 // Pan / zoom is not an edit: no modified flag, no prompt.  The view of a
 // saved document is kept beside it and comes back when the file is reopened.
 TEST(DocumentSession, ViewChangeIsKeptWithoutModifyingTheDocument)

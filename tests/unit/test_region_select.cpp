@@ -217,6 +217,18 @@ TEST(RegionStatsRows, MinAndMaxHaveTheSameDecimals)
     ASSERT_EQ(rows.size(), 4u);
     EXPECT_EQ(rows[2], "Min: 18.250 at X = 1.0   Max: 22.483 at X = 2.5");
     EXPECT_EQ(rows[3], "X: [1.0, 2.5]");
+
+    // The lowest after the highest: their places keep their digits.
+    st.x_min      = 300.30;
+    st.x_max      = 300.40;
+    st.x_at_y_min = 300.36;
+    st.x_at_y_max = 300.35;
+    EXPECT_EQ(spectra::region_stats_rows(st, 300.0, 301.0, 0.0, 30.0)[2],
+              "Min: 18.250 at X = 300.36   Max: 22.483 at X = 300.35");
+    // Both at one x (two curves): as in the region.
+    st.x_at_y_max = 300.36;
+    EXPECT_EQ(spectra::region_stats_rows(st, 300.0, 301.0, 0.0, 30.0)[2],
+              "Min: 18.250 at X = 300.36   Max: 22.483 at X = 300.36");
 }
 
 // The selector holds weak handles (AxesRef / SeriesRef), never raw pointers

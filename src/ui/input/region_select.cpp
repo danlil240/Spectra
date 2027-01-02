@@ -67,13 +67,15 @@ std::string format_region_value(double value, double spread)
 
 namespace
 {
-// Both ends of a range, with the same number of decimals: "18.250" and "22.483".
-std::pair<std::string, std::string> format_region_range(double lo, double hi)
+// Both ends of a range, with the same number of decimals: "18.250" and "22.483".  With the
+// digits that tell them apart, or values `spread` apart when they are the same.
+std::pair<std::string, std::string> format_region_range(double lo, double hi, double spread = 0.0)
 {
-    const double spread   = hi - lo;
-    std::string  a        = format_region_value(lo, spread);
-    std::string  b        = format_region_value(hi, spread);
-    const auto   is_fixed = [](const std::string& s)
+    if (lo != hi)
+        spread = std::abs(hi - lo);
+    std::string a        = format_region_value(lo, spread);
+    std::string b        = format_region_value(hi, spread);
+    const auto  is_fixed = [](const std::string& s)
     { return s.find_first_not_of("-0123456789.") == std::string::npos; };
     if (!is_fixed(a) || !is_fixed(b))
         return {a, b};
@@ -114,10 +116,11 @@ std::vector<std::string> region_stats_rows(const RegionStatistics& stats,
 
     const auto [x_lo, x_hi] = format_region_range(stats.x_min, stats.x_max);
     // "Min: v at X = x   Max: v at X = x": the value and where it is.
-    auto extremes = [](double y_min, double x_min, double y_max, double x_max)
+    const double x_span   = stats.x_max - stats.x_min;
+    auto         extremes = [x_span](double y_min, double x_min, double y_max, double x_max)
     {
         const auto [lo, hi]       = format_region_range(y_min, y_max);
-        const auto [lo_at, hi_at] = format_region_range(x_min, x_max);
+        const auto [lo_at, hi_at] = format_region_range(x_min, x_max, x_span);
         return std::format("Min: {} at X = {}   Max: {} at X = {}", lo, lo_at, hi, hi_at);
     };
 

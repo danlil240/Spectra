@@ -30,8 +30,11 @@
 #include "ui/settings/settings_store.hpp"
 #ifdef SPECTRA_USE_IMGUI
     #include "computed_curves.hpp"
+    #include "imgui.h"
+    #include "imgui_internal.h"
     #include "ui/overlay/custom_transform_dialog.hpp"
     #include "ui/overlay/filter_dialog.hpp"
+    #include "ui/theme/theme.hpp"
 #endif
 
 using namespace spectra;
@@ -1689,6 +1692,52 @@ TEST(SeriesTransformDialog, PreselectAxesWhenNoSelection)
     auto targets = dlg.current_targets();
     ASSERT_EQ(targets.size(), 1u);
     EXPECT_EQ(targets[0].series, p.temp);
+}
+
+// QA S5-R4: what Save Preset did is in sight, also in a low window where the
+// name is below the part that is shown.
+TEST(SeriesTransformDialog, TheResultOfSavePresetIsInSight)
+{
+    ui::ThemeManager theme;
+    ui::ThemeManager::set_current(&theme);
+    theme.ensure_initialized();
+    ImGui::CreateContext();
+    theme.apply_to_imgui();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 500.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    {
+        TwoPlots                  p;
+        ui::CustomTransformDialog dlg;
+        dlg.open(&p.fig);
+        dlg.set_formula("y * 2");
+        dlg.set_name("double");
+        // The texts that are drawn: those scrolled out of sight are not.
+        const auto shown = [&]
+        {
+            ImGui::NewFrame();
+            ImGui::LogToBuffer();
+            ImGui::GetCurrentContext()->ItemUnclipByLog = false;
+            dlg.draw();
+            const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
+            ImGui::Render();
+            return text;
+        };
+        for (int i = 0; i < 5; ++i)
+            shown();
+        EXPECT_NE(shown().find("Save Preset"), std::string::npos);
+        EXPECT_EQ(shown().find("Saved preset"), std::string::npos);
+        dlg.save_preset();
+        shown();
+        const std::string text = shown();
+        EXPECT_NE(text.find("Saved preset 'double'"), std::string::npos) << text;
+        dlg.delete_preset("double");
+    }
+    ImGui::DestroyContext();
+    ui::ThemeManager::set_current(nullptr);
 }
 
 // S5-16: a formula names series by their labels, spaces and units included.
